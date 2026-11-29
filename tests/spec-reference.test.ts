@@ -21,6 +21,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseReferencedPaths } from '../src/core/spec/reference.js';
+import { parseMentionedPaths } from '../src/core/spec/scope.js';
 
 describe('规格里的只读引用识别', () => {
   describe('参考章节', () => {
@@ -147,10 +148,74 @@ describe('规格里的只读引用识别', () => {
 
 ## 需求
 1. \`src/engine/CMakeLists.txt\` 如需登记新文件，只加一行。
-`;
+   `;
       const refs = new Set(parseReferencedPaths(spec));
       assert.ok(refs.has('docs/plan/plan.md'));
       assert.ok(!refs.has('src/engine/CMakeLists.txt'));
+    });
+  });
+
+  // ── ZD-035：无扩展名的常见文件 ────────────────────────────────────
+  //
+  // 病灶（实测 2026-11-29，nimrtc-v14 v1-gm-srtp-profile 冻结被拦）：
+  //
+  //   `parseMentionedPaths` 认得出 `CHANGELOG`（扩展名白名单 +
+  //   无扩展名文件名清单），而本模块的 `asAnyPath` 只认「带 `/`」或
+  //   「带扩展名」的文件 —— **认不出 `CHANGELOG`**。
+  //
+  //   后果：只读通道**无法把 `CHANGELOG` 标成只读** → 规格正文里
+  //   提到 `CHANGELOG` 时，冻结报「规格提到「CHANGELOG」，但它不在
+  //   写集里 —— agent 改不了它」。
+  //
+  //   而规格完全没问题：`CHANGELOG.md` 已经在写集里了，只是正文里
+  //   有一处写成了不带扩展名的 `CHANGELOG`。规格**没有第二条路**
+  //   可以表达「这个写法是只读的」。
+  //
+  //   闸门误报比漏报更糟：人只能去把 `CHANGELOG` 也加进写集 ——
+  //   那等于授权 agent 改一个叫 `CHANGELOG` 的（不存在的）文件。
+  describe('ZD-035：无扩展名的常见文件', () => {
+    it('「只读 CHANGELOG」豁免 CHANGELOG', () => {
+      const spec = '- 只读 `CHANGELOG` —— 判据里提到 CHANGELOG 的写法。';
+      assert.ok(parseReferencedPaths(spec).includes('CHANGELOG'));
+    });
+
+    it('README / Makefile / Dockerfile 同样可被只读标记豁免', () => {
+      const spec = [
+        '- 只读 `README` —— 说明。',
+        '- 只读 `Makefile` —— 说明。',
+        '- 只读 `Dockerfile` —— 说明。',
+      ].join('\n');
+      const refs = parseReferencedPaths(spec);
+      assert.ok(refs.includes('README'));
+      assert.ok(refs.includes('Makefile'));
+      assert.ok(refs.includes('Dockerfile'));
+    });
+
+    it('与 parseMentionedPaths 对同一份路径的判断一致', () => {
+      // 判据：**两个模块必须认同一批路径**。认得不一样 =
+      // 「提到但无法只读」= 冻结必被拦。
+      const spec = [
+        '- 只读 `CHANGELOG` —— 说明。',
+        '- 只读 `README` —— 说明。',
+        '- 只读 `src/foo.cpp` —— 说明。',
+      ].join('\n');
+      const mentioned = new Set(parseMentionedPaths(spec));
+      const referenced = new Set(parseReferencedPaths(spec));
+      for (const p of mentioned) {
+        assert.ok(referenced.has(p), `${p} 被提到但无法标成只读 —— 冻结会被误报拦下`);
+      }
+    });
+
+    it('没有只读标记时，无扩展名文件**不被**豁免', () => {
+      // 反向：豁免不能放宽到「凡是 CHANGELOG 都放行」——
+      // 那样就漏报了（D-4 的本意是拦住「规格说要改但没授权」）。
+      const spec = '修改 `CHANGELOG` 的内容。';
+      assert.deepEqual(parseReferencedPaths(spec), []);
+    });
+
+    it('不在清单里的无扩展名单词仍然不是路径', () => {
+      const spec = '- 只读 `install` —— 说明。';
+      assert.deepEqual(parseReferencedPaths(spec), []);
     });
   });
 });

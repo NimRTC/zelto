@@ -39,6 +39,8 @@
 //
 // C3: 纯文本解析，确定性，不调模型、不触网。
 
+import { KNOWN_EXTENSIONLESS_FILENAMES } from './scope.js';
+
 /** 参考类章节的标题识别（与 scope.ts 的章节识别同口径）。 */
 const REFERENCE_SECTION = /参考|引用|参照|reference|refer/i;
 
@@ -129,6 +131,26 @@ function asDocPath(candidate: string): string | null {
 /**
  * 一个候选是不是「任何类型的路径」—— 只读标记通道用这个。
  *
+ * ZD-035：**无扩展名的常见文件也算路径**（`CHANGELOG` / `README` /
+ * `Makefile` / `Dockerfile` …）。这份清单与 `scope.ts` 的
+ * `KNOWN_EXTENSIONLESS_FILENAMES` **同源** ——
+ * 两个模块对「什么算路径」的判断必须一致。
+ *
+ * 病灶（ZD-035，实测 2026-11-29，nimrtc-v14 v1-gm-srtp-profile）：
+ * `parseMentionedPaths` 认得出 `CHANGELOG`（它用扩展名白名单 +
+ * 无扩展名文件名清单），而本模块的 `asAnyPath` 只认「带 `/`」或
+ * 「带扩展名」的文件 —— **认不出 `CHANGELOG`**。
+ * 于是只读通道**无法把它标成只读** → 规格正文里提到 `CHANGELOG`
+ * 时，冻结报「规格提到「CHANGELOG」，但它不在写集里」。
+ *
+ * 而规格完全没问题 —— `CHANGELOG.md` 已经在写集里了，只是正文里
+ * 有一处写成了不带扩展名的 `CHANGELOG`。规格**没有第二条路**
+ * 可以表达「这个写法是只读的」。
+ *
+ * 闸门误报比漏报更糟（AGENTS.md：「闸门误报会把人引去改正确的规格」）：
+ * 人只能去把 `CHANGELOG` 也加进写集 —— 那等于授权 agent 改一个
+ * 叫 `CHANGELOG` 的（不存在的）文件。
+ *
  * @returns 规范化后的路径，或 null
  */
 function asAnyPath(candidate: string): string | null {
@@ -137,7 +159,11 @@ function asAnyPath(candidate: string): string | null {
   // 至少要有目录分隔符，或者是带扩展名的文件名
   const dot = cleaned.lastIndexOf('.');
   const hasExt = dot > 0 && /^[A-Za-z0-9]{1,6}$/.test(cleaned.slice(dot + 1));
-  if (!cleaned.includes('/') && !hasExt) return null;
+  if (!cleaned.includes('/') && !hasExt) {
+    // 无扩展名 → 靠**文件名**清单认（ZD-035）。
+    const base = cleaned.slice(cleaned.lastIndexOf('/') + 1).toLowerCase();
+    if (!KNOWN_EXTENSIONLESS_FILENAMES.includes(base)) return null;
+  }
   return cleaned;
 }
 

@@ -118,7 +118,16 @@ const KNOWN_EXTENSIONS = [
  * 误报比漏报更糟（AGENTS.md：「闸门误报会把人引去改正确的规格」），
  * 所以这里不收 `install`。
  */
-const KNOWN_EXTENSIONLESS_FILENAMES = [
+/**
+ * 无扩展名的常见文件 —— 靠**文件名**识别。
+ *
+ * **导出**（ZD-035）：`reference.ts` 的只读通道要用同一份清单 ——
+ * 两个模块对「什么算路径」的判断必须一致，否则 D-4 会误报：
+ * `parseMentionedPaths` 认得出 `CHANGELOG`，而 `parseReferencedPaths`
+ * 认不出 → 规格正文里提到 `CHANGELOG` 时**无法把它标成只读** →
+ * 冻结被拦，而规格完全没问题。
+ */
+export const KNOWN_EXTENSIONLESS_FILENAMES = [
   'makefile', 'gnumakefile', 'dockerfile', 'license', 'licence', 'readme', 'changelog',
   'contributing', 'codeowners', 'notice', 'authors', 'copying', 'news',
 ];
