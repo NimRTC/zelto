@@ -71,79 +71,19 @@ function inWriteSet(p) {
  *
  * 口径与其它验收套件一致：只排掉本片自己没碰过的文件 ——
  * 本片自己的写集边界仍由上面的 `WRITE_SET` 守。
+ *
+ * ── 这张表从哪来 ────────────────────────────────────────────────────
+ *
+ * **不在本文件里** —— 它在 `tests/acceptance/landed-registry.json`
+ * （已落地产物登记表，ADR-144），**全仓库一份**。
+ *
+ * 为什么不能各写各的：这张表原本在 9 份验收文件里各抄一份，
+ * 210 条路径里 170 条出现在 2 份以上副本里。新落一个文件要改 9 处，
+ * 漏一处就红；更糟的是漏改的那处可能**默默收窄**豁免面。
+ * 同一份事实有多份副本 = ADR-116 说的那个病。
  */
-const NOT_THIS_SLICE = new Set([
-  'src/adapters/web/frontend/app.js',
-  'src/adapters/web/frontend/styles.css',
-  'src/cli/commands/web.ts',
-  'src/cli/commands/web-dialable.ts',
-  'src/core/arch/scan.ts',
-  'src/core/arch/types.ts',
-  'src/core/arch/index.ts',
-  'src/core/arch/tooling-files.ts',
-  'tests/arch-guard.test.ts',
-  'tests/arch-resolve.test.ts',
-  'tests/arch-tooling-files.test.ts',
-  'tests/web-cockpit-perf.test.ts',
-  'tests/web-cockpit-diff-expand.test.ts',
-  'tests/web-dialable-addresses.test.ts',
-    'tests/adr-141-settle-permissions.test.ts',
-    'src/adapters/acp/permission.ts',
-    'tests/web-mobile-usability.test.ts',
-    'src/adapters/web/frontend.ts',
-    'tests/fixtures/mock-acp-agent.mjs',
-    'tests/adr-140-acp-session-continuation.test.ts',
-    'src/core/ports/executor.ts',
-    'src/adapters/cursor-agent/index.ts',
-    'src/adapters/claude-agent/index.ts',
-    'src/adapters/claude-agent-sdk/index.ts',
-    'src/adapters/acp/protocol.ts',
-    'src/adapters/acp/index.ts',
-    'src/adapters/acp/continuation.ts',
-    'specs/slices/adr-143-startup-phase.md',
-    // ADR-140 ~ ADR-143 这一批（T3 借鉴）的落点
-    'docs/adr/adr-140-acp-session-continuation.md',
-    'docs/adr/adr-141-settle-pending-permissions.md',
-    'src/cli/commands/core-slice.ts',
-    'src/cli/commands/supervisor.ts',
-    'src/cli/commands/run-support.ts',
-    'src/core/stall/types.ts',
-    'src/core/stall/classifier.ts',
-    'src/core/stall/usage-limit.ts',
-    'src/core/stall/index.ts',
-    'tests/adr-142-usage-limit-stall-class.test.ts',
-    // ADR-143（启动阶段：只从真实信号来，豁免空转超时）的落点
-    'docs/adr/adr-143-startup-phase.md',
-    'src/adapters/acp/startup-phase.ts',
-    'src/adapters/session-store.ts',
-    'tests/adr-143-startup-phase.test.ts',
-    'specs/slices/adr-142-usage-limit-stall-class.md',
-    'docs/adr/adr-142-usage-limit-stall-class.md',
-    'specs/slices/adr-141-settle-pending-permissions.md',
-    'specs/slices/adr-140-acp-session-continuation.md',
-    'docs/adr/adr-109-cockpit-vpn-reach-and-mobile.md',
-    'CHANGELOG.md',
-
-    // ADR-109 的「文档漂移」修正（2026-11-29）：代码改了、文档没改 ——
-    // 文档稳定地撒谎。ADR-068 / ADR-133 是新检查当场抓出来的真漂移
-    // （两边都声称改过实际不存在的文件），文档已按实际落地情况更正。
-    'docs/adr/adr-068-policy-arch-editor-and-validate-update.md',
-    'docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md',
-    'tests/adr-doc-code-parity.test.ts',
-  'tests/.tmp-arch-check.test.ts',
-  'tests/acceptance/v1-acceptance-triage/acceptance.test.cjs',
-  'tests/acceptance/v2-adr-trace/acceptance.test.cjs',
-  'tests/acceptance/v2-tag-namespace/acceptance.test.cjs',
-  'tests/acceptance/v3-cicd-compat/acceptance.test.cjs',
-  'tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs',
-  'tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs',
-  'tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs',
-  'tests/acceptance/adr-136-checkable-path-shape/acceptance.test.cjs',
-  'docs/adr/adr-102-agent-env-placeholder-strip.md',
-  'docs/adr/adr-138-tooling-scripts-are-not-architecture.md',
-  // v3-docs 的验收文件本轮改为「读时快照」（消除 ADR 影子被搬走时的竞态）—— 后续工作
-  'tests/acceptance/v3-docs/acceptance.test.cjs',
-]);
+const { exemptFor } = require('../landed-registry.cjs');
+const EXEMPT = exemptFor('adr-139-resume-guard-reinstall', ROOT);
 
 // ─── 夹具 ──────────────────────────────────────────────────────────────
 
@@ -586,6 +526,6 @@ test('本片不越界（改动只在写集内）', () => {
     })
     .map((p) => p.replace(/\\/g, '/'));
 
-  const outside = changed.filter((f) => !inWriteSet(f) && !NOT_THIS_SLICE.has(f));
+  const outside = changed.filter((f) => !inWriteSet(f) && !EXEMPT.isExempt(f));
   assert.deepEqual(outside, [], `写集之外存在改动：${outside.join(', ')}`);
 });

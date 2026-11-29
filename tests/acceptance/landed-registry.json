@@ -1,0 +1,2407 @@
+{
+  "$comment": "已落地产物登记表 —— 验收测试「不越界」判据的单一真源（ADR-144）。每条路径在**全仓库只出现一次**。owners 是这条路径是谁落的（给人看）；exempt 是哪些验收套件豁免它；mode 为 always（无条件豁免）或 exists（只豁免已存在的路径）。",
+  "$modeLegend": {
+    "always": "无条件豁免 —— 路径存不存在都豁免（用于「本片之前就有」的历史脏状态与已删文件）",
+    "exists": "只豁免**已存在**的路径 —— 白名单写错名字当场报错，不悄悄放行"
+  },
+  "$prefixLegend": "前缀豁免（`p.startsWith(prefix)`）—— 口径比精确匹配大，单独列出。",
+  "entries": [
+    {
+      "path": ".tmp-probe-tooling.ts",
+      "owners": [],
+      "exempt": {
+        "adr-136-checkable-path-shape": "always"
+      }
+    },
+    {
+      "path": "CHANGELOG.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/实战缺陷记录-nimrtc-v14.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-047-submodule-pointer-alignment.md",
+      "owners": [],
+      "exempt": {
+        "v2-tag-namespace": "always"
+      }
+    },
+    {
+      "path": "docs/adr-057-spec-conformance-and-glossary.md",
+      "owners": [],
+      "exempt": {
+        "v2-tag-namespace": "always"
+      }
+    },
+    {
+      "path": "docs/adr-094-human-gate-three-actions-and-forge-pr.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-095-worktree-build-prerequisites.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-098-spec-readonly-reference-and-path-context.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-102-agent-env-placeholder-strip.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr-103-submodule-offline-sync-from-local-objects.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr-104-sign-review-scope-evidence.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr-106-spec-write-set-exemption.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-117-submodule-pointer-alignment.md",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-118-spec-conformance-and-glossary.md",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr-trace-index.md",
+      "owners": [
+        "ADR-144"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-057-abandoned-slice-does-not-block-version-delivery.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-068-policy-arch-editor-and-validate-update.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-086-cockpit-throttle.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-094-human-gate-three-actions-and-forge-pr.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v3-cicd-compat": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-095-worktree-build-prerequisites.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v3-cicd-compat": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-098-spec-readonly-reference-and-path-context.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v3-cicd-compat": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-102-agent-env-placeholder-strip.md",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-103-submodule-offline-sync-from-local-objects.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-106-spec-write-set-exemption.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v3-cicd-compat": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-109-cockpit-vpn-reach-and-mobile.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-111-baseline-vs-development-slice-counting.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-113-release-tag-version-guard.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-116-adr-single-home-and-no-drift.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-117-submodule-pointer-alignment.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-118-spec-conformance-and-glossary.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-119-git-hook-default-deny-and-fail-closed.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-120-cockpit-worktree-map-and-merged-into-trunk.md",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-122-refreeze-rewrites-writeset-and-scope-parser.md",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-123-cockpit-watchdog-gave-up-is-not-running.md",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-124-orphan-records-must-be-visible-and-reapable.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-125-supervisor-must-not-hang-on-exit.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-127-misplaced-slices-ownership-is-in-the-plan-not-the-merge.md",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-128-writeset-must-carry-merge-commit.md",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-129-run-identity-and-teardown-order.md",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-136-checkable-path-shape.md",
+      "owners": [],
+      "exempt": {
+        "adr-136-checkable-path-shape": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-138-tooling-scripts-are-not-architecture.md",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "docs/adr/adr-139-resume-guard-reinstall.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-140-acp-session-continuation.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-141-settle-pending-permissions.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-142-usage-limit-stall-class.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-143-startup-phase.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-144-landed-registry-single-source.md",
+      "owners": [
+        "ADR-144"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "docs/v14-切片-分支对照.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "full-suite.tap",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "policy/lock.json",
+      "owners": [],
+      "exempt": {
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "policy/policy.yaml",
+      "owners": [],
+      "exempt": {
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "README.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "README.zh-CN.md",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "scripts/adr-trace-check.mjs",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "scripts/check_v14_slice_placement.ps1",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "scripts/gen-landed-registry.mjs",
+      "owners": [
+        "ADR-144"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "specs/slices/adr-139-resume-guard-reinstall.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "specs/slices/adr-140-acp-session-continuation.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "specs/slices/adr-141-settle-pending-permissions.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "specs/slices/adr-142-usage-limit-stall-class.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "specs/slices/adr-143-startup-phase.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "specs/slices/v2-adr-trace.md",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always"
+      }
+    },
+    {
+      "path": "specs/slices/v2-tag-namespace.md",
+      "owners": [],
+      "exempt": {
+        "v2-tag-namespace": "always"
+      }
+    },
+    {
+      "path": "specs/slices/v3-cicd-compat.md",
+      "owners": [],
+      "exempt": {
+        "v3-cicd-compat": "always"
+      }
+    },
+    {
+      "path": "specs/slices/v4-tag-namespace-adr110.md",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "specs/slices/v5-release-tag-guard.md",
+      "owners": [],
+      "exempt": {
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/acp/continuation.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/acp/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/acp/permission.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/acp/protocol.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/acp/startup-phase.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/claude-agent-sdk/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/claude-agent/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/cursor-agent/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/session-store.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/web/api.ts",
+      "owners": [],
+      "exempt": {
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/web/frontend.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/adapters/web/frontend/app.js",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/web/frontend/styles.css",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/adapters/web/router.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/ai-pipeline.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/catalog.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/core-slice.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/dashboard.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/design-patch.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/diff.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/hook-install.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/info-help.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/merge-executor.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/merge-runner.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/orphan-records.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/parallel-executor.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/pending-actions.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/plan-patch.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/planning-drafts.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/question.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/resume-guard.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/run-finish.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/run-support.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/shared.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/supervisor-entry.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/supervisor-heartbeat.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/supervisor.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/task-store.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/task-watchdog.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/version-ship.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/web-dialable.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/web.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/sign-review/render.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/activity/index.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/activity/liveness.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/activity/watchdog.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/arch/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "src/core/arch/scan.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "src/core/arch/tooling-files.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "src/core/arch/types.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "src/core/budget/collector.ts",
+      "owners": [],
+      "exempt": {
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always"
+      }
+    },
+    {
+      "path": "src/core/gate/diagnostics.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/gate/executor.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/gate/sign.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/gate/types.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/git/facts.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/lifecycle/gate.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/collect.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/drafts.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/index.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/merge-candidates.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/rank.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/slice-state.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/pending/types.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/ports/executor.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/project/artifact-evidence.ts",
+      "owners": [],
+      "exempt": {
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always"
+      }
+    },
+    {
+      "path": "src/core/project/branch-evidence.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/project/cockpit-roots.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/project/index.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/project/managed-paths.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/project/untracked-specs.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/project/worktree-map.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/sched/engine.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/sched/index.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/sched/run-conclusion.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/sched/run-id.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/sched/watchdog-policy.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/sign-review/collect.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/sign-review/diff.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/sign-review/types.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/slice/baseline-kind.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/slice/index.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/slice/store.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/stall/classifier.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/stall/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/stall/reap.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/stall/types.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/stall/usage-limit.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/version/patch.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/.tmp-arch-check.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "tests/.tmp-probe-tooling.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-136-checkable-path-shape": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/acceptance/adr-136-checkable-path-shape/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/acceptance/adr-139-resume-guard-reinstall/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/acceptance/landed-registry.cjs",
+      "owners": [
+        "ADR-144"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/landed-registry.json",
+      "owners": [
+        "ADR-144"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v1-acceptance-triage/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v1-sign-review-cli/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v1-sign-review-core/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v2-adr-trace/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v2-tag-namespace/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v3-cicd-compat/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/acceptance/v3-docs/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/activity-liveness-watchdog.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-053-dead-slice-reap.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr-124-duplicate-agent-guard.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr-125-supervisor-exit.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr-127-plan-patch-state.test.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr-129-run-identity.test.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr-139-resume-guard.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-140-acp-session-continuation.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-141-settle-permissions.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-142-usage-limit-stall-class.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-143-startup-phase.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-doc-code-parity.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr104-sign-review-scope-evidence.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/arch-guard.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "tests/arch-resolve.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "tests/arch-tooling-files.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "tests/baseline-slice-kind.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/core/forge/pr-body.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/d065-stuck-running-shell.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/d62-untracked-spec-blocks-merge.test.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/d73-ship-tag-record-preserved.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/d78-gate-manifest-placement.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/fixtures/mock-acp-agent.mjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/git-batch-facts.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/hook/hook-script.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/landed-registry.test.ts",
+      "owners": [
+        "ADR-144"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/path-escape-guard.test.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/plan-version-deterministic.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/scheduler.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/web-cockpit-diff-expand.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/web-cockpit-perf.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/web-cockpit-revise.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/web-dialable-addresses.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/web-mobile-usability.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/web-worktree-map.test.ts",
+      "owners": [],
+      "exempt": {
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/zd039-ship-submodule-pointer-guard.test.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/zd040-ship-multiversion-base-not-forkpoint.test.ts",
+      "owners": [],
+      "exempt": {
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/zd049-supervisor-takeover.test.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/zd062-gate-kill-tree.test.ts",
+      "owners": [],
+      "exempt": {
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    }
+  ],
+  "prefixExemptions": [
+    {
+      "prefix": "docs/adr/adr-109-",
+      "suite": "v3-cicd-compat"
+    }
+  ]
+}
