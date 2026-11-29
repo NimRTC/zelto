@@ -413,4 +413,119 @@ describe('驾驶舱 · 移动端可用性', () => {
       assert.match(m[0], /aria-live="polite"/, '#banner 必须有 aria-live');
     });
   });
+
+  // ── 渲染竞态（2026-11-28 实测复现）────────────────────────────────────
+  //
+  // `render(view)` 是 async —— 它要等接口回来才画内容。
+  // 人在这期间又点了另一个视图，于是**两个 render 同时在飞**。
+  //
+  // 实测（MutationObserver 抓顺序）：
+  //   点「切片」（慢，3 个接口 ≈965ms）→ 20ms 后点「停机」（快，1 个接口）
+  //   渲染顺序: ["停机（0）", "全部切片（152）"]
+  //   结果: 导航高亮停在「停机」，屏幕内容却是「全部切片」
+  //         —— **人看到的和导航说的不是一回事**。
+  //
+  // 对驾驶舱来说这是硬伤：导航说「停机」，屏幕上却是切片列表，
+  // 人会以为点错了。
+  //
+  // 修法是两道一起上：
+  //   离屏容器 → 慢的那一轮画在自己的容器里，不碰 main
+  //   代号校验 → 慢的那一轮画完了，发现自己过期，**连换都不换**
+  //
+  // 只做代号校验不够（慢的那轮会先 clear(main) 再画，闪一下）；
+  // 只做离屏容器也不够（慢的那轮照样会把 main 换掉）。
+  describe('渲染竞态：导航说的和屏幕显示的必须是同一件事', () => {
+    /** 取出 `render()` 函数体。 */
+    function renderBody(): string {
+      const start = APP_JS.indexOf('async function render(view)');
+      assert.notEqual(start, -1, '找不到 render()');
+      // 到下一个顶层 `async function` 为止
+      const end = APP_JS.indexOf('\nasync function ', start + 10);
+      return APP_JS.slice(start, end > 0 ? end : start + 4000);
+    }
+
+    it('有渲染代号 —— 每一轮 render 领一个递增的身份', () => {
+      assert.match(
+        APP_JS,
+        /let renderToken = 0;/,
+        '必须有渲染代号计数器 —— 没有它就分不清「这一轮是不是最新的」',
+      );
+      assert.match(
+        renderBody(),
+        /const myToken = \+\+renderToken;/,
+        'render() 必须领一个递增代号',
+      );
+    });
+
+    it('画进 main 之前必须校验代号 —— 过期的那轮连换都不换', () => {
+      const body = renderBody();
+      const checkIdx = body.indexOf('if (!isCurrent()) return;');
+      assert.notEqual(checkIdx, -1, 'render() 必须校验代号');
+      const clearIdx = body.indexOf('clear(main);', body.indexOf('const holder'));
+      assert.notEqual(clearIdx, -1, 'render() 必须有整体替换的动作');
+      assert.ok(
+        checkIdx < clearIdx,
+        '代号校验必须**排在** clear(main) 之前 —— 否则过期的那轮照样会覆盖新内容',
+      );
+    });
+
+    it('视图先画进离屏容器 —— 慢的那轮不许直接碰 main', () => {
+      const body = renderBody();
+      assert.match(
+        body,
+        /const holder = document\.createElement\('div'\)/,
+        '必须先建离屏容器',
+      );
+      assert.match(body, /await VIEWS\[view\]\(holder\)/, '必须渲染到离屏容器');
+      assert.match(
+        body,
+        /while \(holder\.firstChild\) main\.appendChild/,
+        '成功后才整体替换 main',
+      );
+    });
+
+    it('详情页也领代号 —— 快速点两个切片行会有同样的竞态', () => {
+      const start = APP_JS.indexOf('async function showSliceDetail(');
+      assert.notEqual(start, -1, '找不到 showSliceDetail()');
+      const body = APP_JS.slice(start, start + 3000);
+      assert.match(
+        body,
+        /const myToken = \+\+renderToken;/,
+        '详情页必须也领代号 —— 否则慢的列表渲染会盖掉详情页',
+      );
+      assert.match(
+        body,
+        /if \(!isCurrent\(\)\) return;/,
+        '详情页在画之前必须校验代号',
+      );
+    });
+
+    it('详情页每个 await 之后都要校验 —— 半路过期就别再往 main 里画', () => {
+      // 详情页有 4 个 await 点（详情 / 提问 / 事件 / 审计）。
+      // 只在开头校验一次不够：拿到详情之后、人还没点走之前，
+      // 中间还有三个 await —— 每一个都可能已经过期了。
+      const start = APP_JS.indexOf('async function showSliceDetail(');
+      const body = APP_JS.slice(start, start + 9000);
+      const guards = (body.match(/if \(!isCurrent\(\)\) return;/g) || []).length;
+      assert.ok(
+        guards >= 3,
+        `详情页至少要有 3 处代号校验（4 个 await 点），实际 ${guards} 处`,
+      );
+    });
+
+    it('列表视图也用离屏容器 —— 慢的那轮不许直接碰 main', () => {
+      // 只在 render() 里换容器不够：视图函数自己拿到的是 target，
+      // 但它们内部还有 await（viewOverview 等）—— 换容器保证
+      // 「慢的那轮画在 holder 里」，代号校验保证「过期的不搬进 main」。
+      const start = APP_JS.indexOf('async function render(view)');
+      assert.notEqual(start, -1, '找不到 render()');
+      const body = APP_JS.slice(start, start + 3000);
+      assert.match(
+        body,
+        /const holder = document\.createElement\('div'\)/,
+        'render() 必须建离屏容器',
+      );
+      assert.match(body, /await VIEWS\[view\]\(holder\)/, '视图必须画进 holder');
+    });
+  });
 });

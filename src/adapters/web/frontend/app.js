@@ -1724,6 +1724,12 @@ async function viewEvents(target) {
 }
 
 async function showSliceDetail(id, forSign, loc) {
+  // 详情页也是异步渲染 —— 快速点两个切片行会有同样的竞态。
+  // 领一个代号，把正在飞的 render 作废（否则详情页画完了，
+  // 又被一个慢的列表渲染盖掉）。
+  const myToken = ++renderToken;
+  const isCurrent = function () { return myToken === renderToken; };
+
   clear(main);
   inDetail = true;
   currentSliceId = id;
@@ -1748,10 +1754,13 @@ async function showSliceDetail(id, forSign, loc) {
       .catch(function () { return null; }),
   ]);
   if (!detailResult.ok) {
+    if (!isCurrent()) return;
     main.appendChild(el('p', 'notice bad', '加载失败：' + friendlyError(detailResult.err)));
     if (isConnectionError(detailResult.err)) noteDisconnected(detailResult.err);
     return;
   }
+  // 拿数据这段时间里人可能已经切走了 —— 别把旧切片的内容画出来。
+  if (!isCurrent()) return;
   d = detailResult.v;
   const slice = d.slice;
   main.appendChild(el('h2', null, id + ' — ' + slice.title));
@@ -1855,6 +1864,7 @@ async function showSliceDetail(id, forSign, loc) {
     // ADR-112：提问在仓库根的问题 store 里读 —— 不按切片根路由，
     // 版本目录里的提问暂不在驾驶舱归集（见 ADR-112 边界）。
     const pending = await apiGet('/api/questions?status=pending&slice=' + encodeURIComponent(id));
+    if (!isCurrent()) return;
     if (pending && pending.length > 0) {
       main.appendChild(el('h2', null, 'agent 在问你（' + pending.length + '）'));
       for (const q of pending) {
@@ -1958,6 +1968,7 @@ async function showSliceDetail(id, forSign, loc) {
   main.appendChild(el('h2', null, '事件'));
   try {
     const events = await apiGet('/api/slices/' + encodeURIComponent(id) + '/events?limit=100' + locQuery(currentLocation));
+    if (!isCurrent()) return;
     main.appendChild(table(
       ['时间', '类型', '操作者'],
       events.map(function (e) {
@@ -1976,6 +1987,7 @@ async function showSliceDetail(id, forSign, loc) {
   main.appendChild(el('h2', null, '审计'));
   try {
     const audit = await apiGet('/api/slices/' + encodeURIComponent(id) + '/audit' + locQuery(currentLocation));
+    if (!isCurrent()) return;
     const entries = (audit && audit.entries) || [];
     if (entries.length === 0) {
       main.appendChild(el('p', 'muted', '没有审计记录。'));
@@ -2566,7 +2578,35 @@ const VIEWS = {
   pipeline: viewPipeline
 };
 
+/**
+ * 渲染**代号** —— 用来识别「这一轮的渲染结果还该不该落地」。
+ *
+ * 为什么需要它（2026-11-28 实测复现）：
+ * `render(view)` 是 async —— 它要等接口回来才画内容。
+ * 人在这期间又点了另一个视图，于是**两个 render 同时在飞**。
+ * 谁后画谁赢 —— 哪怕**先点的那个**后画，它也会把后点的那个覆盖掉。
+ *
+ * 实测（MutationObserver 抓顺序）：
+ *   点「切片」（慢，3 个接口 ≈965ms）→ 20ms 后点「停机」（快，1 个接口）
+ *   渲染顺序: ["停机（0）", "全部切片（152）"]
+ *   结果: 导航高亮停在「停机」，屏幕内容却是「全部切片」
+ *         —— **人看到的和导航说的不是一回事**。
+ *
+ * 对驾驶舱来说这是硬伤：导航说「停机」，屏幕上却是切片列表，
+ * 人会以为点错了，或者以为「停机视图显示的是切片列表」。
+ *
+ * 修法：每次 render 领一个**递增代号**；画之前问一句
+ * 「我这个代号还是最新的吗」—— 不是就直接放弃。
+ * 慢的那一轮自然被丢弃，正解是快的先落地、慢的后来也不覆盖。
+ */
+let renderToken = 0;
+
 async function render(view) {
+  // 领代号 —— 这一轮的身份。
+  const myToken = ++renderToken;
+  // 「我还是最新那一轮吗」—— 不最新就别画了。
+  const isCurrent = function () { return myToken === renderToken; };
+
   currentView = view;
   // 回到列表视图 —— 详情页的状态不再成立
   inDetail = false;
@@ -2599,15 +2639,41 @@ async function render(view) {
   }
   clear(main);
   main.appendChild(el('p', 'muted', '加载中…'));
+  // 画到**离屏容器**里 —— 不要直接画进 main。
+  //
+  // 为什么（2026-11-28 实测复现）：
+  // 视图函数要等接口回来才画（await），所以渲染是**异步**的。
+  // 人在这期间点了别的视图 → 两个 render 同时在飞。
+  // 若都往 main 里画，谁后画谁赢 —— **哪怕先点的那个后画**，
+  // 它也会把后点的那个覆盖掉。
+  //
+  // 实测（MutationObserver 抓顺序）：
+  //   点「切片」（慢，3 个接口 ≈965ms）→ 20ms 后点「停机」（快，1 个接口）
+  //   渲染顺序: ["停机（0）", "全部切片（152）"]
+  //   结果: 导航高亮停在「停机」，屏幕内容却是「全部切片」
+  //         —— 人看到的和导航说的不是一回事。
+  //
+  // 离屏容器 + 代号校验，两道一起上：
+  //   离屏容器 → 慢的那一轮画在自己的容器里，不碰 main
+  //   代号校验 → 慢的那一轮画完了，发现自己过期，**连换都不换**
+  //
+  // 只做代号校验是不够的（慢的那轮会先 clear(main) 再画，闪一下）；
+  // 只做离屏容器也是不够的（慢的那轮照样会把 main 换掉）。
+  const holder = document.createElement('div');
   try {
-    await VIEWS[view](main);
+    await VIEWS[view](holder);
   } catch (err) {
-    clear(main);
-    main.appendChild(el('p', 'notice bad', '加载失败：' + friendlyError(err)));
+    clear(holder);
+    holder.appendChild(el('p', 'notice bad', '加载失败：' + friendlyError(err)));
     // 连接层面的失败要在状态条上也说一声 —— 主区域会被下一次轮询换掉，
     // 但状态条会一直在
     if (isConnectionError(err)) noteDisconnected(err);
   }
+  // 画完了 —— 但我可能已经过期了（人又点了别的视图）。
+  // 过期就**什么都不做**：main 里已经是新那一轮的内容了。
+  if (!isCurrent()) return;
+  clear(main);
+  while (holder.firstChild) main.appendChild(holder.firstChild);
   await refreshSummary();
 }
 
