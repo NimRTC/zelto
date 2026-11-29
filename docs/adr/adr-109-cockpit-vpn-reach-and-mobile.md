@@ -401,7 +401,7 @@ VPN 虚拟网卡要走「手机也装同一个 VPN」那条完全不同的路径
 | `src/adapters/web/frontend/app.js` | `table()` 改为在**第一格**放真 `<button>`（不再在 `<tr>` 挂 `role`/`tabindex`）；`refreshSilently` 前后按**路径**保存/恢复焦点（带 `preventScroll`）；`#nav-current` 的交互改为 `aria-live` 播报；**`render()` / `showSliceDetail()` 领渲染代号 + 离屏容器，修视图切换竞态** |
 | `src/adapters/web/frontend.ts` | `#nav-current` 从 `<button aria-expanded aria-controls>` 改为 `<span aria-live="polite">`；`#conn` 加 `role="alert" aria-live="assertive"`；`#banner` 加 `role="status" aria-live="polite"` |
 | `src/adapters/web/frontend/styles.css` | `.row-open` 按钮样式与焦点环（`overflow` 不裁掉它）；`.sr-only` 前缀 |
-| `tests/web-mobile-usability.test.ts` | 从 25 个用例扩到 **38 个** —— 新增真按钮 / 行不挂 `tabindex` / 点击不双触发 / 焦点保存恢复 / `#nav-current` 是 span / `aria-live` 区域 六组（补齐之三），外加渲染竞态四组（补齐之四） |
+| `tests/web-mobile-usability.test.ts` | 从 25 个用例扩到 **40 个** —— 新增真按钮 / 行不挂 `tabindex` / 点击不双触发 / 焦点保存恢复 / `#nav-current` 是 span / `aria-live` 区域 六组（补齐之三），外加渲染竞态五组（补齐之四） |
 
 ### 后续补齐之四：视图切换竞态 —— 导航说的和屏幕显示的必须是同一件事（2026-11-29）
 
