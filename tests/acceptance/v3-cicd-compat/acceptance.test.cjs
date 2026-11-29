@@ -208,6 +208,19 @@ const AFTER_V4_PATHS = new Set([
     'specs/slices/adr-140-acp-session-continuation.md',
     'docs/adr/adr-109-cockpit-vpn-reach-and-mobile.md',
     'CHANGELOG.md',
+
+    // ADR-109 的「文档漂移」修正（2026-11-29）：
+    // 上一轮改了代码（`<tr>` 不再挂 `role="button"`，改放真按钮），
+    // **但 ADR-109 与 CHANGELOG 还在描述旧修法** ——
+    // 文档稳定地撒谎。这几份是那轮修正的产物，与 v3 无关。
+    //
+    // ADR-068 / ADR-133 是「ADR 声称改过的文件在树上」这条新检查
+    // **当场抓出来的真漂移**（两边都声称改过实际不存在的文件）——
+    // 文档已按实际落地情况更正。
+    'docs/adr/adr-068-policy-arch-editor-and-validate-update.md',
+    'docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md',
+    'tests/adr-doc-code-parity.test.ts',
+    'tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs',
     'tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs',
     'src/adapters/web/frontend/styles.css',
     'src/cli/commands/dashboard.ts',

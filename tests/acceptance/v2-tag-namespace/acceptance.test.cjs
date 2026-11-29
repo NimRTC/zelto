@@ -235,6 +235,14 @@ const AFTER_V4_PATHS = new Set([
     'specs/slices/adr-140-acp-session-continuation.md',
     'docs/adr/adr-109-cockpit-vpn-reach-and-mobile.md',
     'CHANGELOG.md',
+
+    // ADR-109 的「文档漂移」修正（2026-11-29）：代码改了、文档没改 ——
+    // 文档稳定地撒谎。ADR-068 / ADR-133 是新检查当场抓出来的真漂移。
+    'docs/adr/adr-068-policy-arch-editor-and-validate-update.md',
+    'docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md',
+    'tests/adr-doc-code-parity.test.ts',
+    'tests/acceptance/v3-cicd-compat/acceptance.test.cjs',
+    'tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs',
     'tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs',
     'src/adapters/web/frontend/styles.css',
     'src/cli/commands/dashboard.ts',

@@ -467,8 +467,13 @@ approvalPolicy」；zelto 的维度是**写集预约 + 保护域**（C9）。
 | `src/cli/commands/shared.ts` | `createExecutorAdapter` 增加 `acp` 分支；用户配置解析 `agent.acp.*` |
 | `src/core/config/loader.ts` | 解析 `agent.acp.command` |
 | `src/cli/commands/core-slice.ts` / `parallel-executor.ts` / `supervisor.ts` | 按 `capabilities.writeGuard` 决定装不装 hook |
-| `tests/adapters/acp/`（**新增**） | 协议层单测、permission 映射、**「绝不回 allow_always」断言** |
 | `tests/hook/acp.test.ts`（**新增**） | 归一化/渲染纯函数单测 |
+
+> **2026-11-27 修正（落地时）**：上面这行原先写的是
+> `tests/adapters/acp/`（**新增**）——
+> **那个目录最终没有建**。ACP 的测试按 zelto 现有惯例放在 `tests/` 根下，
+> 实际落地见下面「实际落地时新增的文件」。
+> 详见 `docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md` §落地时发现并修掉的三处。
 
 **实际落地时新增的文件**（ADR 原稿未列，是落地必需的）：
 
@@ -533,9 +538,11 @@ SDK 只出现在 `src/adapters/acp/`，它把 ACP 的 `toolCall` 翻译成 `src/
      ...
    }
    ```
-2. 只允许 `src/adapters/acp/**` 引用该包。新增测试
-   `tests/adapters/acp/dependency-scope.test.ts`：扫描 `src/`，一旦在 `src/adapters/acp/`
+2. 只允许 `src/adapters/acp/**` 引用该包。**新增测试断言**：
+   扫描 `src/`，一旦在 `src/adapters/acp/`
    之外出现 `from '@agentclientprotocol/sdk'` 就判非零。
+   （该断言最终落在 `tests/acp-adapter.test.ts` ——
+   原计划的 `tests/adapters/acp/dependency-scope.test.ts` 未建，见上面的修正。）
 3. `src/adapters/acp/` 直接挂在根 `tsconfig.json`（`module: NodeNext`）下 ——
    SDK 是 ESM，`import * as acp from '@agentclientprotocol/sdk'` 在 NodeNext 下即可。
 
@@ -575,7 +582,7 @@ SDK 只出现在 `src/adapters/acp/`，它把 ACP 的 `toolCall` 翻译成 `src/
 8. `getUsage` 返回 `null`（不谎报 0，ADR-035 口径）；
 9. 现有三个 adapter 行为不变 + `npm test` 全绿（本 ADR 是增量）；
 10. `@agentclientprotocol/sdk` 只被 `src/adapters/acp/**` import；
-    其它位置出现 → `tests/adapters/acp/dependency-scope.test.ts` 判非零；
+    其它位置出现 → `tests/acp-adapter.test.ts` 的依赖作用域断言判非零；
 11. `zod` 已加入 `package.json` 的 `dependencies`（SDK 的必需 peer）。
 
 ## 落地时发现并修掉的三处「跑起来的不是你说的那个」（2026-11-27）

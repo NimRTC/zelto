@@ -298,7 +298,18 @@ const AFTER_V4_LANDED = new Set([
   'tests/acceptance/v2-adr-trace/acceptance.test.cjs',
   'tests/acceptance/v2-tag-namespace/acceptance.test.cjs',
   'tests/acceptance/v3-cicd-compat/acceptance.test.cjs',
-  'tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs',]);
+  'tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs',
+
+  // ADR-109 的「文档漂移」修正（2026-11-29）：
+  // 上一轮改了代码（`<tr>` 不再挂 `role="button"`，改放真按钮），
+  // **但 ADR-109 与 CHANGELOG 还在描述旧修法** ——
+  // 文档稳定地撒谎。这三份是那轮修正的产物，
+  // 与 v4 无关（同上：v4 之后又有人干活了）。
+  'docs/adr/adr-109-cockpit-vpn-reach-and-mobile.md',
+  'docs/adr/adr-068-policy-arch-editor-and-validate-update.md',
+  'docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md',
+  'tests/adr-doc-code-parity.test.ts',
+]);
 
 /**
  * 本片开工前就存在的脏状态（并行会话在改的文件），非本片产物。

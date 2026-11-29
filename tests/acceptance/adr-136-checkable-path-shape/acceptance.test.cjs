@@ -114,6 +114,13 @@ const NOT_THIS_SLICE = new Set([
     'specs/slices/adr-140-acp-session-continuation.md',
     'docs/adr/adr-109-cockpit-vpn-reach-and-mobile.md',
     'CHANGELOG.md',
+
+    // ADR-109 的「文档漂移」修正（2026-11-29）：代码改了、文档没改 ——
+    // 文档稳定地撒谎。ADR-068 / ADR-133 是新检查当场抓出来的真漂移
+    // （两边都声称改过实际不存在的文件），文档已按实际落地情况更正。
+    'docs/adr/adr-068-policy-arch-editor-and-validate-update.md',
+    'docs/adr/adr-133-acp-executor-and-permission-as-write-guard.md',
+    'tests/adr-doc-code-parity.test.ts',
   'tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs',
     'tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs',
     'tests/acceptance/adr-139-resume-guard-reinstall/acceptance.test.cjs',

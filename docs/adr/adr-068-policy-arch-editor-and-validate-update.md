@@ -253,13 +253,22 @@ zelto policy validate --update [--json]  # 新增：报失配 → 当场重锚 �
 
 ## 5. 变更清单
 
+> **2026-11-29 修正（落地实况）**：下面这张表是**落地前**写的，
+> 实际落地时**改法换了一种** —— 原计划的「给 `writePolicyYaml` 加 `arch` 参数、
+> 由调用方把 `arch` 传进去」**没有采用**。
+> 实际落地的是**更靠前的一道防线**：编辑路径改成**文本级编辑**
+> （`core/policy/section-editor.ts`），只动 `rules:` 那一段，
+> `arch:` 段**根本不经过反序列化** —— 于是「漏传 `arch`」这个 bug **在结构上不可能发生**。
+> 详见下面「落地时改用文本级编辑」。
+
 | 文件 | 变更 |
 |---|---|
-| `src/core/policy/yaml-writer.ts` | `writePolicyYaml` 增加 `arch` 参数（**D-30 修复**） |
-| `src/cli/policy/handlers/remove.handler.ts` | 传 `arch` 进去 |
-| `src/cli/policy/handlers/edit.handler.ts` | 传 `arch` 进去 |
+| `src/core/policy/yaml-writer.ts` | `serializeRulesToYaml` / `writePolicyYaml` 增加 `arch` 参数（**D-30 修复**） |
+| `src/core/policy/section-editor.ts` | **新增** —— 文本级分段编辑（`findSection` / `appendToSection` / `removeSectionEntry` / `replaceSectionEntry` / `applyFieldEdits` 等纯函数，C3） |
+| `src/cli/policy/handlers/rules.handler.ts` | `add` / `edit` / `remove` 的业务逻辑**合并到这一个文件**；改为**文本级编辑**，只动 `rules:` 段，`arch:` / `anchors:` / 注释**逐字节保留** |
 | `src/cli/policy/handlers/arch.handler.ts` | **新增** —— `arch:` 段的增删改查业务逻辑 |
 | `src/cli/policy/commands/arch.command.ts` | **新增** —— `zelto policy arch` 子命令组 |
+| `src/cli/policy/commands/remove.command.ts` / `edit.command.ts` / `add.command.ts` | 各自**只做路由**，业务逻辑在 `handlers/rules.handler.ts`（ADR 原文写的 `handlers/remove.handler.ts` / `handlers/edit.handler.ts` **没有建**） |
 | `src/cli/policy/commands/validate.command.ts` | 支持 `--update`（一体化重锚入口） |
 | `src/cli/policy/index.ts` | 路由 `arch` 子命令组 + `validate --update` |
 | `tests/policy-arch-editor.test.ts` | **新增** —— 回归测试 |
