@@ -286,5 +286,5 @@ const outside = changed.filter((p) => !inWriteSet(p) && !EXEMPT.isExempt(p));
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-144 |
-| 提交哈希 | 待回填 |
-| 验证方式 | [迁移前后逐套件豁免面比对零丢失 + 9 份验收测试全绿 + 守门测试 7 个用例全绿 + npm test 全绿 + npm run lint 通过] |
+| 提交哈希 | 4ea04dfdf1f5690c48ca4644048f370316a24a72 |
+| 验证方式 | [迁移前后逐套件豁免面比对零丢失 + 9 份验收测试全绿 + 守门测试 7 个用例全绿 + npm test 全绿（3940 用例 0 失败）+ npm run lint 通过] |
