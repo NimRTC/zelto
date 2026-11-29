@@ -528,4 +528,182 @@ describe('驾驶舱 · 移动端可用性', () => {
       assert.match(body, /await VIEWS\[view\]\(holder\)/, '视图必须画进 holder');
     });
   });
+
+  // ── 轮询竞态（2026-11-29 实测复现）────────────────────────────────────
+  //
+  // 上一轮（补齐之四）给 `render()` / `showSliceDetail()` 都领了代号，
+  // **但漏了轮询这条路** —— `refreshSilently()`。
+  //
+  // 于是那个 bug 只被修好了一半：
+  //   · 「手动切换」 → 修好了（render() 有代号校验）
+  //   · 「切换时正好赶上轮询」 → 照样坏
+  //
+  // 病灶：轮询在飞的时候，人点了别的视图。轮询回来时会把
+  // **它那个视图**的内容搬进 main —— 而 main 里已经是新视图的内容了。
+  // 于是导航说「事件」，屏幕上却是「全部切片」。
+  //
+  // **同一个 bug，两条路径**。只修一条 = 只修好一半。
+  describe('轮询竞态：切换视图时正好赶上轮询的那一轮必须作废', () => {
+    /** 取出 `refreshSilently()` 函数体（按花括号配平，不靠下一个 `async function`）。 */
+    function refreshBody(): string {
+      const start = APP_JS.indexOf('async function refreshSilently');
+      assert.notEqual(start, -1, '找不到 refreshSilently()');
+      // 从 `{` 开始做花括号配平，找到函数真正的结尾。
+      const braceStart = APP_JS.indexOf('{', start);
+      let depth = 0;
+      for (let i = braceStart; i < APP_JS.length; i++) {
+        if (APP_JS[i] === '{') depth++;
+        else if (APP_JS[i] === '}') {
+          depth--;
+          if (depth === 0) return APP_JS.slice(start, i + 1);
+        }
+      }
+      throw new Error('refreshSilently() 的花括号没配平');
+    }
+
+    it('轮询也要记代号 —— 记的是**开始那一刻**的代号', () => {
+      // 注意是 `= renderToken`（读当前值），不是 `++renderToken`（领新的）。
+      //
+      // 轮询**不该**领新代号 —— 它不是一次新的「用户意图」，
+      // 它是当前视图的自我刷新。领了新代号反而会把当前视图的
+      // 那次 render 作废掉。
+      //
+      // 它要的是「我开始时世界是什么样」，好判断自己有没有过期。
+      const body = refreshBody();
+      assert.match(
+        body,
+        /const myToken = renderToken;/,
+        '轮询必须记下开始时的代号 —— 记不到就没法判断自己过期没有',
+      );
+      assert.doesNotMatch(
+        body,
+        /\+\+renderToken/,
+        '轮询**不能**领新代号 —— 它不是一次新的用户意图，领了新代号会作废当前视图',
+      );
+    });
+
+    it('画进 main 之前必须校验代号 —— 过期的那轮连换都不换', () => {
+      const body = refreshBody();
+      const checkIdx = body.indexOf('if (myToken !== renderToken) return;');
+      assert.notEqual(checkIdx, -1, 'refreshSilently() 必须校验代号');
+      const clearIdx = body.indexOf('clear(main);');
+      assert.notEqual(clearIdx, -1, 'refreshSilently() 必须有整体替换的动作');
+      assert.ok(
+        checkIdx < clearIdx,
+        '代号校验必须**排在** clear(main) 之前 —— 否则过期的那轮照样会覆盖新内容',
+      );
+    });
+
+    it('轮询也用离屏容器 —— 慢的那轮不许直接碰 main', () => {
+      const body = refreshBody();
+      assert.match(
+        body,
+        /const holder = document\.createElement\('div'\)/,
+        '轮询必须建离屏容器',
+      );
+      assert.match(body, /await VIEWS\[view\]\(holder\)/, '轮询必须画进 holder');
+    });
+
+    it('轮询过期时**什么都不做** —— 焦点 / 连接状态 / 摘要一律不碰', () => {
+      // 过期就该**什么都不做**。若过期了还去动焦点 / 连接状态 / 摘要，
+      // 就是在往一个已经不属于自己的视图上盖东西 ——
+      // 焦点会跳走，连接状态会被这一轮的错误结论改掉。
+      //
+      // 所以校验必须是**提前返回**（`return`），不是「跳过画内容但继续往下走」。
+      const body = refreshBody();
+      const guard = body.match(/if \(myToken !== renderToken\) return;/);
+      assert.ok(guard, '必须有过期校验，且必须是提前返回');
+      // 返回点之后才是「动焦点 / 连接状态 / 摘要」的那几行 ——
+      // 它们在过期路径上**不可达**，这正是要的。
+      const guardIdx = body.indexOf(guard[0]);
+      const focusIdx = body.indexOf('preserveFocus()');
+      const connIdx = body.indexOf('noteConnected()');
+      const summaryIdx = body.indexOf('refreshSummary()');
+      assert.ok(focusIdx > guardIdx, 'preserveFocus 必须在过期校验之后');
+      assert.ok(connIdx > guardIdx, 'noteConnected 必须在过期校验之后');
+      assert.ok(summaryIdx > guardIdx, 'refreshSummary 必须在过期校验之后');
+    });
+
+    it('手动切换与轮询共用**同一个**代号计数器', () => {
+      // 两条路径必须共用一个计数器 ——
+      // 否则「轮询记的代号」和「render 领的代号」不是一回事，
+      // 比出来的结果毫无意义（轮询永远觉得自己是最新的）。
+      //
+      // 判据：**整个文件里只能有一个计数器声明**。
+      const declarations = APP_JS.match(/let\s+renderToken\s*=\s*0\s*;/g) ?? [];
+      assert.equal(
+        declarations.length,
+        1,
+        `renderToken 必须**只声明一次**（实际 ${declarations.length} 次）—— 两个计数器比出来的代号没有意义`,
+      );
+
+      // 且两条路径都在用它 —— 一个用 `++`（领新的），一个用 `=`（读当前的）。
+      const refreshStart = APP_JS.indexOf('async function refreshSilently');
+      const renderStart = APP_JS.indexOf('async function render(view)');
+      assert.notEqual(refreshStart, -1, '找不到 refreshSilently()');
+      assert.notEqual(renderStart, -1, '找不到 render()');
+      const refreshBodyText = APP_JS.slice(refreshStart, refreshStart + 2000);
+      const renderBodyText = APP_JS.slice(renderStart, renderStart + 2000);
+      assert.match(refreshBodyText, /\brenderToken\b/, '轮询必须用 renderToken');
+      assert.match(renderBodyText, /\brenderToken\b/, '手动切换必须用 renderToken');
+    });
+  });
+
+  // ── 2026-11-29 第三轮复查：命中盒与提示消失 ───────────────────────
+  describe('命中盒：padding 加了不等于点得到', () => {
+    it('.next-cmd 必须是 inline-block —— 行内元素的垂直内边距不撑开命中盒', () => {
+      // 实测（窄屏 iframe 390px）：`.next-cmd` 只有 **37px**，
+      // 明明 CSS 里已经写了 `padding: 11px 10px`。
+      //
+      // 原因：`<code>` 默认 `display: inline`，
+      // 而**行内元素的垂直内边距不撑开它的命中盒** ——
+      // padding 加了，视觉上有间距，但手指点不到那 7px。
+      // 改成 inline-block 后实测 **45px** ✓
+      //
+      // 这就是为什么「加了 padding 就够」的直觉在这儿是错的。
+      const r = rule(mobileBlock(CSS), '.next-cmd');
+      assert.notEqual(r, '', '窄屏必须有 .next-cmd 规则');
+      assert.match(
+        r,
+        /display:\s*inline-block/,
+        '.next-cmd 必须 display:inline-block —— 否则垂直内边距不撑开命中盒（实测 37px）',
+      );
+    });
+
+    it('.row-open 在窄屏也要够高 —— 键盘/开关控制用户聚焦到它时命中盒只有 21px', () => {
+      // 整张卡片 190px 高且整块可点，所以**手指**不会扑空；
+      // 但键盘/开关控制用户聚焦到按钮上时，命中盒只有 21px。
+      const r = rule(mobileBlock(CSS), '.row-open');
+      assert.notEqual(r, '', '窄屏必须有 .row-open 规则');
+      const pad = r.match(/padding:\s*([^;]+);/);
+      assert.ok(pad, '.row-open 必须设 padding');
+      const py = parseFloat(pad[1].split(/\s+/)[0]);
+      assert.ok(py >= 10, `.row-open 上下内边距应 ≥10px，实际 ${py}px`);
+      assert.match(r, /min-height:\s*44px/, '.row-open 必须 min-height 44px');
+    });
+  });
+
+  describe('操作提示不能活不过一轮轮询', () => {
+    it('doApprove 的「找不到待签字请求」用横幅，不往主区域里塞', () => {
+      // 主区域每 5 秒被轮询清空一次（clear(main) + 重建）。
+      // 往主区域里 append 的提示**活不过一轮** ——
+      // 人点了「确认签字」，看到一句错误，下一秒就没了。
+      //
+      // 与 doReject 的同一处错误用**同一个写法**（原先两个写法不一致：
+      // 签字这条是往 main 里塞的，拒签那条走横幅）。
+      const start = APP_JS.indexOf('async function doApprove');
+      assert.ok(start > -1, '必须有 doApprove');
+      const body = APP_JS.slice(start, start + 1200);
+      assert.match(
+        body,
+        /showBanner\('notice bad',\s*'找不到这条切片的待签字请求。'\)/,
+        'doApprove 的这条错误必须走 showBanner（横幅容器不会被轮询清空）',
+      );
+      assert.doesNotMatch(
+        body,
+        /main\.appendChild\(el\('p',\s*'notice bad',\s*'找不到这条切片的待签字请求。'\)\)/,
+        'doApprove 不能把提示塞进主区域 —— 活不过一轮轮询',
+      );
+    });
+  });
 });

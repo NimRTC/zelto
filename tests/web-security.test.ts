@@ -833,12 +833,34 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     assert.doesNotMatch(body, /clear\(banner\)/, 'showBanner 不能清空 —— 否则第二条提示会冲掉第一条');
 
     // 提示必须在视图切换**之后**追加
+    //
+    // 注意：这里要锚的是**成功**那次的提示，不是「找不到待签字请求」那个错误提示。
+    // doApprove 里现在有两处 showBanner：
+    //   · 错误分支（找不到待签字请求）—— 在切换**之前**，且走的是横幅容器
+    //   · 成功分支（已签字 / 签字不等于合并）—— 必须**在切换之后**
+    //
+    // 用裸 indexOf 会撞上错误分支那处（它在前面），把断言测歪。
+    // 所以从「视图切换」往后找提示，才是这条断言真正要管的那一次。
     const approveStart = html.indexOf('async function doApprove');
     const approveBody = html.slice(approveStart, approveStart + 2000);
     const renderIdx = approveBody.indexOf("await render('signs')");
-    const bannerIdx = approveBody.indexOf('showBanner');
     assert.ok(renderIdx > 0, 'doApprove 里必须有视图切换');
-    assert.ok(bannerIdx > renderIdx, '提示必须在视图切换之后追加 —— 否则会被一起清掉');
+    const bannerAfterRender = approveBody.indexOf('showBanner', renderIdx);
+    assert.ok(
+      bannerAfterRender > renderIdx,
+      '成功提示必须在视图切换之后追加 —— 否则会被一起清掉',
+    );
+
+    // 反过来：成功提示**不能**在切换之前（否则会被 clear(main) 清掉）
+    const bannerBeforeRender = approveBody.indexOf('showBanner');
+    if (bannerBeforeRender > -1 && bannerBeforeRender < renderIdx) {
+      // 只能是错误提示 —— 它必须在切换之前（切换会清掉它）
+      assert.match(
+        approveBody.slice(bannerBeforeRender, renderIdx),
+        /showBanner\('notice bad'/,
+        '切换之前的提示只能是错误提示（成功提示在切换之前会被清掉）',
+      );
+    }
   });
 
   it('前端：只有 textContent，没有用 innerHTML 拼数据（XSS 防线）', async () => {

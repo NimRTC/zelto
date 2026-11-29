@@ -179,6 +179,12 @@ tr.clickable:hover td { background: #161b22; }
  * 2026-11-28：替代「在 `<tr>` 上挂 role=button」那种做法 ——
  * 那种做法会把 154 个行变成 154 个按钮，表格的行/列结构在
  * 无障碍树里几乎消失（实测 cell 从几百掉到 15）。
+ *
+ * 2026-11-29：窄屏下补了触摸目标高度。
+ * 整张卡片在窄屏下是 `display: block` 且有行处理器（190px 高、整块可点），
+ * 所以**手指**不会扑空；但**键盘/开关控制**用户聚焦到按钮上时，
+ * 命中盒只有 21px（`padding: 0` + 行内文本高度）—— 不合格。
+ * 窄屏下给 11px 上下内边距 → 实测 43px。
  */
 .row-open {
   background: transparent;
@@ -647,6 +653,15 @@ pre {
   /* 没有 data-label 的单元格（手写 td）不该显示空的「：」 */
   td:not([data-label])::before { content: ""; }
 
+  /* 标识列里的「打开」按钮 —— 触摸目标 ≥44px（2026-11-29 实测补）。
+   *
+   * 整张卡片 190px 高、整块可点，所以**手指**不会扑空；
+   * 但键盘/开关控制用户聚焦到按钮上时，命中盒只有 21px。
+   * 给 11px 上下内边距 → 实测 43px。
+   * 横向不加内边距（会让标识列的缩进与其它列错位）。
+   */
+  .row-open { padding: 11px 0; min-height: 44px; }
+
   /* ── 详情页的键值对：标签在上、值在下 ─────────────────────────── */
   .kv { grid-template-columns: 1fr; gap: 0; }
   .kv dt { margin-top: 8px; font-size: 11px; }
@@ -691,6 +706,15 @@ pre {
   .next-cmd {
     padding: 11px 10px;
     font-size: 13px;
+    /* 必须是 inline-block —— 2026-11-29 实测发现：
+     * `<code>` 默认是 `display: inline`，而**行内元素的垂直内边距
+     * 不撑开它的命中盒** —— 实测窄屏下只有 **37px**（低于 44px）。
+     * 改成 inline-block 后实测 **45px** ✓
+     *
+     * 这就是为什么「加了 padding 就够」的直觉在这儿是错的：
+     * padding 加了，视觉上看着有间距，但**手指点不到那 7px**。
+     */
+    display: inline-block;
   }
   .next-item { padding: 8px 0; }
   .next-item .id { font-size: 13px; }

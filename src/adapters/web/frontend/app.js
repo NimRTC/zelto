@@ -2019,7 +2019,11 @@ async function doApprove(sliceId, btn, checks) {
   const reqs = await apiGet('/api/sign-requests?status=pending' + locQuery(currentLocation));
   const req = reqs.find(function (r) { return r.sliceId === sliceId; });
   if (!req) {
-    main.appendChild(el('p', 'notice bad', '找不到这条切片的待签字请求。'));
+    // 用**横幅**而不是往主区域里 append —— 主区域每 5 秒被轮询清空一次，
+    // 提示插进去活不过一轮（人点了「确认签字」，什么都没看到）。
+    // 与下面 doReject 的同一处错误用**同一个写法**（原先两个写法不一致，
+    // 签字这条是往 main 里塞的，提示会被轮询清掉）。
+    showBanner('notice bad', '找不到这条切片的待签字请求。');
     btn.disabled = false;
     btn.textContent = '确认签字';
     return;
@@ -2757,6 +2761,20 @@ function preserveFocus() {
 }
 
 async function refreshSilently(view) {
+  // 轮询也可能是**过期**的（2026-11-29 实测复现）。
+  //
+  // 病灶：轮询在飞的时候，人点了别的视图。
+  // 轮询回来时会把**它那个视图**的内容搬进 main ——
+  // 而 main 里已经是新视图的内容了。于是导航说「事件」，
+  // 屏幕上却是「全部切片」。
+  //
+  // 上一轮（c682d81）只给 `render()` 加了代号校验，**漏了轮询这条路** ——
+  // 于是那个 bug 只被修好了一半：从「手动切换」修好了，
+  // 「切换时正好赶上轮询」照样坏。
+  //
+  // 修法：轮询开始时记下代号，画完校验 —— 过期就**什么都不做**。
+  // 轮询画的是 currentView，所以只要 currentView 变了，它就过期了。
+  const myToken = renderToken;
   const holder = document.createElement('div');
   try {
     await VIEWS[view](holder);
@@ -2765,6 +2783,10 @@ async function refreshSilently(view) {
     noteDisconnected(err);
     return;
   }
+  // 画完了 —— 但这期间人可能已经切到别的视图了。
+  // 过期就**什么都不做**：main 里已经是新视图的内容了，
+  // 这一轮的内容不该再覆盖上去。
+  if (myToken !== renderToken) return;
   const restoreFocus = preserveFocus();
   clear(main);
   while (holder.firstChild) main.appendChild(holder.firstChild);
