@@ -106,6 +106,9 @@ export async function collectVersionTodos(
             prepare: '补建版本分支',
             action: withPlan('adopt'),
             reason: `版本分支 ${branch} 不存在 —— ship 需要它（先补建，再合入主干）`,
+            versionPlanId: plan.id,
+            versionLabel: version.version,
+            versionAction: 'adopt',
           });
           continue;
         }
@@ -116,6 +119,9 @@ export async function collectVersionTodos(
           prepare: '合入主干',
           action: withPlan('ship'),
           reason: `版本级验收已过（integrated），还差合入主干`,
+          versionPlanId: plan.id,
+          versionLabel: version.version,
+          versionAction: 'ship',
         });
       } else if (done === total) {
         // deliver 的前置条件是 `in_progress`（ADR-056 §3.5）——
@@ -127,6 +133,9 @@ export async function collectVersionTodos(
           prepare: '交付这一版',
           action: withPlan('deliver'),
           reason: `全部 ${total} 片已完成`,
+          versionPlanId: plan.id,
+          versionLabel: version.version,
+          versionAction: 'deliver',
         });
       } else if (stalled > 0) {
         out.push({
@@ -135,6 +144,9 @@ export async function collectVersionTodos(
           prepare: '看这一版的状态',
           action: withPlan('status'),
           reason: `${done}/${total} 完成，${stalled} 片还没做完`,
+          versionPlanId: plan.id,
+          versionLabel: version.version,
+          versionAction: 'status',
         });
       }
     }

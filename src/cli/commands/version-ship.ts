@@ -598,10 +598,37 @@ export async function handleVersionShip(
   }
 
   if (isDryRun) {
+    // ADR-147 决策十二：dry-run 的 JSON 必须带**要打的 tag 名** ——
+    // D-63 的教训是「dry-run 显示的与实际做的不一样」比「没有 dry-run」更坏。
+    //
+    // 标签名与**实际 ship 用的一致** ——
+    // 即 `version.tag ?? planVersionTagName(planId, versionLabel)`（见下方 tag 计算处）。
+    const tagForDisplay = noTag
+      ? null
+      : (version.tag ?? planVersionTagName(targetPlan.id, versionLabel));
     if (asJson) {
-      console.log(JSON.stringify({ version: versionLabel, branch: versionBranch, dryRun: true }, null, 2));
+      // D-63：说真名 —— 人要在**动手前**知道会合到哪。
+      const cur = git(['rev-parse', '--abbrev-ref', 'HEAD'], process.cwd());
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            version: versionLabel,
+            plan: targetPlan.id,
+            branch: versionBranch,
+            // D-63：合入目标是**真实**的分支名，不能写死 'main'。
+            targetBranch: cur.ok ? cur.stdout.trim() : null,
+            // 要打的 tag —— 与实际执行后 git 里的 tag 完全一致。
+            tag: tagForDisplay,
+            noTag,
+            dryRun: true,
+          },
+          null,
+          2,
+        ),
+      );
     } else {
-      // D-63：dry-run 也要说真名 —— 人要在**动手前**知道会合到哪。
+      // D-63：说真名 —— 人要在**动手前**知道会合到哪。
       const cur = git(['rev-parse', '--abbrev-ref', 'HEAD'], process.cwd());
       f.out(`🔍 Dry-run —— 不会真的合入。`);
       f.out(`   版本分支：${versionBranch}`);
@@ -620,10 +647,7 @@ export async function handleVersionShip(
       // ADR-110：派生改用 `planVersionTagName(planId, label)` ——
       // 旧写法 `versionTagName(label)` 会产出**裸 tag**（`v1`），
       // 那正是命名空间规则认定为非法的形态 —— **工具自己造自己的非法**。
-      const tagForDisplay = noTag
-        ? '（不打）'
-        : (version.tag ?? planVersionTagName(targetPlan.id, versionLabel));
-      f.out(`   标签：${tagForDisplay}`);
+      f.out(`   标签：${tagForDisplay ?? '（不打）'}`);
     }
     return 0;
   }
@@ -631,25 +655,61 @@ export async function handleVersionShip(
   const result = shipBranch(
     versionBranch,
     process.cwd(),
-    (m) => f.out(m),
+    // ADR-147 决策十二：JSON 模式下执行的人话不能打进 stdout（会污染 JSON 解析）。
+    (m) => (asJson ? undefined : f.out(m)),
     version.baseCommit ?? null,
   );
 
-  f.out(`── ship 版本 ${versionLabel} ──`);
-  f.out(`   版本分支：${versionBranch}`);
-  // D-63：把真实的目标分支名打出来 —— 人一眼就能看出「这一版合到哪了」，
-  // 不用去翻 git。写死「主仓当前分支」这种话，人得自己去看当前检出的是什么。
-  f.out(`   合入目标：${result.targetBranch ?? '（未知）'}`);
+  if (asJson) {
+    // 结论先行：成败与关键字段。人话留给前端自己说。
+    console.log(
+      JSON.stringify(
+        {
+          ok: result.ok,
+          version: versionLabel,
+          plan: targetPlan.id,
+          branch: versionBranch,
+          targetBranch: result.targetBranch ?? null,
+          error: result.error ?? null,
+          conflicts: result.conflicts,
+          mergeCommit: result.mergeCommit,
+          anchorCommit: result.anchorCommit,
+          noop: result.noop,
+        },
+        null,
+        2,
+      ),
+    );
+    if (!result.ok) {
+      await events.append(versionEventKey(versionLabel), 'merge.conflict', 'zelto', {
+        version: versionLabel,
+        branch: versionBranch,
+        files: result.conflicts,
+        resolution: result.conflicts.length > 0 ? 'conflict' : 'failed',
+        message: result.error ?? 'ship 失败',
+        target: result.targetBranch ?? 'main',
+      });
+      return 1;
+    }
+  } else {
+    f.out(`── ship 版本 ${versionLabel} ──`);
+    f.out(`   版本分支：${versionBranch}`);
+    // D-63：把真实的目标分支名打出来 —— 人一眼就能看出「这一版合到哪了」，
+    // 不用去翻 git。写死「主仓当前分支」这种话，人得自己去看当前检出的是什么。
+    f.out(`   合入目标：${result.targetBranch ?? '（未知）'}`);
+  }
 
   if (!result.ok) {
-    f.out('');
-    f.out(`❌ ship 失败 —— 主干未改动`);
-    if (result.error) f.out(`   ${result.error.split('\n')[0]}`);
-    if (result.conflicts.length > 0) {
-      f.out('   冲突文件：');
-      for (const c of result.conflicts) f.out(`     - ${c}`);
+    if (!asJson) {
       f.out('');
-      f.out(`   手动解决：git merge ${versionBranch}`);
+      f.out(`❌ ship 失败 —— 主干未改动`);
+      if (result.error) f.out(`   ${result.error.split('\n')[0]}`);
+      if (result.conflicts.length > 0) {
+        f.out('   冲突文件：');
+        for (const c of result.conflicts) f.out(`     - ${c}`);
+        f.out('');
+        f.out(`   手动解决：git merge ${versionBranch}`);
+      }
     }
     await events.append(versionEventKey(versionLabel), 'merge.conflict', 'zelto', {
       version: versionLabel,
@@ -681,10 +741,14 @@ export async function handleVersionShip(
   // 不该被自动派生覆盖。
   const tag = version.tag ?? planVersionTagName(targetPlan.id, versionLabel);
   let tagged = false;
+  // ADR-147 决策十二：JSON 模式不打人话（会污染 stdout 的 JSON 解析）。
+  const say = (m: string) => {
+    if (!asJson) f.out(m);
+  };
   if (!noTag && result.anchorCommit) {
-    tagged = tagVersion(tag, result.anchorCommit, process.cwd(), (m) => f.out(m));
+    tagged = tagVersion(tag, result.anchorCommit, process.cwd(), say);
   } else if (!noTag) {
-    f.out(`  ⚠️  没有诚实的锚点可打 —— 不打 tag "${tag}"（版本内容不在目标分支上）。`);
+    say(`  ⚠️  没有诚实的锚点可打 —— 不打 tag "${tag}"（版本内容不在目标分支上）。`);
   }
 
   // D-73：这一版**有没有 tag**，以 git 里的事实为准 ——
@@ -715,7 +779,7 @@ export async function handleVersionShip(
   const tagExists = tagAlreadyExists(tag, process.cwd());
   const versionHasTag = tagExists;
   if (tagExists && !tagged) {
-    f.out(`  ℹ️  tag "${tag}" 已存在 —— 沿用它（这一版的追溯锚点不变）。`);
+    say(`  ℹ️  tag "${tag}" 已存在 —— 沿用它（这一版的追溯锚点不变）。`);
   }
 
   // ── D3-C：ship 后在合入目标上重跑版本级验收（只提示不阻断）────────
@@ -727,18 +791,18 @@ export async function handleVersionShip(
   if (cfg && cfg.gate.commands.length > 0) {
     // D-63：标题里说真名 —— 「合入 main」在主仓停在 feat/xxx 时是假的。
     const targetLabel = result.targetBranch ?? '目标分支';
-    f.out('');
-    f.out(`── 合入后验收（${targetLabel}）──`);
+    say('');
+    say(`── 合入后验收（${targetLabel}）──`);
     mainAcceptance = await runAcceptanceOnMain(cfg.gate.commands, cfg.gate.timeoutSec);
     if (!mainAcceptance.passed) {
-      f.out('');
-      f.out(`⚠️  合入 ${targetLabel} 后门禁没过 —— 集成缺口，已改动不回滚（ship 不回滚）：`);
+      say('');
+      say(`⚠️  合入 ${targetLabel} 后门禁没过 —— 集成缺口，已改动不回滚（ship 不回滚）：`);
       for (const r of mainAcceptance.results.filter((r) => !r.passed)) {
-        f.out(`   - ${r.name}（exit ${r.code ?? 'signal'}）`);
+        say(`   - ${r.name}（exit ${r.code ?? 'signal'}）`);
       }
-      f.out('');
-      f.out(`   这是「版本分支验过、合入时撞出缺口」的典型情况。`);
-      f.out('   处理：git revert 或修好后重新合。zelto 不自动回滚（ADR-018：合并不自动撤销）。');
+      say('');
+      say(`   这是「版本分支验过、合入时撞出缺口」的典型情况。`);
+      say('   处理：git revert 或修好后重新合。zelto 不自动回滚（ADR-018：合并不自动撤销）。');
     }
   }
 
@@ -789,8 +853,14 @@ export async function handleVersionShip(
     console.log(
       JSON.stringify(
         {
+          // ADR-147 决策十二：结构化结论 —— 驾驶舱靠**字段**判断成败，
+          // 不靠「有没有找到某句话」。
+          ok: true,
           version: versionLabel,
+          plan: targetPlan.id,
           branch: versionBranch,
+          // D-63：合入目标是**真实**的分支名。
+          targetBranch: result.targetBranch ?? null,
           // D-73：与事件、计划一致 —— 「这一版有没有 tag」，不是「本次有没有新打」。
           tag: versionHasTag ? tag : null,
           // 本次是不是新打的（区分「打了」与「沿用已存在的」）

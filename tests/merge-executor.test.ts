@@ -5,7 +5,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeMergePlan, type MergeSliceInfo } from '../src/cli/commands/merge-executor.js';
-import { buildMergePlan } from '../src/cli/commands/merge-plan.js';
+// ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
+import { buildMergePlan } from '../src/core/sched/merge-plan.js';
 import { EventStream } from '../src/core/events/stream.js';
 import type { SliceData } from '../src/core/slice/store.js';
 

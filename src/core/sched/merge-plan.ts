@@ -1,17 +1,27 @@
-// Merge plan builder — 从切片数据与规格「前置切片」章节构建合并计划
+// 合并计划构建 —— CLI 与 Web 驾驶舱共用
 //
-// C3: 依赖解析与策略选择都是确定性计算，不调模型、不触网
-// C6: core/ 不 import adapters/（本文件在 cli/ 层）
+// C3：依赖解析与策略选择都是确定性计算，不调模型、不触网。
+// C2：core/ 不 import adapters/（本文件在 core/ 层）。
 //
-// 见 docs/adr-012-parallel-coordination.md §3.2 / §3.4
+// ── 为什么搬进 core ────────────────────────────────────────────────────
+//
+// ADR-147 决策一：驾驶舱要能**预览**合并计划（合并是两步 ——
+// 预览 → 确认 → 执行），而合并计划依赖 git 事实与规格里的依赖声明。
+//
+// 计划若留在 CLI 层，Web 侧要显示「要合什么」就只能再写一份 ——
+// 两份判定必然漂移，而合并场景漂移的后果是**合错分支**。
+//
+// 所以这里搬进 core：CLI 与 Web 调**同一个** `buildMergePlan`。
+//
+// 见 docs/adr/adr-012-parallel-coordination.md §3.2 / §3.4。
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { DependencyGraph } from '../../core/sched/depgraph.js';
-import { MergePlanner } from '../../core/sched/merge.js';
-import type { MergePlan } from '../../core/sched/merge.js';
-import type { SliceData } from '../../core/slice/store.js';
-import { parsePrerequisites } from '../../core/spec/scope.js';
+import { DependencyGraph } from '../sched/depgraph.js';
+import { MergePlanner } from '../sched/merge.js';
+import type { MergePlan } from '../sched/merge.js';
+import type { SliceData } from '../slice/store.js';
+import { parsePrerequisites } from '../spec/scope.js';
 
 /** 构建计划所需的输入 */
 export interface PlanInput {

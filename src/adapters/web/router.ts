@@ -76,6 +76,19 @@ function parseLocation(
   };
 }
 
+/**
+ * 解析草稿种类（require / design / plan）—— ADR-147。
+ *
+ * 非法值返回 null —— 路由层回 400。
+ * **不许**「猜」：把 `design` 当成 `require` 处理，
+ * 等于把一份设计草稿改成了需求的去向（那是改错东西，不是改错显示）。
+ */
+function parseDraftKind(raw: string): 'require' | 'design' | 'plan' | null {
+  const s = raw.trim();
+  if (s === 'require' || s === 'design' || s === 'plan') return s;
+  return null;
+}
+
 export interface WebContext {
   method: string;
   path: string;
@@ -578,6 +591,224 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       return;
     }
     sendJson(res, 200, { ...result, ok: true });
+    return;
+  }
+
+  // ── ADR-147：驾驶舱里的待办直接可操作 ─────────────────────────────
+  //
+  // 之前「眼下该做什么」只给命令行文本，人得切到终端自己敲。
+  // 现在每一类待办在网页上都有对应动作。
+  //
+  // 合并与交付是**两步**（ADR-147 决策二 / 决策四）：
+  //   预览（只读）→ 人看清了 → 确认（执行）
+  // 签字**永远不触发**合并（ADR-018）。
+
+  // ── POST /api/merge/preview ─────────────────────────────────────────
+  // 合并预览 —— 只读，不改任何 git 状态。
+  if (path === '/api/merge/preview') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const body = ctx.body as {
+      ids?: unknown; scope?: unknown; label?: unknown;
+    } | undefined;
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+      : [];
+    if (ids.length === 0) {
+      sendJson(res, 400, { ok: false, error: '没有要合并的切片。' });
+      return;
+    }
+    const result = await api.mergePreview(ids, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      reason: result.reason,
+      plan: result.plan,
+      targetBranch: result.targetBranch,
+      targetLabel: result.targetLabel,
+      strategy: result.strategy,
+      slices: result.slices,
+    });
+    return;
+  }
+
+  // ── POST /api/merge ─────────────────────────────────────────────────
+  // 执行合并 —— 人显式确认后才发生。
+  //
+  // ADR-018：签字不等于合并。这里是**唯一**的合并入口（网页侧）。
+  if (path === '/api/merge') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const body = ctx.body as {
+      ids?: unknown; scope?: unknown; label?: unknown;
+    } | undefined;
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+      : [];
+    if (ids.length === 0) {
+      sendJson(res, 400, { ok: false, error: '没有要合并的切片。' });
+      return;
+    }
+    const result = await api.merge(ids, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, {
+        ok: false,
+        error: result.reason,
+        reason: result.reason,
+        ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+        ...(result.abortReason !== undefined ? { abortReason: result.abortReason } : {}),
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      reason: result.reason,
+      merged: result.merged ?? [],
+    });
+    return;
+  }
+
+  // ── POST /api/version/ship/preview ──────────────────────────────────
+  // 交付预览 —— 显示**要打的 tag**（D-63：dry-run 必须与实际一致）。
+  if (path === '/api/version/ship/preview') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const body = ctx.body as {
+      version?: unknown; plan?: unknown; scope?: unknown; label?: unknown;
+    } | undefined;
+    const version = typeof body?.version === 'string' ? body.version.trim() : '';
+    if (!version) {
+      sendJson(res, 400, { ok: false, error: '缺少版本 label。' });
+      return;
+    }
+    const plan = typeof body?.plan === 'string' && body.plan.trim() ? body.plan.trim() : null;
+    const result = await api.shipPreview(version, plan, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      reason: result.reason,
+      version: result.version,
+      branch: result.branch,
+      targetBranch: result.targetBranch,
+      tag: result.tag,
+    });
+    return;
+  }
+
+  // ── POST /api/version/ship ──────────────────────────────────────────
+  // 执行版本交付（合入主干 + 打不可变 tag）。
+  if (path === '/api/version/ship') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const body = ctx.body as {
+      version?: unknown; plan?: unknown; scope?: unknown; label?: unknown;
+    } | undefined;
+    const version = typeof body?.version === 'string' ? body.version.trim() : '';
+    if (!version) {
+      sendJson(res, 400, { ok: false, error: '缺少版本 label。' });
+      return;
+    }
+    const plan = typeof body?.plan === 'string' && body.plan.trim() ? body.plan.trim() : null;
+    const result = await api.ship(version, plan, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, {
+        ok: false,
+        error: result.reason,
+        reason: result.reason,
+        ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      reason: result.reason,
+      version: result.version,
+      branch: result.branch,
+      targetBranch: result.targetBranch,
+      tag: result.tag,
+    });
+    return;
+  }
+
+  // ── POST /api/drafts/:kind/confirm ──────────────────────────────────
+  // 确认规划草稿 —— ADR-147 决策五：Web 侧**必须**带理由。
+  //
+  // 理由是「人做的决定」的凭据 —— 追溯链上要记这一笔。
+  const draftConfirmMatch = path.match(/^\/api\/drafts\/([^/]+)\/confirm$/);
+  if (draftConfirmMatch) {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const kind = parseDraftKind(draftConfirmMatch[1]);
+    if (!kind) {
+      sendJson(res, 400, { error: '草稿种类非法（require / design / plan）' });
+      return;
+    }
+    const body = ctx.body as { id?: unknown; reason?: unknown; scope?: unknown; label?: unknown } | undefined;
+    const id = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (!id) {
+      sendJson(res, 400, { error: '缺少草稿 id。' });
+      return;
+    }
+    const reason = typeof body?.reason === 'string' ? body.reason : null;
+    if (!reason || !reason.trim()) {
+      sendJson(res, 400, { ok: false, error: '请填写确认理由 —— 追溯链上要记这一笔。' });
+      return;
+    }
+    const result = await api.confirmDraft(kind, id, reason, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
+      return;
+    }
+    sendJson(res, 200, { ok: true, reason: result.reason, title: result.title });
+    return;
+  }
+
+  // ── POST /api/drafts/:kind/discard ──────────────────────────────────
+  // 作废规划草稿 —— ADR-146：discarded 是**终态**，理由必填。
+  const draftDiscardMatch = path.match(/^\/api\/drafts\/([^/]+)\/discard$/);
+  if (draftDiscardMatch) {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const kind = parseDraftKind(draftDiscardMatch[1]);
+    if (!kind) {
+      sendJson(res, 400, { error: '草稿种类非法（require / design / plan）' });
+      return;
+    }
+    const body = ctx.body as { id?: unknown; reason?: unknown; scope?: unknown; label?: unknown } | undefined;
+    const id = typeof body?.id === 'string' ? body.id.trim() : '';
+    if (!id) {
+      sendJson(res, 400, { error: '缺少草稿 id。' });
+      return;
+    }
+    const reason = typeof body?.reason === 'string' ? body.reason : null;
+    if (!reason || !reason.trim()) {
+      sendJson(res, 400, { ok: false, error: '请填写作废理由 —— 追溯链上要记这一笔。' });
+      return;
+    }
+    const result = await api.discardDraft(kind, id, reason, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
+      return;
+    }
+    sendJson(res, 200, { ok: true, reason: result.reason, title: result.title });
     return;
   }
 

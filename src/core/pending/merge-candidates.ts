@@ -271,7 +271,16 @@ export async function collectMergeCandidates(
  * 去重按**签字请求 id 排序取第一条**，保证同一份输入给出同一个结果
  * （可复现 —— 排序不定的话，「取第一条」随目录读序而变）。
  */
-async function listApprovedSignRequests(
+/**
+ * 读出「已批准的签字请求」对应的切片 id 集合。
+ *
+ * 直接读 locks 目录 —— core/gate/sign.ts 的 SignManager 需要 events/store，
+ * 而这里只需要「已批准的签字请求」这一个事实。
+ *
+ * **导出**（ADR-147）：合并的签字门（ADR-018 §3.1）要问同一个事实。
+ * 两处各读一遍 → 两处可能对不上（一边说签了、一边说没签）。
+ */
+export async function listApprovedSignRequests(
   source: MergeCandidateSource,
 ): Promise<Array<{ sliceId: string }>> {
   // 直接读 locks 目录 —— core/gate/sign.ts 的 SignManager 需要 events/store，

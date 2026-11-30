@@ -12,6 +12,8 @@ import { VersionStore } from '../../core/version/store.js';
 import { SliceStore, checkSliceId } from '../../core/slice/store.js';
 import type { SliceData } from '../../core/slice/store.js';
 import { checkVersionLabel } from '../../core/version/branch.js';
+// ADR-147 决策一：草稿的确认/作废搬进 core —— CLI 与 Web 驾驶舱调同一份。
+import { confirmDraft, discardDraft } from '../../core/pending/draft-actions.js';
 import type { RequirementDoc } from '../../core/requirements/types.js';
 import type { DesignDoc } from '../../core/design/types.js';
 import { generateRequirements, refineRequirements } from '../../llm/generators/requirements.js';
@@ -333,32 +335,18 @@ register('require', async (args) => {
       f.error('USAGE', 'Usage: zelto require confirm <id>');
       return 1;
     }
-    const reqStore = new RequirementStore(ZELTO_DIR);
-    if (!(await reqStore.exists(id))) {
-      f.error('NOT_FOUND', `Requirement "${id}" not found.`);
-      return 1;
-    }
-    const doc = await reqStore.read(id);
-    // ADR-146 决策二：`discarded` 是终态 —— 作废的需求不能再被批准。
-    //
-    // 为什么单独挡它：作废 = 「这条需求不需要实现了」。
-    // 把它又确认成 approved，等于**抽掉作废决定**，
-    // 人会重新看到一条待办，却不知道它已经被判过死刑。
-    if (doc.status === 'discarded') {
-      f.error(
-        'INVALID_STATE',
-        `Requirement "${id}" is discarded. Discarded requirements cannot be confirmed.`,
-      );
-      return 1;
-    }
-    doc.status = 'confirmed';
-    doc.confirmedAt = new Date().toISOString();
-    await reqStore.save(doc);
-    await events.append(draftEventKey('requirement', id), 'draft.confirmed', 'zelto', {
-      kind: 'requirement',
+    // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
+    // 复制一份就可能漏掉「discarded 是终态」这条守卫（ADR-146 决策二）。
+    const outcome = await confirmDraft(
+      { zeltoDir: ZELTO_DIR, events },
+      'require',
       id,
-      title: doc.title,
-    });
+      extractReasonArg(args),
+    );
+    if (!outcome.ok) {
+      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      return 1;
+    }
     f.success(`Requirement "${id}" confirmed.`);
     return 0;
   }
@@ -375,33 +363,13 @@ register('require', async (args) => {
       f.error('USAGE', 'Usage: zelto require discard <id> [--reason "<说明>"]');
       return 1;
     }
-    const reqStore = new RequirementStore(ZELTO_DIR);
-    if (!(await reqStore.exists(id))) {
-      f.error('NOT_FOUND', `Requirement "${id}" not found.`);
-      return 1;
-    }
-    const doc = await reqStore.read(id);
-    // 决策二：只有草稿能作废。已确认的需求可能已经有切片引用它 ——
-    // 作废它等于抽掉已有代码的追溯出处，那是「改历史」不是「清理待办」。
-    if (doc.status !== 'draft') {
-      f.error(
-        'INVALID_STATE',
-        `Requirement "${id}" is ${doc.status}. Only draft requirements can be discarded.`,
-      );
-      return 1;
-    }
     const reason = extractReasonArg(args);
-    doc.status = 'discarded';
-    doc.discardReason = reason;
-    doc.discardedAt = new Date().toISOString();
-    await reqStore.save(doc);
-    // 决策五：作废是**人做的决定** —— 决定要留痕（事件流，C4）。
-    await events.append(draftEventKey('requirement', id), 'draft.discarded', 'zelto', {
-      kind: 'requirement',
-      id,
-      title: doc.title,
-      reason: reason ?? '',
-    });
+    // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
+    const outcome = await discardDraft({ zeltoDir: ZELTO_DIR, events }, 'require', id, reason);
+    if (!outcome.ok) {
+      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      return 1;
+    }
     f.success(`Requirement "${id}" discarded.`);
     if (reason) f.out(`   Reason: ${reason}`);
     return 0;
@@ -557,28 +525,17 @@ register('design', async (args) => {
       f.error('USAGE', 'Usage: zelto design confirm <id>');
       return 1;
     }
-    const designStore = new DesignStore(ZELTO_DIR);
-    if (!(await designStore.exists(id))) {
-      f.error('NOT_FOUND', `Design "${id}" not found.`);
-      return 1;
-    }
-    const doc = await designStore.read(id);
-    // ADR-146 决策二：`discarded` 是终态 —— 作废的设计不能再被批准。
-    if (doc.status === 'discarded') {
-      f.error(
-        'INVALID_STATE',
-        `Design "${id}" is discarded. Discarded designs cannot be confirmed.`,
-      );
-      return 1;
-    }
-    doc.status = 'confirmed';
-    doc.confirmedAt = new Date().toISOString();
-    await designStore.save(doc);
-    await events.append(draftEventKey('design', id), 'draft.confirmed', 'zelto', {
-      kind: 'design',
+    // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
+    const outcome = await confirmDraft(
+      { zeltoDir: ZELTO_DIR, events },
+      'design',
       id,
-      title: doc.title,
-    });
+      extractReasonArg(args),
+    );
+    if (!outcome.ok) {
+      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      return 1;
+    }
     f.success(`Design "${id}" confirmed.`);
     return 0;
   }
@@ -590,32 +547,13 @@ register('design', async (args) => {
       f.error('USAGE', 'Usage: zelto design discard <id> [--reason "<说明>"]');
       return 1;
     }
-    const designStore = new DesignStore(ZELTO_DIR);
-    if (!(await designStore.exists(id))) {
-      f.error('NOT_FOUND', `Design "${id}" not found.`);
-      return 1;
-    }
-    const doc = await designStore.read(id);
-    // 决策二：只有草稿能作废。
-    if (doc.status !== 'draft') {
-      f.error(
-        'INVALID_STATE',
-        `Design "${id}" is ${doc.status}. Only draft designs can be discarded.`,
-      );
-      return 1;
-    }
     const reason = extractReasonArg(args);
-    doc.status = 'discarded';
-    doc.discardReason = reason;
-    doc.discardedAt = new Date().toISOString();
-    await designStore.save(doc);
-    // 决策五：作废是人的决定 —— 留痕（C4）。
-    await events.append(draftEventKey('design', id), 'draft.discarded', 'zelto', {
-      kind: 'design',
-      id,
-      title: doc.title,
-      reason: reason ?? '',
-    });
+    // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
+    const outcome = await discardDraft({ zeltoDir: ZELTO_DIR, events }, 'design', id, reason);
+    if (!outcome.ok) {
+      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      return 1;
+    }
     f.success(`Design "${id}" discarded.`);
     if (reason) f.out(`   Reason: ${reason}`);
     return 0;
@@ -993,63 +931,22 @@ register('plan', async (args) => {
       f.error('USAGE', 'Usage: zelto plan confirm <id>');
       return 1;
     }
+    // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
+    //
+    // 标识符校验（版本 label / 切片 id 能不能当路径用）也一并搬了进去 ——
+    // 网页确认不该绕过那条守卫（否则非法 label 会落进路径）。
+    const outcome = await confirmDraft(
+      { zeltoDir: ZELTO_DIR, events },
+      'plan',
+      id,
+      extractReasonArg(args),
+    );
+    if (!outcome.ok) {
+      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      return 1;
+    }
     const versionStore = new VersionStore(ZELTO_DIR);
-    if (!(await versionStore.exists(id))) {
-      f.error('NOT_FOUND', `Plan "${id}" not found.`);
-      return 1;
-    }
     const plan = await versionStore.read(id);
-
-    // ADR-146 决策二：`discarded` 是终态 —— 作废的计划不能再被批准。
-    if (plan.status === 'discarded') {
-      f.error(
-        'INVALID_STATE',
-        `Plan "${id}" is discarded. Discarded plans cannot be confirmed.`,
-      );
-      return 1;
-    }
-
-    // ── 确认前校验计划里的标识符 ──
-    //
-    // 为什么在这里卡：版本 label 与切片 id 都会被**拼进路径**
-    // （`.zelto/version-worktrees/<label>/`、`.zelto/slices/<id>.json`、
-    // `specs/slices/<id>.md`、`tests/acceptance/<id>/`、`.zelto/worktrees/<id>/`）。
-    // 而计划的 label 与切片 id **可能来自 LLM 产出**——
-    // 那条路不经过命令行的 id 白名单。
-    //
-    // 确认是**人签字的时刻**：此刻拒掉，比跑到 `version start` 才炸清楚得多。
-    // 报错要说清「哪个标识符不合法」，让人能直接改计划。
-    const invalidVersions: Array<{ label: string; reason: string }> = [];
-    for (const v of plan.versions) {
-      const check = checkVersionLabel(v.version);
-      if (!check.valid) {
-        invalidVersions.push({ label: v.version, reason: check.reason ?? '非法 label' });
-      }
-    }
-    const invalidSlices: Array<{ id: string; reason: string }> = [];
-    for (const v of plan.versions) {
-      for (const s of v.slices) {
-        const check = checkSliceId(s.id);
-        if (!check.valid) {
-          invalidSlices.push({ id: s.id, reason: check.reason ?? '非法 id' });
-        }
-      }
-    }
-    if (invalidVersions.length > 0 || invalidSlices.length > 0) {
-      f.error('INVALID_PLAN_IDENTIFIERS', `计划 "${id}" 里有不能作为路径的标识符 —— 先改掉再确认。`);
-      for (const v of invalidVersions) {
-        f.out(`   版本 label ${v.reason}`);
-      }
-      for (const s of invalidSlices) {
-        f.out(`   切片 id ${s.reason}`);
-      }
-      f.out('   改法：zelto plan patch <id> --version <label> ... ，或直接编辑计划文件。');
-      return 1;
-    }
-
-    plan.status = 'confirmed';
-    plan.confirmedAt = new Date().toISOString();
-    await versionStore.save(plan);
 
     // 计划确认**不代填规格**（ADR-034）。
     // 工具自动写的规格会物化成本片的需求追溯，于是「追溯合格」变成
@@ -1062,12 +959,6 @@ register('plan', async (args) => {
     for (const v of plan.versions) {
       f.out(`   ${v.version}: ${v.slices.length} slices — ${v.description}`);
     }
-    await events.append(draftEventKey('plan', id), 'draft.confirmed', 'zelto', {
-      kind: 'plan',
-      id,
-      title: plan.title,
-      versions: plan.versions.map((v) => v.version),
-    });
     f.out('下一步：给每一片生成规格草稿并由你确认：');
     for (const sliceId of plannedSlices) {
       f.out(`   zelto spec draft ${sliceId}   →   zelto spec confirm ${sliceId}`);
@@ -1083,33 +974,13 @@ register('plan', async (args) => {
       f.error('USAGE', 'Usage: zelto plan discard <id> [--reason "<说明>"]');
       return 1;
     }
-    const versionStore = new VersionStore(ZELTO_DIR);
-    if (!(await versionStore.exists(id))) {
-      f.error('NOT_FOUND', `Plan "${id}" not found.`);
-      return 1;
-    }
-    const plan = await versionStore.read(id);
-    // 决策二：只有草稿能作废。已确认的计划可能已经有切片在跑 ——
-    // 作废它等于抽掉已有代码的追溯出处。
-    if (plan.status !== 'draft') {
-      f.error(
-        'INVALID_STATE',
-        `Plan "${id}" is ${plan.status}. Only draft plans can be discarded.`,
-      );
-      return 1;
-    }
     const reason = extractReasonArg(args);
-    plan.status = 'discarded';
-    plan.discardReason = reason;
-    plan.discardedAt = new Date().toISOString();
-    await versionStore.save(plan);
-    // 决策五：作废是人的决定 —— 留痕（C4）。
-    await events.append(draftEventKey('plan', id), 'draft.discarded', 'zelto', {
-      kind: 'plan',
-      id,
-      title: plan.title,
-      reason: reason ?? '',
-    });
+    // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
+    const outcome = await discardDraft({ zeltoDir: ZELTO_DIR, events }, 'plan', id, reason);
+    if (!outcome.ok) {
+      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      return 1;
+    }
     f.success(`Plan "${id}" discarded.`);
     if (reason) f.out(`   Reason: ${reason}`);
     return 0;

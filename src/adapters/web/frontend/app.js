@@ -731,6 +731,29 @@ function renderNextActions(target, pending) {
     if (top.id) line.appendChild(el('span', 'who', top.id));
     block.appendChild(line);
 
+    // ── ADR-147：大号提示这一处**也**给按钮 ──
+    //
+    // 「眼下最该做的一件事」是整个首屏的核心 ——
+    // 只在这里给命令，人还是要切终端。所以这里给**同一个**动作按钮。
+    //
+    // 用同一份 `pendingActions` —— 大号提示与其余待办**同源**，
+    // 不许两处各写一套（那会漂移）。
+    const topActions = pendingActions(top);
+    if (topActions.length > 0) {
+      const topBox = el('div', 'next-actions next-actions-top');
+      for (const a of topActions) {
+        const b = el('button', 'btn ' + (a.tone || ''), a.label);
+        b.type = 'button';
+        b.title = a.hint || a.label;
+        b.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          a.run(b);
+        });
+        topBox.appendChild(b);
+      }
+      block.appendChild(topBox);
+    }
+
     // 命令做成可点的 —— 人看完就该能开工，而不是抄一行命令。
     if (top.action) {
       const cmd = el('code', 'next-cmd', top.action);
@@ -827,6 +850,30 @@ function pendingRow(it, withCmd) {
   row.appendChild(el('span', 'next-kind ' + it.kind, pendingKindLabel(it.kind)));
   row.appendChild(el('span', 'id', it.id || it.title));
   row.appendChild(el('span', 'prep', it.prepare || ''));
+
+  // ── ADR-147：待办直接可操作 ────────────────────────────────────────
+  //
+  // 之前只有一行可点的命令 —— 人的动线是「看网页 → 复制 → 切终端 → 粘贴」。
+  // 驾驶舱在最该起作用的时候把人赶走了。
+  //
+  // **按语义配操作，不按类别配**（ADR-147 决策六）：
+  // 只读类（自动恢复过）配「执行」按钮是骗人 —— 点了什么都不会变。
+  var actions = pendingActions(it);
+  if (actions.length > 0) {
+    var box = el('span', 'next-actions');
+    for (const a of actions) {
+      var b = el('button', 'btn ' + (a.tone || ''), a.label);
+      b.type = 'button';
+      b.title = a.hint || a.label;
+      b.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        a.run(b);
+      });
+      box.appendChild(b);
+    }
+    row.appendChild(box);
+  }
+
   if (withCmd !== false && it.action) {
     const cmd = el('code', 'next-cmd', it.action);
     cmd.title = '点一下复制这条命令';
@@ -834,6 +881,479 @@ function pendingRow(it, withCmd) {
     row.appendChild(cmd);
   }
   return row;
+}
+
+/**
+ * 一条待办该配哪些操作 —— **按语义**，不按类别（ADR-147 决策六）。
+ *
+ * 每条待办的语义不同，能做的事也不同：
+ *   · 草稿      → 确认 / 作废（两个方向相反的决定，各自带理由）
+ *   · 待合并    → 合并（两步：预览 → 确认）
+ *   · 版本      → 交付（视 versionAction 而定）
+ *   · 待签/待发签 → 去签字页签
+ *   · 切片状态  → 冻结 / 开跑（视状态而定）
+ *   · 自动恢复过 → **没有**操作（那是「看一眼」，不是「做一件事」）
+ *
+ * **前端不预判「能不能做」**（ADR-147 决策七）——
+ * 真正的门在服务端，前端只负责把该做的入口摆出来。
+ *
+ * @returns Array<{ label, tone, hint, run(btn) }>
+ */
+function pendingActions(it) {
+  // ADR-147 决策十：版本目录里的片**不在这里合** ——
+  // 那边合的是版本分支（那是 ship 的内部步骤），不是主干。
+  // 所以版本目录的待办只给「只读类」的动作。
+  const inVersionRoot = it.scope === 'version';
+
+  // 这条待办属于哪个根 —— 动作必须落回**那个**根（ADR-112）。
+  //
+  // 为什么不能用 `currentLocation`：待办清单里混着别的根的条目
+  // （「版本目录 v3：还有 N 件待办」那一段）——
+  // 用当前视图的位置发请求，就是把 A 根的活干到 B 根上。
+  const loc = it.scope ? { scope: it.scope, label: it.label || null } : currentLocation;
+
+  switch (it.kind) {
+    case 'draft': {
+      // 决策五：确认与作废是**两个**按钮（语义相反，后果都不可逆）。
+      if (!it.draftKind) return [];
+      var kind = it.draftKind;
+      var id = it.id;
+      return [
+        {
+          label: '✓ 确认',
+          tone: 'ok',
+          hint: '确认这份' + draftKindLabel(kind) + '草稿 —— 需要写明理由',
+          run: function (btn) { openDraftReasonModal(kind, id, 'confirm', it.title, btn, loc); }
+        },
+        {
+          label: '✕ 作废',
+          tone: 'bad',
+          hint: '作废这份' + draftKindLabel(kind) + '草稿 —— 终态，不能再确认',
+          run: function (btn) { openDraftReasonModal(kind, id, 'discard', it.title, btn, loc); }
+        }
+      ];
+    }
+
+    case 'merge': {
+      // 决策二：合并是**两步** —— 这里的按钮只开预览，不直接合。
+      if (inVersionRoot) return [];
+      var mergeId = it.id;
+      return [{
+        label: '合并…',
+        tone: 'ok',
+        hint: '先看合并预览（哪些片、合到哪、会不会冲突），确认后才真的合',
+        run: function (btn) { openMergePreviewModal(mergeId, it.title, btn, loc); }
+      }];
+    }
+
+    case 'version': {
+      // 决策四：ship 要显式确认，且预览必须显示**要打的 tag**。
+      //
+      // 只有 ship 能在网页上做 —— deliver（版本级验收）要跑门禁，
+      // 那是服务端的事；adopt / status 只是查看。
+      if (it.versionAction !== 'ship') return [];
+      if (inVersionRoot) return [];
+      var vLabel = it.versionLabel || it.id;
+      var vPlan = it.versionPlanId || null;
+      return [{
+        label: '交付…',
+        tone: 'ok',
+        hint: '先看交付预览（版本分支、合入目标、要打的 tag），确认后才真的交付',
+        run: function (btn) { openShipPreviewModal(vLabel, vPlan, it.title, btn, loc); }
+      }];
+    }
+
+    case 'sign':
+    case 'requestSign': {
+      // 签字有专门的页签，且签字要逐项确认 —— 待办行只做「跳过去」。
+      return [{
+        label: '去签字',
+        tone: '',
+        hint: '去「待签字」页签逐片确认',
+        run: function () { render('signs'); }
+      }];
+    }
+
+    case 'sliceState': {
+      // 未开始的片：冻结（draft）或开跑（frozen）。
+      // 具体是哪个由**服务端**的 action 决定 —— 前端不猜。
+      var action = it.action || '';
+      if (action.indexOf('freeze') >= 0) {
+        var fid = it.id;
+        return [{
+          label: '❄ 冻结',
+          tone: '',
+          hint: '冻结规格（与 zelto freeze 同一份编排）',
+          run: function (btn) { doFreeze(fid, btn, false, loc); }
+        }];
+      }
+      if (action.indexOf('run') >= 0) {
+        var rid = it.id;
+        return [{
+          label: '▶ 开跑',
+          tone: 'ok',
+          hint: '起一个后台 agent（与 zelto run 同一份编排）',
+          run: function (btn) { doRun(rid, btn, loc); }
+        }];
+      }
+      return [];
+    }
+
+    case 'rerun': {
+      // 退回待重跑 —— 续跑（恢复以便重跑）。
+      var rrId = it.id;
+      return [{
+        label: '↻ 续跑',
+        tone: 'warn',
+        hint: '恢复这片以便重跑',
+        run: function (btn) { doResume(rrId, btn, loc); }
+      }];
+    }
+
+    default:
+      // 自动恢复过 / 长跑 / 停机 —— 只读类，**不配按钮**（决策六）。
+      return [];
+  }
+}
+
+/** 草稿种类的中文名。 */
+function draftKindLabel(kind) {
+  var map = { require: '需求', design: '设计', plan: '版本计划' };
+  return map[kind] || kind;
+}
+
+// ── ADR-147：网页动作的确认层 ─────────────────────────────────────────
+//
+// 合并与交付会**动主干**、打**不可变 tag** —— 误点的代价收不回来。
+// 所以这两件事必须**两步**：先预览（只读），人看清了再点「确认」。
+//
+// 为什么自己写一个弹层而不用 `window.confirm`：
+//   · `window.confirm` 只能显示**纯文本** —— 合并预览要显示
+//     「哪几片、合到哪个分支、什么策略、会不会冲突」，那是一张**表**。
+//   · `window.prompt` 只能收**一行** —— 理由要能写长（ADR-147 决策五）。
+//   · 两个原生弹窗**串起来**用（先 confirm 再 prompt）会让人点三次，
+//     而第三次点错就是真的合进主干了。
+//
+// 弹层是**一次性**的（DOM 里只有一份），用完即销。
+
+/** 当前打开的弹层（同一时刻只有一个）。 */
+var activeModal = null;
+
+/**
+ * 打开一个弹层。
+ *
+ * @param title 标题
+ * @param body  内容节点（由调用方构造）
+ * @param foot  底部按钮行（由调用方构造；可为 null）
+ */
+function openModal(title, body, foot) {
+  closeModal();
+
+  var overlay = el('div', 'modal-overlay');
+  var box = el('div', 'modal');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', title);
+
+  var head = el('div', 'modal-head');
+  head.appendChild(el('h3', null, title));
+  var x = el('button', 'modal-x', '✕');
+  x.type = 'button';
+  x.setAttribute('aria-label', '关闭');
+  x.addEventListener('click', closeModal);
+  head.appendChild(x);
+  box.appendChild(head);
+
+  var content = el('div', 'modal-body');
+  content.appendChild(body);
+  box.appendChild(content);
+
+  if (foot) {
+    var f = el('div', 'modal-foot');
+    f.appendChild(foot);
+    box.appendChild(f);
+  }
+
+  overlay.appendChild(box);
+  // 点遮罩外面 = 取消。合并预览这种「看一眼」的场景，
+  // 不该逼人点「取消」才能关掉。
+  overlay.addEventListener('click', function (ev) {
+    if (ev.target === overlay) closeModal();
+  });
+
+  document.body.appendChild(overlay);
+  activeModal = overlay;
+
+  // 焦点进弹层 —— 键盘用户不该还停在后面的页面上。
+  var first = box.querySelector('input, textarea, button.btn');
+  if (first) first.focus();
+
+  // Esc 关闭
+  document.addEventListener('keydown', modalEscHandler);
+  return overlay;
+}
+
+/** Esc 关闭弹层。 */
+function modalEscHandler(ev) {
+  if (ev.key === 'Escape') closeModal();
+}
+
+/** 关掉当前弹层。 */
+function closeModal() {
+  if (!activeModal) return;
+  if (activeModal.parentNode) activeModal.parentNode.removeChild(activeModal);
+  activeModal = null;
+  document.removeEventListener('keydown', modalEscHandler);
+}
+
+/**
+ * 草稿处置的弹层 —— 确认 / 作废，**都要理由**（ADR-147 决策五）。
+ *
+ * 为什么理由必填：这两个都是**人做的决定**。
+ * 没有理由，事后审计只能知道「有人点过」，不知道「为什么」。
+ */
+function openDraftReasonModal(kind, id, action, title, btn, loc) {
+  var isConfirm = action === 'confirm';
+  var where = loc || currentLocation;
+
+  var body = el('div');
+  body.appendChild(el('p', 'modal-lead',
+    isConfirm
+      ? '确认这份' + draftKindLabel(kind) + '草稿 —— 确认后它是「人批准的出处」，下游代码都能追溯到这里。'
+      : '作废这份' + draftKindLabel(kind) + '草稿 —— 作废是**终态**，之后不能再确认。'));
+  body.appendChild(el('p', 'muted small', '标识：' + id + (title ? ' · ' + title : '')));
+
+  var label = el('label', 'modal-label',
+    isConfirm ? '确认理由（批准的是什么）' : '作废理由（为什么不需要了）');
+  var input = el('textarea', 'modal-text');
+  input.rows = 3;
+  input.placeholder = isConfirm
+    ? '例：范围已确认，验收标准可测'
+    : '例：需求已由 req-xxxx 覆盖，不必重复实现';
+  body.appendChild(label);
+  body.appendChild(input);
+
+  var errLine = el('p', 'modal-err');
+  body.appendChild(errLine);
+
+  var foot = el('div', 'modal-btns');
+  var cancel = el('button', 'btn', '取消');
+  cancel.type = 'button';
+  cancel.addEventListener('click', closeModal);
+  var ok = el('button', 'btn ' + (isConfirm ? 'ok' : 'bad'),
+    isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿');
+  ok.type = 'button';
+  foot.appendChild(cancel);
+  foot.appendChild(ok);
+
+  ok.addEventListener('click', async function () {
+    var reason = input.value.trim();
+    if (!reason) {
+      errLine.textContent = '理由不能为空 —— 这是人做的决定，追溯链上要记这一笔。';
+      input.focus();
+      return;
+    }
+    ok.disabled = true;
+    ok.textContent = isConfirm ? '确认中…' : '作废中…';
+    errLine.textContent = '';
+
+    var res = await apiPost(
+      '/api/drafts/' + encodeURIComponent(kind) + '/' + action,
+      Object.assign({ id: id, reason: reason }, locBody(where))
+    );
+    if (res.ok && res.body && res.body.ok) {
+      closeModal();
+      showBanner('notice ok', '✅ ' + (res.body.reason || (isConfirm ? '已确认。' : '已作废。')));
+      if (btn) { btn.disabled = false; }
+      await render(currentView);
+      return;
+    }
+    var msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
+    errLine.textContent = msg;
+    ok.disabled = false;
+    ok.textContent = isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿';
+  });
+
+  openModal(isConfirm ? '确认草稿' : '作废草稿', body, foot);
+}
+
+/**
+ * 合并预览弹层 —— **只读**，确认后才执行（ADR-147 决策二）。
+ *
+ * 预览里必须说清楚四件事：合哪几片、合到哪个分支、什么策略、会不会冲突。
+ * 少了任何一件，人就是在**盲签**一次改主干的操作。
+ */
+async function openMergePreviewModal(sliceId, title, btn, loc) {
+  var where = loc || currentLocation;
+  var body = el('div');
+  body.appendChild(el('p', 'modal-lead', '正在算合并计划…'));
+
+  openModal('合并预览', body, null);
+
+  var res = await apiPost(
+    '/api/merge/preview',
+    Object.assign({ ids: [sliceId] }, locBody(where))
+  );
+  if (!res.ok || !res.body || !res.body.ok) {
+    var msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
+    clear(body);
+    body.appendChild(el('p', 'notice bad', '预览失败：' + msg));
+    body.appendChild(el('p', 'muted small',
+      '合并的前置条件由服务端判定（签字门、归属解析、产物是否在目标分支上）。' +
+      '上面的原因就是它拒绝的理由。'));
+    return;
+  }
+
+  const plan = res.body.plan || {};
+  clear(body);
+  body.appendChild(el('p', 'modal-lead',
+    '下面是**将要**发生的合并。这一步只读 —— 不会改动任何 git 状态。'));
+
+  var facts = el('div', 'modal-facts');
+  addFact(facts, '切片', (res.body.slices || plan.slices || [sliceId]).join('、'));
+  addFact(facts, '合并目标',
+    res.body.targetBranch || plan.targetBranch || res.body.targetLabel || plan.targetLabel || '（主仓当前分支）');
+  addFact(facts, '策略', res.body.strategy || plan.strategy || '—');
+  addFact(facts, '阶段', String((plan.phases || []).length));
+  body.appendChild(facts);
+
+  if (title) body.appendChild(el('p', 'muted small', '标题：' + title));
+
+  var conflicts = plan.estimatedConflicts || [];
+  if (conflicts.length > 0) {
+    body.appendChild(el('p', 'modal-warn',
+      '⚠️ 预估冲突（' + conflicts.length + '）：' + conflicts.join('；')));
+  } else {
+    body.appendChild(el('p', 'modal-ok', '没有预估到写集冲突。'));
+  }
+
+  var foot = el('div', 'modal-btns');
+  var cancel = el('button', 'btn', '取消');
+  cancel.type = 'button';
+  cancel.addEventListener('click', closeModal);
+  var ok = el('button', 'btn ok', '⚡ 确认合并');
+  ok.type = 'button';
+  foot.appendChild(cancel);
+  foot.appendChild(ok);
+
+  ok.addEventListener('click', async function () {
+    ok.disabled = true;
+    ok.textContent = '合并中…（可能要一会儿）';
+    var run = await apiPost(
+      '/api/merge',
+      Object.assign({ ids: [sliceId] }, locBody(where))
+    );
+    if (run.ok && run.body && run.body.ok) {
+      closeModal();
+      showBanner('notice ok', '✅ ' + (run.body.reason || '合并完成。'));
+      if (run.body.merged && run.body.merged.length > 0) {
+        showBanner('notice', '已合入：' + run.body.merged.join('、'));
+      }
+      await render(currentView);
+      return;
+    }
+    var msg = (run.body && (run.body.error || run.body.reason)) || ('HTTP ' + run.status);
+    var errLine = el('p', 'modal-err');
+    errLine.textContent = msg;
+    body.appendChild(errLine);
+    if (run.body && run.body.conflicts && run.body.conflicts.length > 0) {
+      for (const c of run.body.conflicts) {
+        body.appendChild(el('p', 'modal-err', '· ' + c.sliceId + '：' + (c.message || '')));
+      }
+    }
+    ok.disabled = false;
+    ok.textContent = '⚡ 确认合并';
+  });
+
+  // 预览已经算好了 —— 换成带按钮的底栏。
+  var overlay = activeModal;
+  var oldFoot = overlay.querySelector('.modal-foot');
+  if (oldFoot) overlay.removeChild(oldFoot);
+  var f = el('div', 'modal-foot');
+  f.appendChild(foot);
+  overlay.querySelector('.modal').appendChild(f);
+}
+
+/**
+ * 交付预览弹层 —— 显示**要打的 tag**（ADR-147 决策四 / D-63）。
+ *
+ * tag 是不可变锚点 —— 打错了改不回来。所以预览必须显示确切的 tag 名。
+ */
+async function openShipPreviewModal(versionLabel, planId, title, btn, loc) {
+  var where = loc || currentLocation;
+  var body = el('div');
+  body.appendChild(el('p', 'modal-lead', '正在算交付预览…'));
+
+  openModal('交付预览', body, null);
+
+  var payload = Object.assign({ version: versionLabel }, locBody(where));
+  if (planId) payload.plan = planId;
+
+  var res = await apiPost('/api/version/ship/preview', payload);
+  if (!res.ok || !res.body || !res.body.ok) {
+    var msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
+    clear(body);
+    body.appendChild(el('p', 'notice bad', '预览失败：' + msg));
+    return;
+  }
+
+  clear(body);
+  body.appendChild(el('p', 'modal-lead',
+    '下面是**将要**发生的交付。这一步只读 —— 不会合入主干，也不会打 tag。'));
+
+  var facts = el('div', 'modal-facts');
+  addFact(facts, '版本', res.body.version || versionLabel);
+  addFact(facts, '版本分支', res.body.branch || '—');
+  addFact(facts, '合入目标', res.body.targetBranch || '（主仓当前分支）');
+  addFact(facts, '要打的 tag', res.body.tag || '（不打）');
+  body.appendChild(facts);
+
+  if (title) body.appendChild(el('p', 'muted small', '标题：' + title));
+  body.appendChild(el('p', 'modal-warn',
+    'tag 是**不可变**的 —— 打错了改不回来。请核对上面的 tag 名。'));
+
+  var foot = el('div', 'modal-btns');
+  var cancel = el('button', 'btn', '取消');
+  cancel.type = 'button';
+  cancel.addEventListener('click', closeModal);
+  var ok = el('button', 'btn ok', '⚡ 确认交付');
+  ok.type = 'button';
+  foot.appendChild(cancel);
+  foot.appendChild(ok);
+
+  ok.addEventListener('click', async function () {
+    ok.disabled = true;
+    ok.textContent = '交付中…（可能要一会儿）';
+    var run = await apiPost('/api/version/ship', payload);
+    if (run.ok && run.body && run.body.ok) {
+      closeModal();
+      showBanner('notice ok', '✅ ' + (run.body.reason || '交付完成。'));
+      if (run.body.tag) showBanner('notice', 'tag：' + run.body.tag);
+      await render(currentView);
+      return;
+    }
+    var msg = (run.body && (run.body.error || run.body.reason)) || ('HTTP ' + run.status);
+    var errLine = el('p', 'modal-err');
+    errLine.textContent = msg;
+    body.appendChild(errLine);
+    ok.disabled = false;
+    ok.textContent = '⚡ 确认交付';
+  });
+
+  var overlay = activeModal;
+  var oldFoot = overlay.querySelector('.modal-foot');
+  if (oldFoot) overlay.removeChild(oldFoot);
+  var f = el('div', 'modal-foot');
+  f.appendChild(foot);
+  overlay.querySelector('.modal').appendChild(f);
+}
+
+/** 预览弹层里的一行事实。 */
+function addFact(box, label, value) {
+  var row = el('div', 'modal-fact');
+  row.appendChild(el('span', 'modal-fact-k', label));
+  row.appendChild(el('span', 'modal-fact-v', value));
+  box.appendChild(row);
 }
 
 /**
@@ -2657,14 +3177,16 @@ function stopDetailPolling() {
  *
  * 与 CLI zelto freeze 同一份编排（服务端 core/lifecycle/freeze.ts）。
  */
-async function doFreeze(sliceId, btn, refreeze) {
+async function doFreeze(sliceId, btn, refreeze, loc) {
   btn.disabled = true;
   btn.textContent = refreeze ? '重新冻结中…' : '冻结中…';
   const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/freeze',
-    Object.assign(refreeze ? { refreeze: true } : {}, locBody(currentLocation)));
+    Object.assign(refreeze ? { refreeze: true } : {}, locBody(loc || currentLocation)));
   if (res.ok && res.body && res.body.ok) {
     showBanner('notice ok', '✅ ' + (res.body.reason || '已冻结'));
-    await showSliceDetail(sliceId);
+    // 详情页 → 刷新详情；待办列表 → 刷新列表（别把人甩进详情页）。
+    if (inDetail) await showSliceDetail(sliceId);
+    else await render(currentView);
     return;
   }
   showFreezeFailure(res, btn, refreeze);
@@ -2716,14 +3238,17 @@ async function doGate(sliceId, btn) {
  * 服务端拉起独立的监督进程（zelto run --detach），
  * 请求立刻返回，进度在详情页那块小面板上自己更新。
  */
-async function doRun(sliceId, btn) {
+async function doRun(sliceId, btn, loc) {
   btn.disabled = true;
   btn.textContent = '起跑中…';
-  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/run', locBody(currentLocation));
+  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/run',
+    locBody(loc || currentLocation));
   if (res.ok && res.body && res.body.ok) {
     showBanner('notice ok', '🚀 ' + (res.body.reason || '已在后台起跑'));
     if (res.body.nextStep) showBanner('notice', res.body.nextStep);
-    await showSliceDetail(sliceId);
+    // 详情页 → 刷新详情；待办列表 → 刷新列表。
+    if (inDetail) await showSliceDetail(sliceId);
+    else await render(currentView);
     return;
   }
   const body = res.body || {};
@@ -2739,7 +3264,7 @@ async function doRun(sliceId, btn) {
  * 三个选项对应 CLI 的三个旗标。这里用 confirm 一次问清楚 ——
  * 「放弃」是不可逆的（abandoned 是终态），不该由一个误点的按钮决定。
  */
-async function doResume(sliceId, btn) {
+async function doResume(sliceId, btn, loc) {
   btn.disabled = true;
   const choice = window.confirm(
     '续跑这片停机的切片：\n\n' +
@@ -2753,11 +3278,16 @@ async function doResume(sliceId, btn) {
     return;
   }
   const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/resume',
-    Object.assign(choice ? {} : { abandon: true }, locBody(currentLocation)));
+    Object.assign(choice ? {} : { abandon: true }, locBody(loc || currentLocation)));
   if (res.ok && res.body && res.body.ok) {
     showBanner('notice ok', '✅ ' + (res.body.reason || '已恢复'));
     for (const a of (res.body.advisories || [])) showBanner('notice', '· ' + a);
-    await showSliceDetail(sliceId);
+    // 已经在详情页 → 回到详情刷新；不在（从待办列表点的）→ 刷新列表。
+    //
+    // 为什么要分两种：从待办列表点「续跑」，却把人**甩进**详情页 ——
+    // 那是把「做一件事」变成「换了个页面」，人做完还得自己找回来。
+    if (inDetail) await showSliceDetail(sliceId);
+    else await render(currentView);
     return;
   }
   const body = res.body || {};

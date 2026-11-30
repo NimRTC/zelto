@@ -92,6 +92,9 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       action: `zelto ${d.kind} show ${d.id}`,
       then: `zelto ${d.kind} confirm ${d.id}`,
       reason: `${d.kind} 草稿还没确认 —— 上游没确认，下游跑了也白跑`,
+      // ADR-147：种类随事实一起给 —— 驾驶舱据此调处置端点，
+      // 不许从 id 反推（那是靠猜）。
+      draftKind: d.kind,
     });
   }
 

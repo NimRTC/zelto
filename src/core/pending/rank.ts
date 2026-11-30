@@ -136,6 +136,12 @@ export function rankPending(facts: PendingFacts): PendingItem[] {
         ...(f.then ? { then: f.then } : {}),
         ...(f.scope ? { scope: f.scope } : {}),
         ...(f.label !== undefined ? { label: f.label } : {}),
+        // ADR-147：处置动作需要的结构化字段 —— 随待办一起传下去，
+        // 前端不许从 `action` 那句人话里反推。
+        ...(f.draftKind ? { draftKind: f.draftKind } : {}),
+        ...(f.versionPlanId ? { versionPlanId: f.versionPlanId } : {}),
+        ...(f.versionLabel ? { versionLabel: f.versionLabel } : {}),
+        ...(f.versionAction ? { versionAction: f.versionAction } : {}),
       });
     }
   }

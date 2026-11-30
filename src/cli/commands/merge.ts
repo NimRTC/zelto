@@ -4,6 +4,22 @@
 // 这里承接原先住在签字路径里的全部合并职责——提交 worktree 产物、
 // 生成合并计划、执行、清理 worktree 与分支、按需推送。
 //
+// ── ADR-147 决策十二：结构化输出 ─────────────────────────────────────
+//
+// 驾驶舱要能操作合并（ADR-147），而它走的是「拉起 CLI 进程」那条路
+// （ADR-086 的 `run` 就是这么做的）。
+//
+// 但 ADR-086 那条路是**解析人话**（正则捞 task id）——
+// 那是权宜之计，本文件不复制它：
+//
+// 人话是**给人看**的，改文案是常事。驾驶舱若靠正则捞
+// 「✅ Merge complete (2 phases, 3 slices)」，CLI 改一次措辞它就瞎了 ——
+// 而且是**静默**瞎了（捞不到就当没合，待办里那一条就永远在）。
+//
+// 所以本文件的 `--json` 给出**稳定的数据契约**：
+//   · 结论放在具名字段里（`ok` / `merged` / `conflicts` / `targetBranch`）
+//   · 人话收进 `messages` 数组（不丢信息）
+//
 // See docs/adr-012-parallel-coordination.md §3.7
 // See docs/adr-018-no-auto-merge-on-sign.md
 // C3: deterministic, no model calls, no network
@@ -22,7 +38,8 @@ import {
   inVersionContext,
 } from './shared.js';
 import { SignManager } from '../../core/gate/sign.js';
-import { buildMergePlan } from './merge-plan.js';
+// ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
+import { buildMergePlan } from '../../core/sched/merge-plan.js';
 import { executeMergePlan, branchExists, verifyArtifactsInRef, type MergeSliceInfo } from './merge-executor.js';
 import {
   collectMergeCandidates,
@@ -36,6 +53,7 @@ import {
   UnresolvedOwnershipError,
   type SliceOwnership,
 } from '../../core/version/branch.js';
+import { createMergeOutput, printMergeJson } from './merge-output.js';
 
 /**
  * 从分支名反查它属于哪个版本。
@@ -87,6 +105,16 @@ register('merge', async (args) => {
   const isDryRun = args.includes('--dry-run');
   const isPlanOnly = subCmd === 'plan';
   const doPush = args.includes('--push');
+
+  // ADR-147 决策十二：JSON 模式收走人话，结论进具名字段。
+  const out = createMergeOutput(asJson);
+  const say = (t: string) => out.say(t);
+  const fail = (t: string): number => {
+    out.err(t);
+    out.result.error = t.replace(/^❌\s*/, '').split('\n')[0] ?? t;
+    if (asJson) printMergeJson(out.result);
+    return 1;
+  };
 
   // --depends-on parsing for dependency graph
   const cliDeps = parseDependsOnArgs(args);
@@ -183,18 +211,28 @@ register('merge', async (args) => {
     }
 
     if (candidates.length === 0) {
+      if (asJson) {
+        out.result.error = '没有待合并的切片（已批准且尚未合入主分支的都合并完了）。';
+        printMergeJson(out.result);
+        return 1;
+      }
       console.error('没有待合并的切片（已批准且尚未合入主分支的都合并完了）。');
       console.error('用法：zelto merge <slice-id> [slice-id ...] [--strategy <s>] [--dry-run] [--push] [--json]');
       console.error('      zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]');
       return 1;
     }
-    console.log(`待合并的已批准切片：${candidates.map((c) => c.id).join(', ')}`);
+    say(`待合并的已批准切片：${candidates.map((c) => c.id).join(', ')}`);
     for (const c of candidates) {
       ids.push(c.id);
     }
   }
 
   if (ids.length === 0) {
+    if (asJson) {
+      out.result.error = '没有要合并的切片。';
+      printMergeJson(out.result);
+      return 1;
+    }
     console.error('Usage: zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]');
     console.error('       zelto merge <slice-id-1> [slice-id-2 ...] [--strategy <s>] [--dry-run] [--push] [--json]');
     console.error('');
@@ -226,6 +264,11 @@ register('merge', async (args) => {
   }
 
   if (notFound.length > 0) {
+    if (asJson) {
+      out.result.error = `Slice(s) not found: ${notFound.join(', ')}`;
+      printMergeJson(out.result);
+      return 1;
+    }
     console.error(`Slice(s) not found: ${notFound.join(', ')}`);
     return 1;
   }
@@ -248,15 +291,21 @@ register('merge', async (args) => {
 
   const unapproved = ids.filter((id) => !approvedSliceIds.has(id));
   if (unapproved.length > 0) {
-    console.error('❌ 以下切片没有已批准的签字，不能合并（ADR-018：签字与合并必须分开执行）：');
-    for (const id of unapproved) {
-      const slice = slices.get(id);
-      const state = slice?.state ?? '未知';
-      console.error(`   - ${id}（状态：${state}）`);
+    const lines = [
+      '❌ 以下切片没有已批准的签字，不能合并（ADR-018：签字与合并必须分开执行）：',
+      ...unapproved.map((id) => `   - ${id}（状态：${slices.get(id)?.state ?? '未知'}）`),
+      '',
+      '   先签字：zelto sign <id> --approve',
+      '   再合并：zelto merge <id>',
+    ];
+    if (asJson) {
+      for (const l of lines) out.err(l);
+      out.result.error = '以下切片没有已批准的签字，不能合并。';
+      out.result.slices = ids;
+      printMergeJson(out.result);
+      return 1;
     }
-    console.error('');
-    console.error('   先签字：zelto sign <id> --approve');
-    console.error('   再合并：zelto merge <id>');
+    for (const l of lines) console.error(l);
     return 1;
   }
 
@@ -278,6 +327,12 @@ register('merge', async (args) => {
       ownership = resolveOwnership(id);
     } catch (err) {
       if (err instanceof AmbiguousOwnershipError) {
+        if (asJson) {
+          out.err(`❌ ${err.message}`);
+          out.result.error = err.message;
+          printMergeJson(out.result);
+          return 1;
+        }
         console.error(`❌ ${err.message}`);
         return 1;
       }
@@ -295,10 +350,19 @@ register('merge', async (args) => {
         //   - 版本状态同步被跳过 —— `version/v1` 上一个 Merge slice 都没有
         //
         // 兜底让这三件事同时「看起来正常」。停下才能让人把归属说清楚。
-        console.error(`❌ ${err.message}`);
-        console.error('');
-        console.error('   这是 ADR-121 的 fail closed：版本上下文里解析不出归属就停下，');
-        console.error('   不再静默兜底（那会让「这版做完了」与分支事实对不上）。');
+        const lines = [
+          `❌ ${err.message}`,
+          '',
+          '   这是 ADR-121 的 fail closed：版本上下文里解析不出归属就停下，',
+          '   不再静默兜底（那会让「这版做完了」与分支事实对不上）。',
+        ];
+        if (asJson) {
+          for (const l of lines) out.err(l);
+          out.result.error = err.message;
+          printMergeJson(out.result);
+          return 1;
+        }
+        for (const l of lines) console.error(l);
         return 1;
       }
       throw err;
@@ -309,13 +373,19 @@ register('merge', async (args) => {
   const firstOwnership = ownerships[0];
   const divergent = ownerships.filter((o) => o.branch !== firstOwnership.branch);
   if (divergent.length > 0) {
-    console.error('❌ 这批切片归属不同的合并目标，不能一次合：');
-    for (let i = 0; i < ownerships.length; i++) {
-      const o = ownerships[i];
-      console.error(`   - ${ids[i]} → ${o.branch ?? 'main（主干）'}`);
+    const lines = [
+      '❌ 这批切片归属不同的合并目标，不能一次合：',
+      ...ids.map((id, i) => `   - ${id} → ${ownerships[i].branch ?? 'main（主干）'}`),
+      '',
+      '   分开跑：zelto merge <id> --target <branch>',
+    ];
+    if (asJson) {
+      for (const l of lines) out.err(l);
+      out.result.error = '这批切片归属不同的合并目标，不能一次合。';
+      printMergeJson(out.result);
+      return 1;
     }
-    console.error('');
-    console.error('   分开跑：zelto merge <id> --target <branch>');
+    for (const l of lines) console.error(l);
     return 1;
   }
 
@@ -324,9 +394,13 @@ register('merge', async (args) => {
   const targetDir = target.dir;
   const targetLabel = target.label;
 
+  out.result.targetBranch = targetBranch;
+  out.result.targetLabel = targetLabel;
+  out.result.slices = ids;
+
   if (targetBranch) {
     const versionLabel = ownershipVersionOf(targetBranch);
-    console.log(
+    say(
       `合并目标：${targetBranch}（工作目录 ${manager.versionRelativePathFor(versionLabel ?? '')}）`,
     );
   }
@@ -374,23 +448,35 @@ register('merge', async (args) => {
     }
 
     if (unverifiable.length > 0) {
-      console.error('❌ 以下切片既没有对应分支，产物也不在目标分支，无法合并：');
-      for (const { id, missing } of unverifiable) {
-        console.error(`   - ${id}（缺分支 slice/${id}，且这些产物尚未合入：${missing.join('、')}）`);
+      const lines = [
+        '❌ 以下切片既没有对应分支，产物也不在目标分支，无法合并：',
+        ...unverifiable.map(
+          ({ id, missing }) =>
+            `   - ${id}（缺分支 slice/${id}，且这些产物尚未合入：${missing.join('、')}）`,
+        ),
+        '',
+        '   分支通常在 `zelto run` 成功后创建。若切片已跑过，',
+        '   先确认 worktree 还在：zelto slices',
+        '',
+        '   若产物已由人工直接提交到目标分支，合并会走空操作路径 ——',
+        '   请确认上面的「尚未合入」清单为空（写集路径与目标分支对不上）。',
+      ];
+      if (asJson) {
+        for (const l of lines) out.err(l);
+        out.result.error = '以下切片既没有对应分支，产物也不在目标分支，无法合并。';
+        printMergeJson(out.result);
+        return 1;
       }
-      console.error('');
-      console.error('   分支通常在 `zelto run` 成功后创建。若切片已跑过，');
-      console.error('   先确认 worktree 还在：zelto slices');
-      console.error('');
-      console.error('   若产物已由人工直接提交到目标分支，合并会走空操作路径 ——');
-      console.error('   请确认上面的「尚未合入」清单为空（写集路径与目标分支对不上）。');
+      for (const l of lines) console.error(l);
       return 1;
     }
 
     for (const id of missingBranchIds) {
-      console.log(`  ℹ️  ${id}: 无 slice 分支，但产物已在 ${targetLabel} 上 —— 走空操作合并`);
+      say(`  ℹ️  ${id}: 无 slice 分支，但产物已在 ${targetLabel} 上 —— 走空操作合并`);
     }
   }
+
+  out.result.noopSlices = [...noopSlices];
 
   // 空操作切片：标记到 mergeInfos 上，执行阶段跳过 git merge
   for (const info of mergeInfos) {
@@ -398,7 +484,9 @@ register('merge', async (args) => {
   }
 
   // ADR-018 §3.2：分支必须先带上产物，否则合并进来的是空分支。
-  await commitPendingWorktrees(ids);
+  //
+  // ADR-147 决策二：提交是**副作用** —— 预览（`merge plan` / `--dry-run`）
+  // 不能做这件事。所以提交挪到**执行前**，不在预览路径里。
 
   // Generate merge plan — dependencies come from the spec's "前置切片" section,
   // overridable with --depends-on.
@@ -412,15 +500,31 @@ register('merge', async (args) => {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    if (asJson) {
+      out.err(`❌ ${msg}`);
+      out.result.error = msg;
+      printMergeJson(out.result);
+      return 1;
+    }
     console.error(`❌ ${msg}`);
     return 1;
   }
+
+  out.result.strategy = plan.strategy;
+  out.result.phases = plan.phases.length;
 
   // Apply strategy override if specified
   if (strategyOverride) {
     const validStrategies = ['sequential_ff', 'merge_commit', 'rebase_onto', 'manual'];
     if (!validStrategies.includes(strategyOverride)) {
-      console.error(`Invalid strategy: "${strategyOverride}". Valid: ${validStrategies.join(', ')}`);
+      const msg = `Invalid strategy: "${strategyOverride}". Valid: ${validStrategies.join(', ')}`;
+      if (asJson) {
+        out.err(msg);
+        out.result.error = msg;
+        printMergeJson(out.result);
+        return 1;
+      }
+      console.error(msg);
       return 1;
     }
     plan.strategy = strategyOverride as typeof plan.strategy;
@@ -433,8 +537,23 @@ register('merge', async (args) => {
     }
   }
 
-  if (asJson) {
-    console.log(JSON.stringify(plan, null, 2));
+  // ── 计划（ADR-147 决策十二：JSON 模式给**结构化**的计划）────────────
+  //
+  // 驾驶舱的「合并预览」要展示：哪些片、合到哪、策略、阶段、冲突预估。
+  // 这些**全部**是结构化字段 —— 不该让前端去解析人话表格。
+  //
+  // 预览 vs 执行（ADR-147 决策二）：
+  //   · `zelto merge plan ... --json` 或 `--dry-run --json` → **预览**，不执行
+  //   · `zelto merge ... --json` → **执行**，执行完给结构化结论
+  //
+  // 之前 JSON 模式一律提前返回 —— 于是驾驶舱连「执行」都做不了。
+  const previewOnly = isPlanOnly || isDryRun;
+
+  if (asJson && previewOnly) {
+    out.result.plan = plan;
+    out.result.ok = true;
+    out.result.preview = true;
+    printMergeJson(out.result);
     return 0;
   }
 
@@ -469,40 +588,85 @@ register('merge', async (args) => {
     return 0;
   }
 
-  console.log('');
-  console.log(`Executing merge (strategy: ${plan.strategy})...`);
+  // ADR-147 决策二：执行前才提交 worktree —— 预览路径不碰 git 状态。
+  await commitPendingWorktrees(ids);
+
+  if (!asJson) {
+    console.log('');
+    console.log(`Executing merge (strategy: ${plan.strategy})...`);
+  }
 
   const result = await executeMergePlan(plan, mergeInfos, {
     events,
     repoRoot: process.cwd(),
     targetDir,
     targetLabel,
-    log: (m) => console.log(m),
+    // ADR-147 决策十二：JSON 模式下执行器的人话**不能**打进 stdout ——
+    // 那会污染 JSON 解析。收进 `messages`（前端能显示，但不碍解析）。
+    log: (m) => (asJson ? out.say(m) : console.log(m)),
   });
 
+  // ADR-147 决策十二：JSON 模式**不打人话**，只给结论。
+  //
+  // 注意执行器那边的 log 回调也会打人话 —— JSON 模式下那些话
+  // 混进 stdout 会污染 JSON 解析。所以 JSON 模式要把 log 收走。
   if (result.aborted) {
-    console.log('');
     // D-11：中止原因分两类 —— 冲突与「工作区脏」。排查方向完全不同，
     // 而且「工作区脏」这条曾经被报成「✅ Merge complete」，是**假成功**。
-    if (result.abortReason) {
-      console.log(`❌ Merge aborted — ${result.abortReason}. The target branch was not modified.`);
-    } else {
-      console.log(`❌ Merge aborted — ${result.conflicts.length} slice(s) conflicted. The target branch was not modified.`);
+    const reason = result.abortReason
+      ? `Merge aborted — ${result.abortReason}. The target branch was not modified.`
+      : `Merge aborted — ${result.conflicts.length} slice(s) conflicted. The target branch was not modified.`;
+    if (asJson) {
+      out.result.ok = false;
+      out.result.abortReason = result.abortReason ?? '冲突';
+      out.result.conflicts = result.conflicts.map((c) => ({
+        sliceId: c.sliceId,
+        files: c.files,
+        message: c.message,
+      }));
+      out.result.error = reason;
+      out.err(reason);
+      printMergeJson(out.result);
+      return 1;
     }
+    console.log('');
+    console.log(`❌ ${reason}`);
     return 1;
   }
 
   // 合并成功的切片：清理 worktree 与分支
   await cleanupMergedSlices(result.merged, targetBranch, targetDir);
 
-  console.log('');
   if (result.merged.length === 0) {
     // 计划里有切片，但一个都没合进去 —— 这不是成功。
     // 「✅ Merge complete (0 slices)」是假成功的话术（D-11）。
-    console.log(`⚠️  Merge finished but no slice was merged (${plan.phases.length} phases, 0 slices).`);
-    console.log(`   目标分支未被修改。`);
+    const msg = `Merge finished but no slice was merged (${plan.phases.length} phases, 0 slices). The target branch was not modified.`;
+    if (asJson) {
+      out.result.ok = false;
+      out.result.error = msg;
+      out.err(msg);
+      printMergeJson(out.result);
+      return 1;
+    }
+    console.log('');
+    console.log(`⚠️  ${msg}`);
     return 1;
   }
+
+  if (asJson) {
+    out.result.ok = true;
+    out.result.merged = result.merged;
+    out.result.conflicts = result.conflicts.map((c) => ({
+      sliceId: c.sliceId,
+      files: c.files,
+      message: c.message,
+    }));
+    out.result.plan = plan;
+    printMergeJson(out.result);
+    return 0;
+  }
+
+  console.log('');
   console.log(`✅ Merge complete (${plan.phases.length} phases, ${result.merged.length} slices)`);
 
   // ADR-018 §3.3：推送发生在合并之后，推的是合并结果。

@@ -80,6 +80,19 @@ export interface PendingItem {
    */
   scope?: 'root' | 'version';
   label?: string | null;
+  /**
+   * 规划草稿的种类（`draft` 类别）—— ADR-147。
+   *
+   * 驾驶舱要能处置草稿，处置端点需要知道种类。
+   * 种类**只从事实里来** —— 不许从 id 前缀反推。
+   */
+  draftKind?: 'require' | 'design' | 'plan';
+  /** 版本所属计划 id（`version` 类别）—— ADR-056：多计划共用 v1/v2 标签。 */
+  versionPlanId?: string;
+  /** 版本 label（`version` 类别）。 */
+  versionLabel?: string;
+  /** 版本这一步要做什么（`version` 类别）。 */
+  versionAction?: 'deliver' | 'ship' | 'adopt' | 'status';
 }
 
 /** 各类待办的原始事实（收集层产物，排序层输入）。 */
@@ -125,6 +138,35 @@ export interface PendingFact {
   label?: string | null;
   /** 组内排序用的时间戳（越小越靠前） */
   at?: string;
+  /**
+   * 规划草稿的**种类**（require / design / plan）。
+   *
+   * ADR-147：驾驶舱要能**处置**草稿（确认 / 作废），
+   * 而处置端点需要知道种类。种类**只能**在这里给 ——
+   * 驾驶舱不许从 id 前缀反推（那是靠猜）。
+   *
+   * 只有 `draft` 类别有值，其它类别为 undefined。
+   */
+  draftKind?: 'require' | 'design' | 'plan';
+  /**
+   * 版本所属的**计划 id**（`version` 类别）。
+   *
+   * 多计划共用 `v1` / `v2` 标签 —— 不带计划 id 就是靠缺省蒙一个（ADR-056）。
+   */
+  versionPlanId?: string;
+  /** 版本 label（`version` 类别）。 */
+  versionLabel?: string;
+  /**
+   * 版本这一步要做**什么**（`version` 类别）。
+   *
+   * `deliver` = 版本级验收（还没验）；
+   * `ship`    = 合入主干 + 打 tag（已验收）；
+   * `adopt`   = 补建版本分支；
+   * `status`  = 只看状态（没什么要做的）。
+   *
+   * 前端按这个决定按钮的语义 —— 不许去解析 `action` 那句人话。
+   */
+  versionAction?: 'deliver' | 'ship' | 'adopt' | 'status';
 }
 
 /** 空事实集合 —— 收集失败时的兜底（不是「没有事要做」而是「不知道」）。 */

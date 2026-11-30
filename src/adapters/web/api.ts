@@ -81,6 +81,14 @@ import {
 } from '../../core/lifecycle/index.js';
 import { loadConfigAt } from '../../core/config/index.js';
 import { launchRun } from './throttle.js';
+// ADR-147 决策一：草稿处置调 core —— CLI 与 Web 驾驶舱同一份。
+import {
+  confirmDraft,
+  discardDraft,
+  type DraftKind,
+} from '../../core/pending/draft-actions.js';
+// ADR-147 决策一：merge / ship 拉起 CLI 进程 —— 判定不分叉（C3）。
+import { runCli } from './cli-actions.js';
 
 export interface SliceSummary {
   id: string;
@@ -464,6 +472,20 @@ export class WebApi {
     const hit = merged.find((s) => s.id === id);
     if (!hit) return null;
     return this.findWorkspace({ scope: hit.scope, label: hit.label });
+  }
+
+  /**
+   * 按**范围**定位根 —— 不按切片 id。
+   *
+   * ADR-147 决策十：合并与交付只做**仓库根**那份
+   * （版本目录里的合并是 ship 的内部步骤，不是人独立做的动作）。
+   *
+   * 所以这两个动作不需要「按切片找根」—— 它们按**人所在的那个范围**走：
+   * 人显式选了版本目录的范围，就在那儿操作；没选就是仓库根。
+   */
+  private async resolveScopeWorkspace(loc: SliceLocation = {}): Promise<SliceWorkspace | null> {
+    if (loc.scope !== undefined) return this.findWorkspace(loc);
+    return this.rootWs;
   }
 
   /** 切片总览列表 —— 扫所有根，按 id 合并。 */
@@ -2041,6 +2063,273 @@ export class WebApi {
         '进度会实时显示在本页。跑完后会生成签字请求 —— ' +
         '签字不等于合并，合入主干需另跑 zelto merge <slice-id>',
     };
+  }
+
+  // ── ADR-147：驾驶舱里的「待办」直接可操作 ───────────────────────
+  //
+  // 之前「下一步该做什么」只给**命令行文本**，人得切到终端自己敲。
+  // 现在每一类待办在网页上都有对应动作。
+  //
+  // 两条不同的实现路径（ADR-147 决策一）：
+  //   · 草稿处置 → 调 core（`core/pending/draft-actions.ts`）
+  //   · 合并 / 交付 → 拉起 CLI 进程（`adapters/web/cli-actions.ts`）
+  //
+  // 分界的理由：草稿处置是**纯文件状态**变更，搬进 core 零成本；
+  // 而合并 / 交付牵着 1600+ 行 git 执行逻辑，搬进 core 要动 C2 的边界，
+  // 而进程边界天然隔开且保证「网页里点的」与「终端里跑的」判定不分叉。
+
+  /**
+   * 合并**预览** —— 只读，不改任何 git 状态。
+   *
+   * ADR-147 决策二：合并要动主干，所以必须是**两步**：
+   * 先预览（哪些片、合到哪、什么策略、会不会冲突），人确认后才执行。
+   *
+   * 预览走 CLI 的 `merge plan ... --json` —— 同一份计划生成逻辑，
+   * 判定不分叉（C3）。
+   */
+  async mergePreview(
+    ids: string[],
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    plan?: unknown;
+    targetBranch?: string | null;
+    targetLabel?: string | null;
+    strategy?: string | null;
+    slices?: string[];
+  }> {
+    if (ids.length === 0) {
+      return { ok: false, reason: '没有要合并的切片。' };
+    }
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    const run = await runCli(ws.root.dir, ['merge', 'plan', ...ids, '--json']);
+    if (!run.ok) {
+      return { ok: false, reason: run.reason ?? '生成合并计划失败。' };
+    }
+    const data = run.data as
+      | {
+          plan?: unknown;
+          error?: string;
+          targetBranch?: string | null;
+          targetLabel?: string | null;
+          strategy?: string | null;
+          slices?: string[];
+        }
+      | undefined;
+    if (data?.error) return { ok: false, reason: data.error };
+    return {
+      ok: true,
+      reason: '合并预览已生成。',
+      plan: data?.plan,
+      targetBranch: data?.targetBranch ?? null,
+      targetLabel: data?.targetLabel ?? null,
+      strategy: data?.strategy ?? null,
+      slices: data?.slices ?? ids,
+    };
+  }
+
+  /**
+   * 执行合并。
+   *
+   * ADR-147 决策三：签字不等于合并（ADR-018）—— 合并只在这里发生，
+   * 必须由人显式点「确认合并」。
+   *
+   * 走 CLI 进程：同一份签字门、归属解析、冲突处理、事件流（C3/C4）。
+   */
+  async merge(
+    ids: string[],
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    merged?: string[];
+    conflicts?: Array<{ sliceId: string; files: string[]; message: string }>;
+    abortReason?: string | null;
+  }> {
+    if (ids.length === 0) {
+      return { ok: false, reason: '没有要合并的切片。' };
+    }
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    const run = await runCli(ws.root.dir, ['merge', ...ids, '--json']);
+    if (!run.ok) {
+      // CLI 失败时也可能给出结构化结论（冲突明细）—— 有就带上，
+      // 让人知道**为什么**失败，而不是只看到一个「失败」。
+      const data = run.data as
+        | { conflicts?: Array<{ sliceId: string; files: string[]; message: string }>; abortReason?: string }
+        | undefined;
+      return {
+        ok: false,
+        reason: run.reason ?? '合并失败。',
+        ...(data?.conflicts ? { conflicts: data.conflicts } : {}),
+        ...(data?.abortReason !== undefined ? { abortReason: data.abortReason } : {}),
+      };
+    }
+
+    const data = run.data as { merged?: string[] } | undefined;
+    return {
+      ok: true,
+      reason: `合并完成：${data?.merged?.length ?? 0} 片已合入。`,
+      merged: data?.merged ?? [],
+    };
+  }
+
+  /**
+   * 版本交付**预览** —— 显示要打的 tag（ADR-147 决策四 / D-63）。
+   *
+   * D-63 的教训：dry-run 显示的与实际做的不一样，比「没有 dry-run」更坏。
+   * 所以这里显示的 tag 必须与**实际执行后 git 里的 tag** 完全一致。
+   */
+  async shipPreview(
+    versionLabel: string,
+    planId: string | null,
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    version?: string;
+    branch?: string | null;
+    targetBranch?: string | null;
+    tag?: string | null;
+  }> {
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    const args = ['version', 'ship', versionLabel, '--dry-run', '--json'];
+    if (planId) args.push('--plan', planId);
+
+    const run = await runCli(ws.root.dir, args);
+    if (!run.ok) {
+      return { ok: false, reason: run.reason ?? '生成交付预览失败。' };
+    }
+    const data = run.data as
+      | {
+          version?: string;
+          branch?: string;
+          targetBranch?: string | null;
+          tag?: string | null;
+          error?: string;
+        }
+      | undefined;
+    if (data?.error) return { ok: false, reason: data.error };
+    return {
+      ok: true,
+      reason: '交付预览已生成。',
+      version: data?.version ?? versionLabel,
+      branch: data?.branch ?? null,
+      targetBranch: data?.targetBranch ?? null,
+      tag: data?.tag ?? null,
+    };
+  }
+
+  /**
+   * 执行版本交付（合入主干 + 打 tag）。
+   *
+   * 走 CLI 进程 —— 与终端里的 `zelto version ship` 是**同一份**执行逻辑。
+   */
+  async ship(
+    versionLabel: string,
+    planId: string | null,
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    version?: string;
+    branch?: string | null;
+    targetBranch?: string | null;
+    tag?: string | null;
+    conflicts?: string[];
+  }> {
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    const args = ['version', 'ship', versionLabel, '--json'];
+    if (planId) args.push('--plan', planId);
+
+    const run = await runCli(ws.root.dir, args);
+    if (!run.ok) {
+      const data = run.data as { conflicts?: string[]; error?: string } | undefined;
+      return {
+        ok: false,
+        reason: run.reason ?? '交付失败。',
+        ...(data?.conflicts ? { conflicts: data.conflicts } : {}),
+      };
+    }
+
+    const data = run.data as
+      | { version?: string; branch?: string; targetBranch?: string | null; error?: string }
+      | undefined;
+    return {
+      ok: true,
+      reason: `版本 ${data?.version ?? versionLabel} 已交付。`,
+      version: data?.version ?? versionLabel,
+      branch: data?.branch ?? null,
+      targetBranch: data?.targetBranch ?? null,
+    };
+  }
+
+  /**
+   * 确认一条规划草稿（需求 / 设计 / 版本计划）。
+   *
+   * ADR-147 决策五：Web 侧**必须**带理由 —— 网页上的点击比终端敲命令更随手，
+   * 随手就点过去的东西更需要留凭据。
+   *
+   * 判定全部在 core（`core/pending/draft-actions.ts`）—— 与 CLI 同一份。
+   */
+  async confirmDraft(
+    kind: DraftKind,
+    id: string,
+    reason: string | null,
+    loc: SliceLocation = {},
+  ): Promise<{ ok: boolean; reason: string; title?: string }> {
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    if (!(reason ?? '').trim()) {
+      return { ok: false, reason: '请填写确认理由 —— 追溯链上要记这一笔。' };
+    }
+
+    const outcome = await confirmDraft(
+      { zeltoDir: ws.zeltoDir, events: ws.events },
+      kind,
+      id,
+      reason,
+    );
+    if (!outcome.ok) return { ok: false, reason: outcome.reason };
+    return { ok: true, reason: `已确认：${outcome.title}`, title: outcome.title };
+  }
+
+  /**
+   * 作废一条规划草稿。
+   *
+   * ADR-146：`discarded` 是**终态** —— 作废的不能再被确认。
+   * 判定在 core，Web 与 CLI 同一份。
+   */
+  async discardDraft(
+    kind: DraftKind,
+    id: string,
+    reason: string | null,
+    loc: SliceLocation = {},
+  ): Promise<{ ok: boolean; reason: string; title?: string }> {
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    if (!(reason ?? '').trim()) {
+      return { ok: false, reason: '请填写作废理由 —— 追溯链上要记这一笔。' };
+    }
+
+    const outcome = await discardDraft(
+      { zeltoDir: ws.zeltoDir, events: ws.events },
+      kind,
+      id,
+      reason,
+    );
+    if (!outcome.ok) return { ok: false, reason: outcome.reason };
+    return { ok: true, reason: `已作废：${outcome.title}`, title: outcome.title };
   }
 
   /**
