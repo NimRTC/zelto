@@ -360,5 +360,5 @@ zelto plan    discard <id> [--reason "<说明>"]
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-146 |
-| 提交哈希 | （待回填） |
-| 验证方式 | （待回填） |
+| 提交哈希 | 7faf35af7095ffbc269c71ef12b7fb88c2d3bb64 |
+| 验证方式 | [实机 `zelto next` / `/api/pending-actions` 里两条草稿消失 + `draft.discarded` 事件载荷含 `kind` / `id` / `reason` + 作废后 `confirm` / `refine` / 再次 `discard` 均返回 `INVALID_STATE` + 已确认的需求 `discard` 返回 `INVALID_STATE` + `loadRequirementDetails` 取不到作废需求的正文 + 三类草稿（require / design / plan）行为一致 + 事件契约三方对账（69 种）+ npm test 全绿（exit 0）+ npm run lint 通过 + 编码检查通过] |

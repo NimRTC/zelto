@@ -16,6 +16,7 @@
 | ADR-113 | 触发的 tag 名 == 实际发布版本 | v0.7.1 | 9861f74306d1349a492ff0a447033d8bb1c48466 | [git show --stat 抽查 + 人工复核] | 已采纳 |
 | ADR-144 | 已落地产物登记表（验收排除表单一真源） | v0.7.1 | 4ea04dfdf1f5690c48ca4644048f370316a24a72 | [迁移前后逐套件豁免面比对零丢失 + 9 份验收测试全绿 + 守门测试 7 个用例全绿 + npm test 全绿 + npm run lint 通过] | 已回填 |
 | ADR-145 | 总览信息架构收敛（关键信息前置，清单明细折叠） | v0.7.1 | 0f3d53adfff8b12fbdf75be32748197accbef150 | [实机实测总览页 5257px → 1354px + 行为测试直接断言 rankPending/groupPending 输出 + 变异测试（改回 bug 形状，7 个用例里 5 个变红）+ 结构守卫 23 个用例全绿 + npm test 全绿（3983 用例 0 失败）+ 199 个验收测试全绿 + npm run lint 通过] | 已回填 |
+| ADR-146 | 规划草稿的「作废」语义（已实现的活不留假待办） | v0.7.1 | 7faf35af7095ffbc269c71ef12b7fb88c2d3bb64 | [实机实测两条草稿离开待办 + `draft.discarded` 事件载荷核对 + 终态守卫三类动作实测 + 事件契约三方对账（69 种）+ npm test 全绿（exit 0）+ npm run lint 通过 + 编码检查通过] | 已回填 |
 
 > **ADR-110 不在脚本的受检范围内** ——
 > `scripts/adr-trace-check.mjs` 的 `ADR_PREFIXES` 只列了 `adr-102` / `adr-103` / `adr-104`，
