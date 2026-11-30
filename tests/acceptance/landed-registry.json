@@ -1410,6 +1410,10 @@
       "path": "src/core/pending/collect.ts",
       "owners": [],
       "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -1443,6 +1447,10 @@
       "path": "src/core/pending/merge-candidates.ts",
       "owners": [],
       "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -1465,6 +1473,10 @@
       "path": "src/core/pending/slice-state.ts",
       "owners": [],
       "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -2371,6 +2383,21 @@
     },
     {
       "path": "tests/pending-rank.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/pending-version-merge.test.ts",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "always",

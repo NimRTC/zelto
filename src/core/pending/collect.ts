@@ -15,7 +15,7 @@
 
 import type { SliceData } from '../slice/store.js';
 import type { SignRequest } from '../gate/sign.js';
-import type { BranchIndex } from '../git/facts.js';
+import { branchExists, type BranchIndex } from '../git/facts.js';
 import { collectMergeCandidates, type MergeCandidateSource } from './merge-candidates.js';
 import { collectPlanningDrafts } from './drafts.js';
 import {
@@ -202,7 +202,11 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
   const sliceStates = new Map<string, string>();
   for (const [id, slice] of slices) sliceStates.set(id, slice.state);
 
-  facts.version.push(...(await collectVersionTodos(source.versionsDir, sliceStates)));
+  facts.version.push(
+    ...(await collectVersionTodos(source.versionsDir, sliceStates, (branch) =>
+      branchExists(branch, source.repoRoot),
+    )),
+  );
   facts.autoResolved.push(...collectAutoResolved(slices.values()));
   facts.longRunning.push(...collectLongRunning(slices.values()));
 

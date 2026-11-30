@@ -21,7 +21,12 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { EventStream } from '../events/stream.js';
 import type { SliceStore } from '../slice/store.js';
-import { resolveSliceOwnership } from '../version/branch.js';
+import {
+  planVersionTagName,
+  readVersionPlans,
+  resolveSliceOwnership,
+  type SliceOwnership,
+} from '../version/branch.js';
 import {
   buildBranchIndex,
   git,
@@ -44,6 +49,52 @@ export interface MergeCandidate {
   /** 是否是「产物已在目标分支」的空操作合并（ADR-071） */
   noop: boolean;
 }
+
+/**
+ * 一个切片**真正该落的地方**（ADR-056 + 交付状态）。
+ *
+ * 为什么不能只按「切片归属哪个版本分支」判：
+ *
+ * 版本分支是**可变的**，交付之后会被删掉（`zelto version cleanup` 之后
+ * 手工清理，或 `version ship` 之后无人再留）。而切片归属解析出来的
+ * `version/vN` 在那时候**已经不存在了** —— 于是「产物在不在目标上」
+ * 永远查不到（`git ls-tree refs/heads/version/vN` 直接失败），
+ * 已经交付的切片被反复列为「待合并」。
+ *
+ * 落点必须**跟着交付状态走**：
+ *
+ * | 版本状态 | 落点 | 理由 |
+ * |---|---|---|
+ * | `delivered` | 主干（HEAD） | 这一版已经合入主干 —— 产物该在主干上 |
+ * | `integrated` / `in_progress` | 版本分支 | 还没进主干，产物该在版本分支上 |
+ * | 版本分支已删 | 该版本的 tag | tag 是这一版的**不可变锚点**（D6-C） |
+ *
+ * 判据全部来自 git 事实与版本计划文件 —— 不猜（C3）。
+ */
+export interface EffectiveTarget {
+  /** 落点分支名；null = 主干 */
+  branch: string | null;
+  /**
+   * 事件里 `target` 字段该比对的值。
+   *
+   * 这是「这次合并记到哪个目标上」—— 即**版本分支**（或无归属时的主干）。
+   * 不是落点：合进 `version/v1` 的切片，事件里记的就是 `version/v1`，
+   * 哪怕它后来随版本 ship 进了主干（合进版本分支 ≠ 合进主干，D-74）。
+   */
+  eventLabel: string;
+  /** 主 ref —— 核实「产物在不在落点上」用这个 */
+  ref: string;
+  /** 全部相关 ref（可达性判定 + 产物核实用） */
+  refs: string[];
+  /**
+   * 所属版本**已经交付**（已 ship 进主干）了吗？
+   *
+   * 已交付的切片**没有分支可合** —— 分支早随版本 ship 走了，
+   * 产物也已经在主干上。「合并它」不是人能做的事。
+   */
+  delivered: boolean;
+}
+
 
 /** 收集待合并候选所需的依赖（注入 —— core/ 不认识全局单例）。 */
 export interface MergeCandidateSource {
@@ -107,12 +158,15 @@ export async function collectMergeCandidates(
     const branch = source.branchFor(req.sliceId);
 
     // ── D-74：合过的切片不再列为候选 ──────────────────────────
-    const ownTarget = resolveEffectiveTarget(source, req.sliceId, target);
+    //
+    // 落点跟着**交付状态**走（已交付 → 主干；未交付 → 版本分支/它的 tag），
+    // 否则已交付的切片会被反复列为「待合并」（实测 2026-11-30）。
+    const effective = resolveEffectiveTargetFor(source, req.sliceId, target);
     if (
       await alreadyLandedIn(
         source,
         req.sliceId,
-        ownTarget,
+        effective,
         index,
         treeCache,
         deletedCache,
@@ -124,11 +178,47 @@ export async function collectMergeCandidates(
     // ADR-071：**没有分支的切片**也要纳入候选 —— 它可能是
     // 「产物已由人直接提交到目标分支」的切片，合并对它是空操作。
     if (!index.branches.has(branch)) {
+      // ── 已交付的版本：它的切片**没有分支可合** ──────────────────
+      //
+      // 这一版已经 ship 进主干了（ADR-056 §3.5）：版本分支随 ship 走了，
+      // 切片分支也早就合完删了。产物在主干上。
+      //
+      // 「合并它」不是人能做的事 —— 没有分支、产物已在主干。
+      // 但只要**产物还在主干上**，判据就永远成立（ADR-071 的老形状），
+      // 于是它被反复列为「待合并」，人照着敲只会得到
+      // 「走空操作合并」或「产物不在目标分支」。
+      //
+      // 所以：**产物已在其落点上 → 不是待办**。
+      // 这一条只对「已交付」生效 —— 未交付的版本即使产物在版本分支上，
+      // 那也说明它合过了（alreadyLandedIn 会先挡掉），
+      // 真的没合的切片不会被这里误伤（产物不在落点上）。
+      if (effective.delivered) {
+        const landed = await isNoopCandidate(
+          source,
+          req.sliceId,
+          effective,
+          treeCache,
+          deletedCache,
+        );
+        if (landed) continue;
+      }
+
       // 已经空操作合过一次的不再重复列 —— 否则每次 `zelto merge`
       // 都会把它列一遍（产物一直在目标分支上，判据永远成立）。
       if (await hasNoopMergeEvent(source, req.sliceId)) continue;
 
-      const noop = await isNoopCandidate(source, req.sliceId, target, treeCache, deletedCache);
+      // 空操作判据：**产物已经在这个切片的落点上**。
+      //
+      // 落点不是「本次收集的默认目标」而是**切片自己的落点** ——
+      // 否则合进 `version/v1` 的切片会被按 `main` 判，
+      // 在 main 上找不到产物（真的还没合），却被当成「主干的空操作」。
+      const noop = await isNoopCandidate(
+        source,
+        req.sliceId,
+        effective,
+        treeCache,
+        deletedCache,
+      );
       if (noop) {
         candidates.push({
           id: req.sliceId,
@@ -146,8 +236,11 @@ export async function collectMergeCandidates(
     //
     // 「合没合入」走**批量索引**（`git branch --merged <ref>` 一次答完），
     // 不再是每片一次 `merge-base --is-ancestor`。
-    const mergedAlready = target?.branch
-      ? isBranchMergedIntoRef(index, branch, `refs/heads/${target.branch}`, target.dir)
+    //
+    // 比的是**切片自己的落点**（effective.ref）—— 已交付的切片落点是主干，
+    // 未交付的是版本分支。拿「本次收集的默认目标」比会两边都对不上。
+    const mergedAlready = effective.branch
+      ? isBranchMergedIntoRef(index, branch, effective.ref, target?.dir ?? source.repoRoot)
       : index.mergedIntoHead.has(branch);
     if (mergedAlready && !worktreeHasChangesAt(source.worktreePath(req.sliceId))) continue;
 
@@ -167,7 +260,17 @@ export async function collectMergeCandidates(
   return candidates;
 }
 
-/** 列出状态为 approved 的签字请求（真源是 `.zelto/locks/sign-*.json`）。 */
+/**
+ * 列出状态为 approved 的签字请求（真源是 `.zelto/locks/sign-*.json`）。
+ *
+ * **按切片去重** —— 一个切片可能有多条 approved 的签字请求
+ * （重签、或历史上重复发起过）。逐文件收集会让同一个切片在待办里
+ * 出现多次（实测 `v1-sign-review-cli` 出现两次），人点一次就够，
+ * 出现两次是噪音。
+ *
+ * 去重按**签字请求 id 排序取第一条**，保证同一份输入给出同一个结果
+ * （可复现 —— 排序不定的话，「取第一条」随目录读序而变）。
+ */
 async function listApprovedSignRequests(
   source: MergeCandidateSource,
 ): Promise<Array<{ sliceId: string }>> {
@@ -175,66 +278,195 @@ async function listApprovedSignRequests(
   // 而这里只需要「已批准的签字请求」这一个事实。
   const dir = join(source.zeltoDir, 'locks');
   if (!existsSync(dir)) return [];
-  const out: Array<{ sliceId: string }> = [];
+  const bySlice = new Map<string, string>();
   for (const f of readdirSync(dir)) {
     if (!f.startsWith('sign-') || !f.endsWith('.json')) continue;
     try {
       const raw = readFileSync(join(dir, f), 'utf-8');
       const d = JSON.parse(raw.replace(/^\uFEFF/, '')) as {
+        id?: string;
         status?: string;
         sliceId?: string;
       };
       if (d?.status !== 'approved') continue;
       if (typeof d.sliceId !== 'string' || !d.sliceId) continue;
-      out.push({ sliceId: d.sliceId });
+      const id = typeof d.id === 'string' && d.id ? d.id : f;
+      const seen = bySlice.get(d.sliceId);
+      if (seen === undefined || id < seen) bySlice.set(d.sliceId, id);
     } catch {
       // 读不出就跳过（不猜）
     }
   }
-  return out;
+  return [...bySlice.keys()].map((sliceId) => ({ sliceId }));
 }
 
 /**
- * 这个切片**本次应该合到哪**（D-74）。
+ * 这个切片的**落点**（EffectiveTarget）—— 产物该在哪个 ref 上。
  *
- * 显式给了 `--target` → 就按它判（人的显式意图最高）。
- * 没给 → 按切片**自己的归属**判（版本计划成员扫描 → 规格 frontmatter → 兜底主干）。
+ * ── 为什么落点要跟着**交付状态**走 ─────────────────────────────────
  *
- * 为什么不能一律按「本次收集的默认目标」判：
- * 那正是 D-74 的病灶 —— 收集时默认按主仓 HEAD（`main`）判，
- * 而切片合进的是 `version/v1`。两个目标对不上，
- * 已经交付的切片就被反复列为「待合并」。
+ * 归属解析只回答「这片属于哪一版」，不回答「这一版现在到哪一步了」。
+ * 而这两件事合起来才决定落点：
+ *
+ *   version/v1 还在 + 这一版还没合入主干 → 落点是 `version/v1`
+ *   version/v1 还在 + 这一版已经合入主干 → 落点是**主干**（产物该在主干上）
+ *   version/v1 删了 + 这一版还没合入主干 → 落点是**这一版的 tag**
+ *     （tag 是这一版的不可变锚点，D6-C —— 分支可删，锚点不可删）
+ *
+ * 判据全部来自 git 事实与版本计划文件 —— 不猜（C3）。
+ *
+ * @param target 显式指定的目标（`--target`）—— 人的显式意图最高，直接用。
  */
-function resolveEffectiveTarget(
+export function resolveEffectiveTargetFor(
   source: MergeCandidateSource,
   sliceId: string,
   target?: MergeTarget,
-): string | null {
-  if (target?.branch) return target.branch;
-  return ownMergeTargetOf(source, sliceId);
-}
-
-/**
- * 这个切片**自己的**合并目标是哪个分支。
- *
- * 归属解析（ADR-056 §3.2）：版本计划成员扫描 → 规格 frontmatter → 兜底主干。
- *
- * 归属解析不出来 → null（= 兜底主干）→ 与事件里缺 `target` 的历史事件对齐。
- */
-function ownMergeTargetOf(source: MergeCandidateSource, sliceId: string): string | null {
+): EffectiveTarget {
+  const slice = storeSyncRead(source, sliceId);
+  let ownership: SliceOwnership | null = null;
   try {
-    const slice = storeSyncRead(source, sliceId);
-    const ownership = resolveSliceOwnership(sliceId, {
+    ownership = resolveSliceOwnership(sliceId, {
       versionsDir: source.versionsDir,
       specPath: slice?.spec.path ?? null,
     });
-    return ownership.branch;
   } catch {
-    // 归属解析不出来（歧义 / 计划坏了）→ 按主干判。
-    // 不猜 —— 归属不明时，最保守的读法是「合到主干」。
+    // 归属解析不出来 → 兜底主干（与历史事件里缺 `target` 的写法对齐）。
+    ownership = null;
+  }
+
+  // 显式 `--target` → 按它判，不多问。
+  if (target?.branch) {
+    const branchRef = `refs/heads/${target.branch}`;
+    return {
+      branch: target.branch,
+      eventLabel: target.branch,
+      ref: branchRef,
+      refs: [branchRef, ...tagRefsOf(source, ownership)],
+      delivered: false,
+    };
+  }
+
+  // 无版本归属 → 落点是主干当前分支。
+  if (!ownership || ownership.kind !== 'version') {
+    return {
+      branch: null,
+      eventLabel: 'main',
+      ref: 'HEAD',
+      refs: ['HEAD'],
+      delivered: false,
+    };
+  }
+
+  const versionBranch = ownership.branch;
+  const branchRef = `refs/heads/${versionBranch}`;
+  const tagRef = versionTagRefFor(source, ownership.planId, ownership.version);
+
+  // 这一版已经合入主干了吗？按版本计划里的状态判 —— 那是交付状态的权威记录。
+  const versionStatus = versionStatusOf(source, ownership.planId, ownership.version);
+
+  // ── 已交付：这一版的产物已经在主干上了 ──────────────────────────
+  //
+  // 「合进版本分支」与「合进主干」是两件事（D-74）：
+  // 切片合进 `version/v1` 时事件记的 `target` 是 `version/v1`，
+  // 哪怕后来这一版 ship 进了主干 —— 事件说的是**那次合并**。
+  //
+  // 所以事件比对仍按 `version/v1` 比（D-74 不变），
+  // 但**落点**（产物该在哪）是主干 —— 那一版已经 ship 过了。
+  if (versionStatus === 'delivered') {
+    return {
+      branch: null,
+      eventLabel: versionBranch,
+      ref: 'HEAD',
+      refs: ['HEAD', branchRef, ...(tagRef ? [tagRef] : [])],
+      delivered: true,
+    };
+  }
+
+  // 还没交付：落点是版本分支；分支若已不存在，退到这一版的 tag。
+  if (refExists(branchRef, source.repoRoot)) {
+    return {
+      branch: versionBranch,
+      eventLabel: versionBranch,
+      ref: branchRef,
+      refs: [branchRef, ...(tagRef ? [tagRef] : [])],
+      delivered: false,
+    };
+  }
+
+  // 版本分支没了 —— tag 是这一版的不可变锚点（D6-C）。
+  if (tagRef && refExists(tagRef, source.repoRoot)) {
+    return {
+      branch: versionBranch,
+      eventLabel: versionBranch,
+      ref: tagRef,
+      refs: [tagRef, branchRef],
+      delivered: false,
+    };
+  }
+
+  // 版本分支与 tag 都不在：无从判定落点 —— 按「还没进主干」处理，
+  // 落点仍记版本分支（事件比对时用它）。
+  return {
+    branch: versionBranch,
+    eventLabel: versionBranch,
+    ref: branchRef,
+    refs: [branchRef, ...(tagRef ? [tagRef] : [])],
+    delivered: false,
+  };
+}
+
+/** 这个版本的 tag ref（读不到归属或版本 → null）。 */
+function tagRefsOf(
+  source: MergeCandidateSource,
+  ownership: SliceOwnership | null,
+): string[] {
+  if (!ownership || ownership.kind !== 'version') return [];
+  const tagRef = versionTagRefFor(source, ownership.planId, ownership.version);
+  return tagRef ? [tagRef] : [];
+}
+
+/** 这个版本在计划里的状态（读不到 → null = 不知道）。 */
+function versionStatusOf(
+  source: MergeCandidateSource,
+  planId: string,
+  version: string,
+): string | null {
+  try {
+    const plan = readVersionPlans(source.versionsDir).find((p) => p.id === planId);
+    return plan?.versions.find((v) => v.version === version)?.status ?? null;
+  } catch {
     return null;
   }
 }
+
+/**
+ * 这一版的 tag ref（ADR-110）。
+ *
+ * 优先用计划里**人显式钉的** `version.tag`，否则按 `plan-<planId>/v<n>` 派生。
+ * 与 `zelto version ship` 的算法一致 —— 两处必须算出同一个名字，
+ * 否则「交付锚点」与「待合并判据」对不上。
+ */
+function versionTagRefFor(
+  source: MergeCandidateSource,
+  planId: string,
+  version: string,
+): string | null {
+  if (!planId || !version) return null;
+  try {
+    const plan = readVersionPlans(source.versionsDir).find((p) => p.id === planId);
+    const v = plan?.versions.find((x) => x.version === version);
+    if (!v) return null;
+    return `refs/tags/${v.tag ?? planVersionTagName(planId, version)}`;
+  } catch {
+    return null;
+  }
+}
+
+/** 这个 ref 存不存在。 */
+function refExists(ref: string, repoRoot: string): boolean {
+  return git(['rev-parse', '--verify', ref], repoRoot).ok;
+}
+
 
 /** 同步读一个切片（只拿规格路径）。读不到就返回 null。 */
 function storeSyncRead(
@@ -256,23 +488,42 @@ function storeSyncRead(
  *
  * 判据是**事件流**（这个切片合过没有），不是「产物在不在目标上」。
  *
- * 目标要**按切片自己的归属**对齐 —— 合进 `version/v1` 不等于合进 `main`。
+ * 目标要**按切片自己的落点**对齐 —— 合进 `version/v1` 不等于合进 `main`。
  * 事件里记了 `target`，用它比。
+ *
+ * ── 落点要**跟着交付状态走**（实测 2026-11-30）────────────────────────
+ *
+ * 原来落点只按「归属哪个版本分支」判。但版本分支是**可变的**：
+ * 版本交付进主干之后，那条 `version/vN` 分支往往就被删了。
+ * 于是落点解析出来的是一条**不存在的分支** ——
+ *
+ *   - 事件里的 `target: 'version/v1'` 比不上「版本分支」（标签一致，但分支没了）
+ *   - `git ls-tree refs/heads/version/v1` 失败 → 写集核实永远判「缺」
+ *
+ * 结果：**已交付的切片被反复列为「待合并」**。实测 24 条待合并里
+ * 绝大多数是这种 —— 产物早就进了主干，待办却还在叫人去合。
+ *
+ * 所以落点由 {@link resolveEffectiveTargetFor} 解析：已交付 → 主干；
+ * 未交付 → 版本分支（分支没了则退到这一版的 tag）。
  *
  * C4：事件流是追溯的唯一证据载体，这里只读不算新判定。
  */
 async function alreadyLandedIn(
   source: MergeCandidateSource,
   sliceId: string,
-  ownTarget: string | null,
+  effective: EffectiveTarget,
   branchIndex: BranchIndex,
   treeCache: Map<string, RefTree>,
   deletedCache: Map<string, Set<string>>,
   reachableCache: Map<string, Set<string>>,
-): Promise<boolean> {  const history = await mergeHistoryFor(source, sliceId);
+): Promise<boolean> {
+  const history = await mergeHistoryFor(source, sliceId);
   if (history.length === 0) return false; // 从没合过
 
-  const label = ownTarget ?? 'main';
+  // 事件里记的 `target` 是**那次合并**的目标（D-74）：
+  // 合进 `version/v1` 的切片记 `version/v1`，哪怕后来这一版 ship 进了主干。
+  // 所以事件比对用 eventLabel，不是落点。
+  const label = effective.eventLabel;
   for (const h of history) {
     // 事件记了落点 → 直接比
     if (h.target !== undefined) {
@@ -282,10 +533,14 @@ async function alreadyLandedIn(
 
     // 历史事件没记落点 → 用 mergeCommit 的祖先关系验证（git 事实，不猜）
     if (h.mergeCommit) {
-      if (isAncestorOfRef(h.mergeCommit, ownTarget, source.repoRoot, reachableCache)) return true;
+      if (isAncestorOfAnyRef(h.mergeCommit, effective.refs, source.repoRoot, reachableCache)) {
+        return true;
+      }
       // mergeCommit 不在目标上 —— 可能是历史重写/rebase 导致的孤儿 commit。
       // 此时的兜底判据是**产物是否在目标 ref 的树上**（写集核实）。
-      if (await artifactsPresentOn(source, sliceId, ownTarget, treeCache, deletedCache)) return true;
+      if (await artifactsPresentOn(source, sliceId, effective, treeCache, deletedCache)) {
+        return true;
+      }
       continue;
     }
 
@@ -313,15 +568,15 @@ async function mergeHistoryFor(
 }
 
 /**
- * 切片的写集产物是不是已经在目标 ref 的树上。
+ * 切片的写集产物是不是已经在落点的树上。
  *
- * 与 `isNoopCandidate` 同源，但判的是**自己的归属目标**，
+ * 与 `isNoopCandidate` 同源，但判的是**自己的落点**，
  * 且不要求分支缺失 —— 它是「历史事件 + 孤儿 commit」的降级判据。
  */
 async function artifactsPresentOn(
   source: MergeCandidateSource,
   sliceId: string,
-  ownTarget: string | null,
+  effective: EffectiveTarget,
   treeCache: Map<string, RefTree>,
   deletedCache: Map<string, Set<string>>,
 ): Promise<boolean> {
@@ -334,16 +589,20 @@ async function artifactsPresentOn(
   }
   if (writes.length === 0) return false;
 
-  const ref = ownTarget ? `refs/heads/${ownTarget}` : 'HEAD';
-  const { missing } = verifyArtifactsWithTree(writes, ref, source.repoRoot, treeCache, deletedCache);
+  const { missing } = verifyArtifactsWithTree(
+    writes,
+    effective.ref,
+    source.repoRoot,
+    treeCache,
+    deletedCache,
+  );
   return missing.length === 0;
 }
 
 /**
- * 一个 commit 是不是某个 ref 的祖先。
+ * 一个 commit 是不是某些 ref 之一的祖先。
  *
- * ref 用分支名（`version/v1`）或 null（= 主仓 HEAD）。
- * 分支不存在时退化到同名 tag（版本交付后分支可能被删）。
+ * ref 用完整 ref 名（`refs/heads/version/v1`、`refs/tags/plan-…/v1`、`HEAD`）。
  *
  * **批量**：用 `git rev-list <ref>` 一次拿到该 ref 能到达的**全部** commit，
  * 之后「是不是祖先」变成一次 Set 查询。
@@ -352,19 +611,21 @@ async function artifactsPresentOn(
  * 就是几十次子进程启动（`zelto next` 实测这一项占 8 秒）。
  * 判据没变 —— `rev-list` 的可达性集合与 `merge-base --is-ancestor`
  * 问的是同一件事（C3）。
+ *
+ * 多个 ref 一起问（落点可能是「版本分支 + 它的 tag」）：缓存 key 用
+ * 排序后的 ref 列表，同一组 ref 只查一次。
  */
-function isAncestorOfRef(
+function isAncestorOfAnyRef(
   commit: string,
-  ref: string | null,
+  refs: string[],
   repoRoot: string,
   reachableCache: Map<string, Set<string>>,
 ): boolean {
-  const key = ref ?? 'HEAD';
+  const key = refs.join('|');
   let reachable = reachableCache.get(key);
   if (!reachable) {
     reachable = new Set<string>();
-    const targets = ref === null ? ['HEAD'] : [`refs/heads/${ref}`, ...versionTagRefsFor(ref)];
-    for (const target of targets) {
+    for (const target of refs) {
       const res = git(['-c', 'core.quotePath=false', 'rev-list', target], repoRoot);
       if (!res.ok) continue;
       for (const line of res.stdout.split('\n')) {
@@ -375,14 +636,6 @@ function isAncestorOfRef(
     reachableCache.set(key, reachable);
   }
   return reachable.has(commit);
-}
-
-/** `version/<label>` 分支对应的 tag ref 候选（版本交付后分支可能被删）。 */
-function versionTagRefsFor(branch: string): string[] {
-  if (!branch.startsWith('version/')) return [];
-  const label = branch.slice('version/'.length).trim();
-  if (!label) return [];
-  return [`refs/tags/${label}`];
 }
 
 /**
@@ -403,16 +656,26 @@ async function hasNoopMergeEvent(
 }
 
 /**
- * 这个没有分支的切片是不是「产物已在目标分支」的空操作切片（ADR-071）。
+ * 这个没有分支的切片是不是「产物已在落点」的空操作切片（ADR-071）。
  *
  * 判据与 `merge.ts` 的前置守卫同源：**按写集路径核实产物**。
  * 两处必须一致 —— 不一致会出现「不带 id 时列得出来、
  * 带上 id 时说合不了」的分裂。
+ *
+ * ── 落点按**交付状态**走，不是「本次收集的默认目标」────────────────
+ *
+ * 这一条是实测 2026-11-30 那批 24 条假待办的病根：
+ * 合进 `version/v1` 的切片被按 `main` 核实 —— 在 main 上找不到它的产物
+ * （真的还没合进 main），于是判「不是空操作」→ 列成「待合并」。
+ * 人照着敲 `zelto merge <id>` → 报「既没有分支，产物也不在目标分支」。
+ *
+ * 落点必须是**切片自己的落点**：未交付 → 版本分支（分支没了则它的 tag）；
+ * 已交付 → 主干。
  */
 async function isNoopCandidate(
   source: MergeCandidateSource,
   sliceId: string,
-  target?: MergeTarget,
+  effective: EffectiveTarget,
   treeCache: Map<string, RefTree> = new Map(),
   deletedCache: Map<string, Set<string>> = new Map(),
 ): Promise<{ writes: string[] } | null> {
@@ -426,9 +689,13 @@ async function isNoopCandidate(
   }
   if (writes.length === 0) return null;
 
-  const repoRoot = target?.dir ?? source.repoRoot;
-  const targetRef = target?.branch ? `refs/heads/${target.branch}` : 'HEAD';
-  const { missing } = verifyArtifactsWithTree(writes, targetRef, repoRoot, treeCache, deletedCache);
+  const { missing } = verifyArtifactsWithTree(
+    writes,
+    effective.ref,
+    source.repoRoot,
+    treeCache,
+    deletedCache,
+  );
   if (missing.length > 0) return null;
   return { writes };
 }
