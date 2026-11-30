@@ -35,6 +35,7 @@ import {
 import { commandsByGroup, findCommand, usageOf, groupCommandIndex, paramListOf, ESSENTIAL_GROUPS, COMMAND_CATALOG, COMMAND_GROUPS, type CommandInfo } from './catalog.js';
 import { colors, formatSection, formatKeyValue, formatWarning } from '../color.js';
 import { getDefaultFormatter } from '../output-formatter.js';
+import { VERSION } from '../version.js';
 import { writeOutput } from '../output.js';
 
 // ─── next ────────────────────────────────────────────────────────────────────
@@ -580,6 +581,7 @@ export function renderL1Overview(
   const lines: string[] = [];
   lines.push('');
   lines.push(colors.bold('zelto — AI Programming Cockpit'));
+  lines.push(colors.dim(`版本 ${VERSION}`));
   lines.push('');
   lines.push(colors.cyan('Usage:'));
   lines.push('  zelto <command> [options]');
@@ -608,6 +610,13 @@ export function renderL1Overview(
   }
   lines.push(colors.dim('Run "zelto help <command>" for command help, "zelto help <command> <param>" for parameter help.'));
   lines.push(colors.dim('Use ".." to go up, "top" to return to overview.'));
+  lines.push('');
+  lines.push(colors.cyan('示例:'));
+  lines.push('  zelto init                     初始化 .zelto/ 目录');
+  lines.push('  zelto create my-slice --title "标题"   创建一个切片');
+  lines.push('  zelto next                     看眼下该做什么');
+  lines.push('  zelto help create              看某个命令的详细说明');
+  lines.push('');
   lines.push(colors.dim('Configuration: .zelto/config.yaml'));
   lines.push(colors.dim('Policy:        policy/policy.yaml'));
   return lines.join('\n');

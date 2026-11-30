@@ -146,7 +146,7 @@ export async function runCLI(argv: string[]): Promise<number> {
     return 0;
   }
 
-  if (!cmd || cmd === '--help') {
+  if (!cmd || cmd === '--help' || cmd === '-h') {
     return commands.help?.([]) ?? 0;
   }
 
