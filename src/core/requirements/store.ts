@@ -30,6 +30,10 @@ export class RequirementStore {
       `supersedes: ${doc.supersedes ?? ''}`,
       `createdAt: ${doc.createdAt}`,
       `confirmedAt: ${doc.confirmedAt ?? ''}`,
+      // ADR-146 决策四：作废理由与作废时刻跟着状态一起落盘 ——
+      // 「作废了」与「为什么作废」是两回事，后者是人的决定，得留痕。
+      `discardReason: ${doc.discardReason ?? ''}`,
+      `discardedAt: ${doc.discardedAt ?? ''}`,
       '---',
       '',
     ].join('\n');
@@ -95,6 +99,9 @@ export class RequirementStore {
       acceptanceCriteria,
       createdAt: fm.createdAt ?? new Date().toISOString(),
       confirmedAt: fm.confirmedAt && fm.confirmedAt !== '' ? fm.confirmedAt : null,
+      // ADR-146 决策四：作废理由/时刻；老文档没有这两个字段 → null。
+      discardReason: fm.discardReason && fm.discardReason !== '' ? fm.discardReason : null,
+      discardedAt: fm.discardedAt && fm.discardedAt !== '' ? fm.discardedAt : null,
     };
   }
 

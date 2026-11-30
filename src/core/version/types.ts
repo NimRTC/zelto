@@ -56,20 +56,26 @@ export interface Version {
   adoptedAt?: string;
 }
 
+export type VersionPlanStatus = 'draft' | 'confirmed' | 'superseded' | 'discarded';
+
 export interface VersionPlan {
   id: string;
   designId: string;
   title: string;
   versions: Version[];
-  status: 'draft' | 'confirmed';
+  status: VersionPlanStatus;
   createdAt: string;
   confirmedAt: string | null;
+  /** 作废理由（ADR-146 决策四）；没给理由为 null */
+  discardReason?: string | null;
+  /** 作废时刻（ISO 时间）；未作废为 null */
+  discardedAt?: string | null;
 }
 
 export interface VersionSummary {
   id: string;
   title: string;
   versionCount: number;
-  status: 'draft' | 'confirmed';
+  status: VersionPlanStatus;
   createdAt: string;
 }

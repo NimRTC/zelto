@@ -115,6 +115,9 @@ function renderReportDataMarkdown(data: ReportData): string {
   lines.push(`- Total: ${data.requirements.total}`);
   lines.push(`- Confirmed: ${data.requirements.confirmed}`);
   lines.push(`- Draft: ${data.requirements.draft}`);
+  // ADR-146：作废的必须单列 —— 不列的话总数对不上（total ≠ confirmed + draft），
+  // 人会以为报告算错了，而真相是「有第三条被作废的」。
+  lines.push(`- Discarded: ${data.requirements.discarded}`);
   lines.push('');
 
   // Designs
@@ -123,6 +126,7 @@ function renderReportDataMarkdown(data: ReportData): string {
   lines.push(`- Total: ${data.designs.total}`);
   lines.push(`- Confirmed: ${data.designs.confirmed}`);
   lines.push(`- Draft: ${data.designs.draft}`);
+  lines.push(`- Discarded: ${data.designs.discarded}`);
   lines.push('');
 
   // Plans
@@ -131,6 +135,7 @@ function renderReportDataMarkdown(data: ReportData): string {
   lines.push(`- Total: ${data.plans.total}`);
   lines.push(`- Confirmed: ${data.plans.confirmed}`);
   lines.push(`- Draft: ${data.plans.draft}`);
+  lines.push(`- Discarded: ${data.plans.discarded}`);
   lines.push('');
 
   // Slices

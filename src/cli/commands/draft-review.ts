@@ -118,12 +118,22 @@ export function renderReview(
   facts: DraftFacts,
   previousFacts: DraftFacts | null,
   fullText: string | null,
+  discardReason: string | null = null,
+  discardedAt: string | null = null,
 ): string {
   const out: string[] = [];
 
   out.push('');
   out.push(`  ${colors.bold(colors.cyan(KIND_LABEL[review.kind]))} ${review.id} · ${review.status}`);
   out.push(`  ${colors.dim('─'.repeat(56))}`);
+
+  // ADR-146 决策四：作废的理由要看得见。
+  if (review.status === 'discarded') {
+    out.push('');
+    out.push(`  ${colors.bold('作废')}`);
+    out.push(`    ${colors.dim('时间：')}${discardedAt ?? colors.dim('（未记录）')}`);
+    out.push(`    ${colors.dim('理由：')}${discardReason ?? colors.dim('（未给理由）')}`);
+  }
 
   out.push('');
   out.push(`  ${colors.bold('摘要')}`);
@@ -195,6 +205,14 @@ function groupPoints(points: DecisionPoint[]): Map<string, DecisionPoint[]> {
 export interface ShowOptions {
   diff?: boolean;
   full?: boolean;
+  /**
+   * ADR-146 决策四：作废理由。
+   *
+   * 作废是**人做的决定**，理由得看得见 —— 否则事后只看到「它被作废了」，
+   * 看不到「为什么」，追溯链就少了一环。
+   */
+  discardReason?: string | null;
+  discardedAt?: string | null;
 }
 
 /**
@@ -211,6 +229,9 @@ export async function showDraft(
   let status: string;
   let facts: DraftFacts;
   let fullText: string;
+  // ADR-146 决策四：作废理由/时刻（未作废为 null）。
+  let discardReason: string | null = null;
+  let discardedAt: string | null = null;
 
   try {
     if (kind === 'requirement') {
@@ -223,6 +244,8 @@ export async function showDraft(
       status = doc.status;
       facts = requirementFacts(doc);
       fullText = doc.spec;
+      discardReason = doc.discardReason ?? null;
+      discardedAt = doc.discardedAt ?? null;
     } else if (kind === 'design') {
       const store = new DesignStore(ZELTO_DIR);
       if (!(await store.exists(id))) {
@@ -233,6 +256,8 @@ export async function showDraft(
       status = doc.status;
       facts = designFacts(doc);
       fullText = doc.body;
+      discardReason = doc.discardReason ?? null;
+      discardedAt = doc.discardedAt ?? null;
     } else {
       const store = new VersionStore(ZELTO_DIR);
       if (!(await store.exists(id))) {
@@ -243,6 +268,8 @@ export async function showDraft(
       status = plan.status;
       facts = planFacts(plan);
       fullText = '';
+      discardReason = plan.discardReason ?? null;
+      discardedAt = plan.discardedAt ?? null;
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -275,6 +302,9 @@ export async function showDraft(
       changedCount: review.changedCount,
       revisionCount: review.revisionCount,
       diff: review.diff,
+      // ADR-146 决策四：作废理由/时刻也要在机器可读输出里。
+      discardReason,
+      discardedAt,
     });
     return 0;
   }
@@ -285,6 +315,8 @@ export async function showDraft(
     facts,
     showDiff ? previousFacts : null,
     opts.full ? fullText : null,
+    discardReason,
+    discardedAt,
   );
   process.stdout.write(text + '\n');
 

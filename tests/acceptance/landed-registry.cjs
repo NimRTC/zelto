@@ -58,6 +58,56 @@ function loadRegistry() {
 }
 
 /**
+ * 还原 git porcelain 路径里的引号 / 八进制转义。
+ *
+ * 为什么需要：git 在 `core.quotepath` 打开时（默认）会把非 ASCII 路径
+ * 转义成 `"docs/zelto-\345\234\272..."` 这样的形式。
+ * 登记表里存的是**字面路径**（`docs/zelto-场景功能地图.md`），
+ * 所以拿转义形态去查表 —— **永远查不到**。
+ *
+ * 这不是洁癖：查不到意味着**豁免失效**，
+ * 而豁免失效的方向取决于写集 —— 落进写集的非 ASCII 路径会被误判成越界，
+ * 越界的非 ASCII 路径则会被 `inWriteSet` 漏放。两头都错。
+ *
+ * 之前只有 4 份验收文件各自抄了一份解码函数，
+ * `adr-135` / `adr-136` 抄漏了 —— 于是它们一直在**看不见**中文路径的写集越界。
+ * 现在解码收敛到这张表（ADR-144 的单一真源）里，谁用都自动拿到正确行为。
+ *
+ * ── 为什么分隔符要「两种都认」 ──────────────────────────────────────
+ *
+ * git 的转义形态用 `\` 作转义符：`docs/zelto-\345\234\272...md`。
+ * 但 `adr-135` / `adr-136` 为了把 Windows 路径分隔符统一成 `/`，
+ * 做了 `.replace(/\\/g, '/')` —— 这一步**顺手把转义符也换掉了**：
+ * `docs/zelto-/345/234/272...md`。
+ *
+ * 两种形态都得认，否则总有一份验收文件永远匹配不上。
+ *
+ * 怎么区分「真路径分隔符」与「被换掉的转义符」：
+ * git 转义形态里，非 ASCII 字节是**连续**转义的 ——
+ * 于是出现「分隔符 + 3 位八进制」**连着来**的串。
+ * 真的路径分隔符后面跟 3 位数字再跟一个分隔符，可能性极低。
+ * 所以判据是：**存在连续 2 组以上**才认为这是转义形态。
+ *
+ * 解错了也不会坏事：解出来的候选必须**命中登记表里的某条路径**才生效，
+ * 而登记表是白名单 —— 解错等于查不到，等于没豁免（fail closed）。
+ *
+ * @param {string} p porcelain 路径
+ * @returns {string} 字面路径
+ */
+function decodeGitPath(p) {
+  const trimmed = p.replace(/^"|"$/g, '');
+  // 连续 2 组以上的「分隔符 + 3 位八进制」才当作转义串。
+  if (!/(?:[\\/][0-7]{3}){2,}/.test(trimmed)) return trimmed;
+  return trimmed.replace(/(?:[\\/][0-7]{3})+/g, (run) => {
+    const bytes = [];
+    for (const m of run.matchAll(/[\\/]([0-7]{3})/g)) {
+      bytes.push(Number.parseInt(m[1], 8));
+    }
+    return Buffer.from(bytes).toString('utf8');
+  });
+}
+
+/**
  * 某个验收套件的豁免视图。
  *
  * @param {string} suite 套件名（验收测试目录名）
@@ -94,11 +144,19 @@ function exemptFor(suite, root = ROOT) {
      *
      * `exists` 模式要查文件系统 —— 路径不存在就不豁免，
      * 这样白名单写错名字会**当场报错**而不是悄悄放行。
+     *
+     * 传入的路径可能是 git 的**转义形态**（含八进制转义与非 ASCII 路径），
+     * 所以这里同时用字面形态与解码形态查表 —— 两种形态都查，
+     * 免得哪份验收文件忘了解码就静默失效。
      */
     isExempt(p) {
-      if (always.has(p)) return true;
-      if (exists.has(p) && fs.existsSync(path.join(root, p))) return true;
-      return prefixes.some((pre) => p.startsWith(pre));
+      const candidates = p === decodeGitPath(p) ? [p] : [p, decodeGitPath(p)];
+      for (const c of candidates) {
+        if (always.has(c)) return true;
+        if (exists.has(c) && fs.existsSync(path.join(root, c))) return true;
+        if (prefixes.some((pre) => c.startsWith(pre))) return true;
+      }
+      return false;
     },
   };
 }
@@ -120,4 +178,4 @@ function allPaths() {
   return loadRegistry().entries.map((e) => e.path);
 }
 
-module.exports = { exemptFor, ownersOf, allPaths, REGISTRY_PATH, ROOT };
+module.exports = { exemptFor, ownersOf, allPaths, decodeGitPath, REGISTRY_PATH, ROOT };

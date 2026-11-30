@@ -155,6 +155,24 @@ function draftEventKey(kind: string, id: string): string {
 }
 
 /**
+ * 从命令行参数里取 `--reason "<说明>"` 的值（ADR-146 决策四）。
+ *
+ * 为什么理由**可选**：不强制人写字。但**给了就一定存** ——
+ * 给了不存等于没给。
+ *
+ * 为什么不用 `args.slice(2).join(' ')` 那样「剩下的都是理由」：
+ * 那样的话 `--reason` 后面跟任何 flag 都会被当成理由文本。
+ * 显式取 `--reason` 的下一个参数更精确。
+ */
+function extractReasonArg(args: string[]): string | null {
+  const idx = args.indexOf('--reason');
+  if (idx === -1) return null;
+  const value = args[idx + 1];
+  if (!value || value.startsWith('--')) return null;
+  return value;
+}
+
+/**
  * 版本级验收：在主仓跑项目自己的门禁命令。
  *
  * 判据是「合入主干之后的整体能不能过验收」，所以：
@@ -281,6 +299,7 @@ register('require', async (args) => {
     f.out('       zelto require list');
     f.out('       zelto require show <id>   摘要 + 决策点 + 差异');
     f.out('       zelto require confirm <id>');
+    f.out('       zelto require discard <id> [--reason "<说明>"]');
     f.out('       zelto require refine <id> <feedback>');
     return 1;
   }
@@ -320,6 +339,18 @@ register('require', async (args) => {
       return 1;
     }
     const doc = await reqStore.read(id);
+    // ADR-146 决策二：`discarded` 是终态 —— 作废的需求不能再被批准。
+    //
+    // 为什么单独挡它：作废 = 「这条需求不需要实现了」。
+    // 把它又确认成 approved，等于**抽掉作废决定**，
+    // 人会重新看到一条待办，却不知道它已经被判过死刑。
+    if (doc.status === 'discarded') {
+      f.error(
+        'INVALID_STATE',
+        `Requirement "${id}" is discarded. Discarded requirements cannot be confirmed.`,
+      );
+      return 1;
+    }
     doc.status = 'confirmed';
     doc.confirmedAt = new Date().toISOString();
     await reqStore.save(doc);
@@ -329,6 +360,50 @@ register('require', async (args) => {
       title: doc.title,
     });
     f.success(`Requirement "${id}" confirmed.`);
+    return 0;
+  }
+
+  // ADR-146 决策四：作废草稿 —— 「这条需求不需要再实现了」。
+  //
+  // 为什么要这条路（而不是直接确认）：确认的语义是
+  // 「这是人批准的出处，下面的代码都该能追溯到这里」。
+  // 而已实现的活下面**什么都没有** —— 确认它会造出
+  // 「已批准但无下游」的假批准（追溯链里有一条指向空的边）。
+  if (subcmd === 'discard') {
+    const id = args[1];
+    if (!id || id.startsWith('--')) {
+      f.error('USAGE', 'Usage: zelto require discard <id> [--reason "<说明>"]');
+      return 1;
+    }
+    const reqStore = new RequirementStore(ZELTO_DIR);
+    if (!(await reqStore.exists(id))) {
+      f.error('NOT_FOUND', `Requirement "${id}" not found.`);
+      return 1;
+    }
+    const doc = await reqStore.read(id);
+    // 决策二：只有草稿能作废。已确认的需求可能已经有切片引用它 ——
+    // 作废它等于抽掉已有代码的追溯出处，那是「改历史」不是「清理待办」。
+    if (doc.status !== 'draft') {
+      f.error(
+        'INVALID_STATE',
+        `Requirement "${id}" is ${doc.status}. Only draft requirements can be discarded.`,
+      );
+      return 1;
+    }
+    const reason = extractReasonArg(args);
+    doc.status = 'discarded';
+    doc.discardReason = reason;
+    doc.discardedAt = new Date().toISOString();
+    await reqStore.save(doc);
+    // 决策五：作废是**人做的决定** —— 决定要留痕（事件流，C4）。
+    await events.append(draftEventKey('requirement', id), 'draft.discarded', 'zelto', {
+      kind: 'requirement',
+      id,
+      title: doc.title,
+      reason: reason ?? '',
+    });
+    f.success(`Requirement "${id}" discarded.`);
+    if (reason) f.out(`   Reason: ${reason}`);
     return 0;
   }
 
@@ -413,6 +488,9 @@ register('require', async (args) => {
     supersedes: null,
     createdAt: new Date().toISOString(),
     confirmedAt: null,
+    // ADR-146 决策四：新草稿一律从「未作废」开始。
+    discardReason: null,
+    discardedAt: null,
   };
 
   const reqStore = new RequirementStore(ZELTO_DIR);
@@ -444,6 +522,7 @@ register('design', async (args) => {
     f.out('       zelto design list');
     f.out('       zelto design show <id>   摘要 + 决策点 + 差异');
     f.out('       zelto design confirm <id>');
+    f.out('       zelto design discard <id> [--reason "<说明>"]');
     f.out('       zelto design refine <id> <feedback>');
     f.out('       zelto design patch <id> --module <name> --path <glob>   修正已确认设计的模块字段');
     return 1;
@@ -484,6 +563,14 @@ register('design', async (args) => {
       return 1;
     }
     const doc = await designStore.read(id);
+    // ADR-146 决策二：`discarded` 是终态 —— 作废的设计不能再被批准。
+    if (doc.status === 'discarded') {
+      f.error(
+        'INVALID_STATE',
+        `Design "${id}" is discarded. Discarded designs cannot be confirmed.`,
+      );
+      return 1;
+    }
     doc.status = 'confirmed';
     doc.confirmedAt = new Date().toISOString();
     await designStore.save(doc);
@@ -493,6 +580,44 @@ register('design', async (args) => {
       title: doc.title,
     });
     f.success(`Design "${id}" confirmed.`);
+    return 0;
+  }
+
+  // ADR-146 决策四：作废设计草稿（与 requirement 对称 —— 决策四说三类对称）。
+  if (subcmd === 'discard') {
+    const id = args[1];
+    if (!id || id.startsWith('--')) {
+      f.error('USAGE', 'Usage: zelto design discard <id> [--reason "<说明>"]');
+      return 1;
+    }
+    const designStore = new DesignStore(ZELTO_DIR);
+    if (!(await designStore.exists(id))) {
+      f.error('NOT_FOUND', `Design "${id}" not found.`);
+      return 1;
+    }
+    const doc = await designStore.read(id);
+    // 决策二：只有草稿能作废。
+    if (doc.status !== 'draft') {
+      f.error(
+        'INVALID_STATE',
+        `Design "${id}" is ${doc.status}. Only draft designs can be discarded.`,
+      );
+      return 1;
+    }
+    const reason = extractReasonArg(args);
+    doc.status = 'discarded';
+    doc.discardReason = reason;
+    doc.discardedAt = new Date().toISOString();
+    await designStore.save(doc);
+    // 决策五：作废是人的决定 —— 留痕（C4）。
+    await events.append(draftEventKey('design', id), 'draft.discarded', 'zelto', {
+      kind: 'design',
+      id,
+      title: doc.title,
+      reason: reason ?? '',
+    });
+    f.success(`Design "${id}" discarded.`);
+    if (reason) f.out(`   Reason: ${reason}`);
     return 0;
   }
 
@@ -612,6 +737,9 @@ register('design', async (args) => {
     supersedes: null,
     createdAt: new Date().toISOString(),
     confirmedAt: null,
+    // ADR-146 决策四：新草稿一律从「未作废」开始。
+    discardReason: null,
+    discardedAt: null,
   };
 
   const designStore = new DesignStore(ZELTO_DIR);
@@ -825,6 +953,7 @@ register('plan', async (args) => {
     f.out('       zelto plan list');
     f.out('       zelto plan show <id>   摘要 + 决策点 + 差异');
     f.out('       zelto plan confirm <id>');
+    f.out('       zelto plan discard <id> [--reason "<说明>"]');
     f.out('       zelto plan add-version <id> <description>');
     f.out('       zelto plan version <id> <v> --description <text> [--depends-on <v>] [--slice <id>...]');
     f.out('       zelto plan patch <id> --version <v> [--add-slice <id> | --remove-slice <id> | --slice <id> --write <p>...]');
@@ -870,6 +999,15 @@ register('plan', async (args) => {
       return 1;
     }
     const plan = await versionStore.read(id);
+
+    // ADR-146 决策二：`discarded` 是终态 —— 作废的计划不能再被批准。
+    if (plan.status === 'discarded') {
+      f.error(
+        'INVALID_STATE',
+        `Plan "${id}" is discarded. Discarded plans cannot be confirmed.`,
+      );
+      return 1;
+    }
 
     // ── 确认前校验计划里的标识符 ──
     //
@@ -935,6 +1073,45 @@ register('plan', async (args) => {
       f.out(`   zelto spec draft ${sliceId}   →   zelto spec confirm ${sliceId}`);
     }
     f.out('确认完再跑 zelto version start —— 没有确认过的规格不会被冻结。');
+    return 0;
+  }
+
+  // ADR-146 决策四：作废计划草稿（与 requirement / design 对称）。
+  if (subcmd === 'discard') {
+    const id = args[1];
+    if (!id || id.startsWith('--')) {
+      f.error('USAGE', 'Usage: zelto plan discard <id> [--reason "<说明>"]');
+      return 1;
+    }
+    const versionStore = new VersionStore(ZELTO_DIR);
+    if (!(await versionStore.exists(id))) {
+      f.error('NOT_FOUND', `Plan "${id}" not found.`);
+      return 1;
+    }
+    const plan = await versionStore.read(id);
+    // 决策二：只有草稿能作废。已确认的计划可能已经有切片在跑 ——
+    // 作废它等于抽掉已有代码的追溯出处。
+    if (plan.status !== 'draft') {
+      f.error(
+        'INVALID_STATE',
+        `Plan "${id}" is ${plan.status}. Only draft plans can be discarded.`,
+      );
+      return 1;
+    }
+    const reason = extractReasonArg(args);
+    plan.status = 'discarded';
+    plan.discardReason = reason;
+    plan.discardedAt = new Date().toISOString();
+    await versionStore.save(plan);
+    // 决策五：作废是人的决定 —— 留痕（C4）。
+    await events.append(draftEventKey('plan', id), 'draft.discarded', 'zelto', {
+      kind: 'plan',
+      id,
+      title: plan.title,
+      reason: reason ?? '',
+    });
+    f.success(`Plan "${id}" discarded.`);
+    if (reason) f.out(`   Reason: ${reason}`);
     return 0;
   }
 
@@ -1044,6 +1221,9 @@ register('plan', async (args) => {
     status: 'draft',
     createdAt: new Date().toISOString(),
     confirmedAt: null,
+    // ADR-146 决策四：新草稿一律从「未作废」开始。
+    discardReason: null,
+    discardedAt: null,
   };
 
   const versionStore = new VersionStore(ZELTO_DIR);

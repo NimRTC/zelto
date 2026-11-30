@@ -28,6 +28,9 @@ function stateColor(state: string): string {
 }
 
 function statusIcon(status: string): string {
+  // ADR-146：`discarded` 是终态 —— 图标要能一眼看出「这条被作废了」，
+  // 而不是跟「还没确认」共用一个 📝。
+  if (status === 'discarded') return '🚫';
   return status === 'confirmed' ? '✅' : '📝';
 }
 

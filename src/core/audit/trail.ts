@@ -162,6 +162,11 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
         ? ` — versions: ${(e.payload.versions as string[]).join(', ')}`
         : ''
     }`,
+  // ADR-146 决策五：作废是人做的决定 —— 审计里要能看出**为什么**。
+  'draft.discarded': (e) =>
+    `Draft discarded by human: ${String(e.payload?.kind ?? '?')} "${String(e.payload?.title ?? '')}"${
+      e.payload?.reason ? ` — reason: ${String(e.payload.reason)}` : ''
+    }`,
   'contract.evolution_checked': (e) =>
     `Contract evolution checked — ${String(e.payload?.contracts ?? 0)} contract(s), ${String(e.payload?.breaking ?? 0)} breaking`,
   'contract.baseline_updated': (e) =>

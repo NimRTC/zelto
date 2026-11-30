@@ -1,0 +1,118 @@
+{
+  "id": "plan-1795507341754",
+  "designId": "dsg-1795507136282",
+  "title": "0.7.1 版本追溯与交付一致性修复",
+  "versions": [
+    {
+      "version": "v1",
+      "dependsOn": [],
+      "description": "第一个版本：核心功能，完成版本号更新与一致性校验，并搭建验收测试编排基础",
+      "slices": [
+        {
+          "id": "v1-version-align",
+          "module": "3. 版本一致性与元数据对齐",
+          "title": "版本号更新与一致性校验脚本",
+          "writes": [
+            "package.json",
+            "package-lock.json",
+            "scripts/version-check.mjs"
+          ],
+          "specPath": "specs/slices/v1-version-align.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-acceptance-triage",
+          "module": "2. 验收测试编排与集成断点修复",
+          "title": "验收测试编排与基础集成断点修复",
+          "writes": [
+            "scripts/test.mjs",
+            "tests/**/*.test.ts"
+          ],
+          "specPath": "specs/slices/v1-acceptance-triage.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v1/",
+      "status": "delivered",
+      "baseCommit": "426e5886e71a1cb2517485801e8fda3a29eb1882",
+      "adopted": true,
+      "adoptedAt": "2026-11-30T11:42:36.691Z",
+      "tag": "plan-1795507341754/v1"
+    },
+    {
+      "version": "v2",
+      "dependsOn": [
+        "v1"
+      ],
+      "description": "第二个版本：补充 Git Tag 命名空间治理与 ADR 追溯回填，完善可追溯性",
+      "slices": [
+        {
+          "id": "v2-tag-namespace",
+          "module": "1. Git Tag 命名空间治理",
+          "title": "Git Tag 命名空间治理与存量迁移",
+          "writes": [
+            "scripts/tag-namespace.mjs",
+            "scripts/tag-map.json",
+            "docs/tag-namespace.md"
+          ],
+          "specPath": "specs/slices/v2-tag-namespace.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-adr-trace",
+          "module": "4. ADR-102/103/104 追溯回填",
+          "title": "ADR 追溯回填与自动校验",
+          "writes": [
+            "docs/adr/adr-102*.md",
+            "docs/adr/adr-103*.md",
+            "docs/adr/adr-104*.md",
+            "scripts/adr-trace-check.mjs",
+            "docs/*.md"
+          ],
+          "specPath": "specs/slices/v2-adr-trace.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v2/",
+      "status": "integrated",
+      "baseCommit": "84be3ce3c9afc260ec220314f934c1d2a813b8b9"
+    },
+    {
+      "version": "v3",
+      "dependsOn": [
+        "v2"
+      ],
+      "description": "第三个版本：发布收口与 CI/CD 兼容，串联全部检查作为发布闸门",
+      "slices": [
+        {
+          "id": "v3-release-gate",
+          "module": "5. 发布收口与 CI/CD 兼容",
+          "title": "发布预检串联（build.mjs --release）",
+          "writes": [
+            "scripts/build.mjs"
+          ],
+          "specPath": "specs/slices/v3-release-gate.md",
+          "state": "draft"
+        },
+        {
+          "id": "v3-cicd-compat",
+          "module": "5. 发布收口与 CI/CD 兼容",
+          "title": "构建脚本适配与兼容性验证",
+          "writes": [
+            "scripts/build-dist.mjs",
+            "scripts/build-lock.mjs"
+          ],
+          "specPath": "specs/slices/v3-cicd-compat.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v3/",
+      "status": "delivered",
+      "baseCommit": "b61c1186309dec34963269f158ba6b913b4faf65",
+      "tag": "plan-0.7.1/v3"
+    }
+  ],
+  "status": "confirmed",
+  "createdAt": "2026-11-24T08:02:21.754Z",
+  "confirmedAt": "2026-11-24T09:45:28.572Z"
+}

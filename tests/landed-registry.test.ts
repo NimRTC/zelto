@@ -47,8 +47,9 @@ const REGISTRY_PATH = join(ACCEPTANCE_DIR, 'landed-registry.json');
 // 登记表消费者是 CommonJS（验收测试是 `.cjs`），这里用 `createRequire` 引入**同一份**实现 ——
 // 守的必须是真源，不是另抄一份判定逻辑。
 const registryRequire = createRequire(join(ROOT, 'tests', 'acceptance', 'landed-registry.cjs'));
-const { exemptFor } = registryRequire('./landed-registry.cjs') as unknown as {
+const { exemptFor, decodeGitPath } = registryRequire('./landed-registry.cjs') as unknown as {
   exemptFor: (suite: string, root?: string) => { isExempt: (p: string) => boolean };
+  decodeGitPath: (p: string) => string;
 };
 
 /** 豁免模式。 */
@@ -235,4 +236,63 @@ test('登记表：前缀豁免的套件名真实存在', () => {
     }
   }
   assert.deepEqual(problems, [], problems.join('\n'));
+});
+
+// ── ④ 非 ASCII 路径的解码（写集守卫的假阴性防线）──────────────────────
+
+test('解码：git 的八进制转义形态还原成字面路径', () => {
+  // git 在 `core.quotepath` 打开时（默认）把非 ASCII 路径转义成
+  // `"docs/zelto-\345\234\272..."`。登记表存的是**字面路径**，
+  // 拿转义形态去查表 —— 永远查不到。
+  //
+  // 后果不是「多报」而是**两头都错**：
+  //   · 落进写集的非 ASCII 路径 → 被误判成越界；
+  //   · 越界的非 ASCII 路径     → 写集判据漏放（假阴性，更危险）。
+  //
+  // 这条测试守的就是那个假阴性。
+  assert.equal(
+    decodeGitPath('"docs/zelto-\\345\\234\\272\\346\\231\\257\\345\\212\\237\\350\\203\\275\\345\\234\\260\\345\\233\\276.md"'),
+    'docs/zelto-场景功能地图.md',
+  );
+  assert.equal(decodeGitPath('"docs/zelto-\\351\\241\\271\\347\\233\\256\\347\\233\\256\\346\\240\\207.md"'), 'docs/zelto-项目目标.md');
+});
+
+test('解码：被 Windows 分隔符归一化过的转义形态也能还原', () => {
+  // `adr-135` / `adr-136` 为了统一路径分隔符做了 `.replace(/\\/g, '/')` ——
+  // 这一步**顺手把 git 的转义符也换掉了**：`\345` → `/345`。
+  // 于是同一份 git 输出有**两种**形态，登记表必须两种都认。
+  assert.equal(
+    decodeGitPath('"docs/zelto-/345/234/272/346/231/257/345/212/237/350/203/275/345/234/260/345/233/276.md"'),
+    'docs/zelto-场景功能地图.md',
+  );
+});
+
+test('解码：普通 ASCII 路径原样返回（不误伤）', () => {
+  // 解码器不得把正常路径改坏 —— 改坏了就是把「豁免」变成「不豁免」，
+  // 于是所有历史套件一起红。
+  assert.equal(decodeGitPath('src/core/events/stream.ts'), 'src/core/events/stream.ts');
+  assert.equal(decodeGitPath('docs/adr/adr-146-planning-draft-discarded.md'), 'docs/adr/adr-146-planning-draft-discarded.md');
+  // 路径里带 3 位数字的目录名不该被当成转义串
+  assert.equal(decodeGitPath('src/a/345/b.ts'), 'src/a/345/b.ts');
+});
+
+test('豁免：非 ASCII 路径的转义形态也能命中登记表', () => {
+  // 端到端：把 git 的原始输出喂给 `isExempt`，必须命中。
+  // 这条是本次缺陷的直接回归 —— 修之前它返回 false。
+  const chinese = registry.entries.find((e) => /[^\x00-\x7F]/.test(e.path));
+  assert.ok(chinese, '登记表里应有非 ASCII 路径（否则这条测试没意义）');
+
+  // git 的转义规则：**逐字节**，非 ASCII 字节写成 `\NNN`（三位八进制），
+  // ASCII 字节原样保留。
+  const escaped =
+    `"${[...chinese.path]
+      .flatMap((ch) => [...Buffer.from(ch, 'utf8')].map((b) => b))
+      .map((b) => (b < 0x80 ? String.fromCharCode(b) : `\\${b.toString(8).padStart(3, '0')}`))
+      .join('')}"`;
+
+  const suite = Object.keys(chinese.exempt)[0];
+  assert.ok(
+    exemptFor(suite, ROOT).isExempt(escaped),
+    `转义形态「${escaped}」应命中登记表里的「${chinese.path}」`,
+  );
 });

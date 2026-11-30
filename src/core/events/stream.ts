@@ -77,6 +77,8 @@ export const EVENT_TYPES = [
   'draft.created',
   'draft.revised',
   'draft.confirmed',
+  // ADR-146 决策五：草稿「作废」是**人做的决定**，决定要留痕（C4）。
+  'draft.discarded',
   'contract.evolution_checked',
   'contract.baseline_updated',
   'version.regression_recorded',

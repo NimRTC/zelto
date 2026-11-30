@@ -430,6 +430,30 @@ describe('analyzeReport', () => {
       assert.equal(result.plans.confirmed, 1);
       assert.equal(result.plans.draft, 1);
     });
+
+    // ADR-146：作废的必须**单独计数**。
+    //
+    // 不单列的后果不是「少一个数字」，而是**总数对不上**：
+    // total=3 而 confirmed=1、draft=1 → 看着像报告算错了。
+    // 真相是「有第三条被作废了」—— 而报告里一个字都没提。
+    it('counts discarded separately from confirmed and draft', async () => {
+      const reqs: RequirementSummary[] = [
+        { id: 'r1', title: 'R1', status: 'confirmed', createdAt: new Date().toISOString() },
+        { id: 'r2', title: 'R2', status: 'draft', createdAt: new Date().toISOString() },
+        { id: 'r3', title: 'R3', status: 'discarded', createdAt: new Date().toISOString() },
+      ];
+
+      const result = await analyzeReport([], [], reqs, [], new Map());
+      assert.equal(result.requirements.total, 3);
+      assert.equal(result.requirements.confirmed, 1);
+      assert.equal(result.requirements.draft, 1);
+      assert.equal(result.requirements.discarded, 1);
+      // 三者之和 == 总数 —— 报告不该有说不清的差额。
+      assert.equal(
+        result.requirements.confirmed + result.requirements.draft + result.requirements.discarded,
+        result.requirements.total,
+      );
+    });
   });
 
   describe('project metadata', () => {

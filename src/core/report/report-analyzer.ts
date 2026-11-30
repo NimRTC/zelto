@@ -60,16 +60,20 @@ export interface ReportData {
     total: number;
     confirmed: number;
     draft: number;
+    /** ADR-146：作废的单独计数 —— 既不是「已确认」也不是「草稿」 */
+    discarded: number;
   };
   designs: {
     total: number;
     confirmed: number;
     draft: number;
+    discarded: number;
   };
   plans: {
     total: number;
     confirmed: number;
     draft: number;
+    discarded: number;
   };
   slices: SliceStatusDistribution;
   versions: VersionProgress[];
@@ -255,16 +259,21 @@ export async function analyzeReport(
       total: reqSummaries.length,
       confirmed: reqSummaries.filter((r) => r.status === 'confirmed').length,
       draft: reqSummaries.filter((r) => r.status === 'draft').length,
+      // ADR-146：作废的单独计数 —— 「作废」既不是「已确认」也不是「草稿」，
+      // 混进哪边都是谎报。
+      discarded: reqSummaries.filter((r) => r.status === 'discarded').length,
     },
     designs: {
       total: designSummaries.length,
       confirmed: designSummaries.filter((d) => d.status === 'confirmed').length,
       draft: designSummaries.filter((d) => d.status === 'draft').length,
+      discarded: designSummaries.filter((d) => d.status === 'discarded').length,
     },
     plans: {
       total: plans.length,
       confirmed: plans.filter((p) => p.status === 'confirmed').length,
       draft: plans.filter((p) => p.status === 'draft').length,
+      discarded: plans.filter((p) => p.status === 'discarded').length,
     },
     slices: dist,
     versions,

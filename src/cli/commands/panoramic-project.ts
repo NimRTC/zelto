@@ -45,7 +45,10 @@ register('pipeline', async (args) => {
   const planList = await versionStore.list();
 
   for (const req of reqs) {
-    const statusIcon = req.status === 'confirmed' ? '✅' : '📝';
+    // ADR-146：`discarded` 是终态 —— 图标要能一眼看出「这条被作废了」，
+    // 而不是跟「还没确认」共用一个 📝。
+    const statusIcon =
+      req.status === 'discarded' ? '🚫' : req.status === 'confirmed' ? '✅' : '📝';
     console.log(`${statusIcon} ${req.id}  (${req.status})  "${req.title}"`);
 
     const designs = (await Promise.all(
@@ -58,7 +61,8 @@ register('pipeline', async (args) => {
     }
 
     for (const design of designs) {
-      const designIcon = design.status === 'confirmed' ? '✅' : '📝';
+      const designIcon =
+        design.status === 'discarded' ? '🚫' : design.status === 'confirmed' ? '✅' : '📝';
       console.log(`   │`);
       console.log(`   └── ${designIcon} ${design.id}  (${design.status})  "${design.title}"  [${deriveModules(design).length} modules]`);
 
@@ -72,7 +76,8 @@ register('pipeline', async (args) => {
       }
 
       for (const plan of plans) {
-        const planIcon = plan.status === 'confirmed' ? '✅' : '📝';
+        const planIcon =
+        plan.status === 'discarded' ? '🚫' : plan.status === 'confirmed' ? '✅' : '📝';
         console.log(`       │`);
         console.log(`       └── ${planIcon} ${plan.id}  (${plan.status})  "${plan.title}"`);
 
@@ -452,6 +457,9 @@ register('project', async (args) => {
       supersedes: null,
       createdAt: new Date().toISOString(),
       confirmedAt: new Date().toISOString(),
+      // ADR-146 决策四：确认态的需求/设计一律「未作废」。
+      discardReason: null,
+      discardedAt: null,
     };
     await designStore.save(doc);
 

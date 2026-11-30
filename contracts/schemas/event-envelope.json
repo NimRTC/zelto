@@ -47,6 +47,7 @@
         "draft.created",
         "draft.revised",
         "draft.confirmed",
+        "draft.discarded",
         "contract.evolution_checked",
         "contract.baseline_updated",
         "version.regression_recorded",
