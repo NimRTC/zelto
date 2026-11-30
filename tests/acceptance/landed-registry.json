@@ -518,6 +518,23 @@
       }
     },
     {
+      "path": "docs/adr/adr-145-cockpit-overview-information-architecture.md",
+      "owners": [
+        "ADR-145"
+      ],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
       "path": "docs/v14-切片-分支对照.md",
       "owners": [],
       "exempt": {
