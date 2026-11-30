@@ -185,6 +185,54 @@ function clear(node) {
 }
 
 /**
+ * 折叠段落 —— 细节默认收起，点标题才展开。
+ *
+ * **为什么要这个**（2026-11-30 实测）：
+ *
+ * 总览页原本是「所有段落平铺」—— 实测本仓（152 片切片）：
+ * 页面高 **5257px**，是视口的 **5.1 倍**。
+ * 而且**关键信息不在前面**：
+ *
+ *   · 眼下该做什么：第 1 块（1716px，其中「其余待办」47 条占 1606px）
+ *   · 状态卡片：第 2 块
+ *   · 版本计划：第 8 节（10 份计划 × 每份一张表，1563px）
+ *   · 基线切片：第 9 节（27 行清单，1022px）
+ *
+ * 也就是说：人打开总览，**第一屏看到的全是那 47 条待办的流水账**，
+ * 而「待签字几片」「花了多少钱」「计划还差什么」这些**一眼就该知道的事**
+ * 要翻过 3000px 才看得到。
+ *
+ * 折叠是解法，但**不能全折** —— 全折等于把信息藏起来，
+ * 人得挨个点开才知道有没有事，那还是「细节太多」。
+ *
+ * **折叠的是「清单」，展开的是「结论」**：
+ *   · 清单（逐条待办、逐片基线、逐份版本计划、逐条执行目录）→ 折
+ *   · 结论（计数、状态、预算、异常）→ 留在外面
+ *
+ * 所以每一节都带一个**结论进标题**：
+ * 「基线切片（27）」而不是「基线切片」——
+ * 人不用展开就知道**该不该**展开。
+ *
+ * 用原生 `<details>` / `<summary>`：键盘可达、读屏自带展开状态、
+ * 浏览器自带「查找」与「打印」行为，且**不需要任何 JS**。
+ *
+ * @param title 标题（**要含结论** —— 计数 / 状态）
+ * @param hint  标题右侧的补充说明（一行小字）
+ */
+function collapsible(title, hint) {
+  const d = el('details', 'fold');
+  const s = el('summary', 'fold-sum');
+  s.appendChild(el('span', 'fold-title', title));
+  if (hint) s.appendChild(el('span', 'fold-hint', hint));
+  d.appendChild(s);
+  const body = el('div', 'fold-body');
+  d.appendChild(body);
+  // body 由调用方填 —— 返回它，调用方往里 append。
+  d.foldBody = body;
+  return d;
+}
+
+/**
  * 把一段文本复制到剪贴板。
  *
  * 为什么用 `navigator.clipboard` 而不是自己写 `document.execCommand('copy')`：
@@ -575,8 +623,12 @@ function renderPlanCoverage(target, coverage) {
   var plans = (coverage && coverage.plans) || [];
   if (plans.length === 0) return;
 
-  target.appendChild(el('h2', null, '版本计划（' + plans.length + ' 份）'));
-  target.appendChild(el('p', 'muted small',
+  // 折叠（2026-11-30）：实测本仓有 **10 份计划**、每份一张 10 列表 ——
+  // 平铺占 **1563px**。这是「逐份逐版」的结构性明细，属清单。
+  //
+  // 标题带结论（份数）—— 人不用展开就知道该不该展开。
+  const fold = collapsible('版本计划（' + plans.length + ' 份）', '点开看逐版对照');
+  fold.foldBody.appendChild(el('p', 'muted small',
     '计划 vs 盘上 vs 分支：分开数、不合成。计划里的状态来自 .zelto/versions，' +
     '盘上是切片状态文件，「分支上有产物」= 该片在所属版本分支上留过 ' +
     'Refs-Slice 标记的提交（ADR-126）。'));
@@ -584,7 +636,7 @@ function renderPlanCoverage(target, coverage) {
   for (var i = 0; i < plans.length; i++) {
     var plan = plans[i];
     var where = plan.scope === 'version' ? '（版本目录 ' + plan.label + '）' : '（仓库根）';
-    target.appendChild(el('h3', null, plan.title + ' ' + where + ' · ' + plan.id));
+    fold.foldBody.appendChild(el('h3', null, plan.title + ' ' + where + ' · ' + plan.id));
 
     var rows = (plan.versions || []).map(function (v) {
       var c = v.counts || {};
@@ -602,11 +654,12 @@ function renderPlanCoverage(target, coverage) {
       ];
       return { cells: cells };
     });
-    target.appendChild(table(
+    fold.foldBody.appendChild(table(
       ['版本', '版本状态', '计划片数', '盘上有片', '盘上完成', '本版分支有产物', '随祖先版本并入', '状态文件进分支', '依赖', '分支'],
       rows
     ));
   }
+  target.appendChild(fold);
 }
 
 /**
@@ -688,24 +741,52 @@ function renderNextActions(target, pending) {
     if (top.reason) block.appendChild(el('p', 'next-why', top.reason));
   }
 
-  // ── 其余待办 ──
+  // ── 其余待办（2026-11-30：按类别分组 + 折叠）──────────────────────
+  //
+  // 病灶（实测本仓 2026-11-30）：这一块原本平铺 **47 条**待办，
+  // 占 **1606px** —— 而总览页整页高 5257px（视口的 5.1 倍）。
+  //
+  // 人打开总览，**第一屏看到的全是流水账**，
+  // 而「待签字几片」「花了多少钱」这些一眼就该知道的事要翻 3000px 才看得到。
+  //
+  // 改法：**按类别分组，组内折叠**。
+  //
+  // 为什么按**类别**分组、而不是简单折叠成一坨：
+  // 服务端已经给了 `groups`（类别 → 标签 + 条数 + 条目）——
+  // 与 CLI `zelto suggest` 的分段**同一份**（core/pending/rank.ts）。
+  // 前端不重排、不自己分档 —— 那会造出第二套结论。
+  //
+  // 为什么**每一组都默认展开 / 收起**而不是全展或全折：
+  // 「该人管的那一类」是这次来的目的 —— 它应该直接看得见；
+  // 而「待合并 24 条」这种**清单性**的，标题已经给了条数，
+  // 人想看时点开即可。全折等于把结论也藏起来了。
+  //
+  // 但「该人管的」是哪一类，前端**不判断** ——
+  // 判据在服务端（`core/pending/rank.ts` 的优先级表）。
+  // 前端只按服务端给的**顺序**（优先级从高到低）呈现，
+  // 第一组展开、其余收起。
   const rest = items.slice(1);
   if (rest.length > 0) {
-    const list = el('div', 'next-list');
-    for (const it of rest) {
-      const row = el('div', 'next-item');
-      row.appendChild(el('span', 'next-kind ' + it.kind, pendingKindLabel(it.kind)));
-      row.appendChild(el('span', 'id', it.id || it.title));
-      row.appendChild(el('span', 'prep', it.prepare || ''));
-      if (it.action) {
-        const cmd = el('code', 'next-cmd', it.action);
-        cmd.title = '点一下复制这条命令';
-        cmd.addEventListener('click', function () { copyText(cmd.textContent); });
-        row.appendChild(cmd);
+    // 服务端的 groups 是权威；拿不到就退回自己按 kind 归并
+    // （只归并，不重排 —— 顺序仍按 items 的原序）。
+    var groups = Array.isArray(pending.groups) && pending.groups.length > 0
+      ? pending.groups
+      : groupRestLocally(rest);
+    // 第一组展开（那是「最该人管的」那一类），其余收起。
+    for (var gi = 0; gi < groups.length; gi++) {
+      var g = groups[gi];
+      var gItems = g.items || [];
+      if (gItems.length === 0) continue;
+      var fold = collapsible(
+        (g.label || pendingKindLabel(g.kind)) + '（' + gItems.length + '）',
+        gi === 0 ? '' : '点开看逐条'
+      );
+      if (gi === 0) fold.open = true;
+      for (const it of gItems) {
+        fold.foldBody.appendChild(pendingRow(it));
       }
-      list.appendChild(row);
+      block.appendChild(fold);
     }
-    block.appendChild(list);
   }
 
   target.appendChild(block);
@@ -724,16 +805,57 @@ function renderNextActions(target, pending) {
         '版本目录 ' + (r.label || '?') + '：还有 ' + r.items.length + ' 件待办'));
       const list = el('div', 'next-list');
       for (const it of r.items) {
-        const row = el('div', 'next-item');
-        row.appendChild(el('span', 'next-kind ' + it.kind, pendingKindLabel(it.kind)));
-        row.appendChild(el('span', 'id', it.id || it.title));
-        row.appendChild(el('span', 'prep', it.prepare || ''));
-        list.appendChild(row);
+        list.appendChild(pendingRow(it, false));
       }
       details.appendChild(list);
       target.appendChild(details);
     }
   }
+}
+
+/**
+ * 一条待办 —— 一行。
+ *
+ * 拆出来是因为同一份行在两个地方用（其余待办的分组折叠里、
+ * 其它根的待办里），以前是两份**抄写**的代码 ——
+ * 改一处忘另一处，样式就两边不一样了。
+ *
+ * @param withCmd 是否带可点的命令（根的待办带，其它根的不带 —— 那边是别人的活）
+ */
+function pendingRow(it, withCmd) {
+  const row = el('div', 'next-item');
+  row.appendChild(el('span', 'next-kind ' + it.kind, pendingKindLabel(it.kind)));
+  row.appendChild(el('span', 'id', it.id || it.title));
+  row.appendChild(el('span', 'prep', it.prepare || ''));
+  if (withCmd !== false && it.action) {
+    const cmd = el('code', 'next-cmd', it.action);
+    cmd.title = '点一下复制这条命令';
+    cmd.addEventListener('click', function () { copyText(cmd.textContent); });
+    row.appendChild(cmd);
+  }
+  return row;
+}
+
+/**
+ * 服务端没给 groups 时的兜底归并 —— **只归并，不重排**。
+ *
+ * 顺序仍按 `items` 的原序（那就是服务端的优先级排序）。
+ * 为什么要有兜底：`/api/pending-actions` 的 `groups` 字段是**新增**的，
+ * 老服务 / 拿不到时前端不能整个塌掉。
+ */
+function groupRestLocally(rest) {
+  var out = [];
+  var byKind = new Map();
+  for (var i = 0; i < rest.length; i++) {
+    var k = rest[i].kind;
+    if (!byKind.has(k)) {
+      byKind.set(k, []);
+      out.push({ kind: k, label: pendingKindLabel(k), items: [] });
+    }
+    byKind.get(k).push(rest[i]);
+  }
+  for (var j = 0; j < out.length; j++) out[j].items = byKind.get(out[j].kind);
+  return out;
 }
 
 /** 待办类别的中文标签 —— 与 CLI 的 `PENDING_KIND_LABEL` 同一份事实。 */
@@ -902,12 +1024,18 @@ function renderWorktreeMap(target, map) {
     slice: '切片执行目录',
     extra: '额外工作区'
   };
-  target.appendChild(el('h2', null, '执行目录脉络（' + map.entries.length + '）'));
-  target.appendChild(el('p', 'muted small',
+  // 折叠（2026-11-30）：这是「盘上有几份检出」的**逐条**明细 ——
+  // 实测本仓 5 条战线，占 293px。属清单，折起来。
+  //
+  // 但**默认展开**：它回答的是「这场仗分成几条战线」——
+  // 那是**结构**，不是逐条流水账；而且条数不多（通常个位数）。
+  const fold = collapsible('执行目录脉络（' + map.entries.length + '）', '点开看逐条战线');
+  fold.open = true;
+  fold.foldBody.appendChild(el('p', 'muted small',
     '同一个仓库在盘上有几份检出 —— 仓库根、版本集成目录（version/<v>）、' +
     '切片执行目录（slice/<id>，zelto run 建的）、以及 git 记录的额外工作区。' +
     '切片状态只从 .zelto 根读；执行目录里的是基线快照，不当状态用。'));
-  target.appendChild(table(
+  fold.foldBody.appendChild(table(
     ['种类', '路径', '分支 / HEAD', '本目录状态', '本片位置'],
     map.entries.map(function (e) {
       const kindCell = el('span', 'badge', kindName[e.kind] || e.kind);
@@ -968,6 +1096,7 @@ function renderWorktreeMap(target, map) {
       return row;
     })
   ));
+  target.appendChild(fold);
 }
 
 async function viewOverview(target) {
@@ -993,20 +1122,50 @@ async function viewOverview(target) {
   ]);
   clear(target);
 
-  // ── 眼下该做什么（首屏第一块）─────────────────────────────────
+  // ══ 总览的排版原则（2026-11-30）══════════════════════════════════
   //
-  // 为什么放最上面：驾驶舱首屏要回答的是「**现在该干什么**」，
-  // 不是「工程长什么样」。状态（计数、成本）在那之后。
+  // 病灶（实测本仓 2026-11-30）：总览页整页高 **5257px**，是视口的 **5.1 倍**。
+  // 而且**关键信息不在前面** ——
   //
-  // 排序是服务端给的（core/pending/rank.ts）—— 与终端里 `zelto next`
-  // 看到的完全一致。这里只渲染，不重排（重排 = 两处结论可能不同）。
-  renderNextActions(target, pending);
+  //   原顺序：待办清单（1716px）→ 状态卡片 → 执行目录脉络 →
+  //           扫描的根 → 版本计划（1563px）→ 基线切片（1022px）→
+  //           正在运行 → 成本 → 待签字
+  //
+  // 人打开总览，**第一屏看到的全是那 47 条待办的流水账**，
+  // 而「待签字几片」「花了多少钱」「计划还差什么」这些**一眼就该知道的事**
+  // 要翻过 3000px 才看得到。
+  //
+  // **判据：驾驶舱首屏要回答三个问题**
+  //
+  //   ① 现在该干什么？        → 「眼下该做什么」的第一件（一直是第一块，保留）
+  //   ② 现在什么状态？        → **状态卡片提到最前面**（原来在待办清单之后）
+  //   ③ 有没有异常/要花钱的？  → 异常与成本**提到卡片之后**（原来在页面最尾）
+  //
+  // **剩下的是「清单」** —— 逐条待办、逐片基线、逐份版本计划、逐条执行目录。
+  // 清单**折叠**，但**每一节的标题都带结论**（计数 / 状态）——
+  // 人不用展开就知道**该不该**展开。全折等于把信息藏起来，那还是「细节太多」。
+  //
+  // ── 三条不许破的 ──────────────────────────────────────────────
+  //
+  //   1. **不删任何一节** —— 折叠不是隐藏。每一节都还在页面上，
+  //      点标题就展开。
+  //   2. **判定不在前端** —— 折叠不影响任何数字的来源。
+  //      哪些该展开、哪些异常算异常，都由服务端给（core/pending/rank.ts、
+  //      core/ 的活性判定），前端不自己判断。
+  //   3. **标题必须带结论** —— 「基线切片（27）」而不是「基线切片」。
 
+  // ── 状态卡片（第二块，提到待办清单之后、页面中部之前）──────────
+  //
+  // 为什么在「眼下该做什么」之后而不是之前：
+  // 「该干什么」是**动作**，状态是**背景** —— 人是来干活的，
+  // 不是来读仪表的。但状态必须**紧跟其后**，不能被 47 条待办埋掉。
+  //
   const cards = el('div', 'cards');
-  const card = function (n, l) {
+  const card = function (n, l, title) {
     const c = el('div', 'card');
     c.appendChild(el('div', 'n', n));
     c.appendChild(el('div', 'l', l));
+    if (title) c.title = title;
     return c;
   };
 
@@ -1037,102 +1196,48 @@ async function viewOverview(target) {
   baseCard.title = '描述现状、不改代码的切片（接管既有项目时登记）—— 不计入开发进度';
   cards.appendChild(baseCard);
 
+  // ── 在跑 / 需人收 —— 也提到卡片里（2026-11-30）──────────────────
+  //
+  // 为什么在跑数要占一张卡：它是「这轮有没有在推进」的直接证据。
+  // 原来它在页面**中部**（「正在运行」那一节），而那一节现在折叠了 ——
+  // 如果不提到卡片里，「在跑 2」这个事实就没人第一眼看到。
+  const liveForCards = s.live || {};
+  const gaveUpCount = (liveForCards.gaveUp || []).length;
+  const deadCount = (liveForCards.dead || []).length;
+  const staleCount = (liveForCards.stale || []).length;
+  const runningNow = (liveForCards.active || []).length + staleCount - gaveUpCount;
+  if (runningNow > 0) {
+    cards.appendChild(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）'));
+  }
+  if (gaveUpCount > 0) {
+    cards.appendChild(card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理'));
+  }
+  if (deadCount > 0) {
+    cards.appendChild(card(deadCount, '已死', '进程没了的片'));
+  }
+
+  // ── 眼下该做什么（首屏第一块）─────────────────────────────────
+  //
+  // 为什么放最上面：驾驶舱首屏要回答的是「**现在该干什么**」，
+  // 不是「工程长什么样」。状态（计数、成本）紧跟其后。
+  //
+  // 排序是服务端给的（core/pending/rank.ts）—— 与终端里 `zelto next`
+  // 看到的完全一致。这里只渲染，不重排（重排 = 两处结论可能不同）。
+  renderNextActions(target, pending);
+
+  // 状态卡片紧跟其后（第二块）——
+  // 「该干什么」是**动作**，状态是**背景**；但状态不能被 47 条待办埋掉，
+  // 所以必须在折叠清单之前。
   target.appendChild(cards);
 
-  // ── 执行目录脉络（多工作区进展）─────────────────────────────────
-  //
-  // 「同一个仓库在盘上有几份检出、每份各在哪、各承担什么」——
-  // 之前列表里只有「仓库根 / 版本目录」，人在 D:/_wt_v14_code 这种
-  // 手工并行工作区里签过的字，驾驶舱一个字也不会提。
-  // 拿不到就整节不显示（不编）。
-  var worktreeMap = null;
-  try {
-    worktreeMap = await apiGet('/api/worktrees');
-  } catch (err) {
-    worktreeMap = null;
-  }
-  renderWorktreeMap(target, worktreeMap);
-
-  // ── 扫了哪些根（ADR-112）─────────────────────────────────────────
-  //
-  // 「看不见的根」本身就是信息：版本目录里有一整套独立状态（切片、
-  // 签字请求、事件），驾驶舱不知道它存在就无从去那里签字。
-  // 这里直说扫了哪几个目录、各有多少片 —— 比让人从总数里猜强。
-  if (Array.isArray(s.roots) && s.roots.length > 0) {
-    target.appendChild(el('h2', null, '扫描的根（' + s.roots.length + '）'));
-    target.appendChild(el('p', 'muted small',
-      '驾驶舱同时看仓库根和每个版本集成目录 —— 切片在版本目录里冻结、过门禁、签字，就落在那个目录里。'));
-    target.appendChild(table(
-      ['根', '切片数', '状态分布'],
-      s.roots.map(function (r) {
-        var dist = Object.keys(r.byState || {}).map(function (k) { return k + ' ' + r.byState[k]; }).join(' · ');
-        return {
-          cells: [rootName(r.scope, r.label), String(r.total), dist || '—']
-        };
-      })
-    ));
-  }
-
-  // ── 计划对照（ADR-114）───────────────────────────────────────────
-  //
-  // 「这一版还差什么」必须把三个口径并排：
-  //   计划（.zelto/versions）· 盘上（切片状态文件）· 版本分支（git 跟踪）。
-  // 实测（nimrtc-v14，2026-11-25）三者的差是：计划 16 项全 draft、
-  // 盘上 15 片全 completed、版本分支只跟踪 3 片 —— 只看其中一个都会误判。
-  // 这里只呈现计数，不给「完成度」这种合成结论（合成会抹掉差别）。
-  renderPlanCoverage(target, coverage);
-
-  // ── 基线切片的清单 ──
-  //
-  // 直说「哪些是基线」而不是让人自己猜 —— 判据是内部的，
-  // 人没有义务知道 `baseline` 字段缺失也算基线。
-  if (base.total > 0) {
-    target.appendChild(el('h2', null, '基线切片（' + base.total + '）'));
-    target.appendChild(el('p', 'muted',
-      '这些切片描述的是接管项目时已有的现状，不改代码 —— 所以不计入上面的开发进度。'));
-    target.appendChild(table(
-      ['切片'],
-      (base.ids || []).map(function (id) {
-        return {
-          onClick: function () { showSliceDetail(id); },
-          cells: [id]
-        };
-      })
-    ));
-  }
-
-  // ── 正在运行（D-30 补）：不只说「活着」，要说「在干什么」 ──
-  //
-  // 这一节放在页面最上面，因为它回答的是人打开驾驶舱的第一问题：
-  // 「agent 现在在干活吗」。活性徽标 + 已跑时长 + 最后一条输出，
-  // 三者都在每轮轮询里更新 —— 页面不会看上去像死掉。
-  try {
-    const all = await apiGet('/api/slices');
-    const runningRows = all.filter(function (x) { return x.state === 'running'; });
-    target.appendChild(el('h2', null, '正在运行（' + runningRows.length + '）'));
-    if (runningRows.length === 0) {
-      target.appendChild(el('p', 'muted', '没有正在运行的切片。'));
-    } else {
-      target.appendChild(table(
-        ['切片', '活性', '进度', '最后活动'],
-        runningRows.map(function (x) {
-          var last = formatIdleMs(x.idleMs) + '没动静';
-          if (x.lastActivityAt) last = new Date(x.lastActivityAt).toLocaleTimeString() + ' · ' + last;
-          return {
-            onClick: function () { showSliceDetail(x.id, false, { scope: x.scope, label: x.label }); },
-            cells: [x.id, liveBadge(x), progressCell(x), last]
-          };
-        })
-      ));
-    }
-  } catch (err) {
-    // 运行列表拿不到不影响概况本身 —— 但要记一笔连接失败
-    if (isConnectionError(err)) noteDisconnected(err);
-  }
-
   // ── 成本（ADR-072 §6：概况含「成本」）────────────────────────────
-  target.appendChild(el('h2', null, '成本'));
-  const cost = el('dl', 'kv');
+  //
+  // 为什么成本提到清单**之前**（2026-11-30）：
+  // 「花了多少钱 / 超没超支」是**一眼就该知道的事**，
+  // 原来它在页面**最尾**（第 9 节），要翻过 3000px 才看得到。
+  //
+  // 而且超支是**要人管的事** —— 埋在页面最尾等于藏起来。
+  const cost = el('dl', 'kv cost-line');
   const ckv = function (k, v) {
     cost.appendChild(el('dt', null, k));
     const dd = el('dd');
@@ -1163,11 +1268,190 @@ async function viewOverview(target) {
   }
   target.appendChild(cost);
 
-  target.appendChild(el('h2', null, '待签字'));
+  // ── 异常（要人管的）—— 提到清单之前 ──────────────────────────────
+  //
+  // 为什么异常必须排在清单前面：
+  // 「有片死了 / 看门狗放弃了」是**这趟来驾驶舱的原因**。
+  // 埋在页面中段（原来在第 10 节以后），人根本不会翻到。
+  //
+  // 判据来自服务端（core/ 的活性判定 + ADR-123 的 gaveUp）——
+  // 前端不自己判断「这算不算异常」。
+  const liveForAlerts = s.live || {};
+  const staleForAlerts = liveForAlerts.stale || [];
+  const deadForAlerts = liveForAlerts.dead || [];
+  const gaveUpForAlerts = liveForAlerts.gaveUp || [];
+  if (staleForAlerts.length > 0 || deadForAlerts.length > 0 || gaveUpForAlerts.length > 0) {
+    const abnormal = el('div', 'fold abnormal');
+    const sum = el('summary', 'fold-sum');
+    sum.appendChild(el('span', 'fold-title',
+      '需要人管（' + (staleForAlerts.length + deadForAlerts.length + gaveUpForAlerts.length) + '）'));
+    sum.appendChild(el('span', 'fold-hint', '点开看现场'));
+    abnormal.appendChild(sum);
+    const abBody = el('div', 'fold-body');
+    abnormal.appendChild(abBody);
+    abnormal.open = true; // 异常默认展开 —— 它就是要人看的
+    target.appendChild(abnormal);
+
+    // 看门狗上报（D-30）：超 3 次不再自救的，等人看
+    const wdForAlerts = s.watchdog || {};
+    const escalatedForAlerts = wdForAlerts.escalated || [];
+    if (escalatedForAlerts.length > 0) {
+      abBody.appendChild(el('p', 'notice bad',
+        '🚨 看门狗已上报（假死超 3 次不再自救）：' + escalatedForAlerts.join('、') + ' —— 请看现场后 zelto resume 重跑'));
+    }
+    // 看门狗已放弃、状态却停在 running 的片（ADR-123）
+    // 它们既不在「停机」（stall.class 为 null），也不该算「在跑」。
+    if (gaveUpForAlerts.length > 0) {
+      abBody.appendChild(el('h3', null, '需人收（看门狗已停救）（' + gaveUpForAlerts.length + '）'));
+      abBody.appendChild(el('p', 'muted small',
+        '这些片的状态还是 running，但进程已经没了（或很久没动静），且自动自愈已经到头。'
+        + '它们不属于任何停机分类，所以上面的「停机」数里没有它们。'
+        + '处理：看现场后 zelto resume <id> 重跑，或 zelto abandon <id> 收掉。'));
+      abBody.appendChild(table(
+        ['切片', '活性', '自愈 / 上报', '最后活动', '现场'],
+        gaveUpForAlerts.map(function (x) {
+          const tag = x.liveness === 'dead' ? '💀 dead' : '⚠️ stale';
+          const rec = '已自愈 ' + (x.recoveries || 0) + ' 次' + (x.escalated ? ' · 已上报' : '');
+          return {
+            onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id),
+            cells: [x.id, tag, rec, x.lastActivityAt ? new Date(x.lastActivityAt).toLocaleString() : '—', x.reason || '']
+          };
+        })
+      ));
+    }
+    // 活性：可疑 / 已死（D-30）
+    if (staleForAlerts.length > 0 || deadForAlerts.length > 0) {
+      abBody.appendChild(el('h3', null, '活性（可疑 / 已死）'));
+      const rows = [];
+      for (const x of staleForAlerts) {
+        rows.push({ onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id), cells: [x.id, '⚠️ stale', formatIdleMs(x.idleMs) + '没动静', x.reason || ''] });
+      }
+      for (const x of deadForAlerts) {
+        const tag = x.escalated ? '💀 dead（已上报，需人看）' : '💀 dead（看门狗可自愈）';
+        rows.push({ onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id), cells: [x.id, tag, x.reason || '', '已自愈 ' + (x.recoveries || 0) + ' 次'] });
+      }
+      abBody.appendChild(table(['切片', '活性', '现场', '说明'], rows));
+    }
+  }
+
+  // ══ 以下是「清单」—— 全部折叠，标题带结论 ═════════════════════
+  //
+  // 清单的性质是「逐条明细」—— 人**通常**不需要看，
+  // 需要时点一下标题就出来（原生 `<details>`，键盘可达、读屏自带展开状态）。
+  //
+  // 标题一律带结论（计数 / 状态）——
+  // 人不用展开就知道**该不该**展开。全折等于把信息藏起来，那还是「细节太多」。
+
+  // ── 执行目录脉络（多工作区进展）─────────────────────────────────
+  //
+  // 「同一个仓库在盘上有几份检出、每份各在哪、各承担什么」——
+  // 之前列表里只有「仓库根 / 版本目录」，人在 D:/_wt_v14_code 这种
+  // 手工并行工作区里签过的字，驾驶舱一个字也不会提。
+  // 拿不到就整节不显示（不编）。
+  var worktreeMap = null;
+  try {
+    worktreeMap = await apiGet('/api/worktrees');
+  } catch (err) {
+    worktreeMap = null;
+  }
+  renderWorktreeMap(target, worktreeMap);
+
+  // ── 扫了哪些根（ADR-112）─────────────────────────────────────────
+  //
+  // 「看不见的根」本身就是信息：版本目录里有一整套独立状态（切片、
+  // 签字请求、事件），驾驶舱不知道它存在就无从去那里签字。
+  // 这里直说扫了哪几个目录、各有多少片 —— 比让人从总数里猜强。
+  if (Array.isArray(s.roots) && s.roots.length > 0) {
+    const rootsFold = collapsible('扫描的根（' + s.roots.length + '）', '点开看逐根');
+    rootsFold.foldBody.appendChild(el('p', 'muted small',
+      '驾驶舱同时看仓库根和每个版本集成目录 —— 切片在版本目录里冻结、过门禁、签字，就落在那个目录里。'));
+    rootsFold.foldBody.appendChild(table(
+      ['根', '切片数', '状态分布'],
+      s.roots.map(function (r) {
+        var dist = Object.keys(r.byState || {}).map(function (k) { return k + ' ' + r.byState[k]; }).join(' · ');
+        return {
+          cells: [rootName(r.scope, r.label), String(r.total), dist || '—']
+        };
+      })
+    ));
+    target.appendChild(rootsFold);
+  }
+
+  // ── 计划对照（ADR-114）───────────────────────────────────────────
+  //
+  // 「这一版还差什么」必须把三个口径并排：
+  //   计划（.zelto/versions）· 盘上（切片状态文件）· 版本分支（git 跟踪）。
+  // 实测（nimrtc-v14，2026-11-25）三者的差是：计划 16 项全 draft、
+  // 盘上 15 片全 completed、版本分支只跟踪 3 片 —— 只看其中一个都会误判。
+  // 这里只呈现计数，不给「完成度」这种合成结论（合成会抹掉差别）。
+  renderPlanCoverage(target, coverage);
+
+  // ── 基线切片的清单 ──
+  //
+  // 直说「哪些是基线」而不是让人自己猜 —— 判据是内部的，
+  // 人没有义务知道 `baseline` 字段缺失也算基线。
+  if (base.total > 0) {
+    const baseFold = collapsible('基线切片（' + base.total + '）', '点开看清单');
+    baseFold.foldBody.appendChild(el('p', 'muted',
+      '这些切片描述的是接管项目时已有的现状，不改代码 —— 所以不计入上面的开发进度。'));
+    baseFold.foldBody.appendChild(table(
+      ['切片'],
+      (base.ids || []).map(function (id) {
+        return {
+          onClick: function () { showSliceDetail(id); },
+          cells: [id]
+        };
+      })
+    ));
+    target.appendChild(baseFold);
+  }
+
+  // ── 正在运行（D-30 补）：不只说「活着」，要说「在干什么」 ──
+  //
+  // 这一节回答的是人打开驾驶舱的第一问题：「agent 现在在干活吗」。
+  // 活性徽标 + 已跑时长 + 最后一条输出，三者都在每轮轮询里更新。
+  //
+  // 折叠（2026-11-30）：在跑数已经提到**卡片**里（「在跑 N」），
+  // 所以这一节的**逐片明细**是清单 —— 折起来，
+  // 但默认**展开**：有人专门来看「在跑什么」时，多点一次不值当，
+  // 而「没有在跑」时它会显示成一行空提示。
+  try {
+    const all = await apiGet('/api/slices');
+    const runningRows = all.filter(function (x) { return x.state === 'running'; });
+    const runFold = collapsible('正在运行（' + runningRows.length + '）',
+      runningRows.length === 0 ? '没有正在跑的切片' : '点开看逐片进度');
+    if (runningRows.length === 0) {
+      runFold.foldBody.appendChild(el('p', 'muted', '没有正在运行的切片。'));
+    } else {
+      runFold.open = true;
+      runFold.foldBody.appendChild(table(
+        ['切片', '活性', '进度', '最后活动'],
+        runningRows.map(function (x) {
+          var last = formatIdleMs(x.idleMs) + '没动静';
+          if (x.lastActivityAt) last = new Date(x.lastActivityAt).toLocaleTimeString() + ' · ' + last;
+          return {
+            onClick: function () { showSliceDetail(x.id, false, { scope: x.scope, label: x.label }); },
+            cells: [x.id, liveBadge(x), progressCell(x), last]
+          };
+        })
+      ));
+    }
+    target.appendChild(runFold);
+  } catch (err) {
+    // 运行列表拿不到不影响概况本身 —— 但要记一笔连接失败
+    if (isConnectionError(err)) noteDisconnected(err);
+  }
+
+  // ── 待签字（清单）────────────────────────────────────────────────
+  //
+  // 待签字数已经提到**卡片**里（「待签字 N」），这里只是逐片清单 → 折叠。
+  const signFold = collapsible('待签字（' + ((s.pendingSigns && s.pendingSigns.length) || 0) + '）',
+    (s.pendingSigns && s.pendingSigns.length) ? '点开看逐片' : '没有待签字的切片');
   if (!s.pendingSigns || s.pendingSigns.length === 0) {
-    target.appendChild(el('p', 'muted', '没有待签字的切片。'));
+    signFold.foldBody.appendChild(el('p', 'muted', '没有待签字的切片。'));
   } else {
-    target.appendChild(table(
+    signFold.open = true; // 待签字是**要人管的** —— 默认展开
+    signFold.foldBody.appendChild(table(
       ['切片', '根', '请求时间'],
       s.pendingSigns.map(function (p) {
         return {
@@ -1177,61 +1461,23 @@ async function viewOverview(target) {
       })
     ));
   }
+  target.appendChild(signFold);
 
+  // ── 停机（清单）──────────────────────────────────────────────────
+  //
+  // 停机数已经提到**卡片**里（「停机 N」）—— 同样是清单，折起来。
+  // 但停机是**人已被交还控制权**那刻最该看见的（core/pending 优先级 10），
+  // 所以默认展开。
   if (s.stalledSlices && s.stalledSlices.length > 0) {
-    target.appendChild(el('h2', null, '停机'));
-    target.appendChild(table(
+    const stallFold = collapsible('停机（' + s.stalledSlices.length + '）', '点开看逐片');
+    stallFold.open = true;
+    stallFold.foldBody.appendChild(table(
       ['切片', '分类'],
       s.stalledSlices.map(function (x) {
         return { onClick: function () { showSliceDetail(x.id); }, cells: [x.id, x.stallClass] };
       })
     ));
-  }
-
-  // ── 活 / 死 / 可疑（D-30）：running 到底活没活，一眼看出来 ──
-  const live = s.live || {};
-  const stale = live.stale || [];
-  const dead = live.dead || [];
-  const wd = s.watchdog || {};
-  if (stale.length > 0 || dead.length > 0) {
-    target.appendChild(el('h2', null, '活性（可疑 / 已死）'));
-    const rows = [];
-    for (const x of stale) {
-      rows.push({ onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id), cells: [x.id, '⚠️ stale', formatIdleMs(x.idleMs) + '没动静', x.reason || ''] });
-    }
-    for (const x of dead) {
-      const tag = x.escalated ? '💀 dead（已上报，需人看）' : '💀 dead（看门狗可自愈）';
-      rows.push({ onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id), cells: [x.id, tag, x.reason || '', '已自愈 ' + (x.recoveries || 0) + ' 次'] });
-    }
-    target.appendChild(table(['切片', '活性', '现场', '说明'], rows));
-  }
-  // ── 看门狗上报（D-30）：超 3 次不再自救的，等人看 ──
-  const escalated = wd.escalated || [];
-  if (escalated.length > 0) {
-    target.appendChild(el('p', 'notice bad', '🚨 看门狗已上报（假死超 3 次不再自救）：' + escalated.join('、') + ' —— 请看现场后 zelto resume 重跑'));
-  }
-  // ── 看门狗已放弃、状态却停在 running 的片 ──
-  //
-  // 它们既不在「停机」（stall.class 为 null，stalledSlices 里没有），
-  // 也不该算「在跑」。不给这一节，总览就把尸体算成活的了。
-  const gaveUp = live.gaveUp || [];
-  if (gaveUp.length > 0) {
-    target.appendChild(el('h2', null, '需人收（看门狗已停救）'));
-    target.appendChild(el('p', 'muted small',
-      '这些片的状态还是 running，但进程已经没了（或很久没动静），且自动自愈已经到头。'
-      + '它们不属于任何停机分类，所以上面的「停机」数里没有它们。'
-      + '处理：看现场后 zelto resume <id> 重跑，或 zelto abandon <id> 收掉。'));
-    target.appendChild(table(
-      ['切片', '活性', '自愈 / 上报', '最后活动', '现场'],
-      gaveUp.map(function (x) {
-        const tag = x.liveness === 'dead' ? '💀 dead' : '⚠️ stale';
-        const rec = '已自愈 ' + (x.recoveries || 0) + ' 次' + (x.escalated ? ' · 已上报' : '');
-        return {
-          onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id),
-          cells: [x.id, tag, rec, x.lastActivityAt ? new Date(x.lastActivityAt).toLocaleString() : '—', x.reason || '']
-        };
-      })
-    ));
+    target.appendChild(stallFold);
   }
 }
 

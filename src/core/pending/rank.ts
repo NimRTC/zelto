@@ -77,6 +77,38 @@ const FACTS_KEY: Record<PendingKind, keyof PendingFacts> = {
 };
 
 /**
+ * 事实集合里的字段名 → 类别（`drafts` 这一类的类别叫 `draft`）。
+ *
+ * **为什么 `rankPending` 必须按类别迭代、不能按事实字段名迭代**
+ * （2026-11-30 实测发现的真 bug）：
+ *
+ * `PendingFacts` 的字段名与 `PendingKind` **不是一一同名** ——
+ * 事实集合里叫 `drafts`（复数，因为那是「一批草稿」），
+ * 类别里叫 `draft`（单数，因为那是「一类待办」）。
+ *
+ * 原来 `rankPending` 直接 `Object.entries(facts)` 迭代 ——
+ * 于是拿到的 key 是 **`drafts`**，不是 `draft`。
+ * 后果有两条，都是**静默**的：
+ *
+ *   1. `PENDING_PRIORITY['drafts']` 是 **`undefined`** ——
+ *      这条待办的 priority 变成 undefined。
+ *      排序时 `a.priority - b.priority` 变成 `NaN` ——
+ *      排序结果**不稳定**（`NaN` 的比较恒为 false）。
+ *   2. `groupPending` 按 `Object.keys(PENDING_PRIORITY)` 找 `byKind.get('draft')` ——
+ *      而 map 里存的是 `'drafts'` —— **永远找不到**。
+ *      于是「规划草稿待确认」这一组**整个从分组里消失**。
+ *
+ * 实测（`zelto suggest`）：草稿待办混在「Awaiting Merge」那一段里，
+ * 而「Planning Drafts」那段标题**整段不见了** ——
+ * 人看到的是「待办里没有草稿」，而终端里 `zelto next` 却把草稿当**第一件**。
+ * 同一份事实，两处结论不一样。
+ *
+ * **修法**：按 `PendingKind` 迭代，用 `FACTS_KEY` 反查事实集合里的字段 ——
+ * 类别是**唯一的分类维度**（`PENDING_PRIORITY` / `PENDING_KIND_LABEL` /
+ * `PENDING_SECTION_TITLE` 三张表都以它为键），事实字段名只是**存放位置**。
+ */
+
+/**
  * 把事实集合排成一份待办清单。
  *
  * 排序规则（三层，从粗到细）：
@@ -88,7 +120,9 @@ const FACTS_KEY: Record<PendingKind, keyof PendingFacts> = {
 export function rankPending(facts: PendingFacts): PendingItem[] {
   const items: PendingItem[] = [];
 
-  for (const [kind, list] of Object.entries(facts) as Array<[PendingKind, PendingFact[]]>) {
+  // 按**类别**迭代（不是按事实字段名）—— 见 FACTS_TO_KIND 的注释。
+  for (const kind of Object.keys(PENDING_PRIORITY) as PendingKind[]) {
+    const list = facts[FACTS_KEY[kind]] as PendingFact[];
     const priority = PENDING_PRIORITY[kind];
     for (const f of list) {
       items.push({
