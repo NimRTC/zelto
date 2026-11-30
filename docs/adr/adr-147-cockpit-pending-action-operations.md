@@ -360,5 +360,5 @@ POST /api/drafts/:kind/discard  作废草稿
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-147 |
-| 提交哈希 | （待回填） |
+| 提交哈希 | `38d2f7ea9f644f53e836e8bb91699be4b16160fd` |
 | 验证方式 | `npm test` 全绿（4036 项）+ `npm run lint` 通过；新守卫 `tests/web-cockpit-pending-actions.test.ts`（19 项） |
