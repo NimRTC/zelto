@@ -18,6 +18,7 @@
 | ADR-145 | 总览信息架构收敛（关键信息前置，清单明细折叠） | v0.7.1 | 0f3d53adfff8b12fbdf75be32748197accbef150 | [实机实测总览页 5257px → 1354px + 行为测试直接断言 rankPending/groupPending 输出 + 变异测试（改回 bug 形状，7 个用例里 5 个变红）+ 结构守卫 23 个用例全绿 + npm test 全绿（3983 用例 0 失败）+ 199 个验收测试全绿 + npm run lint 通过] | 已回填 |
 | ADR-146 | 规划草稿的「作废」语义（已实现的活不留假待办） | v0.7.1 | 7faf35af7095ffbc269c71ef12b7fb88c2d3bb64 | [实机实测两条草稿离开待办 + `draft.discarded` 事件载荷核对 + 终态守卫三类动作实测 + 事件契约三方对账（69 种）+ npm test 全绿（exit 0）+ npm run lint 通过 + 编码检查通过] | 已回填 |
 | ADR-147 | 驾驶舱待办的网页操作面（待办不再只是人话命令） | v0.7.1 | 38d2f7ea9f644f53e836e8bb91699be4b16160fd | [实机实测驾驶舱总览渲染出「交付…」「❄ 冻结」按钮 + 交付预览显示确切 tag（`plan-1795507341754/v2`）+ 预览只读性核对（git 状态零变化）+ 六个新端点 403/415/405 防线实测 + 新守卫 `tests/web-cockpit-pending-actions.test.ts` 19 个用例全绿 + npm test 全绿（4036 用例 0 失败）+ npm run lint 通过 + 编码与凭据扫描通过] | 已回填 |
+| ADR-148 | 追认命令（retro）—— 把「代码已落地但没走流程」的切片收口 | v0.7.1 | 7c3dd13 | [tests/retro.test.ts 17 个用例全绿 + npm test 全绿（3900 单测 + 199 验收，0 失败）+ npm run lint 通过 + 实机追认 adr-140-acp-session-continuation 成功 + 追认时命令先拒绝并指出写集路径笔误 + 审计链校验 OK] | 已回填 |
 
 > **ADR-110 不在脚本的受检范围内** ——
 > `scripts/adr-trace-check.mjs` 的 `ADR_PREFIXES` 只列了 `adr-102` / `adr-103` / `adr-104`，
