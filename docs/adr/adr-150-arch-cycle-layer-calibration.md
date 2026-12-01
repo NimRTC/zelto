@@ -346,5 +346,5 @@ $ zelto policy validate --update     # 锚点是人的决定（C5），命令只
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-150 |
-| 提交哈希 | 待回填 |
+| 提交哈希 | `64b1ac8` |
 | 验证方式 | [git 事实逐条复核（`git show <ref>:src/core/src/plugin_registry.cpp` 逐 ref 核对 include、`git log -S` 定位引入提交、`git merge-base --is-ancestor` 核实祖先关系）+ `zelto arch check --root .zelto/version-worktrees/v6 --json` 实测偏离分布（cycles 数组长度 1）+ `zelto version deliver v6` 实测拦截输出 + `node scripts/adr-trace-check.mjs` 通过 + `npm run lint` 通过 + `npm run check:encoding` 通过] |

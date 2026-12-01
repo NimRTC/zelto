@@ -20,7 +20,7 @@
 | ADR-147 | 驾驶舱待办的网页操作面（待办不再只是人话命令） | v0.7.1 | 38d2f7ea9f644f53e836e8bb91699be4b16160fd | [实机实测驾驶舱总览渲染出「交付…」「❄ 冻结」按钮 + 交付预览显示确切 tag（`plan-1795507341754/v2`）+ 预览只读性核对（git 状态零变化）+ 六个新端点 403/415/405 防线实测 + 新守卫 `tests/web-cockpit-pending-actions.test.ts` 19 个用例全绿 + npm test 全绿（4036 用例 0 失败）+ npm run lint 通过 + 编码与凭据扫描通过] | 已回填 |
 | ADR-148 | 追认命令（retro）—— 把「代码已落地但没走流程」的切片收口 | v0.7.1 | 7c3dd13 | [tests/retro.test.ts 17 个用例全绿 + npm test 全绿（3900 单测 + 199 验收，0 失败）+ npm run lint 通过 + 实机追认 adr-140-acp-session-continuation 成功 + 追认时命令先拒绝并指出写集路径笔误 + 审计链校验 OK] | 已回填 |
 | ADR-149 | 事件写入的单一真源（hook 与 adapter 都必须上链） | v0.7.1 | 687d60a | [实现阶段：`tests/event-chain-unified.test.ts` 13 条验收标准 / 18 个用例全绿 + 并发是真并发（6 个独立 node 进程各写 4 条共 24 条，runSeq 互不相同、prevHash 严格串联、verifyChain 判 ok）+ **测试有牙齿**（临时去掉锁后同一用例 24 条掉到 21 条，hook 锁测试同时红）+ 全量 npm test（单元 4073 通过 0 失败 + 验收 199 通过 0 失败）+ npm run lint 通过 + adr-trace-check 通过 + 架构护栏实测「声明依赖 = 实际依赖 = src/core/events」+ 历史 10 片断链不补链但带断点时间可区分] | 已回填 |
-| ADR-150 | 架构护栏的「环」判据要区分层内互依与真成环 | v0.7.1 | 待回填 | [提案阶段：git 事实逐条复核（逐 ref 核对 `plugin_registry.cpp` 的 include、`git log -S` 定位引入提交 `05896285`、`git merge-base --is-ancestor` 核实 v5/v6 基点都不含该边）+ `zelto arch check --root .zelto/version-worktrees/v6 --json` 实测 cycles 长度 1 + `zelto version deliver v6` 实测拦截 + adr-trace-check 通过 + lint 通过] | 待拍板 |
+| ADR-150 | 架构护栏的「环」判据要区分层内互依与真成环 | v0.7.1 | 64b1ac8 | [提案阶段：git 事实逐条复核（逐 ref 核对 `plugin_registry.cpp` 的 include、`git log -S` 定位引入提交 `05896285`、`git merge-base --is-ancestor` 核实 v5/v6 基点都不含该边）+ `zelto arch check --root .zelto/version-worktrees/v6 --json` 实测 cycles 长度 1 + `zelto version deliver v6` 实测拦截 + adr-trace-check 通过 + lint 通过] | 待拍板 |
 
 > **ADR-110 不在脚本的受检范围内** ——
 > `scripts/adr-trace-check.mjs` 的 `ADR_PREFIXES` 只列了 `adr-102` / `adr-103` / `adr-104`，
