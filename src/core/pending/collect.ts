@@ -229,11 +229,37 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
     ...facts.merge.map((f) => f.id),
   ]);
 
+  facts.sliceState.push(...collectSliceStateTodos(slices, reported));
+
+  return facts;
+}
+
+/**
+ * 「还没开始的活」这一类待办 —— 按切片状态兜底。
+ *
+ * **放在最后**：正在顺利跑的东西不值得占注意力。
+ * 只有「没有更该做的事」时，这些才浮上来。
+ *
+ * 已被别的类别报过的切片不再重复列 ——
+ * 那一条的提示更准（带着「人说了什么」的上下文），
+ * 泛泛的「Execute slice」反而把那条信息盖掉了。
+ *
+ * 单独导出是为了**能单独测它**（ADR-148 的验收标准 8）：
+ * 追认一片切片之后，它必须从这一类里消失。
+ *
+ * @param slices 全部切片
+ * @param reported 已被别的类别报过的切片 id —— 这些不再重复列
+ */
+export function collectSliceStateTodos(
+  slices: Map<string, SliceData>,
+  reported: Set<string> = new Set(),
+): PendingFact[] {
+  const out: PendingFact[] = [];
   for (const [id, slice] of slices) {
     if (reported.has(id)) continue;
     const action = SLICE_STATE_ACTION[slice.state];
     if (!action) continue;
-    facts.sliceState.push({
+    out.push({
       id,
       title: slice.title,
       prepare: SLICE_STATE_PREPARE[slice.state] ?? '看看这片',
@@ -242,8 +268,7 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       at: slice.updatedAt,
     });
   }
-
-  return facts;
+  return out;
 }
 
 /** 切片状态 → 该敲的命令（`null` = 这个状态不需要人管）。 */

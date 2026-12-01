@@ -92,6 +92,11 @@ export const EVENT_TYPES = [
   'sign.returned',
   'sign.state_mismatch',
   'forge.pr_opened',
+  // ADR-148：追认 —— 「代码已经落地，但治理记录没跟上」。
+  //
+  // **不含「验收通过」这层意思** —— 它记的是「产物在目标上，此前没记录，
+  // 现在补记」。审计时不能把它读成「门禁通过了」。
+  'slice.retrospected',
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

@@ -209,6 +209,15 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `PR opened: ${String(e.payload?.url ?? e.payload?.number ?? '?')} (base ${String(
       e.payload?.base ?? '?',
     )}, head ${String(e.payload?.head ?? '?')})`,
+  // ADR-148：追认 —— 摘要里必须说清「这是补记，不是验收」。
+  //
+  // 摘要措辞刻意**不含**「验收通过 / gate passed」——
+  // 审计读这份摘要时若看到「验收通过」，会以为这片验过（而它没有）。
+  'slice.retrospected': (e) =>
+    `Slice retrospectively closed (${String(e.payload?.previousState ?? '?')} → completed) — ` +
+    `artifacts verified on "${String(e.payload?.target ?? '?')}" (${String(
+      Array.isArray(e.payload?.satisfied) ? (e.payload.satisfied as string[]).length : 0,
+    )} path(s)); reason: ${String(e.payload?.reason ?? '')}`,
 };
 
 export class AuditTrail {

@@ -58,7 +58,8 @@
         "sign.revised",
         "sign.returned",
         "sign.state_mismatch",
-        "forge.pr_opened"
+        "forge.pr_opened",
+        "slice.retrospected"
       ]
     },
     "actor": { "type": "string", "description": "Actor that produced this event (hook, cli, system, user)" },

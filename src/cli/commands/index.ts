@@ -7,6 +7,7 @@ import { OutputFormat, setDefaultFormatter, getDefaultFormatter, initFormatter }
 
 // Import all command group files — these call register() as module-level side effects
 import './core-slice.js';
+import './retro.js';
 import './question.js';
 import './slices.js'; // Overrides slices from core-slice with --active/--json support
 import './slice-detail.js';
