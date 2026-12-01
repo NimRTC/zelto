@@ -74,8 +74,9 @@
         }
       ],
       "integrationTestDir": "tests/acceptance/v2/",
-      "status": "integrated",
-      "baseCommit": "84be3ce3c9afc260ec220314f934c1d2a813b8b9"
+      "status": "delivered",
+      "baseCommit": "84be3ce3c9afc260ec220314f934c1d2a813b8b9",
+      "tag": "plan-1795507341754/v2"
     },
     {
       "version": "v3",
