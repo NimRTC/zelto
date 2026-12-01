@@ -3400,6 +3400,125 @@ v5 副本：                    v1=10 v2=1  v3=5   v4=3  v5=1   ← 修正前的
 
 ---
 
+## ZD-065：版本交付被**主干带进来的**历史依赖成环拦住 —— 护栏算不出「这条环不是这个版本做的」
+
+**场景**：2026-12-01 收口 nimrtc-v14 的 Gate A（A1–A8，8/8），跑版本交付：
+
+```console
+$ zelto version deliver v6
+❌ 版本 v6 的架构护栏未通过 —— 状态保持 in_progress
+   依赖成环×1（deny）
+   设计：dsg-1795166053036「NimRTC v1.4 端到端连通性增强架构设计」
+```
+
+交付门卡住 → `version ship` 也就没法跑 → v6 无法标 `delivered`、无法铸标签。
+
+**根因**：不是 Gate A 做错了什么，是**追主干把主干的历史带进了版本分支**。
+
+成环的那条边**总共只有一条**：
+
+```cpp
+// src/core/src/plugin_registry.cpp:68
+#include <nimrtc/plugins/video_codec.hpp>
+```
+
+引入它的是 `05896285`（PR #181，Nov 26 17:54，`feat(codec): the tree moves onto the
+split codec seam...`），父提交 `f1ee0f05` 不含这条边。
+
+逐 ref 核实树内容（`git show <ref>:src/core/src/plugin_registry.cpp`）：
+
+| ref | 含这条 include？ | PR #181 是其祖先？ |
+|---|---|---|
+| `598c46e9`（`version/v5` 的 tip） | **否** | **否** |
+| `8da3f739fe`（`version/v6` 的基点） | **否** | **否** |
+| `main` 的 tip | 是 | 是 |
+| `version/v6` 的 tip | 是 | 是 |
+
+**v5 与 v6 的基点都从 PR #181 之前的 `e3da72d1` 分出来**（两者的 merge-base 都是它）。
+差别在于 **v5 交付前从未追过主干**（`version.delivered` 事件在案，Nov 28 09:48），
+所以它到交付那一刻都没有这条边；**v6 追了**：
+
+```
+69865c1a  Merge branch 'main' into version/v6: A1 的成果回流到版本分支
+          ^1 = f75b6db4（无该边）
+          ^2 = 5ad6eacf（含该边）   ← 边从 main 侧进来
+2c24370b  Merge branch 'main' into version/v6
+```
+
+**Gate A 的五片没有一片碰过 `src/core/**` 或 `src/plugins/**`**（除 A1 写集里
+`src/plugins/include/nimrtc/plugins/srtp_backend.hpp` 一个公开头）——
+成环是主干的既有事实，**跟这个版本做的事无关**。
+
+**更深一层**：`cycle` 判据在概念上混淆了两件事。当前 `core/arch/report.ts` 是：
+
+```typescript
+const crossEdges = actualEdges.filter((e) => !sameSlice(e.from, e.to));
+const cycles = findCycles(crossEdges);
+```
+
+「跨模块」这个粒度是**设计定的**。设计把 `src/core/**` 划成「核心基础层 (core)」、把
+`src/plugins/**` 划成「插件层 (plugins/hw)」，于是**同一层内部的互依**在图上就长成了「环」。
+
+而项目自己的权威分层工具 `tools/check_engine_layering.py`（CI 强制跑）明确说：
+
+```python
+# The header prefixes that are always allowed: the stable type layer, the
+# plugin seams, and the engine's own public headers.
+ALWAYS_ALLOWED = frozenset({"core", "plugins", "engine"})
+```
+
+**`core` / `plugins` / `engine` 是同一层。** 实际 include 图（`src/**` 下 4234 个 C/C++ 文件，
+按文件数去重）：`plugins → core` **39** 个文件，`engine → core` **31** 个，
+`core → plugins` **1** 个。**39 + 31 对 1** —— 若 `core ↔ plugins` 是违规，
+它该是 39 处违规而不是 1 处。那 1 处有正当理由：registry 头只前置声明，
+`dynamic_cast` 到拆开的 codec 工厂类型需要完整类型。
+
+这跟 ADR-066（测试引用不是架构耦合）、ADR-138（工具脚本不构成架构耦合）
+是**同一条判据**：引用某个东西是「这件事的本职」，就不构成架构耦合。
+`core` 引用 `plugins` 的类型来注册插件是注册表的本职；`plugins` 引用 `core` 的基础类型
+是插件 seam 的本职。**两者互依，不构成架构分层违规。**
+
+**最后一层**：这次拦人的其实不是「环」，是「**环判据缺省 deny**」。
+nimrtc-v14 的 `policy/policy.yaml` 的 `arch:` 段只配了 `missing_dependency: ask`
+和 `undeclared_dependency: ask`，**`cycle` 没配** →
+`core/arch/guard.ts` 的 `actionOf()` 缺省 `deny`（`rule?.action ?? 'deny'`）→
+出现即拦。ADR-027 §3.1 早就把 `cycle` 定为可逐类配置的硬偏离，
+§7 验收标准第 3 条就是「`cycle: allow` 时，有环 → `--strict` 退出码 0，但报告里环的条目仍在」。
+**配置通道一直存在，只是这个项目没有用它。**
+
+**后果**：不是「某个版本做坏了」，是**版本交付门对「主干遗留的分层问题」没有分辨率**。
+具体到这次：Gate A 8/8 全部签字通过、代码已在 `origin/main`，
+却因为一条**早于这个版本两天**、**且不是这个版本引入**的 include 而无法交付。
+
+**处置**：**走 ADR 提案，不就地放开**（ADR-150）。理由：直接给 `policy.yaml` 加
+`cycle: ask` 能立刻解封 v6，但那是治标 —— 它对**所有**环一起放开，
+真成环从此不再拦（只标注），等于把门拆了。真正要拍板的是「环」的判据：
+是「图上成环」，还是「分层被绕过」。
+
+ADR-150 给了三个候选（项目侧放开 / 设计侧合并模块 / 工具侧引入「层」概念），
+并定下两条硬约束：**不动 zelto 的默认**（fail closed 保持，ADR-027 §3.1）、
+**任何方案落地后「层内互依」与「真分层违规」必须能分别可见**。
+
+**未决**：口径未定之前，v6 停在 `in_progress`。
+
+**剩余问题**：
+
+- **「追主干」本身要不要管**：v6 是因为 `Merge branch 'main' into version/v6`
+  才继承了那条例外的历史。追主干是版本推进的正常动作，不该因此把主干遗留的分层问题
+  算到版本头上 —— 但现行判据算不出这个区别。**这条比「环 vs 层」更根本**。
+- **真环的存量未知**：本次只确认 `core ↔ plugins` 一条（`cycles` 数组长度 1）；
+  其余 48 个模块的跨层边尚未逐一核对。切到新口径后可能冒出别的真环。
+- **解封之后还有时间成本**：`version deliver` 还要跑 `.zelto/config.yaml` 里的
+  `build` + `test`（Windows + MSVC + CMake + ctest，`timeoutSec: 3600`）——
+  那是耗时，不是拦路项。整图扫描确认这条环是**唯一**拦交付的偏离
+  （其余：`unmapped_file` 17 条被 ADR-073 §3.2 裁掉、`missing_dependency` 11 条与
+  `undeclared_dependency` 1 条是 `ask`、`conditional_dependency` 10 条是软偏离）。
+
+**回归测试**：本次**未改 zelto 代码**（只出 ADR 提案），故暂无回归测试。
+ADR-150 落地时必须补：同层互依不算环 / 跨层成环仍拦 的判据直测。
+
+---
+
 ## 记录格式约定
 
 新增缺陷时按上方的「场景 / 根因 / 后果 / 修复 / 回归测试 / 剩余问题」六段写。不要只记「修了」—— 要说清楚**当时怎么踩到的**、**怎么复现**、**不修的话会在哪一步暴露**。
