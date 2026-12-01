@@ -395,8 +395,8 @@ hook 的第一原则是 **fail closed**：判定不了就拒绝写。
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-149 |
-| 提交哈希 | 待回填 |
-| 验证方式 | 待回填 |
+| 提交哈希 | `687d60a` |
+| 验证方式 | `tests/event-chain-unified.test.ts`（13 条验收标准 / 18 个用例，全绿）· 全量 `npm test`（单元 4073 通过 0 失败 + 验收 199 通过 0 失败）· `npm run lint` 通过 · `node scripts/adr-trace-check.mjs` 通过 · 架构护栏实测「声明依赖 = 实际依赖 = `src/core/events`」· 并发反向验证（去掉锁后同一用例 24 条掉到 21 条） |
 
 ---
 
