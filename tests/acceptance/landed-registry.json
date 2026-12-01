@@ -595,6 +595,21 @@
       }
     },
     {
+      "path": "docs/adr/adr-149-unified-event-append.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "docs/v14-切片-分支对照.md",
       "owners": [],
       "exempt": {
@@ -735,6 +750,21 @@
         "adr-135-incomplete-changeset": "always",
         "adr-136-checkable-path-shape": "always",
         "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "scripts/register-adr149-paths.mjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -1079,6 +1109,21 @@
         "adr-135-incomplete-changeset": "always",
         "adr-136-checkable-path-shape": "always",
         "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "src/cli/commands/audit.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -1615,6 +1660,36 @@
         "adr-135-incomplete-changeset": "always",
         "adr-136-checkable-path-shape": "always",
         "adr-139-resume-guard-reinstall": "always"
+      }
+    },
+    {
+      "path": "src/core/events/chain.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/events/lock.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -2169,6 +2244,21 @@
       }
     },
     {
+      "path": "src/hook/pretool.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "tests/.tmp-arch-check.test.ts",
       "owners": [],
       "exempt": {
@@ -2620,6 +2710,21 @@
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/event-chain-unified.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {

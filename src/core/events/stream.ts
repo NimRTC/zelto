@@ -99,6 +99,8 @@ export const EVENT_TYPES = [
   'slice.retrospected',
 ] as const;
 
+import { appendChainedEvent, canonicalEventContent, sha256Hex, stableStringify } from './chain.js';
+
 export type EventType = (typeof EVENT_TYPES)[number];
 
 export interface EventEnvelope {
@@ -120,6 +122,14 @@ export interface ChainFailure {
   index: number;
   runSeq: number | null;
   reason: string;
+  /**
+   * 该断点所在事件的时间戳（ADR-149 决策五）。
+   *
+   * **为什么加它**：修好之后，历史那 10 片仍然是 `broken`（ADR-100 §5
+   * 「历史追补：本次不做」）。人看到还是 BROKEN 会以为没修好。
+   * 带上时间就能一眼分辨「这条断链是历史遗留」还是「现在还在产生」。
+   */
+  ts?: string;
 }
 
 /**
@@ -163,25 +173,15 @@ export interface ChainVerdict {
   failures: ChainFailure[];
   /** 链尾 hash（无已上链事件时为 null）。 */
   head: string | null;
-}
-
-/**
- * 递归稳定序列化：对象键排序，数组保序。
- *
- * 为什么必须稳定：同一事件在写入时与 verify 时各算一次 hash，
- * `JSON.stringify` 的键序若随插入序漂移，同一内容会算出不同 hash，
- * 链校验必误报。规则固定写死，不随调用方传入序变化（ADR-100 §3）。
- */
-export function stableStringify(value: unknown): string {
-  if (value === null || value === undefined) return 'null';
-  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
-  if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
+  /**
+   * 最早断点的时间戳（ADR-149 决策五）。
+   *
+   * **为什么加它**：修好 hook 之后，历史那 10 片仍然是 `broken`
+   * （ADR-100 §5「历史追补：本次不做」）。
+   * 人看到还是 BROKEN 会以为没修好 —— 有了这个时间就能一眼分辨
+   * 「这条断链是历史遗留」还是「现在还在产生」。
+   */
+  earliestBreakTs: string | null;
 }
 
 /**
@@ -189,24 +189,13 @@ export function stableStringify(value: unknown): string {
  *
  * 固定字段序：ts, runSeq, slice, run, type, actor, payload, prevHash。
  * `hash` 自身不参与自哈希 —— 否则成循环定义。
+ *
+ * **实现搬到 `chain.ts` 了**（ADR-149 决策一）：上链必须只有一份实现 ——
+ * 两份实现迟早漂移，而漂移的表现是「算不出同一个 hash」，
+ * 那比没有哈希链更糟（它会让真篡改混进假断链里）。
+ * 这里保留 re-export，让既有调用方不必改 import。
  */
-export function canonicalEventContent(e: Omit<EventEnvelope, 'hash'>): string {
-  return stableStringify({
-    actor: e.actor,
-    payload: e.payload,
-    prevHash: e.prevHash ?? null,
-    run: e.run,
-    runSeq: e.runSeq,
-    slice: e.slice,
-    ts: e.ts,
-    type: e.type,
-  });
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const { createHash } = await import('node:crypto');
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
+export { canonicalEventContent, stableStringify };
 
 /**
  * 去掉行首的 BOM（U+FEFF）。
@@ -274,38 +263,37 @@ export class EventStream {
   }
 
   async append(sliceId: string, type: EventType, actor: string, payload: Record<string, unknown>, runId: string | null = null): Promise<EventEnvelope> {
-    const { mkdir, appendFile } = await import('node:fs/promises');
+    const { mkdir } = await import('node:fs/promises');
     const { join } = await import('node:path');
-
-    this.seq++;
-    // 链尾 = 同一切片已持久化的最后一个 hash（若文件不存在则为创世）。
-    // 读链只读本文件，不跨切片 —— 每片一条链（ADR-100 §2）。
-    const prevEvents = await this.read(sliceId);
-    let prevHash: string | null = null;
-    for (let i = prevEvents.length - 1; i >= 0; i -= 1) {
-      if (typeof prevEvents[i].hash === 'string' && prevEvents[i].hash) {
-        prevHash = prevEvents[i].hash as string;
-        break;
-      }
-    }
-    const base: Omit<EventEnvelope, 'hash'> = {
-      ts: new Date().toISOString(),
-      runSeq: this.seq,
-      slice: sliceId,
-      run: runId,
-      type,
-      actor,
-      payload,
-      prevHash,
-    };
-    const hash = await sha256Hex(canonicalEventContent(base));
-    const event: EventEnvelope = { ...base, hash };
 
     const dir = join(this.baseDir, sliceId);
     await mkdir(dir, { recursive: true });
-    await appendFile(join(dir, 'events.jsonl'), JSON.stringify(event) + '\n', 'utf-8');
 
-    return event;
+    // 走**共享上链原语**（ADR-149 决策一）。
+    //
+    // 为什么不再在这里自己算 hash：
+    // 事件写入曾经有三条路（core / hook / claude-agent-sdk），
+    // 其中两条不上链 —— hook 每写一条就在链中间插一条没 hash 的事件，
+    // 链从此 broken。现在三条路共用这一份实现，
+    // 「正确的做法」是唯一能走通的做法。
+    //
+    // **为什么 runSeq 由原语按文件事实发**（决策三）：
+    // 原来的 `this.seq++` 靠内存计数器，而 `restoreSeq()` 是
+    // fire-and-forget —— 新进程首次 append 时计数器还没被 restore 覆盖，
+    // 发出 runSeq=1，与文件里已有的号撞了。实测复现：7,1,9。
+    const envelope = appendChainedEvent({
+      eventFile: join(dir, 'events.jsonl'),
+      slice: sliceId,
+      type,
+      actor,
+      payload,
+      run: runId,
+    });
+
+    // 内存计数器同步跟上（它只用于观测，不参与发号判定）。
+    this.seq = Math.max(this.seq, envelope.runSeq);
+
+    return envelope as EventEnvelope;
   }
 
   /**
@@ -340,13 +328,14 @@ export class EventStream {
 
     for (let i = 0; i < chain.length; i += 1) {
       const e = chain[i];
+      const ts = typeof e.ts === 'string' ? e.ts : undefined;
       if (typeof e.hash !== 'string' || !e.hash) {
         // 老事件：还没上链。链开始前跳过；链中间出现视为缺失（断链证据）。
         if (!seenChained) {
           unchained += 1;
           continue;
         }
-        failures.push({ index: i, runSeq: typeof e.runSeq === 'number' ? e.runSeq : null, reason: '事件缺失 hash（链中间出现未上链事件）' });
+        failures.push({ index: i, runSeq: typeof e.runSeq === 'number' ? e.runSeq : null, reason: '事件缺失 hash（链中间出现未上链事件）', ts });
         continue;
       }
       seenChained = true;
@@ -358,6 +347,7 @@ export class EventStream {
           index: i,
           runSeq: typeof e.runSeq === 'number' ? e.runSeq : null,
           reason: `prevHash 对不上：期望 ${expectedPrev ?? 'null'}，实际 ${actualPrev ?? 'null'}`,
+          ts,
         });
         // 断链后仍继续复算，让报告一次说清所有断点。
         lastHash = e.hash;
@@ -371,6 +361,7 @@ export class EventStream {
           index: i,
           runSeq: typeof e.runSeq === 'number' ? e.runSeq : null,
           reason: `hash 对不上：文件记 ${e.hash}，复算 ${recomputed}`,
+          ts,
         });
       }
       lastHash = e.hash;
@@ -387,6 +378,13 @@ export class EventStream {
     const status: ChainStatus =
       failures.length > 0 ? 'broken' : checked === 0 ? 'no-chain' : 'ok';
 
+    // 最早断点时间（ADR-149 决策五）—— 让人能分辨「历史遗留」与「还在产生」。
+    let earliestBreakTs: string | null = null;
+    for (const f of failures) {
+      if (!f.ts) continue;
+      if (earliestBreakTs === null || f.ts < earliestBreakTs) earliestBreakTs = f.ts;
+    }
+
     return {
       ok: status !== 'broken',
       status,
@@ -394,6 +392,7 @@ export class EventStream {
       unchained,
       failures,
       head: lastHash,
+      earliestBreakTs,
     };
   }
 

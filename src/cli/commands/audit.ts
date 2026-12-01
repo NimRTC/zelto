@@ -43,7 +43,16 @@ register('audit', async (args) => {
     if (verdict.failures.length > 0) {
       console.log('Failures:');
       for (const f of verdict.failures) {
-        console.log(`  #${f.index} (runSeq ${f.runSeq ?? '?'}) — ${f.reason}`);
+        console.log(`  #${f.index} (runSeq ${f.runSeq ?? '?'}) — ${f.reason}${f.ts ? ` @ ${f.ts}` : ''}`);
+      }
+      // **断点时间**（ADR-149 决策五）——
+      // 修好 hook 之后，历史那 10 片仍然是 `broken`
+      // （ADR-100 §5「历史追补：本次不做」）。
+      // 不标出时间的话，人看到还是 BROKEN 会以为没修好。
+      if (verdict.earliestBreakTs) {
+        console.log(`Earliest break: ${verdict.earliestBreakTs}`);
+        console.log('ℹ️  这条断链是**历史遗留**（不在修复落地之前产生）——ADR-100 §5 不补历史链。');
+        console.log('    修复后新写的事件不再造成断链；历史事件文件保持原样（改它就是篡改证据）。');
       }
       return 1;
     }

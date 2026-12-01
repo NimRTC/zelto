@@ -1,6 +1,6 @@
 # ADR-149：事件写入的单一真源（hook 与 adapter 都必须上链）
 
-**状态**：已决（2026-12-01）· **本片只出提案，不实现**（实现另开切片）
+**状态**：已决（2026-12-01）· **已实现**（实现见「实施记录」一节）
 **相关**：ADR-100（事件流哈希链 P0）、ADR-105（`audit verify` 三态）、ADR-130（hook 判定带 runId）、ADR-004（事件是追溯的唯一载体）、C1 / C3 / C4 / C5
 
 ---
@@ -397,3 +397,48 @@ hook 的第一原则是 **fail closed**：判定不了就拒绝写。
 | 关联 ADR 编号 | ADR-149 |
 | 提交哈希 | 待回填 |
 | 验证方式 | 待回填 |
+
+---
+
+## 实施记录（2026-12-01）
+
+**提案已落地，实现如下。**
+
+### 落地的文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/core/events/chain.ts` | 共享上链原语：规范内容、哈希、读链尾、按文件事实发号、加锁追加 |
+| `src/core/events/lock.ts` | 单片粒度的单写者锁（`open(..., 'wx')`）+ 陈旧锁自愈 |
+| `src/core/events/stream.ts` | `EventStream.append` 改走共享原语；`verifyChain` 断点带时间 |
+| `src/hook/pretool.ts` | `appendDecisionEvent` 改走共享原语（200ms 超时、失败告警、不阻断判定） |
+| `src/adapters/claude-agent-sdk/index.ts` | 信封构造改走共享原语（字段序与 hash 算法与 core 逐字一致） |
+| `src/cli/commands/audit.ts` | `audit verify` 的 `broken` 输出最早断点时间 + 历史遗留标注 |
+| `tests/event-chain-unified.test.ts` | 13 条验收标准的回归守卫 |
+| `.zelto/design/prj-1793970231984.json` | 声明 `src/hook` → `src/core/events` 窄依赖（决策二） |
+
+### 实现的取舍
+
+- **决策二落成了「一条边」**：`src/hook` 只 import `../core/events/chain.js`
+  这**一个**模块（验收标准 11 断言这件事）。`chain.ts` / `lock.ts` 只用 Node 内置，
+  不反向依赖 `hook` 或 `adapters`。
+- **`runSeq` 改为按文件事实发号**（决策三之二）：读文件里**已用的最大号**再 +1，
+  而不是靠内存计数器。内存计数器在进程重启后会撞号（实测 `7,1,9`）。
+- **临界区覆盖「读链尾 → 算 hash → 写」整体**（决策三之二）：只锁写入而锁外算 hash，
+  两个进程会算出同一个 `prevHash` —— 链照样断。
+- **hook 侧拿锁 200ms 超时**（决策三之三）：超时**不阻断判定**，
+  但**必须往 stderr 写明**（静默丢事件 = 证据凭空消失 = 违反 C4）。
+- **历史 10 片断链不补链**（决策五）：按 ADR-100 §5 改写历史事件文件就是篡改证据。
+  改为在 `verifyChain` 与 `audit verify` 里**带断点时间** ——
+  人能一眼分辨「这条断链是历史遗留」与「现在还在产生」。
+
+### 验证
+
+- `tests/event-chain-unified.test.ts`：13 条验收标准全绿（18 个用例）
+- **并发是真并发**：6 个独立 node 进程各写 4 条，共 24 条 ——
+  `runSeq` 互不相同、`prevHash` 严格串联、`verifyChain` 判 `ok`
+- **测试有牙齿**（反向验证）：临时把锁去掉后，同一个用例从 24 条**掉到 21 条**
+  （3 条被交错写覆盖），且 hook 锁测试同时红 —— 证明它真的在测锁，不是在测运气
+- 全量 `npm test`：单元 4073 通过 / 0 失败；验收 199 通过 / 0 失败
+- `npm run lint` 通过；`node scripts/adr-trace-check.mjs` 通过
+- 架构护栏：`src/hook` 的**声明依赖 = 实际依赖 = `src/core/events`**

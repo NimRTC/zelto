@@ -31,6 +31,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
+// ADR-149 决策二：`src/hook/` 对 `src/core/events` 有一条**显式许可的窄依赖**
+// —— 只借「上链 + 发号 + 加锁」这一个模块。
+//
+// 为什么必须共用一份实现：上链逻辑复制两份，迟早漂移，
+// 而漂移的表现是「两份实现算不出同一个 hash」——
+// 那比没有哈希链更糟（真篡改会混进假断链里）。
+//
+// 为什么这条依赖不违反 C2：C2 的字面约束是「core/ 不得 import adapters/」，
+// hook 不在约束面里。真正要守的是「判定内核与编排层分离」——
+// chain.ts 是纯 IO + 纯计算，不含判定逻辑，不触网、不调模型（C3）。
+import { appendChainedEvent } from '../core/events/chain.js';
+
 // ── 判定所需的数据结构 ──────────────────────────────────────────────────────
 
 export type Verdict = 'allow' | 'deny';
@@ -665,32 +677,31 @@ export function pathInWriteSet(filePath: string, writes: string[]): boolean {
 
 // ── 事件写盘（C4） ───────────────────────────────────────────────────────────
 
-interface EventEnvelope {
-  ts: string;
-  runSeq: number;
-  slice: string;
-  run: string | null;
-  type: string;
-  actor: string;
-  payload: Record<string, unknown>;
-}
-
-function nextRunSeq(eventFile: string): number {
-  try {
-    const content = readFileSync(eventFile, 'utf-8').trimEnd();
-    if (!content) return 1;
-    const lastNewline = content.lastIndexOf('\n');
-    const lastLine = lastNewline >= 0 ? content.slice(lastNewline + 1) : content;
-    const parsed = JSON.parse(lastLine) as { runSeq?: number };
-    if (typeof parsed.runSeq === 'number' && parsed.runSeq > 0) return parsed.runSeq + 1;
-  } catch {
-    // 读不到就从头开始
-  }
-  return 1;
-}
+/**
+ * hook 拿锁的超时（毫秒）。
+ *
+ * **为什么这么短**（ADR-149 决策三之三）：hook 在 agent 的关键路径上 ——
+ * agent 每写一个文件都要过一遍判定。锁等待时间直接加到每一次写操作上，
+ * 而且 hook 卡住 = agent 卡住 = 人以为 zelto 死了。
+ *
+ * 200ms 足够覆盖「另一个进程正在写一条事件」的正常情况
+ * （临界区只做「读一个文件 + 写一行」，毫秒级）。
+ */
+const HOOK_LOCK_TIMEOUT_MS = 200;
 
 /**
- * 追加一条事件。写盘失败不影响判定结果 —— 判定已经做完了。
+ * 追加一条事件。写盘失败**不影响判定结果** —— 判定已经做完了。
+ *
+ * **走共享上链原语**（ADR-149 决策一）：以前这里用裸 `appendFileSync`，
+ * 不读链尾、不算 hash、不写 `prevHash` —— 于是 hook 每写一条事件，
+ * 就在链中间插进一条**没有 hash 的事件**，链从此 `broken`。
+ * 实测 223 片里 10 片 broken，未上链事件 100% 是 `policy.decision`、
+ * actor 100% 是 `hook`。
+ *
+ * **依赖说明**（ADR-149 决策二）：`src/hook/` 对 `src/core/events/chain.ts`
+ * 有一条**显式许可的窄依赖** —— 只借「上链 + 发号 + 加锁」这一个模块。
+ * 该模块不含任何判定逻辑、不触网、不调模型（C3），
+ * 依赖方向仍然是单向向下（hook → core/events）。
  *
  * @param runRef 本轮运行的引用（ADR-130）：真 runId 原样填；推导值带
  *   `derived:` 前缀；null → 信封 `run` 留 null、payload 不带 `runId`。
@@ -704,21 +715,29 @@ export function appendDecisionEvent(
   runRef: string | null = null,
 ): void {
   try {
-    const dir = join(projectRoot, '.zelto', 'events', sliceId);
-    mkdirSync(dir, { recursive: true });
-    const eventFile = join(dir, 'events.jsonl');
-    const envelope: EventEnvelope = {
-      ts: new Date().toISOString(),
-      runSeq: nextRunSeq(eventFile),
+    const eventFile = join(projectRoot, '.zelto', 'events', sliceId, 'events.jsonl');
+    const written = appendChainedEvent({
+      eventFile,
       slice: sliceId,
-      run: runRef,
       type: 'policy.decision',
       actor: 'hook',
       payload: runRef ? { ...payload, runId: runRef } : payload,
-    };
-    appendFileSync(eventFile, `${JSON.stringify(envelope)}\n`, 'utf-8');
-  } catch {
-    // 事件写盘失败不阻断判定
+      run: runRef,
+      // 拿不到锁就**不阻塞判定**（决策三之三）——
+      // 但**不能静默丢事件**：静默 = 证据凭空消失 = 违反 C4。
+      onLockTimeout: 'return-null',
+      lock: { timeoutMs: HOOK_LOCK_TIMEOUT_MS },
+    });
+    if (!written) {
+      process.stderr.write(
+        `[zelto hook] 事件未上链（拿不到事件流锁，${sliceId}）—— 本次判定未进入事件流\n`,
+      );
+    }
+  } catch (err) {
+    // 事件写盘失败不阻断判定 ——
+    // 但**必须留下痕迹**：静默吞掉 = 证据凭空消失 = 违反 C4。
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`[zelto hook] 事件写入失败（${sliceId}）：${message}\n`);
   }
 }
 

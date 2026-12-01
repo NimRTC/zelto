@@ -19,6 +19,9 @@
 import { startup } from '@anthropic-ai/claude-agent-sdk';
 import { type ExecutorAdapter, type AdapterMeta, type AdapterUsage } from '../../core/ports/executor.js';
 import type { EventEnvelope, EventType } from '../../core/events/index.js';
+// ADR-149 决策一：信封构造走共享上链原语，保证字段序与 hash 算法
+// 与 core 那份逐字一致（两份实现漂移 = 算不出同一个 hash）。
+import { buildChainedEnvelope, type ChainEnvelope } from '../../core/events/chain.js';
 import { parseClaudeUsage } from '../usage-parse.js';
 
 /**
@@ -350,15 +353,30 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
         const msg = message as Record<string, unknown>;
         const msgType = (msg.type as string) ?? 'unknown';
 
-        const envelope: EventEnvelope = {
-          ts: new Date().toISOString(),
-          runSeq: eventBuffer.length + 1,
+        // 信封构造走**共享上链原语**（ADR-149 决策一）。
+        //
+        // 以前这里自己造信封：`runSeq: eventBuffer.length + 1`，
+        // 从 1 开始，与事件文件里的号完全无关，而且**没有 hash**。
+        // 这些事件当前只进内存（`sessionEvents`），没进 `events.jsonl`，
+        // 所以暂时没造成断链 —— 但它是一份**没有 hash 的信封**，
+        // 一旦哪天被写进事件流就会断链。
+        //
+        // 现在用共享原语构造：字段序与 hash 算法与 `core` 那份**逐字一致**，
+        // 保证「这份信封将来落盘时算出的 hash 与 core 算的一样」。
+        //
+        // **注意**：这里**不落盘** —— 落盘是新增行为（功能扩张），
+        // 不该混在「修 bug」这片的写集里（ADR-149「仍未拍板」那条）。
+        const envelope = buildChainedEnvelope({
           slice: sessionId.split('-')[1] ?? 'unknown',
-          run: sessionId,
           type: inferEventType(msgType, msg),
           actor: 'agent',
           payload: msg as Record<string, unknown>,
-        };
+          run: sessionId,
+          // `existing` 传本会话已缓冲的事件 —— 让 runSeq 在会话内单调，
+          // 且 prevHash 串起本会话的链。
+          existing: eventBuffer as unknown as ChainEnvelope[],
+          runSeq: eventBuffer.length + 1,
+        }) as unknown as EventEnvelope;
 
         eventBuffer.push(envelope);
 
