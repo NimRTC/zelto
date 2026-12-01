@@ -21,26 +21,19 @@
 // 事后审计看到「没有 decision、也没有文件变化」会推断「没发生过」——
 // 而它**发生过**（agent 确实要写）。C4。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { AcpAdapter } from '../src/adapters/acp/index.js';
 import {
   PendingPermissionRegistry,
-  TERMINATED_BASIS,
   renderSettlementOutcome,
   selectRejectOptionForSettlement,
+  TERMINATED_BASIS,
 } from '../src/adapters/acp/permission.js';
 
 // 测试跑在 `dist-test/tests/` 下 —— 仓库根要上两级。
@@ -86,6 +79,30 @@ function readEvents(sliceId = 'slice-1'): Array<Record<string, unknown>> {
     out.push(JSON.parse(line) as Record<string, unknown>);
   }
   return out;
+}
+
+/**
+ * 等一个**条件**成立，而不是等一个固定时长。
+ *
+ * **为什么需要它**：全量 `npm test` 并发跑几十个测试文件时机器负载高，
+ * 任何「等 N 毫秒就当它到了」的假设都不稳 —— 症状是**随机红**
+ * （哪个测试红不固定）、**单独跑必绿**。
+ *
+ * 条件永远不成立时**超时抛错**（而不是静默继续）——
+ * 静默继续 = 让后面的断言在错误的前提上跑，报出误导性的失败。
+ */
+async function waitFor(
+  cond: () => boolean,
+  opts: { what: string; timeoutMs?: number; intervalMs?: number },
+): Promise<void> {
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const intervalMs = opts.intervalMs ?? 25;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(`等待「${opts.what}」超时（${timeoutMs}ms）`);
 }
 
 /**
@@ -154,9 +171,17 @@ async function runAndTerminate(opts: {
     },
     env: {
       ...process.env,
-      // `exit` —— agent 发完请求就退出（走 zelto 的「进程退出」路径）；
-      // `wait` —— agent 永不退出（逼 zelto 的空闲超时）。
-      MOCK_ACP_HANG_PERMISSION: opts.mode === 'timeout' ? 'wait' : 'exit',
+      // 三种终止方式（mock agent 的 `MOCK_ACP_HANG_PERMISSION`）：
+      // - `exit`   —— agent 发完请求就退出（走 zelto 的「进程退出」路径）；
+      // - `wait`   —— agent 永不退出（逼 zelto 的空闲超时）；
+      // - `stop`   —— agent 登记完之后**继续活着**，等人喊停
+      //   （走 zelto 的「人工停止」路径）。
+      //
+      // **为什么 `stop` 要单独一种**：终止原因不同（`exit` vs `killed`）。
+      // 让 `stop` 也走「agent 自己退出」，人工停止那条路径就**根本没被测到** ——
+      // 事件里记的是 `exit`，而那条路径要验的恰恰是 `killed`。
+      MOCK_ACP_HANG_PERMISSION:
+        opts.mode === 'timeout' ? 'wait' : opts.mode === 'stop' ? 'stop' : 'exit',
     },
   });
 
@@ -167,7 +192,27 @@ async function runAndTerminate(opts: {
   });
 
   // 让 agent 跑到「发了 permission 请求」这一步。
-  await new Promise((r) => setTimeout(r, 600));
+  //
+  // **等的是「agent 已经把请求发出去了」这个事实，不是「过了 600ms」**。
+  //
+  // 为什么改成等条件：全量 `npm test` 并发跑几十个测试文件时，
+  // 机器负载高，mock agent 从 spawn 到发出 permission 请求可能超过 600ms。
+  // 那时测试就去 `stop()` —— 可**还没有挂起的请求可结算**，
+  // 于是「期望 1 条 acp:terminated 事件，实到 0 条」。
+  //
+  // 症状是**随机红**（哪个测试红不固定）、**单独跑必绿**。
+  //
+  // 判据用 mock agent 自己写的输出文件：它发出 permission 请求后立刻写
+  // `permission-outcome: pending`（见 `tests/fixtures/mock-acp-agent.mjs`）。
+  // 等这个文件出现，比等一个固定时长**稳**得多 —— 它直接对应「请求发出去了」。
+  await waitFor(
+    () =>
+      existsSync(outputFile) && readFileSync(outputFile, 'utf-8').includes('permission-outcome:'),
+    {
+      what: 'agent 发出 permission 请求',
+      timeoutMs: 15_000,
+    },
+  );
 
   if (opts.mode === 'stop') {
     await adapter.stop(sessionId);
@@ -329,11 +374,7 @@ describe('终止路径的挂起请求结算（ADR-141 验收 1 / 2 / 3 / 5）', 
     const payload = terminated[0].payload as Record<string, unknown>;
     assert.equal(payload.decision, 'deny', '这次写入没有被允许');
     assert.equal(payload.basis, 'acp:terminated');
-    assert.match(
-      String(payload.reason),
-      /terminated/,
-      '事件要说明「终止时没判成」',
-    );
+    assert.match(String(payload.reason), /terminated/, '事件要说明「终止时没判成」');
   });
 
   it('终止原因写进事件负载（ADR-141 验收 5）', async () => {
@@ -373,11 +414,7 @@ describe('终止路径的挂起请求结算（ADR-141 验收 1 / 2 / 3 / 5）', 
         e.type === 'policy.decision' &&
         (e.payload as Record<string, unknown>).basis === TERMINATED_BASIS,
     );
-    assert.equal(
-      terminated.length,
-      1,
-      `人工停止也必须结算，实际事件：${JSON.stringify(events)}`,
-    );
+    assert.equal(terminated.length, 1, `人工停止也必须结算，实际事件：${JSON.stringify(events)}`);
 
     const reason = String((terminated[0].payload as Record<string, unknown>).reason);
     assert.match(reason, /killed/, '停止路径的原因要写出来');
@@ -398,11 +435,7 @@ describe('终止路径的挂起请求结算（ADR-141 验收 1 / 2 / 3 / 5）', 
         e.type === 'policy.decision' &&
         (e.payload as Record<string, unknown>).basis === TERMINATED_BASIS,
     );
-    assert.equal(
-      terminated.length,
-      1,
-      `超时也必须结算，实际事件：${JSON.stringify(events)}`,
-    );
+    assert.equal(terminated.length, 1, `超时也必须结算，实际事件：${JSON.stringify(events)}`);
 
     const reason = String((terminated[0].payload as Record<string, unknown>).reason);
     assert.match(reason, /timeout/, '超时路径的原因要写出来');

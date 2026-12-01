@@ -19,11 +19,19 @@
 //
 // 「真的起跑了」那部分由 CLI 侧的 detach 测试覆盖。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { WebServer } from '../src/adapters/web/server.js';
 
@@ -198,7 +206,9 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
   });
 
   it('冻结：重新冻结是显式选项（refreeze）', async () => {
-    const res = await req('POST', '/api/slices/slice-throttle/freeze', { body: { refreeze: true } });
+    const res = await req('POST', '/api/slices/slice-throttle/freeze', {
+      body: { refreeze: true },
+    });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body['ok'], true);
     // 重新冻结后回到 frozen
@@ -325,7 +335,10 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
   });
 
   it('续跑：放弃是不可逆的，状态真的变成 abandoned', async () => {
-    writeSlice('slice-abandon', { state: 'frozen', stall: { class: 'agent_crash', autoResolved: 0, gateRetries: 0 } });
+    writeSlice('slice-abandon', {
+      state: 'frozen',
+      stall: { class: 'agent_crash', autoResolved: 0, gateRetries: 0 },
+    });
     const res = await req('POST', '/api/slices/slice-abandon/resume', { body: { abandon: true } });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body['ok'], true);
@@ -442,11 +455,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     writeSlice('slice-draft3', { state: 'draft' });
     const res = await req('POST', '/api/slices/slice-draft3/run', { body: {} });
     // 不再是「上限」原因 —— 至于起跑本身成不成，是另一回事
-    assert.doesNotMatch(
-      String(res.body['reason'] ?? ''),
-      /上限/,
-      '已结束的任务不该算在跑',
-    );
+    assert.doesNotMatch(String(res.body['reason'] ?? ''), /上限/, '已结束的任务不该算在跑');
   });
 
   // ── 边界 ──────────────────────────────────────────────────────────────
@@ -473,10 +482,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     // 这条断言守住「契约零改动」—— 有人加了新事件类型，这条会红。
     const { EVENT_TYPES } = await import('../src/core/events/stream.js');
     for (const t of ['spec.frozen', 'gate.executed', 'gate.result', 'run.started', 'run.resumed']) {
-      assert.ok(
-        (EVENT_TYPES as readonly string[]).includes(t),
-        `${t} 必须是已有事件类型`,
-      );
+      assert.ok((EVENT_TYPES as readonly string[]).includes(t), `${t} 必须是已有事件类型`);
     }
   });
 
@@ -494,10 +500,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
 
     // 四个动作的前端实现
     for (const fn of ['doFreeze', 'doGate', 'doRun', 'doResume']) {
-      assert.ok(
-        html.includes(`function ${fn}`),
-        `前端必须有 ${fn} —— 端点实现了没人用 = 没实现`,
-      );
+      assert.ok(html.includes(`function ${fn}`), `前端必须有 ${fn} —— 端点实现了没人用 = 没实现`);
     }
     // 按钮组渲染函数
     assert.ok(
@@ -510,10 +513,13 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     const html = await (await fetch(`${baseUrl}/`)).text();
 
     // 每个动作对应自己的端点 —— 不能张冠李戴
-    assert.match(html, /\/freeze'/, '冻结按钮要打 /freeze');
-    assert.match(html, /\/gate'/, '门禁按钮要打 /gate');
-    assert.match(html, /\/run'/, '开跑按钮要打 /run');
-    assert.match(html, /\/resume'/, '续跑按钮要打 /resume');
+    //
+    // 为什么不限引号：端点路径在模板字符串里（`` `/api/slices/${id}/run` ``），
+    // 引号风格换一下（单引号→反引号）不该让这条断言变红 ——
+    // 它守的是「打到哪个端点」，不是「用什么引号写」。
+    for (const ep of ['/freeze', '/gate', '/run', '/resume']) {
+      assert.match(html, new RegExp(`${ep}\\s*['"\`]`), `按钮要打 ${ep}`);
+    }
   });
 
   it('前端：详情页有进度实时回显（ADR-086 §6 —— 「进度及时更新在 Web 上」）', async () => {
@@ -524,10 +530,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
       html.includes('function startDetailPolling'),
       '详情页必须有独立的进度轮询 —— 全局轮询在详情页是停用的',
     );
-    assert.ok(
-      html.includes('function renderLiveBox'),
-      '必须有 renderLiveBox —— 进度那一块的渲染',
-    );
+    assert.ok(html.includes('function renderLiveBox'), '必须有 renderLiveBox —— 进度那一块的渲染');
     // 轮询周期存在（不是 0，也不是没有）
     const m = /startDetailPolling[\s\S]{0,600}?},\s*(\d{2,6})\s*\)/.exec(html);
     assert.ok(m, '详情页轮询必须有一个真实的周期');
@@ -566,25 +569,25 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     // 这里对着发出去的脚本断言（与 web-security.test.ts 的做法一致）。
     const runStart = html.indexOf('async function doRun');
     assert.ok(runStart > 0, '找不到 doRun');
-    const runBody = html.slice(runStart, runStart + 1500);
+    // 按**下一个函数**切，而不是切固定字符数 ——
+    // 固定 1500 字符窗口在 doRun 变长后会切进下一个函数（doResume），
+    // 于是「成功分支」被切没了，断言红得莫名其妙（函数体改长 ≠ 语义变坏）。
+    const runEnd = html.indexOf('async function doResume', runStart);
+    const runBody =
+      runEnd > runStart ? html.slice(runStart, runEnd) : html.slice(runStart, runStart + 1500);
 
     // 成功条件：服务端明确说 ok
-    assert.match(
-      runBody,
-      /res\.body\.ok/,
-      '成功分支必须以服务端的 ok 为准 —— 不能自己乐观',
-    );
+    //
+    // `\.?` 容忍可选链（`res.body?.ok`）—— 可选链与点取值语义等价，
+    // 不该让这条断言红（守的是「以服务端 ok 为准」，不是「怎么写的」）。
+    assert.match(runBody, /res\.body\??\.ok/, '成功分支必须以服务端的 ok 为准 —— 不能自己乐观');
     // 失败分支：把服务端的话显示出来
     assert.match(
       runBody,
-      /res\.body\.(error|reason)/,
+      /res\.body\??\.(error|reason)/,
       '失败分支必须显示服务端给的 reason —— 不许显示「操作失败」这种空话',
     );
-    assert.match(
-      runBody,
-      /起跑失败/,
-      '起跑失败必须明说是「起跑失败」',
-    );
+    assert.match(runBody, /起跑失败/, '起跑失败必须明说是「起跑失败」');
   });
 
   it('前端：门禁失败要显示**哪条命令失败了**，不是一句「门禁未通过」', async () => {

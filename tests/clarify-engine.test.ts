@@ -1,14 +1,17 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { ClarifyEngine, type LlmQuestionGenerator } from '../src/core/clarify/engine.js';
-import { SliceStore } from '../src/core/slice/store.js';
 import { EventStream } from '../src/core/events/stream.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-clarify-test-${Date.now()}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-clarify-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const SLICES_DIR = join(TEST_DIR, 'slices');
 const EVENTS_DIR = join(TEST_DIR, 'events');
 
@@ -102,7 +105,11 @@ describe('ClarifyEngine', () => {
 
     const slice2 = store.create('test-oracle-2', 'Oracle model');
     engine.applyAnswers(slice2, [
-      { questionId: 'test-oracle-2-oracle-1', answer: 'Model-transcribed spec', answeredBy: 'human' },
+      {
+        questionId: 'test-oracle-2-oracle-1',
+        answer: 'Model-transcribed spec',
+        answeredBy: 'human',
+      },
     ]);
     assert.equal(slice2.acceptance.oracleSrc, 'model-transcribed');
   });
@@ -110,7 +117,11 @@ describe('ClarifyEngine', () => {
   it('applies contracts answer', () => {
     const slice = store.create('test-contracts', 'Contracts');
     engine.applyAnswers(slice, [
-      { questionId: 'test-contracts-contracts-1', answer: 'Input/output schema', answeredBy: 'human' },
+      {
+        questionId: 'test-contracts-contracts-1',
+        answer: 'Input/output schema',
+        answeredBy: 'human',
+      },
     ]);
     assert.ok(slice.trace.contracts.includes('Input/output schema'));
   });
@@ -147,7 +158,9 @@ describe('ClarifyEngine', () => {
     assert.ok(result.questions.length > 0);
 
     const evts = await events.read('test-005');
-    const answerEvts = evts.filter((e) => e.type === 'clarify.answer' && e.payload?.selfAnswered === true);
+    const answerEvts = evts.filter(
+      (e) => e.type === 'clarify.answer' && e.payload?.selfAnswered === true,
+    );
     assert.equal(answerEvts.length, result.questions.length);
   });
 });

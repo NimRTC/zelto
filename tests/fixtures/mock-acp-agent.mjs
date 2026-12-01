@@ -212,22 +212,44 @@ async function handle(msg) {
             );
           });
 
-          // 两种终止方式（`MOCK_ACP_HANG_PERMISSION`）：
+          // 三种终止方式（`MOCK_ACP_HANG_PERMISSION`）：
           // - `exit` —— 等一小会儿（让 zelto 那边**登记**到这条请求）然后退出
           //   → 走 zelto 的「进程退出」路径；
           // - `wait` —— **永远不退出** → 逼 zelto 的空闲超时
-          //   → 走 zelto 的「空转超时」路径。
+          //   → 走 zelto 的「空转超时」路径；
+          // - `stop` —— 登记之后**继续活着** → 由人喊停（`adapter.stop()`）
+          //   → 走 zelto 的「人工停止」路径。
+          //
+          // **为什么要分 `exit` 与 `stop`**：两条路径的**终止原因**不同 ——
+          // `exit` 记 `exit`，`stop` 记 `killed`。
+          // 如果 `stop` 也让 agent 自己退出，那么「谁的锅」就分不清了：
+          // 事件里会记成 `exit`，人工停止那条路径**根本没被测到**。
           //
           // **为什么要等一小会儿**：请求写出去不等于 zelto 已经收到并登记了。
           // 立刻退出的话，zelto 可能还没派发这个请求 → 没有「挂起的请求」
           // 可供结算 → 测不到那条规则。
-          appendFileSync(outputFile, `permission-outcome: pending\n`, 'utf-8');
+          //
+          // **标记文件为什么写在等待之后**（而不是发出去就写）：
+          // 这个文件是测试的**同步信号** —— 测试等它出现，才去走终止路径。
+          // 写在等待之前，测试会在「zelto 还没登记这条请求」时就动手
+          // → 结算时登记册是空的 → 实到 0 条事件。
+          // 写在等待之后，「文件出现」才真的意味着「zelto 有时间登记了」。
           if (hangPermission === 'wait') {
             // 永远不退出 —— 让 zelto 的空闲超时来收尾。
+            // （这里也先写标记：超时要等 `timeoutMs`，测试要等得起。）
+            appendFileSync(outputFile, `permission-outcome: pending\n`, 'utf-8');
             setInterval(() => {}, 1 << 30);
             return;
           }
           await new Promise((r) => setTimeout(r, 800));
+          // 等过了才写标记 —— 此刻 zelto 必然已经收到并登记了这条请求。
+          appendFileSync(outputFile, `permission-outcome: pending\n`, 'utf-8');
+          if (hangPermission === 'stop') {
+            // 继续活着 —— 等人来喊停。
+            // （不主动退出：退出就变成 `exit` 路径了。）
+            setInterval(() => {}, 1 << 30);
+            return;
+          }
           process.exit(0);
         }
 

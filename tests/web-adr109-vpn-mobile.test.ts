@@ -24,12 +24,12 @@
 // 新判据（Origin ≡ Host）是浏览器同源策略自己的定义。
 // 关键在于：**跨站请求的 Origin 永远不等于目标地址的 Host**。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { isLoopbackHost, isSameOrigin } from '../src/adapters/web/server.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-web-adr109-${Date.now()}`);
@@ -154,8 +154,16 @@ describe('ADR-109 · 驾驶舱对外可达 + 手机端', () => {
       body: '{}',
     });
 
-    assert.notEqual(res.status, 403, `同源不该被传输层拒（403 = Origin 校验失败），实际 ${res.status}`);
-    assert.equal(res.status, 409, `应当走到业务判定（缺确认项 → 409），实际 ${res.status} ${res.raw}`);
+    assert.notEqual(
+      res.status,
+      403,
+      `同源不该被传输层拒（403 = Origin 校验失败），实际 ${res.status}`,
+    );
+    assert.equal(
+      res.status,
+      409,
+      `应当走到业务判定（缺确认项 → 409），实际 ${res.status} ${res.raw}`,
+    );
   });
 
   it('同源：Origin 带 scheme、Host 头不带 scheme —— 比的是解析后的 host:port', async () => {
@@ -173,8 +181,16 @@ describe('ADR-109 · 驾驶舱对外可达 + 手机端', () => {
     //   Host:   `a.com`               → 补默认端口 80
     // → 应当判为同源
     assert.equal(isSameOrigin('http://a.com', 'a.com'), true, '两端都省默认端口 → 同源');
-    assert.equal(isSameOrigin('http://a.com:80', 'a.com'), true, 'Origin 带默认端口、Host 省着 → 同源');
-    assert.equal(isSameOrigin('http://a.com', 'a.com:80'), true, 'Host 带默认端口、Origin 省着 → 同源');
+    assert.equal(
+      isSameOrigin('http://a.com:80', 'a.com'),
+      true,
+      'Origin 带默认端口、Host 省着 → 同源',
+    );
+    assert.equal(
+      isSameOrigin('http://a.com', 'a.com:80'),
+      true,
+      'Host 带默认端口、Origin 省着 → 同源',
+    );
   });
 
   it('同源：端口不同 → 不同源（端口是同源的一部分）', async () => {
@@ -211,7 +227,11 @@ describe('ADR-109 · 驾驶舱对外可达 + 手机端', () => {
     // 或裸 `::1`（不带括号）。
     // 两边形态不一致就会让「本该同源的 IPv6 请求」被误拒。
     assert.equal(isSameOrigin('http://[::1]:4321', '[::1]:4321'), true, '带方括号的两边');
-    assert.equal(isSameOrigin('http://[::1]:4321', '::1:4321'), false, '裸 IPv6 带端口 —— 端口解析不了，不该判同源');
+    assert.equal(
+      isSameOrigin('http://[::1]:4321', '::1:4321'),
+      false,
+      '裸 IPv6 带端口 —— 端口解析不了，不该判同源',
+    );
     assert.equal(isSameOrigin('http://[::1]', '[::1]'), true, 'IPv6 默认端口');
   });
 
@@ -280,7 +300,11 @@ describe('ADR-109 · 驾驶舱对外可达 + 手机端', () => {
       body: '{}',
     });
 
-    assert.equal(res.status, 403, `解析不出来的 Origin 必须被拒（fail closed），实际 ${res.status} ${res.raw}`);
+    assert.equal(
+      res.status,
+      403,
+      `解析不出来的 Origin 必须被拒（fail closed），实际 ${res.status} ${res.raw}`,
+    );
   });
 
   it('CSRF：Origin 为空（curl / 脚本）→ 放行到业务层（既有行为不变）', async () => {
@@ -296,7 +320,11 @@ describe('ADR-109 · 驾驶舱对外可达 + 手机端', () => {
       body: '{}',
     });
 
-    assert.equal(res.status, 409, `空 Origin 应放行到业务判定（缺确认项 → 409），实际 ${res.status} ${res.raw}`);
+    assert.equal(
+      res.status,
+      409,
+      `空 Origin 应放行到业务判定（缺确认项 → 409），实际 ${res.status} ${res.raw}`,
+    );
   });
 
   it('CSRF：跨源读仍然被堵 —— 响应里没有 CORS 放行头（ADR-072 §3 不变）', async () => {
@@ -462,7 +490,19 @@ describe('ADR-109 · 驾驶舱对外可达 + 手机端', () => {
     const html = await res.text();
     // 桌面端的关键排版必须**在** @media 之外
     // —— @media 段之前的 `main { max-width: 1200px }` 必须原样存在
-    assert.match(html, /main \{ padding: 20px; max-width: 1200px; \}/, '桌面端 main 排版必须不变');
-    assert.match(html, /\.kv \{ display: grid; grid-template-columns: 130px 1fr;/, '桌面端 kv 排版必须不变');
+    //
+    // 为什么用 `\s*` 而不是写死一整行：CSS 会被格式化器重排（单行 → 多行），
+    // 但**声明内容**不能变。这条守的是「桌面端排版不变」，
+    // 不是「格式化器不许动这行」—— 后者会让一次纯格式化变成红测试。
+    assert.match(
+      html,
+      /main \{\s*padding:\s*20px;\s*max-width:\s*1200px;\s*\}/,
+      '桌面端 main 排版必须不变',
+    );
+    assert.match(
+      html,
+      /\.kv \{\s*display:\s*grid;\s*grid-template-columns:\s*130px 1fr;/,
+      '桌面端 kv 排版必须不变',
+    );
   });
 });

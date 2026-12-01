@@ -35,10 +35,10 @@
 //
 // 分开 = 两份追溯各归各（沿用 ADR-109 那条「分开写」的纪律）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -136,21 +136,13 @@ describe('驾驶舱 · 移动端可用性', () => {
     });
 
     it('可点击行有专门的焦点环 —— overflow 裁不掉它', () => {
-      assert.match(
-        CSS,
-        /tr\.clickable:focus-visible/,
-        '必须有 tr.clickable:focus-visible 规则',
-      );
+      assert.match(CSS, /tr\.clickable:focus-visible/, '必须有 tr.clickable:focus-visible 规则');
     });
 
     it('输入框聚焦不再抹掉轮廓 —— 原来只有 border-color 变化', () => {
       const r = rule(CSS, '.answer-input:focus');
       assert.notEqual(r, '', '必须有 .answer-input:focus 规则');
-      assert.doesNotMatch(
-        r,
-        /outline:\s*none/,
-        '聚焦时不能把轮廓抹掉（键盘用户看不到焦点在哪）',
-      );
+      assert.doesNotMatch(r, /outline:\s*none/, '聚焦时不能把轮廓抹掉（键盘用户看不到焦点在哪）');
     });
   });
 
@@ -160,11 +152,7 @@ describe('驾驶舱 · 移动端可用性', () => {
       // 结果把 154 个行变成 154 个「按钮」，表格的行/列结构
       // 在无障碍树里几乎消失（实测 cell 从几百掉到 15）。
       // 正确做法是第一格放真 <button>（W3C 建议）。
-      assert.match(
-        APP_JS,
-        /el\('button',\s*'row-open'\)/,
-        'table() 必须在第一格放一个真按钮',
-      );
+      assert.match(APP_JS, /el\('button',\s*'row-open'\)/, 'table() 必须在第一格放一个真按钮');
       assert.doesNotMatch(
         APP_JS,
         /setAttribute\('role',\s*'button'\)/,
@@ -183,22 +171,14 @@ describe('驾驶舱 · 移动端可用性', () => {
     it('真按钮自带键盘语义 —— 不用手写 keydown 处理 Enter/Space', () => {
       // 原生按钮自带 Enter/Space 触发与 focus ——
       // 手写 keydown 反而容易漏掉 preventDefault（Space 会滚页面）。
-      assert.doesNotMatch(
-        APP_JS,
-        /tr\.addEventListener\('keydown'/,
-        '不该在 <tr> 上手写 keydown',
-      );
+      assert.doesNotMatch(APP_JS, /tr\.addEventListener\('keydown'/, '不该在 <tr> 上手写 keydown');
     });
 
     it('按钮的点击不会**同时**触发行处理器 —— 否则点一下打开两次', () => {
+      assert.match(APP_JS, /ev\.stopPropagation\(\)/, '按钮点击必须 stopPropagation');
       assert.match(
         APP_JS,
-        /ev\.stopPropagation\(\)/,
-        '按钮点击必须 stopPropagation',
-      );
-      assert.match(
-        APP_JS,
-        /closest\('\.row-open'\)/,
+        /closest\??\.?\(\s*'\.row-open'\s*\)/,
         '行处理器必须放行来自 .row-open 的点击',
       );
     });
@@ -228,16 +208,8 @@ describe('驾驶舱 · 移动端可用性', () => {
     });
 
     it('折叠按钮在桌面端隐藏 —— 桌面端一像素不变', () => {
-      assert.match(
-        CSS,
-        /#nav-toggle\s*\{\s*display:\s*none/,
-        '桌面端必须隐藏折叠按钮',
-      );
-      assert.match(
-        CSS,
-        /#nav-current\s*\{\s*display:\s*none/,
-        '桌面端必须隐藏当前视图指示器',
-      );
+      assert.match(CSS, /#nav-toggle\s*\{\s*display:\s*none/, '桌面端必须隐藏折叠按钮');
+      assert.match(CSS, /#nav-current\s*\{\s*display:\s*none/, '桌面端必须隐藏当前视图指示器');
     });
 
     it('窄屏折叠态下菜单不显示', () => {
@@ -303,9 +275,15 @@ describe('驾驶舱 · 移动端可用性', () => {
 
     it('并发取不改变「拿不到就不显示」的语义 —— 不编', () => {
       // 计划索引拿不到 → 不出「计划」列；工作区脉络拿不到 → 整节不显示。
+      //
+      // 判据是「catch 之后**得到 null**」，不是「catch 的写法长什么样」。
+      // 前端把 `function () { return null; }` 改成箭头函数 `() => null` 后，
+      // 只认 `return null` 的老正则会**误报** —— 语义一模一样，字面不一样。
+      //
+      // 所以这里两种写法都认：`return null` 或箭头体的 `=> null`。
       assert.match(
         APP_JS,
-        /apiGet\('\/api\/plan-coverage'\)\s*\.catch\([\s\S]{0,80}?return null/,
+        /apiGet\('\/api\/plan-coverage'\)\s*\.catch\([\s\S]{0,80}?(return null|=>\s*null)/,
         '计划索引失败必须返回 null（而不是抛出去）',
       );
     });
@@ -328,11 +306,7 @@ describe('驾驶舱 · 移动端可用性', () => {
     it('焦点位置用**路径**记 —— 元素引用在重建后无效', () => {
       assert.match(APP_JS, /function focusPath/, '必须有 focusPath');
       assert.match(APP_JS, /function nodeAtPath/, '必须有 nodeAtPath');
-      assert.match(
-        APP_JS,
-        /childNodes/,
-        '焦点路径必须基于 childNodes（重建后位置不变）',
-      );
+      assert.match(APP_JS, /childNodes/, '焦点路径必须基于 childNodes（重建后位置不变）');
     });
 
     it('恢复焦点用 preventScroll —— 否则页面会跳回顶部', () => {
@@ -384,16 +358,8 @@ describe('驾驶舱 · 移动端可用性', () => {
     });
 
     it('播报带「当前视图：」前缀 —— 否则读屏只念一个孤零零的「总览」', () => {
-      assert.match(
-        APP_JS,
-        /当前视图：/,
-        '必须给 aria-live 的内容加前缀',
-      );
-      assert.match(
-        CSS,
-        /\.sr-only/,
-        '必须有 .sr-only 类（视觉隐藏但读屏可读）',
-      );
+      assert.match(APP_JS, /当前视图：/, '必须给 aria-live 的内容加前缀');
+      assert.match(CSS, /\.sr-only/, '必须有 .sr-only 类（视觉隐藏但读屏可读）');
     });
   });
 
@@ -450,11 +416,7 @@ describe('驾驶舱 · 移动端可用性', () => {
         /let renderToken = 0;/,
         '必须有渲染代号计数器 —— 没有它就分不清「这一轮是不是最新的」',
       );
-      assert.match(
-        renderBody(),
-        /const myToken = \+\+renderToken;/,
-        'render() 必须领一个递增代号',
-      );
+      assert.match(renderBody(), /const myToken = \+\+renderToken;/, 'render() 必须领一个递增代号');
     });
 
     it('画进 main 之前必须校验代号 —— 过期的那轮连换都不换', () => {
@@ -471,17 +433,9 @@ describe('驾驶舱 · 移动端可用性', () => {
 
     it('视图先画进离屏容器 —— 慢的那轮不许直接碰 main', () => {
       const body = renderBody();
-      assert.match(
-        body,
-        /const holder = document\.createElement\('div'\)/,
-        '必须先建离屏容器',
-      );
+      assert.match(body, /const holder = document\.createElement\('div'\)/, '必须先建离屏容器');
       assert.match(body, /await VIEWS\[view\]\(holder\)/, '必须渲染到离屏容器');
-      assert.match(
-        body,
-        /while \(holder\.firstChild\) main\.appendChild/,
-        '成功后才整体替换 main',
-      );
+      assert.match(body, /while \(holder\.firstChild\) main\.appendChild/, '成功后才整体替换 main');
     });
 
     it('详情页也领代号 —— 快速点两个切片行会有同样的竞态', () => {
@@ -493,11 +447,7 @@ describe('驾驶舱 · 移动端可用性', () => {
         /const myToken = \+\+renderToken;/,
         '详情页必须也领代号 —— 否则慢的列表渲染会盖掉详情页',
       );
-      assert.match(
-        body,
-        /if \(!isCurrent\(\)\) return;/,
-        '详情页在画之前必须校验代号',
-      );
+      assert.match(body, /if \(!isCurrent\(\)\) return;/, '详情页在画之前必须校验代号');
     });
 
     it('详情页每个 await 之后都要校验 —— 半路过期就别再往 main 里画', () => {
@@ -507,10 +457,7 @@ describe('驾驶舱 · 移动端可用性', () => {
       const start = APP_JS.indexOf('async function showSliceDetail(');
       const body = APP_JS.slice(start, start + 9000);
       const guards = (body.match(/if \(!isCurrent\(\)\) return;/g) || []).length;
-      assert.ok(
-        guards >= 3,
-        `详情页至少要有 3 处代号校验（4 个 await 点），实际 ${guards} 处`,
-      );
+      assert.ok(guards >= 3, `详情页至少要有 3 处代号校验（4 个 await 点），实际 ${guards} 处`);
     });
 
     it('列表视图也用离屏容器 —— 慢的那轮不许直接碰 main', () => {
@@ -596,11 +543,7 @@ describe('驾驶舱 · 移动端可用性', () => {
 
     it('轮询也用离屏容器 —— 慢的那轮不许直接碰 main', () => {
       const body = refreshBody();
-      assert.match(
-        body,
-        /const holder = document\.createElement\('div'\)/,
-        '轮询必须建离屏容器',
-      );
+      assert.match(body, /const holder = document\.createElement\('div'\)/, '轮询必须建离屏容器');
       assert.match(body, /await VIEWS\[view\]\(holder\)/, '轮询必须画进 holder');
     });
 
