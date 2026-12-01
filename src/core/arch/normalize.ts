@@ -52,11 +52,19 @@ export function normalizeModuleSpecs(specs: ModuleSpec[]): ModuleSpec[] {
         .filter((d) => d.length > 0),
     );
 
+    // ADR-151：**层**的归一化与其它字段同一口径（剥引号 / 去空白）。
+    //
+    // 空串与 undefined 都算「没声明」—— 两者语义相同（自成一层）。
+    // 没声明时**不写字段**：判据层据此判定「自成一层」，
+    // 而 JSON 里多一个 `layer: undefined` 只是噪声。
+    const layer = stripWrappingQuotes((spec.layer ?? '').trim());
+
     normalized.push({
       name,
       description: (spec.description ?? '').trim(),
       filePatterns,
       dependencies,
+      ...(layer.length > 0 ? { layer } : {}),
     });
   }
   return normalized;

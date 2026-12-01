@@ -5,13 +5,7 @@
 //
 // 渲染不追求好看，只追求「改了什么一眼能看出来」。
 
-import type {
-  DesignFacts,
-  DraftFacts,
-  DraftKind,
-  PlanFacts,
-  RequirementFacts,
-} from './types.js';
+import type { DesignFacts, DraftFacts, DraftKind, PlanFacts, RequirementFacts } from './types.js';
 
 /** 把草稿事实渲染成可 diff 的文本 */
 export function renderFacts(kind: DraftKind, facts: DraftFacts): string {
@@ -27,7 +21,7 @@ export function renderFacts(kind: DraftKind, facts: DraftFacts): string {
 
 function renderRequirement(facts: RequirementFacts): string {
   const lines: string[] = [];
-  lines.push('# ' + facts.title);
+  lines.push(`# ${facts.title}`);
   lines.push('');
   lines.push('## 用户输入');
   lines.push('');
@@ -35,7 +29,9 @@ function renderRequirement(facts: RequirementFacts): string {
   lines.push('');
   lines.push('## 验收标准');
   lines.push('');
-  facts.acceptanceCriteria.forEach((c) => lines.push('- ' + c));
+  facts.acceptanceCriteria.forEach((c) => {
+    lines.push(`- ${c}`);
+  });
   lines.push('');
   lines.push('## 规格正文');
   lines.push('');
@@ -45,7 +41,7 @@ function renderRequirement(facts: RequirementFacts): string {
 
 function renderDesign(facts: DesignFacts): string {
   const lines: string[] = [];
-  lines.push('# ' + facts.title);
+  lines.push(`# ${facts.title}`);
   lines.push('');
   lines.push('## 模块');
   lines.push('');
@@ -54,6 +50,8 @@ function renderDesign(facts: DesignFacts): string {
     lines.push(mod.description);
     lines.push(`- 负责文件: ${mod.filePatterns.join(', ') || '(无)'}`);
     lines.push(`- 依赖: ${mod.dependencies.join(', ') || '(无)'}`);
+    // ADR-151：层要出现在 diff 里 —— 层变了是**架构判断变了**，不是措辞变了
+    if (mod.layer) lines.push(`- 层: ${mod.layer}`);
     lines.push('');
   }
   lines.push('## 设计正文');
@@ -64,7 +62,7 @@ function renderDesign(facts: DesignFacts): string {
 
 function renderPlan(facts: PlanFacts): string {
   const lines: string[] = [];
-  lines.push('# ' + facts.title);
+  lines.push(`# ${facts.title}`);
   lines.push('');
   for (const version of facts.versions) {
     lines.push(`## ${version.version} — ${version.description}`);

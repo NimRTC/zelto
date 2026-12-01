@@ -232,7 +232,20 @@ function toModule(section: { name: string; body: string[] }): DesignModule {
   const filePatterns = parseFieldList(extractField(body, '文件路径'));
   const dependencies = parseFieldList(extractField(body, '依赖模块'));
 
-  return { name: section.name, description, filePatterns, dependencies };
+  // ADR-151：**层**是可选的 —— 没写就是「自成一层」。
+  //
+  // 取法与 `description` 同口径：**一个词**，不是一段话。
+  // 空值时**不写字段** —— 避免 `modules` 快照里多出 `layer: undefined` 之类的噪声，
+  // 也让「没声明层」这件事在 JSON 里是**缺席**而不是「空串」。
+  const layer = extractField(body, '层').split('\n')[0].trim();
+
+  return {
+    name: section.name,
+    description,
+    filePatterns,
+    dependencies,
+    ...(layer.length > 0 ? { layer } : {}),
+  };
 }
 
 /**

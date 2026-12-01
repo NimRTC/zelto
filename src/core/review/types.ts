@@ -17,12 +17,13 @@ export type DraftKind = 'requirement' | 'design' | 'plan';
 
 /** 决策点的类别 */
 export type DecisionPointKind =
-  | 'acceptance'   // 验收标准
-  | 'section'      // 规格章节
-  | 'module'       // 模块
-  | 'dependency'   // 模块依赖边
-  | 'version'      // 版本
-  | 'slice';       // 切片
+  | 'acceptance' // 验收标准
+  | 'section' // 规格章节
+  | 'module' // 模块
+  | 'dependency' // 模块依赖边
+  | 'layer' // 模块所属的层（ADR-151）
+  | 'version' // 版本
+  | 'slice'; // 切片
 
 /** 决策点相对上一版的状态 */
 export type DecisionPointStatus = 'added' | 'removed' | 'changed' | 'unchanged';
@@ -87,6 +88,13 @@ export interface DesignModuleFacts {
   description: string;
   filePatterns: string[];
   dependencies: string[];
+  /**
+   * 这个模块归属的**层**（ADR-151）
+   *
+   * 未声明 = 自成一层。层是**人的判断**，所以它进决策点 ——
+   * 人要能看到「这一处被放过了，理由是同层」。
+   */
+  layer?: string;
 }
 
 export interface DesignFacts {

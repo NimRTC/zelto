@@ -33,6 +33,21 @@
 //   - 不参与成环判定（组 → 成员 → 组 是层级结构，不是环）
 // 只有 scope 互不相交的边才是真正的跨模块依赖。
 //
+// ─── 跨模块边 vs 跨层边（ADR-151）──────────────────────────────────────
+// 跨模块边里还要再分一层：**两端是否在同一「层」**。
+//
+// 「环」的判据是**跨层成环**，不是图上成环：
+//   - 跨模块、**跨层**、且成环 → `cycle`（硬偏离，缺省 deny）
+//   - 跨模块、**同层**、互相依赖 → `layer_peer_dependency`（软偏离，永不拦，但可见）
+//
+// 同一层内的互相引用是「这一层的事」，不构成架构分层违规 ——
+// 与 ADR-066（测试引用被测对象）、ADR-138（工具脚本读被操作对象）同源判据：
+// **引用某个东西是「这件事的本职」，就不构成架构耦合。**
+//
+// 层**由人显式声明**（设计正文里的 `**层**` 那一行），不由工具推断 ——
+// 推断出来的判据不确定，违反 C3。
+// **缺省 = 自成一层** → 存量设计的行为与 ADR-151 之前一字不差。
+//
 // 这一层**只报告、不拦**（G-4/B）：偏离是给人看的证据，不是判定。
 // 要变成硬护栏是 G-4/A，要改 policy 契约，届时单独写 ADR。
 
@@ -65,6 +80,11 @@ const SOFT_DEVIATIONS = new Set<DeviationKind>([
   'unverifiable_dependency',
   'empty_module',
   'conditional_dependency',
+  // ADR-151：同层互依 —— 不是架构分层违规，**永不拦人**，但必须可见。
+  //
+  // 它不进 `HARD_DEVIATION_KINDS`，也不进 policy 的 `arch.kind` 枚举 ——
+  // 它不是闸门项，「层」是精确的放宽，不是整类环的放开。
+  'layer_peer_dependency',
 ]);
 
 /**
@@ -108,6 +128,32 @@ export function buildArchitectureReport(
     }
     return false;
   };
+
+  // ─── 层归属（ADR-151）──────────────────────────────────────────────────
+  //
+  // 「环」的判据是**跨层成环**，不是图上成环。
+  //
+  // 同一层内的互相引用是「这一层的事」，不构成架构分层违规 ——
+  // 与 ADR-066（测试引用被测对象）、ADR-138（工具脚本读被操作对象）同源：
+  // **引用某个东西是「这件事的本职」，就不构成架构耦合。**
+  //
+  // 层**由人显式声明**（设计正文里的 `**层**` 那一行），不由工具推断 ——
+  // 理由见 ADR-151 §2.2：推断的阈值没有理论依据，而显式声明把判断交给人、
+  // 判断错了可查可改。（注：「推断必然违反 C3」是本段早期版本的错误说法，
+  // 已在 ADR-151 §2.2.1 更正 —— 推断可以做到确定性。）
+  //
+  // **缺省 = 自成一层**：没声明层的模块，层名就是它自己的名字。
+  // 于是「不同模块默认不同层」—— 存量设计的行为与 ADR-151 之前**一字不差**。
+  const layerOfSpec = new Map(modules.map((m) => [m.name, m.layer]));
+
+  const layerOf = (moduleName: string): string => {
+    const declared = layerOfSpec.get(moduleName);
+    // 缺省：模块名本身当层名 —— 「自己就是一层」
+    return declared ?? `\0self:${moduleName}`;
+  };
+
+  /** 两个模块是否在同一层 */
+  const sameLayer = (a: string, b: string): boolean => layerOf(a) === layerOf(b);
 
   // ─── 设计里声明的依赖 ──────────────────────────────────────────────────
   // 依赖名先按「归属」解析（core/arch/resolve.ts）：设计里写路径
@@ -154,6 +200,21 @@ export function buildArchitectureReport(
   const actualEdges = scan.edges;
   /** 跨模块边：scope 互不相交的那些 */
   const crossEdges = actualEdges.filter((e) => !sameSlice(e.from, e.to));
+
+  /**
+   * 跨层边（ADR-151）：跨模块、且两端**不在同一层**。
+   *
+   * **环只在跨层边上找** —— 同层内的互依不是架构违规。
+   *
+   * 注意这里**不是**把 `crossEdges` 改掉，而是**另开一条**：
+   * `crossEdges` 还要用于「未声明依赖」的判定，那是**模块间**的口径 ——
+   * 同层的两个模块互相引用，设计**仍然该声明**（否则照样报 `undeclared_dependency`）。
+   * 「放同一层」不等于「豁免依赖声明」。
+   */
+  const layerEdges = crossEdges.filter((e) => !sameLayer(e.from, e.to));
+
+  /** 同层互依的边（ADR-151）：不是环，但必须可见 */
+  const layerPeerEdges = crossEdges.filter((e) => sameLayer(e.from, e.to));
 
   /** 实际边 X→Y 是否落在声明边 A→B 的覆盖范围内 */
   const covers = (a: string, b: string, edge: ModuleEdge): boolean =>
@@ -230,8 +291,7 @@ export function buildArchitectureReport(
       kind: 'undeclared_dependency',
       from: edge.from,
       to: edge.to,
-      detail:
-        `代码里存在这条 import（${edge.files.slice(0, 3).join(', ')}${edge.files.length > 3 ? ' …' : ''}），设计里没声明`,
+      detail: `代码里存在这条 import（${edge.files.slice(0, 3).join(', ')}${edge.files.length > 3 ? ' …' : ''}），设计里没声明`,
     });
   }
 
@@ -256,15 +316,35 @@ export function buildArchitectureReport(
     });
   }
 
-  // ─── 实际依赖里的环 ────────────────────────────────────────────────────
-  // 只在跨模块边上找环：组 → 成员 → 组 是层级结构，不是环
-  const cycles = findCycles(crossEdges);
+  // ─── 实际依赖里的环（ADR-151）──────────────────────────────────────────
+  //
+  // 只在**跨层边**上找环：
+  //   - 组 → 成员 → 组 是层级结构，不是环（跨模块边已滤掉同 slice 的）
+  //   - 同层内的互依是「这一层的事」，不是架构分层违规（ADR-151）
+  const cycles = findCycles(layerEdges);
   for (const cycle of cycles) {
     deviations.push({
       kind: 'cycle',
       from: cycle[0],
       to: cycle.join(' → '),
       detail: `实际依赖成环：${cycle.join(' → ')}`,
+    });
+  }
+
+  // ─── 同层互依（ADR-151）────────────────────────────────────────────────
+  //
+  // **软偏离**：永不拦人，但**必须可见** ——
+  // 「不算环」不等于「悄悄放过」（ADR-150 决策三）。
+  // 人要能看到「这一处被放过了，理由是这两个模块在同一层」。
+  for (const edge of layerPeerEdges) {
+    deviations.push({
+      kind: 'layer_peer_dependency',
+      from: edge.from,
+      to: edge.to,
+      detail:
+        `同层互依：这两个模块同属「${layerOf(edge.from)}」层，` +
+        `互相引用是这一层内部的事，不算架构分层违规` +
+        `（${edge.files.slice(0, 3).join(', ')}${edge.files.length > 3 ? ' …' : ''}）`,
     });
   }
 
@@ -325,9 +405,7 @@ export function buildArchitectureReport(
     verifiedFileCount: (scan.moduleVerifiedFiles.get(mod.name) ?? []).length,
     declaredDeps: [
       ...new Set(
-        mod.dependencies
-          .map((d) => resolved.get(d) ?? d)
-          .filter((d) => moduleNames.includes(d)),
+        mod.dependencies.map((d) => resolved.get(d) ?? d).filter((d) => moduleNames.includes(d)),
       ),
     ],
     // 实际依赖只看跨模块边：组依赖自己的成员不算对外依赖
@@ -366,6 +444,8 @@ export function buildArchitectureReport(
     actualEdges: crossEdges.map((e) => edgeKey(e.from, e.to)).sort(),
     deviations,
     cycles,
+    // ADR-151：同层互依的边单独列出 —— 让人一眼看到「这里有一处被放过了」
+    layerPeerDependencies: layerPeerEdges.map((e) => edgeKey(e.from, e.to)).sort(),
     coverage: scan.coverage,
     vendorDirs: scan.vendorDirs ?? [],
     vendorModules: scan.vendorModules ?? [],

@@ -10,26 +10,26 @@
 // 决策点 = 需要人拍板的地方（验收标准 / 模块 / 依赖 / 版本 / 切片）。
 // 差异 = refine 之后到底改了哪几行。
 
-import { getDefaultFormatter, OutputFormat } from '../output-formatter.js';
-import { colors } from '../color.js';
-import { RequirementStore } from '../../core/requirements/store.js';
-import { DesignStore } from '../../core/design/store.js';
 import { deriveModules } from '../../core/design/derive.js';
-import { VersionStore } from '../../core/version/store.js';
+import { DesignStore } from '../../core/design/store.js';
+import type { DesignDoc } from '../../core/design/types.js';
+import { RequirementStore } from '../../core/requirements/store.js';
+import type { RequirementDoc } from '../../core/requirements/types.js';
 import {
-  RevisionStore,
   buildDraftReview,
-  diffOps,
-  renderFacts,
-  renderUnifiedDiff,
   type DecisionPoint,
   type DraftFacts,
   type DraftKind,
   type DraftReview,
+  diffOps,
+  RevisionStore,
+  renderFacts,
+  renderUnifiedDiff,
 } from '../../core/review/index.js';
-import type { RequirementDoc } from '../../core/requirements/types.js';
-import type { DesignDoc } from '../../core/design/types.js';
+import { VersionStore } from '../../core/version/store.js';
 import type { VersionPlan } from '../../core/version/types.js';
+import { colors } from '../color.js';
+import { getDefaultFormatter, OutputFormat } from '../output-formatter.js';
 import { ZELTO_DIR } from './shared.js';
 
 // ─── 事实适配 ────────────────────────────────────────────────────────────────
@@ -53,6 +53,8 @@ export function designFacts(doc: DesignDoc): DraftFacts {
       description: m.description,
       filePatterns: m.filePatterns,
       dependencies: m.dependencies,
+      // ADR-151：层是人的判断，要能被人看到
+      ...(m.layer ? { layer: m.layer } : {}),
     })),
   };
 }
@@ -124,7 +126,9 @@ export function renderReview(
   const out: string[] = [];
 
   out.push('');
-  out.push(`  ${colors.bold(colors.cyan(KIND_LABEL[review.kind]))} ${review.id} · ${review.status}`);
+  out.push(
+    `  ${colors.bold(colors.cyan(KIND_LABEL[review.kind]))} ${review.id} · ${review.status}`,
+  );
   out.push(`  ${colors.dim('─'.repeat(56))}`);
 
   // ADR-146 决策四：作废的理由要看得见。
@@ -281,14 +285,7 @@ export async function showDraft(
   const previousPayload = await revisions.latestPayload(kind, id);
   const previousFacts = previousPayload ? (previousPayload as DraftFacts) : null;
 
-  const review = buildDraftReview(
-    kind,
-    id,
-    status,
-    facts,
-    previousFacts,
-    revisionMetas.length,
-  );
+  const review = buildDraftReview(kind, id, status, facts, previousFacts, revisionMetas.length);
 
   // JSON / YAML 模式：给机器看的完整评审
   if (f.getFormat() !== OutputFormat.Terminal) {
@@ -318,7 +315,7 @@ export async function showDraft(
     discardReason,
     discardedAt,
   );
-  process.stdout.write(text + '\n');
+  process.stdout.write(`${text}\n`);
 
   return 0;
 }

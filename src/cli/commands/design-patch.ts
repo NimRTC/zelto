@@ -23,11 +23,12 @@
 // C4: 每次修正写 append-only 事件（`draft.revised`）
 
 import { createInterface } from 'node:readline';
-import { atomicWriteText } from '../../core/io/atomic-write.js';
-import { DesignStore } from '../../core/design/store.js';
 import { applyPatch, type ModulePatch } from '../../core/design/patch.js';
-import { register, events, ZELTO_DIR } from './shared.js';
+import { DesignStore } from '../../core/design/store.js';
+import type { WriteReceipt } from '../../core/io/atomic-write.js';
+import { atomicWriteText } from '../../core/io/atomic-write.js';
 import { getDefaultFormatter } from '../output-formatter.js';
+import { events, register, ZELTO_DIR } from './shared.js';
 
 const f = getDefaultFormatter();
 
@@ -37,7 +38,7 @@ const f = getDefaultFormatter();
  * 取到下一个 `--` 开头的选项为止 —— 所以 `--path "a, b" --dep x` 里的
  * `a, b` 不会被误截断。
  */
-function optionValue(args: string[], name: string): string | undefined {
+function _optionValue(args: string[], name: string): string | undefined {
   const idx = args.indexOf(name);
   if (idx === -1) return undefined;
   const next = args[idx + 1];
@@ -46,7 +47,7 @@ function optionValue(args: string[], name: string): string | undefined {
 }
 
 /** 取一个可重复出现的选项的所有值（`--path a --path b`） */
-function optionValues(args: string[], name: string): string[] {
+function _optionValues(args: string[], name: string): string[] {
   const values: string[] = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] !== name) continue;
@@ -119,7 +120,8 @@ function parsePatches(args: string[]): ModulePatch[] {
       patches.push(current);
       i++;
       continue;
-    }    if (args[i] === '--path') {
+    }
+    if (args[i] === '--path') {
       const value = args[i + 1];
       if (!value || value.startsWith('--')) continue;
       // `--add-module` 的模式下，`--path` 属于新模块
@@ -129,7 +131,10 @@ function parsePatches(args: string[]): ModulePatch[] {
         continue;
       }
       if (!current) continue;
-      (current.filePatterns ??= []).push(value);
+      if (current.filePatterns === undefined) {
+        current.filePatterns = [];
+      }
+      current.filePatterns.push(value);
       i++;
       continue;
     }
@@ -142,13 +147,39 @@ function parsePatches(args: string[]): ModulePatch[] {
         continue;
       }
       if (!current) continue;
-      (current.dependencies ??= []).push(value);
+      if (current.dependencies === undefined) {
+        current.dependencies = [];
+      }
+      current.dependencies.push(value);
+      i++;
+      continue;
+    }
+    // ADR-151：设置模块所属的**层**（同层互依不算架构成环）。
+    //
+    // 与 `--path` / `--dep` 不同：**层只有一个值**，重复给就取最后一个
+    // （同一层名给两次没有意义，第二次覆盖第一次是唯一合理的读法）。
+    //
+    // **空值是合法的** —— `--layer ""` 的意思是「删掉层声明，回到自成一层」。
+    // 所以这里不能拿「值为空」当「没给这个选项」：
+    // `!value` 会把 `--layer ""` 一起吃掉，于是**层永远删不掉**。
+    // 判断「有没有给这个选项」只能看 `args[i + 1]` **存不存在**。
+    if (args[i] === '--layer') {
+      if (i + 1 >= args.length) continue;
+      const value = args[i + 1];
+      if (value.startsWith('--')) continue;
+      if (add) {
+        add.layer = value;
+        i++;
+        continue;
+      }
+      if (!current) continue;
+      current.layer = value;
       i++;
     }
   }
   flushAdd();
 
-  return patches.filter((p) => p.add || p.filePatterns || p.dependencies);
+  return patches.filter((p) => p.add || p.filePatterns || p.dependencies || p.layer !== undefined);
 }
 
 /** 把一批 glob 拆成列表（支持逗号分隔） */
@@ -172,8 +203,8 @@ export async function designPatch(args: string[]): Promise<number> {
   if (!id || id.startsWith('--')) {
     f.error(
       'USAGE',
-      'Usage: zelto design patch <id> --module <name> --path <glob> [--dep <module>] [--yes]\n' +
-        '       zelto design patch <id> --add-module <name> --desc <text> --path <glob> [--add-dep <module>] [--yes]',
+      'Usage: zelto design patch <id> --module <name> --path <glob> [--dep <module>] [--layer <name>] [--yes]\n' +
+        '       zelto design patch <id> --add-module <name> --desc <text> --path <glob> [--add-dep <module>] [--layer <name>] [--yes]',
     );
     return 1;
   }
@@ -182,7 +213,7 @@ export async function designPatch(args: string[]): Promise<number> {
   if (patches.length === 0) {
     f.error(
       'USAGE',
-      'Nothing to patch. Use --module <name> --path <glob> (or --dep <module>), ' +
+      'Nothing to patch. Use --module <name> --path <glob> (or --dep <module>, --layer <name>), ' +
         'or --add-module <name> --desc <text> --path <glob> to add a missing module.',
     );
     return 1;
@@ -226,7 +257,12 @@ export async function designPatch(args: string[]): Promise<number> {
   // ─── 展示改动 ────────────────────────────────────────────────────────────
   f.out(`\n设计 "${id}" 的修正：`);
   for (const change of result.changed) {
-    const label = change.field === 'filePatterns' ? '文件路径' : '依赖模块';
+    const label =
+      change.field === 'filePatterns'
+        ? '文件路径'
+        : change.field === 'dependencies'
+          ? '依赖模块'
+          : '层';
     f.out(`  ${change.module} · ${label}`);
     f.out(`    旧：${change.before.length > 0 ? change.before.join(', ') : '（无）'}`);
     f.out(`    新：${change.after.join(', ')}`);
@@ -255,7 +291,7 @@ export async function designPatch(args: string[]): Promise<number> {
   }
 
   // ADR-082：写完必须能核对 —— 内容没变就是失败，不能报成功。
-  let receipt;
+  let receipt: WriteReceipt;
   try {
     receipt = await atomicWriteText(designStore.pathFor(id), JSON.stringify(patched, null, 2));
   } catch (err) {

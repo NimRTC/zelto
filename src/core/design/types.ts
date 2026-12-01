@@ -19,6 +19,17 @@ export interface DesignModule {
   filePatterns: string[];
   /** Other modules this module depends on */
   dependencies: string[];
+  /**
+   * 这个模块归属的**层**（ADR-151）。
+   *
+   * 层名相同 = 同层 = 两者的互依**不是**架构分层违规。
+   * 「环」的判据是**跨层成环**，不是图上成环。
+   *
+   * **未声明 = 自成一层** —— 判据与 ADR-151 之前完全一致（存量设计零影响）。
+   * 层由**人**在设计正文里显式声明（`**层**` 那一行），不由工具推断 ——
+   * 推断出来的判据不确定，违反 C3。
+   */
+  layer?: string;
 }
 
 export interface DesignDoc {

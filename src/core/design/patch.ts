@@ -39,6 +39,13 @@ export interface ModulePatch {
   /** 新的依赖模块列表 */
   dependencies?: string[];
   /**
+   * 设置模块所属的**层**（ADR-151）
+   *
+   * 同层互依不算架构成环。层是**人的判断** ——
+   * 所以这一项只能由人显式指定，工具不推断（C3）。
+   */
+  layer?: string;
+  /**
    * **新增**一个模块段（而不是改现有段）。
    *
    * 为什么需要（实战 ZD-012）：
@@ -61,6 +68,12 @@ export interface ModulePatch {
     filePatterns: string[];
     /** 依赖模块列表 */
     dependencies: string[];
+    /**
+     * 这个模块所属的**层**（ADR-151）
+     *
+     * 不给 = 自成一层（= 缺省语义）。层是**人的判断**，工具不推断（C3）。
+     */
+    layer?: string;
   };
 }
 
@@ -73,7 +86,7 @@ export interface PatchResult {
   /** 实际改了哪些模块 */
   changed: Array<{
     module: string;
-    field: 'filePatterns' | 'dependencies';
+    field: 'filePatterns' | 'dependencies' | 'layer';
     before: string[];
     after: string[];
   }>;
@@ -93,7 +106,7 @@ export function patchDesignBody(body: string, patches: ModulePatch[]): PatchResu
   const missing: string[] = [];
 
   // 正文里每个模块段落的位置：[起始行, 结束行)
-  const sections = findModuleSections(lines);
+  let sections = findModuleSections(lines);
 
   for (const patch of patches) {
     // ── 新增模块段 ──────────────────────────────────────────────────
@@ -110,7 +123,9 @@ export function patchDesignBody(body: string, patches: ModulePatch[]): PatchResu
         const existing: ModulePatch = { module: name };
         if (patch.add.filePatterns.length > 0) existing.filePatterns = patch.add.filePatterns;
         if (patch.add.dependencies.length > 0) existing.dependencies = patch.add.dependencies;
-        if (existing.filePatterns || existing.dependencies) {
+        // ADR-151：层也要能补到已存在的模块上
+        if (patch.add.layer !== undefined) existing.layer = patch.add.layer;
+        if (existing.filePatterns || existing.dependencies || existing.layer !== undefined) {
           const sub = patchDesignBody(lines.join('\n'), [existing]);
           changed.push(...sub.changed);
           missing.push(...sub.missing);
@@ -127,6 +142,15 @@ export function patchDesignBody(body: string, patches: ModulePatch[]): PatchResu
         before: [],
         after: patch.add.filePatterns,
       });
+      // ADR-151：新增模块时带了层 → 也记一笔（层是独立的一次改动）
+      if (patch.add.layer !== undefined && patch.add.layer.length > 0) {
+        changed.push({
+          module: name,
+          field: 'layer',
+          before: [],
+          after: [patch.add.layer],
+        });
+      }
       // 重新定位 —— 插入后行号全变了
       const resections = findModuleSections(lines);
       for (const [k, v] of resections) sections.set(k, v);
@@ -144,7 +168,12 @@ export function patchDesignBody(body: string, patches: ModulePatch[]): PatchResu
       const value = patch.filePatterns.join(', ');
       const ok = replaceField(lines, section, '文件路径', value);
       if (ok) {
-        changed.push({ module: patch.module, field: 'filePatterns', before, after: patch.filePatterns });
+        changed.push({
+          module: patch.module,
+          field: 'filePatterns',
+          before,
+          after: patch.filePatterns,
+        });
       }
     }
 
@@ -153,8 +182,49 @@ export function patchDesignBody(body: string, patches: ModulePatch[]): PatchResu
       const value = patch.dependencies.length > 0 ? patch.dependencies.join(', ') : '无';
       const ok = replaceField(lines, section, '依赖模块', value);
       if (ok) {
-        changed.push({ module: patch.module, field: 'dependencies', before, after: patch.dependencies });
+        changed.push({
+          module: patch.module,
+          field: 'dependencies',
+          before,
+          after: patch.dependencies,
+        });
       }
+    }
+
+    // ADR-151：设置模块所属的**层**。
+    //
+    // 与其它字段不同：**层那一行可能根本不存在**（设计里没写层）。
+    // 所以这里不能直接用 `replaceField` —— 它找不到字段就返回 false
+    // （那是给「文件路径 / 依赖模块」定的规矩：找不到说明写法不合模板）。
+    //
+    // 「层」是**可选**的：没有那一行本来就合法（= 自成一层），
+    // 所以「没有」不能被当成「格式不对」。要设层就得**补上那一行**。
+    if (patch.layer !== undefined) {
+      const before = readField(lines, section, '层');
+      const value = patch.layer.trim();
+      const ok = setLayer(lines, section, value);
+      if (ok) {
+        changed.push({
+          module: patch.module,
+          field: 'layer',
+          before,
+          after: value.length > 0 ? [value] : [],
+        });
+      }
+    }
+
+    // ADR-151：**改完必须重新定位段落**。
+    //
+    // `sections` 里的行号是**快照**。`setLayer` 会在段落里**插入/删除行**，
+    // 于是后面那些段的 `start` / `end` 全部错位 —— 下一条 patch 就会
+    // 把「层」那一行插到**别的段落**里去（实战证据：连续给三个模块设层，
+    // 第三个的「**层**」跑到了自己「**文件路径**」前面）。
+    //
+    // 修法：任何**会改变行数**的改动之后，重新扫一遍段落位置。
+    // 代价是 O(段数) 的一次重扫 —— 设计的段落数是几十量级，
+    // 换「改不错」很划算。
+    if (patch.filePatterns || patch.dependencies || patch.layer !== undefined) {
+      sections = findModuleSections(lines);
     }
   }
 
@@ -187,13 +257,19 @@ export function patchDesignBody(body: string, patches: ModulePatch[]): PatchResu
 function renderModuleBlock(add: NonNullable<ModulePatch['add']>): string[] {
   const paths = add.filePatterns.length > 0 ? add.filePatterns.join(', ') : '无';
   const deps = add.dependencies.length > 0 ? add.dependencies.join(', ') : '无';
-  return [
+  const block = [
     `### ${add.name}`,
     `- **职责**：${add.description}`,
     `- **文件路径**：${paths}`,
     `- **依赖模块**：${deps}`,
-    '',
   ];
+  // ADR-151：层是**可选**的 —— 没给就不写这一行（= 自成一层）。
+  // 写了才写：**层** 那一行缺席是合法状态，不是「层是空的」。
+  if (add.layer !== undefined && add.layer.trim().length > 0) {
+    block.push(`- **层**：${add.layer.trim()}`);
+  }
+  block.push('');
+  return block;
 }
 
 /**
@@ -333,9 +409,7 @@ const FIELD_LABEL = /^\*\*.+\*\*[：:]/;
  * 否则会留下旧列表项和新值混在一起。
  */
 function replaceField(lines: string[], section: Section, field: string, value: string): boolean {
-  const label = new RegExp(
-    '^(\\s*[-*]?\\s*\\*\\*' + field + '\\*\\*\\s*[：:]\\s*)(.*)$',
-  );
+  const label = new RegExp(`^(\\s*[-*]?\\s*\\*\\*${field}\\*\\*\\s*[：:]\\s*)(.*)$`);
   for (let i = section.start + 1; i < section.end; i++) {
     const match = lines[i].match(label);
     if (!match) continue;
@@ -366,12 +440,86 @@ function replaceField(lines: string[], section: Section, field: string, value: s
 }
 
 /**
+ * 设置模块所属的**层**（ADR-151）—— 与 `replaceField` 的区别是**允许新增**。
+ *
+ * 为什么允许新增，而 `replaceField` 不允许：
+ *
+ *   - 「文件路径 / 依赖模块」是设计模板的**必需**字段。缺了说明这个模块段
+ *     写法不合模板，工具改不了 —— 该让人知道，而不是硬塞一行进去；
+ *   - 「层」是**可选**字段（ADR-151 §4.1）。设计里没有那一行是**合法的**
+ *     （= 自成一层），所以「没有」不能被当成「格式不对」。
+ *     要设层，就得**补上**那一行。
+ *
+ * 位置：放在 `**依赖模块**` 之后 —— 依赖是「我认识谁」，层是「我是哪一族的」，
+ * 语义上依赖在前、身份在后（ADR-151 §4.2）。
+ *
+ * 值为空 → **删掉**那一行（回到「自成一层」的缺省语义）。
+ * 「删除一个可选字段」不该留下一个空的 `**层**：` 行 ——
+ * 空行会让解析层读到空串（虽然判定上等同一自成一层），
+ * 但正文里挂着一个没有值的字段，是给人看的噪音。
+ */
+function setLayer(lines: string[], section: Section, value: string): boolean {
+  const label = /^(\s*[-*]?\s*\*\*层\*\*\s*[：:]\s*)(.*)$/;
+
+  // 找到已有的「层」行
+  let found = -1;
+  for (let i = section.start + 1; i < section.end; i++) {
+    if (label.test(lines[i])) {
+      found = i;
+      break;
+    }
+  }
+
+  // 已有 → 改值（空值则删行）
+  if (found >= 0) {
+    if (value.length === 0) {
+      lines.splice(found, 1);
+    } else {
+      lines[found] = `${label.exec(lines[found])?.[1]}${value}`;
+    }
+    return true;
+  }
+
+  // 没有 → 新增（空值则什么都不做）
+  if (value.length === 0) return false;
+
+  // 插在「依赖模块」之后；没有「依赖模块」就插在段落末尾
+  let insertAt = section.end;
+  const depLabel = /^\s*[-*]?\s*\*\*依赖模块\*\*\s*[：:]/;
+  for (let i = section.start + 1; i < section.end; i++) {
+    if (depLabel.test(lines[i])) {
+      insertAt = i + 1;
+      // 「依赖模块」可能是多行列表 —— 要跳过整个列表块
+      while (insertAt < section.end) {
+        const item = lines[insertAt].match(/^\s*[-*+]\s+(.*)$/);
+        if (!item) break;
+        if (FIELD_LABEL.test(item[1].trim())) break;
+        insertAt++;
+      }
+      break;
+    }
+  }
+
+  // 插在段落末尾时，别紧贴下一个 `###` 段 —— 留一个空行
+  if (insertAt >= section.end) {
+    insertAt = section.end;
+    lines.splice(insertAt, 0, `- **层**：${value}`, '');
+  } else {
+    lines.splice(insertAt, 0, `- **层**：${value}`);
+  }
+  return true;
+}
+
+/**
  * 把修正应用到设计文档上（返回新文档，不改原文档）。
  *
  * **正文与 modules 两处都改** —— body 是真源，modules 是缓存快照，
  * 只改一个会不一致（判定用 body，报告用 modules）。
  */
-export function applyPatch(doc: DesignDoc, patches: ModulePatch[]): { doc: DesignDoc; result: PatchResult } {
+export function applyPatch(
+  doc: DesignDoc,
+  patches: ModulePatch[],
+): { doc: DesignDoc; result: PatchResult } {
   const result = patchDesignBody(doc.body, patches);
   const next: DesignDoc = {
     ...doc,

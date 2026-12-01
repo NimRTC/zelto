@@ -14,24 +14,24 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { DesignStore } from '../design/store.js';
 import { deriveModules } from '../design/derive.js';
 import { pickDefaultDesign } from '../design/selection.js';
+import { DesignStore } from '../design/store.js';
 import type { DesignDoc } from '../design/types.js';
+import { loadArchRules } from '../policy/data-access.js';
+import type { BatchIssue } from '../sched/batch.js';
 import {
-  buildArchitectureReport,
-  filterDesignScopedDeviations,
-  judgeArchGuard,
-  judgeSliceArchGuard,
-  scanArchitecture,
   type ArchitectureReport,
+  buildArchitectureReport,
   type Deviation,
+  filterDesignScopedDeviations,
   type GuardRule,
   type GuardVerdict,
+  judgeArchGuard,
+  judgeSliceArchGuard,
   type ModuleSpec,
+  scanArchitecture,
 } from './index.js';
-import type { BatchIssue } from '../sched/batch.js';
-import { loadArchRules } from '../policy/data-access.js';
 
 /** 整图护栏上下文：一次扫描，多处复用（batch 逐片判定时只扫一次图） */
 export interface WholeGraphGuard {
@@ -50,6 +50,8 @@ function toModuleSpecs(design: DesignDoc): ModuleSpec[] {
     description: m.description,
     filePatterns: m.filePatterns,
     dependencies: m.dependencies,
+    // ADR-151：层要一路带过去 —— 漏了它，环判据就看不到层归属
+    ...(m.layer ? { layer: m.layer } : {}),
   }));
 }
 

@@ -7,28 +7,27 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, mkdtemp } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import {
-  judgeArchGuard,
-  judgeSliceArchGuard,
-  isDeviationRelevantToSlice,
-  type ArchitectureReport,
-  type Deviation,
-  type GuardRule,
-  type LangCoverage,
-  type ModuleSpec,
-} from '../src/core/arch/index.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import {
   describeGuardKinds,
   loadWholeGraphGuard,
   sliceGuardForWrites,
   sliceGuardIssue,
 } from '../src/core/arch/guard-wiring.js';
+import {
+  type ArchitectureReport,
+  type Deviation,
+  type GuardRule,
+  isDeviationRelevantToSlice,
+  judgeArchGuard,
+  judgeSliceArchGuard,
+  type LangCoverage,
+  type ModuleSpec,
+} from '../src/core/arch/index.js';
 import { validatePolicyConfig } from '../src/core/policy/validator.js';
 
 /** 最小的空报告骨架，只填要测的偏离 */
@@ -39,6 +38,8 @@ function makeReport(deviations: Deviation[]): ArchitectureReport {
     actualEdges: [],
     deviations,
     cycles: [],
+    // ADR-151：同层互依（护栏判定不读，但类型要求有）
+    layerPeerDependencies: [],
     coverage: emptyCoverage(),
     // ADR-065：vendor 边界（护栏判定不读，但类型要求有）
     vendorDirs: [],
@@ -151,7 +152,12 @@ describe('judgeArchGuard — 整图结论', () => {
 describe('judgeSliceArchGuard — 只看与本片写集相关的偏离', () => {
   const report = makeReport([
     dev('undeclared_dependency', 'a', 'b'),
-    { kind: 'unmapped_file', from: '(none)', to: 'src/loose.ts', detail: '文件 "src/loose.ts" 无归属' },
+    {
+      kind: 'unmapped_file',
+      from: '(none)',
+      to: 'src/loose.ts',
+      detail: '文件 "src/loose.ts" 无归属',
+    },
   ]);
 
   it('写集命中相关模块时拦', () => {
@@ -262,20 +268,24 @@ describe('loadWholeGraphGuard — 整图上下文', () => {
     await writeFile(join(root, 'src', 'b', 'index.ts'), 'export const b = 1;\n', 'utf-8');
     await writeFile(
       join(root, '.zelto', 'design', 'dsg-guard.json'),
-      JSON.stringify({
-        id: 'dsg-guard',
-        requirementId: 'req-test',
-        title: '护栏测试设计',
-        body: '',
-        modules: [
-          { name: 'a', description: '', filePatterns: ['src/a/**'], dependencies: [] },
-          { name: 'b', description: '', filePatterns: ['src/b/**'], dependencies: [] },
-        ],
-        status: 'confirmed',
-        supersedes: null,
-        createdAt: new Date().toISOString(),
-        confirmedAt: new Date().toISOString(),
-      }, null, 2),
+      JSON.stringify(
+        {
+          id: 'dsg-guard',
+          requirementId: 'req-test',
+          title: '护栏测试设计',
+          body: '',
+          modules: [
+            { name: 'a', description: '', filePatterns: ['src/a/**'], dependencies: [] },
+            { name: 'b', description: '', filePatterns: ['src/b/**'], dependencies: [] },
+          ],
+          status: 'confirmed',
+          supersedes: null,
+          createdAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
       'utf-8',
     );
   });
@@ -289,7 +299,9 @@ describe('loadWholeGraphGuard — 整图上下文', () => {
     const ctx = await loadWholeGraphGuard({ designRoot: root, scanRoot: root, guardRules: [] });
     assert.ok(ctx);
     assert.equal(ctx.designId, 'dsg-guard');
-    assert.ok(ctx.report.deviations.some((d: { kind: string }) => d.kind === 'undeclared_dependency'));
+    assert.ok(
+      ctx.report.deviations.some((d: { kind: string }) => d.kind === 'undeclared_dependency'),
+    );
     assert.equal(ctx.guard.blocked, true);
   });
 

@@ -18,28 +18,27 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { getDefaultFormatter, OutputFormat } from '../output-formatter.js';
-import { colors } from '../color.js';
-import { DesignStore } from '../../core/design/store.js';
-import { deriveModules } from '../../core/design/derive.js';
-import { otherConfirmedDesigns, pickDefaultDesign } from '../../core/design/selection.js';
-import type { DesignDoc, DesignSummary } from '../../core/design/types.js';
 import {
+  type ArchitectureReport,
   buildArchitectureReport,
   buildArchRelaxSnippet,
-  isCodeLangCategory,
-  judgeArchGuard,
-  LANG_CATEGORY_LABELS,
-  scanArchitecture,
-  type ArchitectureReport,
   type Deviation,
   type GuardRule,
   type GuardVerdict,
+  isCodeLangCategory,
+  judgeArchGuard,
+  LANG_CATEGORY_LABELS,
   type LangCategory,
   type ModuleSpec,
+  scanArchitecture,
 } from '../../core/arch/index.js';
-import { register } from './shared.js';
-import { loadPolicyConfig, ZELTO_DIR } from './shared.js';
+import { deriveModules } from '../../core/design/derive.js';
+import { otherConfirmedDesigns, pickDefaultDesign } from '../../core/design/selection.js';
+import { DesignStore } from '../../core/design/store.js';
+import type { DesignDoc, DesignSummary } from '../../core/design/types.js';
+import { colors } from '../color.js';
+import { getDefaultFormatter, OutputFormat } from '../output-formatter.js';
+import { loadPolicyConfig, register, ZELTO_DIR } from './shared.js';
 
 interface ArchOptions {
   designId?: string;
@@ -95,6 +94,8 @@ function toModuleSpecs(design: DesignDoc): ModuleSpec[] {
     description: m.description,
     filePatterns: m.filePatterns,
     dependencies: m.dependencies,
+    // ADR-151：层要一路带过去 —— 漏了它，环判据就看不到层归属
+    ...(m.layer ? { layer: m.layer } : {}),
   }));
 }
 
@@ -108,6 +109,8 @@ const DEVIATION_LABEL: Record<string, string> = {
   empty_module: '模块无文件',
   conditional_dependency: '条件依赖',
   cycle: '依赖成环',
+  // ADR-151：同层互依 —— 软偏离，永不拦，但可见
+  layer_peer_dependency: '同层互依',
 };
 
 function deviationColor(kind: string): (s: string) => string {
@@ -120,6 +123,10 @@ function deviationColor(kind: string): (s: string) => string {
   // conditional_dependency 是**提示**（这条边随构建配置变）——
   // dim：它不是问题，只是让人知道真相。
   if (kind === 'conditional_dependency') return colors.dim;
+  // ADR-151：同层互依是**提示**（同层内部，不是架构违规）——
+  // 用 cyan 区分于 dim：它是「这一处被放过了」，值得多看一眼，
+  // 但它不是问题，更不是环。
+  if (kind === 'layer_peer_dependency') return colors.cyan;
   return colors.dim;
 }
 
@@ -134,7 +141,11 @@ function deviationColor(kind: string): (s: string) => string {
  * 关键是别把「代码文件数」写成「源码数」而只装扫描器读得懂的文件 ——
  * 那样 C++ 模块会显示「0 源码」，读起来像「这个模块没有代码」。
  */
-function formatModuleFiles(fileCount: number, codeFileCount: number, verifiedFileCount: number): string {
+function formatModuleFiles(
+  fileCount: number,
+  codeFileCount: number,
+  verifiedFileCount: number,
+): string {
   if (fileCount === 0) return '0 个文件';
   if (codeFileCount === fileCount && verifiedFileCount === codeFileCount) {
     return `${fileCount} 个文件`;
@@ -243,11 +254,17 @@ function renderReport(
     const label = LANG_CATEGORY_LABELS[category as LangCategory] ?? category;
     const verifiable = coverage.verifiable.includes(category as LangCategory);
     if (verifiable) {
-      out.push(`    ${colors.green('✔')} ${label.padEnd(24)} ${String(count).padStart(5)} 个文件 ${colors.dim('（依赖已验证）')}`);
+      out.push(
+        `    ${colors.green('✔')} ${label.padEnd(24)} ${String(count).padStart(5)} 个文件 ${colors.dim('（依赖已验证）')}`,
+      );
     } else if (isCodeLang(category as LangCategory)) {
-      out.push(`    ${colors.yellow('⚠')} ${label.padEnd(24)} ${String(count).padStart(5)} 个文件 ${colors.dim('（代码 —— 无 import 语义，依赖未验证）')}`);
+      out.push(
+        `    ${colors.yellow('⚠')} ${label.padEnd(24)} ${String(count).padStart(5)} 个文件 ${colors.dim('（代码 —— 无 import 语义，依赖未验证）')}`,
+      );
     } else {
-      out.push(`    ${colors.dim('·')} ${colors.dim(label.padEnd(24))} ${colors.dim(String(count).padStart(5))} 个文件 ${colors.dim('（不产生依赖边）')}`);
+      out.push(
+        `    ${colors.dim('·')} ${colors.dim(label.padEnd(24))} ${colors.dim(String(count).padStart(5))} 个文件 ${colors.dim('（不产生依赖边）')}`,
+      );
     }
   }
   if (coverage.unverifiableCodeFiles > 0) {
@@ -271,9 +288,7 @@ function renderReport(
     out.push(
       `      ${colors.dim(`${coverage.unverifiableCodeFiles} 个代码文件没有可用的依赖语义 —— 它们的依赖关系**没有被检查过**。`)}`,
     );
-    out.push(
-      `      ${colors.dim('上面的偏离只涉及已验证的部分；未验证部分的偏离本次查不出来。')}`,
-    );
+    out.push(`      ${colors.dim('上面的偏离只涉及已验证的部分；未验证部分的偏离本次查不出来。')}`);
   }
   // ─── 测试文件（ADR-066）───────────────────────────────────────────────
   //
@@ -343,7 +358,9 @@ function renderReport(
       out.push(`  ${colors.bold(`文件无归属 (${total})`)} ${colors.dim('按目录聚合')}`);
       const sorted = [...unmappedGroups.entries()].sort((a, b) => b[1].length - a[1].length);
       for (const [dir, files] of sorted) {
-        out.push(`    ${colors.dim('●')} ${dir.padEnd(28)} ${colors.dim(`${files.length} 个文件`)}`);
+        out.push(
+          `    ${colors.dim('●')} ${dir.padEnd(28)} ${colors.dim(`${files.length} 个文件`)}`,
+        );
         for (const file of files.slice(0, 3)) {
           out.push(`      ${colors.dim(file)}`);
         }
@@ -362,6 +379,18 @@ function renderReport(
     }
   }
 
+  // ─── 同层互依（ADR-151）────────────────────────────────────────────────
+  //
+  // 「不算环」不等于「看不见」—— 这一段要让人看到
+  // 「这里有一处互相引用，因为同层所以没被当成环」。
+  if (report.layerPeerDependencies.length > 0) {
+    out.push('');
+    out.push(`  ${colors.bold('同层互依')} ${colors.dim('（同一层内部，互相引用不算架构违规）')}`);
+    for (const edge of report.layerPeerDependencies) {
+      out.push(`    ${colors.yellow('○')} ${edge}`);
+    }
+  }
+
   // ─── 护栏结论（仅 --strict 时传入）────────────────────────────────────
   if (guard) {
     out.push('');
@@ -372,19 +401,29 @@ function renderReport(
       out.push(`  ${colors.green('✔ 护栏通过')} —— 按 policy.yaml 的 arch 段重算，无需拦截`);
     } else {
       if (blocked.length > 0) {
-        out.push(`  ${colors.red(colors.bold(`护栏拦截 (${blocked.reduce((s, k) => s + k.count, 0)})`))}`);
+        out.push(
+          `  ${colors.red(colors.bold(`护栏拦截 (${blocked.reduce((s, k) => s + k.count, 0)})`))}`,
+        );
         for (const k of blocked) {
-          out.push(`    ${colors.red('●')} ${(DEVIATION_LABEL[k.kind] ?? k.kind).padEnd(8)} ${k.count} 处 · deny`);
+          out.push(
+            `    ${colors.red('●')} ${(DEVIATION_LABEL[k.kind] ?? k.kind).padEnd(8)} ${k.count} 处 · deny`,
+          );
         }
       }
       if (pending.length > 0) {
-        out.push(`  ${colors.yellow(colors.bold(`待人确认 (${pending.reduce((s, k) => s + k.count, 0)})`))} ${colors.dim('不拦，只标注')}`);
+        out.push(
+          `  ${colors.yellow(colors.bold(`待人确认 (${pending.reduce((s, k) => s + k.count, 0)})`))} ${colors.dim('不拦，只标注')}`,
+        );
         for (const k of pending) {
-          out.push(`    ${colors.yellow('●')} ${(DEVIATION_LABEL[k.kind] ?? k.kind).padEnd(8)} ${k.count} 处 · ask`);
+          out.push(
+            `    ${colors.yellow('●')} ${(DEVIATION_LABEL[k.kind] ?? k.kind).padEnd(8)} ${k.count} 处 · ask`,
+          );
         }
       }
       if (ignored.length > 0) {
-        out.push(`  ${colors.dim(`已忽略 (${ignored.reduce((s, k) => s + k.count, 0)}) · allow，证据仍在报告里`)}`);
+        out.push(
+          `  ${colors.dim(`已忽略 (${ignored.reduce((s, k) => s + k.count, 0)}) · allow，证据仍在报告里`)}`,
+        );
       }
     }
     // Q1 省力放开：给出可复制的 arch 片段（按当前已配规则重算，只给还会被拦的种类）
@@ -460,8 +499,8 @@ register('arch', async (args) => {
   } else if (f.getFormat() === OutputFormat.YAML) {
     f.data(payload);
   } else {
-    process.stdout.write(renderReport(report, design, guard, guardRules, alternatives) + '\n');
+    process.stdout.write(`${renderReport(report, design, guard, guardRules, alternatives)}\n`);
   }
 
-  return options.strict ? (guard && guard.blocked ? 1 : 0) : 0;
+  return options.strict ? (guard?.blocked ? 1 : 0) : 0;
 });

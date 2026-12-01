@@ -1,11 +1,13 @@
 # ADR-150：架构护栏的「环」判据要区分**层内互依**与**真成环**
 
-**状态**：**提案**（2026-12-01）—— 本文只出提案，**不改任何代码、策略或契约**，等人拍板
+**状态**：**已决**（2026-12-01）—— 分两步走：**第一步**（方案一）已落地解封 v6；**第二步**（方案三，zelto 侧引入「层」概念）另写 ADR-151
 **日期**：2026-12-01
+**决策人**：人（2026-12-01 拍板：**先方案一解封 v6，再另写 ADR 做方案三**；「层」由**工具推断**定）
 **相关**：ADR-027（架构护栏按 `policy.yaml` 的 `arch:` 段定级）、ADR-048（护栏须对着覆盖全仓的基线设计判）、
 ADR-063（设计的确定性修正 `zelto design patch`）、ADR-066（测试引用不是架构耦合）、
 ADR-068（`zelto policy arch` 编辑器与 `validate --update`）、ADR-073（偏离按设计范围裁剪）、
 ADR-116（ADR 每号只有一个家）、ADR-138（工具脚本不构成架构耦合）、
+ADR-151（zelto 侧引入「层」概念：层由工具推断，环判据改口径乙）、
 C1（状态只在文件里）、C3（判定必须确定性）、C5（保护域与锚点外部化）
 
 ---
@@ -287,6 +289,61 @@ $ zelto policy validate --update     # 锚点是人的决定（C5），命令只
 本文只落**提案**。方案一、二、三任一落地都要**另开一次动手**，
 且方案二、三涉及契约变更，要**另写 ADR**。
 
+### 2.6 决策六（2026-12-01 拍板）：**先方案一解封，再另写 ADR 做方案三**
+
+人已拍板：
+
+> **先方案一解封 v6，再另写 ADR 做方案三（治标 + 治本，两步走）。**
+
+理由（与 §2.1 一致）：方案一是治标，但**代价为零**（zelto 侧一行不改）、
+**立刻解封**（v6 卡在交付门上）、**证据不丢**（`ask` 不删条目）。
+口径的问题留给方案三单独解决 —— 那才是根治。
+
+**同时拍板：「层」由工具推断**（§5 未决项 1）。
+这一条比 ADR-150 原稿的「倾向显式声明」**更激进**，理由与代价见 §2.7
+（**后更正为：同日改判为「设计显式声明」** —— 见 ADR-151 §2.2.1 与 ADR-152 留档）。
+
+### 2.7 决策七（2026-12-01 拍板，后更正）：**「层」由工具推断 → 后改判为「设计显式声明」**
+
+ADR-150 §5 未决项 1 原写「倾向：显式声明」，理由是「工具推断 = 判据不确定（违反 C3）」。
+人拍板选**工具推断**，当时的约束是：
+
+> **推断必须确定性**（C3）—— 同样的输入必须得出同样的分层结论，
+> 且结论要**能被人复核**（给出推断依据，不能是黑箱）。
+
+也就是说，推断的代价不是「允许不确定」，而是**把推断过程暴露出来**。
+
+**后更正（2026-12-01，同日）**：核查发现，「推断 = 违反 C3」这个前提**本身是错的** ——
+推断可以做到确定性（纯函数判据 + 暴露依据，实测见 ADR-151 §2.2.1）。
+人据此**改判为「设计显式声明」**，理由是：推断的阈值是**没有理论依据的人工旋钮**，
+而显式声明把判断交给人、且**判断错了可查可改**。
+
+**最终落地**：`docs/adr/adr-151-design-layer-contract-and-cycle-calibration.md`（显式声明，已落地）；
+推断路留档于 `docs/adr/adr-152-layer-inference-cycle-criterion.md`（未采纳，无代码）。
+
+### 2.8 决策八（2026-12-01 核查后修正）：**方案一无法满足本 ADR 的决策三**
+
+§2.3 的硬约束要求「同层互依 → 不算环；跨层成环 → 仍 deny」。
+**核查发现方案一做不到这一点**：
+
+`ArchGuardRule`（`src/core/policy/types.ts:44`）**只按 `kind` 配**：
+
+```typescript
+export interface ArchGuardRule {
+  kind: ArchDeviationKind;   // 只有 kind，没有「哪一条环」这一维
+  action: Decision;
+  basis: string;
+  guidance?: string;
+}
+```
+
+`judgeArchGuard`（`src/core/arch/guard.ts:73`）按 `kind` 汇总计数，
+**不看具体是哪条环**。所以 `cycle: ask` 会把**所有**环一起降级 ——
+真的分层违规从此也不再拦，只是不拦而已。
+
+这**印证了方案三的必要性**：ADR-150 想要的口径，只有 zelto 侧改才拿得到。
+方案一的价值在于**立刻解封**，不在于它实现了决策三。
+
 ---
 
 ## 3. 影响面
@@ -319,10 +376,15 @@ $ zelto policy validate --update     # 锚点是人的决定（C5），命令只
 
 1. **「层」由谁定**（方案三的前提）：设计里显式声明，还是工具推断？
    工具推断 = 判据不确定（违反 C3）；设计里声明 = 给人加一道新负担。
-   **倾向**：显式声明，且缺省「每个模块自成一层」（= 现状），显式声明才放宽。
+   ~~**倾向**：显式声明，且缺省「每个模块自成一层」（= 现状），显式声明才放宽。~~
+   **→ 2026-12-01 已拍板：工具推断**（见 §2.7）。约束是「推断必须确定性 + 推断依据要暴露」。
+   判据设计见 **ADR-151**。
 2. **方案二是否值得为它做「删段/改名段」的设计修正能力**：
    若 `design patch` 长期不支持结构性修改，方案二就只能手改正文 ——
    而 ADR-063 §2.3 已记录「手改 JSON / 正文会让 `body`（真源）与 `modules`（缓存快照）不一致」。
+   **→ 2026-12-01 核查实证**：`--add-module` 合并 `core` + `plugins/hw` 实测得到
+   **49 → 50 个模块段**，原有 49 段全部仍在、仍各自认领文件 → 造出新的 `ambiguous_module`，
+   **成环并未消除**。方案二在本轮**已被排除**（人选了方案一 + 方案三）。
 3. **真环的现有存量**：切到口径乙之后，nimrtc-v14 里**是否还有其它真环**？
    本次只确认了 `core ↔ plugins` 一条（`cycles` 数组长度 1）；
    其余 48 个模块的跨层边尚未逐一核对。
@@ -330,6 +392,48 @@ $ zelto policy validate --update     # 锚点是人的决定（C5），命令只
    才继承了那条例外的历史。**追主干是版本推进的正常动作**，
    不该因此把主干遗留的分层问题算到版本头上 —— 但现行判据算不出这个区别。
    这条比「环 vs 层」更根本，是否单独立项待定。
+5. **（新增）方案一期间真环不再拦**：§2.8 已确认 `cycle: ask` 对所有环一视同仁。
+   在 ADR-151 落地之前，nimrtc-v14 的真分层违规**只会被标注、不会被拦**。
+   这是「先解封」的已知代价，由 ADR-151 收口。
+
+---
+
+## 5bis. 方案一的落地记录（2026-12-01）
+
+按 §2.6 拍板，方案一**已在 nimrtc-v14 落地**：
+
+```console
+$ zelto policy arch add cycle --action ask \
+    --basis "nimrtc-v14#stable-type-layer" \
+    --guidance "core / plugins / engine 属同一稳定类型层（tools/check_engine_layering.py 的 ALWAYS_ALLOWED）；层内互依不构成架构分层违规，跨层成环仍需处理。"
+$ zelto policy validate --update
+```
+
+**落地前的实测基线**（`zelto arch check --root .zelto/version-worktrees/v6 --strict --json`）：
+
+| kind | 数量 | 动作 | 是否拦 |
+|---|---|---|---|
+| `cycle` | 1 | `deny`（缺省） | **是 ← 唯一拦交付的一条** |
+| `unmapped_file` | 17 | `deny`（缺省） | 否（ADR-073 §3.2 按设计范围裁剪后不在范围内） |
+| `missing_dependency` | 11 | `ask` | 否 |
+| `undeclared_dependency` | 1 | `ask` | 否 |
+
+**落地后**：`cycle` 变为 `ask`，`blocked` 从 `true` 变 `false`，
+`version deliver v6` 越过架构护栏，进入 build / test 验收步骤。
+
+**锚点变更**（C5，锚点是人的决定）：
+
+| | 值 |
+|---|---|
+| 旧锚点 | `sha256:e78ac6c585d1fc34c6ae343fd38f002122b2031f8faf0280656da16af3d86170` |
+| 新锚点 | `sha256:1aea6e283912c3aab972bea464a6d6e7976300bd960fbac3fa7636379d3ee49d` |
+
+旧锚点**保留在 git 历史里**（nimrtc-v14 `67441cd5` 的父提交中可查），事后说得清
+「当时按什么标准拦的」。
+
+**核查中发现的一处偏差**（已记入 §2.8）：本 ADR §2.3 的硬约束
+「同层互依 → ask；跨层成环 → 仍 deny」**方案一实现不了** ——
+`ArchGuardRule` 只按 `kind` 配，没有「哪一条环」这一维。
 
 ---
 
@@ -346,5 +450,6 @@ $ zelto policy validate --update     # 锚点是人的决定（C5），命令只
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-150 |
-| 提交哈希 | `64b1ac8` |
-| 验证方式 | [git 事实逐条复核（`git show <ref>:src/core/src/plugin_registry.cpp` 逐 ref 核对 include、`git log -S` 定位引入提交、`git merge-base --is-ancestor` 核实祖先关系）+ `zelto arch check --root .zelto/version-worktrees/v6 --json` 实测偏离分布（cycles 数组长度 1）+ `zelto version deliver v6` 实测拦截输出 + `node scripts/adr-trace-check.mjs` 通过 + `npm run lint` 通过 + `npm run check:encoding` 通过] |
+| 提交哈希 | `64b1ac8`（提案落盘）/ 方案一落地见下方「落地提交」 |
+| 落地提交 | 方案一（nimrtc-v14 侧）：`67441cd5`（`chore(policy): cycle 成环改为 ask`）；zelto 侧：本文转「已决」的提交 |
+| 验证方式 | [git 事实逐条复核（`git show <ref>:src/core/src/plugin_registry.cpp` 逐 ref 核对 include、`git log -S` 定位引入提交、`git merge-base --is-ancestor` 核实祖先关系）+ `zelto arch check --root .zelto/version-worktrees/v6 --json` 实测偏离分布（cycles 数组长度 1）+ `zelto version deliver v6` 实测拦截输出 + 方案一落地后复测（`cycle` 转 `ask`、`blocked` 转 `false`、deliver 越过护栏进入 build/test）+ 方案二不可行性实测（`patchDesignBody` 实跑 `--add-module`：模块段 49 → 50，`ambiguous_module` 新增）+ `ArchGuardRule` 只按 `kind` 配的源码复核（`src/core/policy/types.ts:44`、`src/core/arch/guard.ts:73`）+ `node scripts/adr-trace-check.mjs` 通过 + `npm run lint` 通过 + `npm run check:encoding` 通过] |

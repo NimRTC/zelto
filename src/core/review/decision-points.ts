@@ -7,12 +7,7 @@
 // 这里的抽取全是**确定性**的：按结构解析，不调模型、不猜语义（C3、C7）。
 // 抽取规则写死在下面，谁都能看懂它为什么这么抽。
 
-import type {
-  DecisionPoint,
-  DesignFacts,
-  PlanFacts,
-  RequirementFacts,
-} from './types.js';
+import type { DecisionPoint, DesignFacts, PlanFacts, RequirementFacts } from './types.js';
 
 const HEADING_REGEX = /^#{1,6}\s+(.+?)\s*$/;
 
@@ -79,6 +74,19 @@ export function designDecisionPoints(facts: DesignFacts): DecisionPoint[] {
         status: 'unchanged',
       });
     }
+    // ADR-151：层是**架构判断**，不是措辞 —— 它要独立成一个决策点。
+    //
+    // 只在**声明了层**时才有这个点。没声明层的模块不占位 ——
+    // 否则每个模块都会多出一个恒为「未改动」的空点，把决策点列表灌满噪声。
+    if (mod.layer) {
+      points.push({
+        id: `layer-${slug(mod.name)}`,
+        kind: 'layer',
+        label: `${mod.name} · 层 ${mod.layer}`,
+        detail: '同层互依不算架构成环（ADR-151）',
+        status: 'unchanged',
+      });
+    }
   }
 
   return points;
@@ -107,7 +115,7 @@ export function planDecisionPoints(facts: PlanFacts): DecisionPoint[] {
         label: `${slice.id} — ${slice.title}`,
         detail: slice.writes.length > 0 ? `writes: ${slice.writes.join(', ')}` : '',
         status: 'unchanged',
-    });
+      });
     }
   }
 

@@ -17,6 +17,13 @@ export interface ModuleSpec {
   filePatterns: string[];
   /** 这个模块声明依赖哪些模块 */
   dependencies: string[];
+  /**
+   * 这个模块归属的**层**（ADR-151）
+   *
+   * 层名相同 = 同层 = 互依不是架构成环。
+   * 未声明 = 自成一层（= ADR-151 之前的行为）。
+   */
+  layer?: string;
 }
 
 /**
@@ -307,15 +314,25 @@ export interface LangCoverage {
 
 /** 偏离类型 */
 export type DeviationKind =
-  | 'missing_dependency'       // 声明了依赖，实际代码里没有
-  | 'undeclared_dependency'     // 实际代码里有依赖，设计里没声明
-  | 'ambiguous_module'          // 一个文件被多个模块认领
-  | 'unmapped_file'             // 有文件没有模块认领
-  | 'unknown_module'            // 依赖指向的模块在设计里根本不存在
-  | 'unverifiable_dependency'   // 目标模块没有源文件，无法用 import 验证
-  | 'empty_module'              // 模块声明了，但一个文件都没匹配上（ADR-062 §4.4）
-  | 'conditional_dependency'    // 这条依赖只在条件编译下存在（ADR-064）
-  | 'cycle';                    // 实际依赖成环
+  | 'missing_dependency' // 声明了依赖，实际代码里没有
+  | 'undeclared_dependency' // 实际代码里有依赖，设计里没声明
+  | 'ambiguous_module' // 一个文件被多个模块认领
+  | 'unmapped_file' // 有文件没有模块认领
+  | 'unknown_module' // 依赖指向的模块在设计里根本不存在
+  | 'unverifiable_dependency' // 目标模块没有源文件，无法用 import 验证
+  | 'empty_module' // 模块声明了，但一个文件都没匹配上（ADR-062 §4.4）
+  | 'conditional_dependency' // 这条依赖只在条件编译下存在（ADR-064）
+  | 'cycle' // 实际依赖成环
+  /**
+   * 同层互依（ADR-151）—— 跨模块、但两端在**同一层**
+   *
+   * **不是环**：同一层内的互相引用是「这一层的事」，
+   * 不构成架构分层违规（与 ADR-066「测试引用不是耦合」同源判据）。
+   *
+   * **软偏离**：永不拦人，但**必须可见** ——
+   * 「不算环」不等于「悄悄放过」（ADR-150 决策三）。
+   */
+  | 'layer_peer_dependency';
 
 /** 一条偏离 */
 export interface Deviation {
@@ -361,8 +378,16 @@ export interface ArchitectureReport {
   /** 代码里实际的依赖边 */
   actualEdges: string[];
   deviations: Deviation[];
-  /** 实际依赖里的环 */
+  /** 实际依赖里的环（ADR-151：**跨层**真环，同层互依不在此列） */
   cycles: string[][];
+  /**
+   * 同层互依的边（ADR-151）
+   *
+   * 跨模块、但两端在**同一层**的那些依赖边。
+   * 它们**不是**环（不进 `cycles`），但必须**可见** ——
+   * 「不算环」不等于「悄悄放过」。
+   */
+  layerPeerDependencies: string[];
   /**
    * 语言覆盖面 —— 本次扫描能验证什么、不能验证什么。
    *
