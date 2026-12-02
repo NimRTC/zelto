@@ -296,7 +296,6 @@ describe('ADR-097 · 作用域收窄端到端', () => {
     const events = new EventStream(EVENTS);
     const slice = store.create('e2e-097', 'e2e');
     slice.state = 'frozen';
-    slice.spec.frozenHash = 'h';
     slice.spec.frozenAt = new Date().toISOString();
     slice.writes = ['src/modules/ice/candidate.cpp'];
     await store.write(slice);
@@ -329,7 +328,6 @@ describe('ADR-097 · 作用域收窄端到端', () => {
     const events = new EventStream(EVENTS);
     const slice = store.create('e2e-097-fb', 'e2e');
     slice.state = 'frozen';
-    slice.spec.frozenHash = 'h';
     slice.spec.frozenAt = new Date().toISOString();
     slice.writes = ['README.md'];
     await store.write(slice);
@@ -354,7 +352,6 @@ describe('ADR-097 · 作用域收窄端到端', () => {
     const events = new EventStream(EVENTS);
     const slice = store.create('e2e-097-full', 'e2e');
     slice.state = 'frozen';
-    slice.spec.frozenHash = 'h';
     slice.spec.frozenAt = new Date().toISOString();
     slice.writes = ['src/modules/ice/candidate.cpp'];
     await store.write(slice);

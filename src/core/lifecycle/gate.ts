@@ -19,24 +19,78 @@
 // C3: 判定确定性 —— 门禁跑的是命令（确定性执行），不调模型、不触网。
 // C2: 零第三方依赖、不 import adapters/。
 
-import { GateExecutor } from '../gate/executor.js';
-import { SignManager } from '../gate/sign.js';
 import { rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import type { GateCommand, GateConfig } from '../gate/types.js';
+import { checkSliceGateGuard, describeGuardKinds } from '../arch/guard-wiring.js';
+import type { EventEnvelope } from '../events/index.js';
 import {
+  GATE_NARROWING_MANIFEST_PREFIX,
   narrowCommandsToFailedTestsByFile,
   resolveCtestManifestPlacement,
-  writeCtestManifestFile,
-  GATE_NARROWING_MANIFEST_PREFIX,
   sanitizeForFilename,
+  writeCtestManifestFile,
 } from '../gate/diagnostics.js';
+import { GateExecutor } from '../gate/executor.js';
 import { resolveScope } from '../gate/scope.js';
-import { pathMatches } from '../pathspec/index.js';
+import { SignManager } from '../gate/sign.js';
+import type { GateCommand, GateConfig } from '../gate/types.js';
 import { detectSliceType } from '../gate/types.js';
-import { checkSliceGateGuard, describeGuardKinds } from '../arch/guard-wiring.js';
+import { pathMatches } from '../pathspec/index.js';
+import { computeBoundaryHash, hashSpecFile } from './freeze.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
+
+/**
+ * 冻结基线校验（ADR-092 / ADR-086）。
+ *
+ * 门禁验的是「冻结时的那份规格 + 边界」。冻结后偷改规格文件、
+ * 或改 `writes` / `spec.gateCommands`，再跑 gate 必须当场拦下 ——
+ * 否则跑的是另一份东西，门禁绿了也是假的。
+ *
+ * 与 `zelto check` 同口径：
+ *   - `frozenHash` 只在有值时比；规格文件读不出来 = 漂移（报「不存在」）；
+ *   - `boundaryHash` 只在有值时比（老切片没有这个字段 → 跳过，向后兼容）。
+ *
+ * 确定性：只读文件 + 纯计算，不调模型、不触网（C3）。
+ */
+function checkFrozenBaseline(
+  slice: {
+    writes: string[];
+    spec: {
+      path?: string | null;
+      frozenHash?: string | null;
+      boundaryHash?: string | null;
+      gateCommands?: Array<{ name: string; run: string }>;
+    };
+  },
+  root: string,
+): string[] {
+  const issues: string[] = [];
+
+  if (slice.spec.frozenHash && slice.spec.path) {
+    // 规格路径在切片里存的是相对路径（`specs/slices/x.md`）。
+    // 解析基准必须是调用方的 repoRoot —— Web 端 cwd 不是项目根，
+    // 直接用 `hashSpecFile(specPath)` 会读错文件（或读不到）。
+    const specPath = isAbsolute(slice.spec.path) ? slice.spec.path : join(root, slice.spec.path);
+    const current = hashSpecFile(specPath);
+    if (current === null) {
+      issues.push(`规格文件不存在：${slice.spec.path}`);
+    } else if (current !== slice.spec.frozenHash) {
+      issues.push(
+        `规格在冻结后被修改（当前 ${current.slice(0, 12)}… ≠ 冻结 ${slice.spec.frozenHash.slice(0, 12)}…）`,
+      );
+    }
+  }
+
+  if (slice.spec.boundaryHash) {
+    const current = computeBoundaryHash(slice);
+    if (current !== slice.spec.boundaryHash) {
+      issues.push('门禁边界在冻结后被修改（写集或 spec.gateCommands 变了）');
+    }
+  }
+
+  return issues;
+}
 
 /** 门禁的选项。 */
 export interface GateOptions {
@@ -125,7 +179,7 @@ export async function runGate(
   config: GateConfigSource,
   options: GateOptions = {},
 ): Promise<LifecycleOutcome> {
-  const { store, events, actor, via } = ctx;
+  const { store, events } = ctx;
 
   const slice = await store.read(sliceId);
 
@@ -135,9 +189,27 @@ export async function runGate(
   // 就没有「基线」可验。强制重跑（--retry N）可以绕过，
   // 因为那是「明知状态不对还要再验一次」的人为决定。
   if (slice.state !== 'frozen' && (options.retry === undefined || options.retry < 0)) {
-    return fail(`切片 "${sliceId}" 处于 ${slice.state}，门禁要求 frozen`, [], [
-      '强制重跑请用 retry 选项（zelto gate <id> --retry <N>）',
-    ]);
+    return fail(
+      `切片 "${sliceId}" 处于 ${slice.state}，门禁要求 frozen`,
+      [],
+      ['强制重跑请用 retry 选项（zelto gate <id> --retry <N>）'],
+    );
+  }
+
+  // ── 1b. 冻结基线校验 ───────────────────────────────────────────────
+  //
+  // 状态是 frozen 不代表内容还是冻结时那份：规格文件可以在磁盘上被改，
+  // 写集 / gateCommands 可以直接编辑切片 JSON。两者都会让门禁验错东西。
+  // `--retry` 只绕过「状态不对」（明知状态不对还要再验一次的人为决定），
+  // **不绕过**基线漂移 —— 那正是要拦的病灶。
+  const baselineIssues = checkFrozenBaseline(slice, ctx.repoRoot);
+  if (baselineIssues.length > 0) {
+    return fail(
+      `冻结基线已漂移，门禁拒绝执行：${baselineIssues.join('；')}`,
+      [],
+      ['把规格 / 写集 / 门禁命令恢复到冻结时的状态，或重新 freeze 后再 gate'],
+      { sliceId, passed: false, code: 'frozen_baseline_drift', issues: baselineIssues },
+    );
   }
 
   // ── 2. 选命令 ──────────────────────────────────────────────────────
@@ -188,12 +260,7 @@ export async function runGate(
   //
   // 这里只做「判定」，不做「收窄」—— 收窄要在 executor 里做，
   // 因为它要真跑 ctest --show-only 枚举用例、要写清单文件。
-  const scopeMatch = resolveScope(
-    slice.writes,
-    config.scope,
-    pathMatches,
-    options.full === true,
-  );
+  const scopeMatch = resolveScope(slice.writes, config.scope, pathMatches, options.full === true);
 
   const gateConfig: GateConfig = {
     commands,
@@ -231,7 +298,11 @@ export async function runGate(
       return ok('干跑：未执行任何命令', {
         sliceId,
         dryRun: true,
-        commands: commands.map((c) => ({ name: c.name, run: c.run, ...(c.timeoutSec !== undefined ? { timeoutSec: c.timeoutSec } : {}) })),
+        commands: commands.map((c) => ({
+          name: c.name,
+          run: c.run,
+          ...(c.timeoutSec !== undefined ? { timeoutSec: c.timeoutSec } : {}),
+        })),
         timeoutSec: gateConfig.timeoutSec,
         retry: gateConfig.retry.max,
         // 作用域事实（ADR-097）—— 干跑也要说清「这轮会不会收窄」。
@@ -300,7 +371,7 @@ async function runGateCommands(
   gateRoot: string,
   advisories: string[],
 ): Promise<LifecycleOutcome> {
-  const { store, events, actor, via } = ctx;
+  const { store, events, via } = ctx;
 
   // `GateExecutor.execute()` 自己写 gate.executed / gate.result / gate.retry
   // 三个事件 —— 那是判定的产物，不是「人的决定」，所以 actor 用 zelto。
@@ -329,30 +400,27 @@ async function runGateCommands(
   const allAdvisories = scopeAdvisory ? [...advisories, scopeAdvisory] : advisories;
 
   if (!report.passed) {
-    return fail(
-      '门禁未通过',
-      failedCommandDetails(report.results),
-      allAdvisories,
-      {
-        sliceId,
-        passed: false,
-        results: report.results.map((r) => ({
-          command: r.command,
-          passed: r.passed,
-          exitCode: r.exitCode,
-          durationMs: r.durationMs,
-          stderr: r.stderr ? r.stderr.slice(0, 2000) : null,
-          // ZD-027：带上失败用例清单，CLI 与 Web 才呈现得出「哪个用例挂了」
-          ...(r.failures && r.failures.length > 0 ? { failures: r.failures } : {}),
-          ...(r.reportedFailureCount !== undefined ? { reportedFailureCount: r.reportedFailureCount } : {}),
-          ...(r.runner ? { runner: r.runner } : {}),
-        })),
-        retryCount: report.retryCount,
-        totalDurationMs: report.totalDurationMs,
-        acceptance: report.acceptance,
-        ...(report.scope ? { scope: report.scope } : {}),
-      },
-    );
+    return fail('门禁未通过', failedCommandDetails(report.results), allAdvisories, {
+      sliceId,
+      passed: false,
+      results: report.results.map((r) => ({
+        command: r.command,
+        passed: r.passed,
+        exitCode: r.exitCode,
+        durationMs: r.durationMs,
+        stderr: r.stderr ? r.stderr.slice(0, 2000) : null,
+        // ZD-027：带上失败用例清单，CLI 与 Web 才呈现得出「哪个用例挂了」
+        ...(r.failures && r.failures.length > 0 ? { failures: r.failures } : {}),
+        ...(r.reportedFailureCount !== undefined
+          ? { reportedFailureCount: r.reportedFailureCount }
+          : {}),
+        ...(r.runner ? { runner: r.runner } : {}),
+      })),
+      retryCount: report.retryCount,
+      totalDurationMs: report.totalDurationMs,
+      acceptance: report.acceptance,
+      ...(report.scope ? { scope: report.scope } : {}),
+    });
   }
 
   // ── 5. 通过 → GATE_PASS 转换 + 签字请求 ────────────────────────────
@@ -403,7 +471,11 @@ async function applyGatePass(
   try {
     await store.transit(sliceId, 'GATE_PASS', actor);
     await events.append(sliceId, 'slice.state.changed', actor, {
-      sliceId, from: prevState, to: 'completed', event: 'GATE_PASS', via,
+      sliceId,
+      from: prevState,
+      to: 'completed',
+      event: 'GATE_PASS',
+      via,
     });
   } catch {
     // 状态被别处改过 —— 不强改，门禁结果照样算过。
@@ -438,10 +510,7 @@ function joinZeltoDir(repoRoot: string): string {
 }
 
 /** 按切片类型查命令档，查不到就用默认命令。 */
-function selectProfileCommands(
-  config: GateConfigSource,
-  sliceType: string,
-): GateCommand[] {
+function selectProfileCommands(config: GateConfigSource, sliceType: string): GateCommand[] {
   const profile = config.profiles?.[sliceType];
   return profile && profile.length > 0 ? profile : config.commands;
 }
@@ -478,7 +547,7 @@ async function narrowToFailedTests(
   narrowed: Map<string, string[]>;
   manifestFiles: string[];
 } | null> {
-  let all;
+  let all: EventEnvelope[];
   try {
     all = await events.read(sliceId);
   } catch {
@@ -502,9 +571,7 @@ async function narrowToFailedTests(
   for (const r of results) {
     if (r.passed !== false) continue;
     if (r.runner !== 'ctest') continue;
-    const names = (r.failures ?? [])
-      .map((f) => f.test ?? '')
-      .filter((n) => n.trim().length > 0);
+    const names = (r.failures ?? []).map((f) => f.test ?? '').filter((n) => n.trim().length > 0);
     if (names.length > 0 && r.command) {
       failedByName.set(r.command, names);
     }
