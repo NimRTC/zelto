@@ -21,7 +21,22 @@
  * @returns 解析到的路径列表（保持出现顺序，可能为空）
  */
 export function parseScopePaths(content: string): string[] {
+  const { paths } = parseScopePathsWithDrops(content);
+  return paths;
+}
+
+/**
+ * ADR-122：同 `parseScopePaths`，但额外返回「看起来像路径却被丢弃」的行。
+ *
+ * `freeze` 在 refreeze 时用这个判据 fail closed —— 静默丢路径是 C9 授权边界
+ * 被悄悄缩小的根因，宁可让人多看一眼，也不许在没人知道的情况下少一条写集。
+ */
+export function parseScopePathsWithDrops(content: string): {
+  paths: string[];
+  dropped: string[];
+} {
   const paths: string[] = [];
+  const dropped: string[] = [];
   const lines = content.split('\n');
 
   let inScope = false;
@@ -36,7 +51,11 @@ export function parseScopePaths(content: string): string[] {
     if (!inScope) continue;
 
     // 反引号可有可无：有就取反引号里的，没有就取整条（去掉尾部说明）
-    const match = line.match(/^(\s*)[-*]\s+(?:`([^`]+)`(.+)?|(.+?))\s*$/);
+    // ADR-122：平路径分支先吃**整行**（贪婪），再从第一个空白/全角标点处截断。
+    // 旧版用 `(.+?)` 懒惰量词 + `\s*$`，捕获组会停在「第一个可行匹配」——
+    // 结果把尾部对齐空格一起吞进去，`looksLikePath` 看到末段 `b.hpp  （新增）`
+    // 不是已知扩展名 → 整条路径被静默丢掉（实测 6 条只认出 1 条）。
+    const match = line.match(/^(\s*)[-*]\s+(?:`([^`]+)`(.+)?|(.+))\s*$/);
     if (!match) continue;
 
     const indent = match[1].length;
@@ -47,18 +66,29 @@ export function parseScopePaths(content: string): string[] {
       continue;
     }
 
-    // 反引号分支：路径是第 2 组；平路径分支：路径是第 4 组
+    // 反引号分支：路径是第 2 组；平路径分支：路径是第 4 组（整行）。
     const p = (match[2] ?? match[4] ?? '').trim();
-    // 平路径的尾部说明（`path - 说明`）去掉：只留路径本身
-    const cleaned = match[2] ? p : p.replace(/\s+[-—–]\s+.*$/, '').trim();
+    let cleaned: string;
+    if (match[2]) {
+      cleaned = p;
+    } else {
+      // ADR-122：从第一个「空白 / 全角空白 / 全角括号」处截断，
+      // 只留路径 token。覆盖：对齐空格 + （中文括注）、` - 说明`、tab 对齐。
+      cleaned = p.split(/[\s\u3000（(]/)[0] ?? '';
+      // 兼容尾部 ` - 说明`（上面已按空格截断，这里只是显式保留原有语义）
+      if (!cleaned) cleaned = p.replace(/\s+[-—–]\s+.*$/, '').trim();
+    }
     // 平路径必须**像路径**才收：`- Read the config file` 是散文说明，不是写集。
     // 判据：含路径分隔符，或带已知代码/文档扩展名。
     if (cleaned && !paths.includes(cleaned) && (match[2] || looksLikePath(cleaned))) {
       paths.push(cleaned);
+    } else if (cleaned && /[/\\]/.test(cleaned)) {
+      // 「像路径却没被收集」—— 原样记下行，让人当场决定是补还是改说明
+      dropped.push(line.trim());
     }
   }
 
-  return paths;
+  return { paths, dropped };
 }
 
 /**
@@ -216,6 +246,10 @@ export const KNOWN_EXTENSIONLESS_FILENAMES = [
   'authors',
   'copying',
   'news',
+  // ADR-122：`CMakeLists.txt` 的末段是 `.txt`（在 KNOWN_EXTENSIONS 里），
+  // 但对齐空格 + 中文括注会让裸路径条目的捕获组把它一起吞进去 → 被丢。
+  // 显式登记让「零丢弃断言」也认得它（大小写不敏感，见下方 matchesKnownFilename）。
+  'cmakelists.txt',
 ];
 
 /**

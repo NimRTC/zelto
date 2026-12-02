@@ -152,6 +152,11 @@ export function detectDefaultWrites(): string[] {
  *
  * C1: resolved write-set is persisted back into `.zelto/slices/<id>.json`.
  *
+ * ADR-122：refreeze 的重推**不在这里** —— freeze 编排已下沉到
+ * `core/lifecycle/freeze.ts`，CLI 的 freeze 命令只调 `freezeSlice`，
+ * 由 core 的 `resolveEffectiveWrites(refreeze=true)` 统一重推（判定单一真源，C3）。
+ * 本函数仅服务 run / batch 等只读口径，不接 refreeze 参数。
+ *
  * @param persist false 时只算不写 —— 只读命令（zelto batch）用这个口径，
  *                免得「只查不跑」的命令把状态改了。
  * @returns the resolved write-set, and whether it was changed

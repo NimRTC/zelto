@@ -1,8 +1,8 @@
 
 # ADR-122：重新冻结要重推写集，规格解析不许静默丢路径
 
-**状态**：草案（待批准）
-**日期**：2026-11-26
+**状态**：**已决并实施**（2026-12-02）—— 人拍板 3 条决策全采纳，代码已落地
+**日期**：2026-11-26（提案）/ 2026-12-02（决策与实施）
 **相关**：ADR-092（边界摘要随冻结钉住）、ADR-098（D-4 报错给出路）、ADR-033（不知道 ≠ 成立）、C1、C3、C4、C9
 
 ## 背景
@@ -114,13 +114,16 @@ spec.writeset.changed  { sliceId, from: [...], to: [...], reason: 'refreeze', vi
 
 只追加、不改不删（C4）。diff 为空则不写（避免噪音）。
 
-## 决策
+## 决策（2026-12-02 人拍板：3 条全采纳）
 
-| # | 决策 | 优先级 |
-|---|---|---|
-| 1 | `refreeze` 跳过写集第 1 级短路，以规格为真源重推；规格空则报错停下 | **必须** |
-| 2 | `parseScopePaths` 修对齐空格/中文括注丢路径；补 `cmakelists.txt`；零丢弃断言 | **必须** |
-| 3 | 写集变更追加 `spec.writeset.changed` 事件 | 建议 |
+| # | 决策 | 优先级 | 状态 |
+|---|---|---|---|
+| 1 | `refreeze` 跳过写集第 1 级短路，以规格为真源重推；规格空则报错停下 | **必须** | ✅ 已落地（`resolveEffectiveWrites(refreeze=true)`） |
+| 2 | `parseScopePaths` 修对齐空格/中文括注丢路径；补 `cmakelists.txt`；零丢弃断言 | **必须** | ✅ 已落地（`parseScopePathsWithDrops`） |
+| 3 | 写集变更追加 `spec.writeset.changed` 事件 | 建议 → **采纳** | ✅ 已落地（契约 enum + 事件流 + 审计摘要三方同步） |
+
+契约变更：新增事件类型 `spec.writeset.changed`，同步 `contracts/schemas/event-envelope.json`
+（enum 真源）、`src/core/events/stream.ts`（`EVENT_TYPES`）、`src/core/audit/trail.ts`（摘要表）。
 
 ## 影响面
 

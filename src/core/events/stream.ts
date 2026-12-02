@@ -26,6 +26,8 @@ export const EVENT_TYPES = [
   'project.policy_migrated',
   'spec.drafted',
   'spec.checked',
+  // ADR-122 决策 3：写集边界变更留痕（append-only，不改不删）
+  'spec.writeset.changed',
   'spec.frozen',
   'boundary.rehashed',
   'clarify.question',

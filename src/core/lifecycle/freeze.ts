@@ -29,7 +29,7 @@ import { hashContent } from '../io/atomic-write.js';
 import { loadPolicy } from '../policy/data-access.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import { parseReferencedPaths } from '../spec/reference.js';
-import { parseMentionedPaths, parseScopePaths } from '../spec/scope.js';
+import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
 import { evaluateWriteSetCoverage } from '../spec/write-set.js';
 import { evaluateWriteSetAgainstPolicy } from '../spec/write-set-policy.js';
@@ -136,7 +136,20 @@ export async function freezeSlice(
   //
   // 冻结 = 把规格钉成「基线」。钉一个**注定跑不起来**的基线没有意义：
   // 后面每一条事件都会指向这个基线，而基线对应的活根本交不出来。
-  const effectiveWrites = await resolveEffectiveWrites(ctx, slice);
+  const writesResult = await resolveEffectiveWrites(ctx, slice, options.refreeze === true);
+  if (!writesResult.ok) {
+    await events.append(sliceId, 'spec.checked', actor, {
+      sliceId,
+      issues: writesResult.issues.length,
+      passed: false,
+      details: writesResult.issues,
+      phase: 'freeze',
+      via,
+    });
+    return fail('写集解析失败，拒绝冻结', writesResult.issues);
+  }
+  const effectiveWrites = writesResult.writes;
+  const priorWrites = [...slice.writes];
   const policyVerdict = evaluateWriteSetAgainstPolicyAgainstProjectPolicy(
     effectiveWrites,
     ctx.repoRoot,
@@ -230,10 +243,31 @@ export async function freezeSlice(
   const specHash = hashSpecFile(specPath);
   slice.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
   slice.spec.frozenAt = new Date().toISOString();
+  // ADR-122 决策 1：refreeze 时把从规格重推的写集写回切片文件 ——
+  // 否则 boundaryHash 钉住的是「有效写集」，JSON 里留的却是旧写集，
+  // 两者分叉（这正是本 ADR 要消灭的静默失效）。
+  // 非 refreeze 保持原语义（有效写集只是判定输入，不落盘）。
+  if (options.refreeze === true) slice.writes = effectiveWrites;
   // ADR-092 + ADR-153：边界摘要（writes + gateCommands + 验收文件内容）随冻结一起钉住。
   // frozenHash 只覆盖规格文件；边界是切片 JSON 字段 / 外部文件 —— 不钉住就能被事后偷改。
   slice.spec.boundaryHash = computeBoundaryHash(slice, ctx.repoRoot);
   await store.write(slice);
+
+  // ADR-122 决策 3：写集边界变了就留痕（append-only）。
+  // diff 为空不写，避免噪音；只追加、不改不删（C4）。
+  if (options.refreeze === true) {
+    const from = [...priorWrites].sort();
+    const to = [...effectiveWrites].sort();
+    if (JSON.stringify(from) !== JSON.stringify(to)) {
+      await events.append(sliceId, 'spec.writeset.changed', actor, {
+        sliceId,
+        from: priorWrites,
+        to: effectiveWrites,
+        reason: 'refreeze',
+        via,
+      });
+    }
+  }
 
   await store.transit(sliceId, 'FREEZE', actor);
   await events.append(sliceId, 'spec.frozen', actor, {
@@ -275,18 +309,47 @@ export async function freezeSlice(
 export async function resolveEffectiveWrites(
   ctx: LifecycleContext,
   slice: { id: string; writes: string[]; spec: { path: string } },
-): Promise<string[]> {
-  if (slice.writes.length > 0) return slice.writes;
+  refreeze: boolean = false,
+): Promise<{ ok: boolean; writes: string[]; issues: string[] }> {
+  // ADR-122 决策 1：refreeze 以规格为真源，跳过第 1 级「已有 writes 原样返回」。
+  // 否则第一次 freeze 把规格解析结果写回 slice.writes 后，后续 refreeze
+  // 永远短路，规格「范围」章节再改也看不见 —— 这是 C9 授权边界的静默失真。
+  if (refreeze) {
+    let specContent = '';
+    try {
+      specContent = await readFile(resolveSpecPath(ctx.repoRoot, slice.spec.path), 'utf-8');
+    } catch {
+      // 规格读不出来 → 报错停下（见下方 issue）
+    }
+    const { paths, dropped } = parseScopePathsWithDrops(specContent);
+    const issues: string[] = [];
+    if (paths.length === 0) {
+      issues.push(
+        'refreeze 时规格「范围」章节为空：请补「范围」章节，' +
+          '或显式 `zelto set <id> --field writes`（ADR-122 决策 1）',
+      );
+    }
+    if (dropped.length > 0) {
+      issues.push(
+        `规格「范围」章节里这些行看起来像路径却没被收进写集，refreeze 拒绝冻结：` +
+          dropped.map((d) => `\n  - ${d}`).join(''),
+      );
+    }
+    if (issues.length > 0) return { ok: false, writes: [], issues };
+    return { ok: true, writes: paths, issues: [] };
+  }
+
+  if (slice.writes.length > 0) return { ok: true, writes: slice.writes, issues: [] };
 
   try {
     const content = await readFile(resolveSpecPath(ctx.repoRoot, slice.spec.path), 'utf-8');
     const specWrites = parseScopePaths(content);
-    if (specWrites.length > 0) return specWrites;
+    if (specWrites.length > 0) return { ok: true, writes: specWrites, issues: [] };
   } catch {
     // 规格读不出来 → 往下走目录探测
   }
 
-  return detectDefaultWrites(ctx.repoRoot);
+  return { ok: true, writes: detectDefaultWrites(ctx.repoRoot), issues: [] };
 }
 
 /**

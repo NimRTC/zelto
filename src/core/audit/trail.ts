@@ -48,6 +48,8 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   },
   'spec.drafted': () => 'Spec drafted',
   'spec.checked': () => 'Spec checked',
+  'spec.writeset.changed': (e) =>
+    `Write-set changed (refreeze): ${(e.payload?.from as string[] | undefined)?.join(', ') ?? ''} -> ${(e.payload?.to as string[] | undefined)?.join(', ') ?? ''}`,
   'spec.frozen': () => 'Spec frozen',
   'boundary.rehashed': (e) =>
     `Boundary rehashed (ADR-153 migration): ${String(e.payload?.reason ?? '')}`,
