@@ -48,8 +48,17 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   },
   'spec.drafted': () => 'Spec drafted',
   'spec.checked': () => 'Spec checked',
-  'spec.writeset.changed': (e) =>
-    `Write-set changed (refreeze): ${(e.payload?.from as string[] | undefined)?.join(', ') ?? ''} -> ${(e.payload?.to as string[] | undefined)?.join(', ') ?? ''}`,
+  'spec.writeset.changed': (e) => {
+    // payload.from / payload.to 是**字符串数组** —— 但 payload 是
+    // `Record<string, unknown>`，运行时可能拿到任何东西。
+    // 直接 `.join()` 会在拿到非数组时抛异常，
+    // 而**审计摘要不该让审计本身崩掉**（崩了就看不到其它事件的摘要）。
+    const toList = (v: unknown): string[] => (Array.isArray(v) ? v.map((x) => String(x)) : []);
+    const from = toList(e.payload?.from);
+    const to = toList(e.payload?.to);
+    const reason = String(e.payload?.reason ?? 'refreeze');
+    return `Write-set changed (${reason}): ${from.join(', ') || '(empty)'} -> ${to.join(', ') || '(empty)'}`;
+  },
   'spec.frozen': () => 'Spec frozen',
   'boundary.rehashed': (e) =>
     `Boundary rehashed (ADR-153 migration): ${String(e.payload?.reason ?? '')}`,

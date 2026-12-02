@@ -25,7 +25,7 @@
 // 所以这里真的起 N 个 node 进程。
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -359,9 +359,10 @@ describe('ADR-149 · 验收标准 5/6：并发安全', () => {
       // 每个进程**多写几条** —— 一条只能撞一次，
       // 多条才能真正逼出「读链尾」与「写」之间的竞争窗口。
       const PER_PROC = 4;
+      const coreDir = join(process.cwd(), 'dist-test', 'src', 'core');
       const script = `
         import { appendChainedEvent } from ${JSON.stringify(
-          pathToFileURL(join(process.cwd(), 'dist', 'core', 'events', 'chain.js')).href,
+          pathToFileURL(join(coreDir, 'events', 'chain.js')).href,
         )};
         const eventFile = ${JSON.stringify(fx.eventFile)};
         for (let i = 0; i < ${PER_PROC}; i++) {
@@ -377,13 +378,10 @@ describe('ADR-149 · 验收标准 5/6：并发安全', () => {
       const scriptFile = join(fx.root, 'append.mjs');
       writeFileSync(scriptFile, script, 'utf-8');
 
-      // 先构建，确保 dist/ 是最新的
-      execFileSync(
-        process.execPath,
-        [join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.json'],
-        { cwd: process.cwd(), stdio: 'ignore' },
-      );
-
+      // 用 dist-test（本测试自己所在的编译产物）—— 不在用例里重建 dist。
+      // 以前这里跑 `tsc -p tsconfig.json` 重建 dist/：全量 npm test 时
+      // 其它进程正用 dist/ 跑验收测试，重建会把它们打断（偶发红甚至挂死）。
+      // npm test 已在测试前统一构建 dist/ 与 dist-test/，这里直接用即可。
       // **真的并发**：用 spawn 全部起起来，等它们都结束。
       // （execFileSync 是**串行**的 —— 那测不出竞争。）
       const children = Array.from({ length: N }, () =>
@@ -648,8 +646,14 @@ describe('ADR-149 · 验收标准 11：hook 的窄依赖', () => {
       while (m !== null) {
         const spec = m[1];
         // 只看指向 core 的 import
-        if (!/core/.test(spec)) continue;
-        if (!allowed.has(spec)) offenders.push(`${file} → ${spec}`);
+        //
+        // **注意 `continue` 会跳过循环尾的 `re.exec`** ——
+        // 于是「不是 core 依赖」的 import 会让 while 永远停在同一个匹配上，
+        // 测试直接挂死（不是失败，是不返回）。所以这里**不用 continue**，
+        // 改成 if 嵌套。
+        if (/core/.test(spec) && !allowed.has(spec)) {
+          offenders.push(`${file} → ${spec}`);
+        }
         m = re.exec(src);
       }
     }
