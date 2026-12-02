@@ -62,6 +62,7 @@ function checkFrozenBaseline(
       boundaryHash?: string | null;
       gateCommands?: Array<{ name: string; run: string }>;
     };
+    acceptance?: { dir?: string | null } | null;
   },
   root: string,
 ): string[] {
@@ -83,9 +84,9 @@ function checkFrozenBaseline(
   }
 
   if (slice.spec.boundaryHash) {
-    const current = computeBoundaryHash(slice);
+    const current = computeBoundaryHash(slice, root);
     if (current !== slice.spec.boundaryHash) {
-      issues.push('门禁边界在冻结后被修改（写集或 spec.gateCommands 变了）');
+      issues.push('门禁边界在冻结后被修改（写集、spec.gateCommands 或验收测试内容变了）');
     }
   }
 

@@ -546,7 +546,7 @@ register('project', async (args) => {
       // 这件事永远判不出来（ADR-039 §2）。
       slice.spec.frozenHash = `sha256:${createHash('sha256').update(specContent, 'utf-8').digest('hex')}`;
       slice.spec.frozenAt = new Date().toISOString();
-      slice.spec.boundaryHash = computeBoundaryHash(slice);
+      slice.spec.boundaryHash = computeBoundaryHash(slice, process.cwd());
       await sliceStore.write(slice);
 
       writeFileSync(specPath, specContent, 'utf-8');

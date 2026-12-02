@@ -27,6 +27,7 @@ export const EVENT_TYPES = [
   'spec.drafted',
   'spec.checked',
   'spec.frozen',
+  'boundary.rehashed',
   'clarify.question',
   'clarify.answer',
   'run.started',

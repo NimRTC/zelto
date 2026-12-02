@@ -278,7 +278,7 @@ export async function registerBaselineSlices(
     slice.spec.path = specPath;
     slice.spec.frozenHash = `sha256:${createHash('sha256').update(specContent, 'utf-8').digest('hex')}`;
     slice.spec.frozenAt = new Date().toISOString();
-    slice.spec.boundaryHash = computeBoundaryHash(slice);
+    slice.spec.boundaryHash = computeBoundaryHash(slice, process.cwd());
     await deps.store.write(slice);
 
     await writeFile(specPath, specContent, 'utf-8');

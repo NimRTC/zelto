@@ -1903,7 +1903,7 @@ register('version', async (args) => {
 
         sliceData.spec.frozenHash = hashSpecFile(specPath) ?? `sha256:${Date.now()}`;
         sliceData.spec.frozenAt = new Date().toISOString();
-        sliceData.spec.boundaryHash = computeBoundaryHash(sliceData);
+        sliceData.spec.boundaryHash = computeBoundaryHash(sliceData, process.cwd());
         await sliceStore.write(sliceData);
         await sliceStore.transit(sliceDef.id, 'FREEZE');
         await events.append(sliceDef.id, 'spec.frozen', 'cli', {

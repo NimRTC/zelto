@@ -1144,6 +1144,17 @@ register('check', async (args) => {
       }
     }
 
+    if (slice.spec.boundaryHash) {
+      const current = computeBoundaryHash(slice, process.cwd());
+      if (current !== slice.spec.boundaryHash) {
+        issues.push(
+          'Boundary hash mismatch (writes, gateCommands or acceptance tests changed after freeze)',
+        );
+      } else {
+        console.log(`  Boundary:  ✅ ${slice.spec.boundaryHash.slice(0, 12)}...`);
+      }
+    }
+
     await events.append(id, 'spec.checked', 'cli', {
       sliceId: id,
       issues: issues.length,
@@ -1312,7 +1323,7 @@ register('clarify', async (args) => {
       const specHash = hashSpecFile(afterConverge.spec.path);
       afterConverge.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
       afterConverge.spec.frozenAt = new Date().toISOString();
-      afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge);
+      afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, process.cwd());
       await store.write(afterConverge);
       await store.transit(id, 'FREEZE');
       await events.append(id, 'spec.frozen', 'zelto', {
@@ -1378,7 +1389,7 @@ register('clarify', async (args) => {
     const specHash = hashSpecFile(afterConverge.spec.path);
     afterConverge.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
     afterConverge.spec.frozenAt = new Date().toISOString();
-    afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge);
+    afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, process.cwd());
     await store.write(afterConverge);
     await store.transit(id, 'FREEZE');
     await events.append(id, 'spec.frozen', 'human', {
@@ -2713,7 +2724,7 @@ register('start', async (args) => {
       const specHash = hashSpecFile(specPath);
       current.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
       current.spec.frozenAt = new Date().toISOString();
-      current.spec.boundaryHash = computeBoundaryHash(current);
+      current.spec.boundaryHash = computeBoundaryHash(current, process.cwd());
       await store.write(current);
       await store.transit(id, 'FREEZE');
       await events.append(id, 'spec.frozen', 'cli', {

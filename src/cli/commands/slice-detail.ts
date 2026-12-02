@@ -71,7 +71,8 @@ register('slice', async (args) => {
     // null = 未钉边界（老切片），不误报 mismatch。
     let boundaryOk = '⬜ not pinned';
     if (slice.state === 'frozen' && slice.spec.boundaryHash) {
-      boundaryOk = computeBoundaryHash(slice) === slice.spec.boundaryHash ? '✅' : '⚠️ changed';
+      boundaryOk =
+        computeBoundaryHash(slice, process.cwd()) === slice.spec.boundaryHash ? '✅' : '⚠️ changed';
     }
 
     const stateIcons: Record<string, string> = {
@@ -87,7 +88,9 @@ register('slice', async (args) => {
     f.out(`  Title:     ${slice.title}`);
     f.out(`  State:     ${slice.state}`);
     f.out(`  Spec:      ${slice.spec.path} ${specHashOk}`);
-    f.out(`  Boundary:  ${boundaryOk}${slice.spec.boundaryHash ? ' (writes + gateCommands)' : ''}`);
+    f.out(
+      `  Boundary:  ${boundaryOk}${slice.spec.boundaryHash ? ' (writes + gateCommands + acceptance)' : ''}`,
+    );
     f.out(`  Created:   ${slice.createdAt.slice(0, 10)}`);
     f.out(`  Updated:   ${slice.updatedAt.slice(0, 10)}`);
     f.out(`  Base:      ${slice.baseCommit ?? '(not set)'}`);
@@ -299,7 +302,7 @@ register('set', async (args) => {
     // 门禁与签字都会重新基于改后的边界。所以 frozen 下允许改，但必须：
     //   1) 重算 boundaryHash（保持摘要一致，避免 check 误报）；
     //   2) 留一条显式事件（不静默）。
-    const BOUNDARY_FIELDS = new Set(['writes', 'spec.gateCommands']);
+    const BOUNDARY_FIELDS = new Set(['writes', 'spec.gateCommands', 'acceptance.dir']);
     const isBoundaryField = BOUNDARY_FIELDS.has(field);
     if (isBoundaryField && (slice.state === 'completed' || slice.state === 'abandoned')) {
       f.error(
@@ -415,7 +418,7 @@ register('set', async (args) => {
     // 不再把它当成漂移，事件让「边界何时动过」可追溯。
     let boundaryChanged = false;
     if (isBoundaryField && slice.state === 'frozen') {
-      slice.spec.boundaryHash = computeBoundaryHash(slice);
+      slice.spec.boundaryHash = computeBoundaryHash(slice, process.cwd());
       await store.write(slice);
       boundaryChanged = true;
     }

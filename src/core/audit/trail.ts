@@ -49,6 +49,8 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'spec.drafted': () => 'Spec drafted',
   'spec.checked': () => 'Spec checked',
   'spec.frozen': () => 'Spec frozen',
+  'boundary.rehashed': (e) =>
+    `Boundary rehashed (ADR-153 migration): ${String(e.payload?.reason ?? '')}`,
   'clarify.question': (e) => `Question asked: ${String(e.payload?.text ?? '')}`,
   'clarify.answer': (e) => `Question answered: ${String(e.payload?.answer ?? '')}`,
   'run.started': () => 'Run started',

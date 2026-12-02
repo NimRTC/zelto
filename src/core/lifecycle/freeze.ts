@@ -22,11 +22,12 @@
 // C3: 判定确定性 —— 只读文件、纯计算 + 文件写，不调模型、不触网。
 // C2: 零第三方依赖、不 import adapters/。
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { hashContent } from '../io/atomic-write.js';
 import { loadPolicy } from '../policy/data-access.js';
+import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import { parseReferencedPaths } from '../spec/reference.js';
 import { parseMentionedPaths, parseScopePaths } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
@@ -229,9 +230,9 @@ export async function freezeSlice(
   const specHash = hashSpecFile(specPath);
   slice.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
   slice.spec.frozenAt = new Date().toISOString();
-  // ADR-092：边界摘要（writes + gateCommands）随冻结一起钉住。
-  // frozenHash 只覆盖规格文件；边界是切片 JSON 字段 —— 不钉住就能被事后偷改。
-  slice.spec.boundaryHash = computeBoundaryHash(slice);
+  // ADR-092 + ADR-153：边界摘要（writes + gateCommands + 验收文件内容）随冻结一起钉住。
+  // frozenHash 只覆盖规格文件；边界是切片 JSON 字段 / 外部文件 —— 不钉住就能被事后偷改。
+  slice.spec.boundaryHash = computeBoundaryHash(slice, ctx.repoRoot);
   await store.write(slice);
 
   await store.transit(sliceId, 'FREEZE', actor);
@@ -336,7 +337,7 @@ export function evaluateWriteSetAgainstPolicyAgainstProjectPolicy(
 
   const result = evaluateWriteSetAgainstPolicy(writes, {
     rules: loaded.rules as never,
-    protected: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
+    protected: [...PROTECTED_PATTERNS],
   });
   return {
     ok: result.conflicts.length === 0,
@@ -370,27 +371,86 @@ export function hashSpecFile(specPath: string): string | null {
 }
 
 /**
- * 门禁边界的规范化摘要（ADR-092）。
+ * ADR-153：验收目录内容摘要。
  *
- * 覆盖两样东西 —— 它们都是切片 JSON 字段，不在规格文件里，所以
- * `frozenHash` 管不到：
+ * 对 `acceptance.dir` 下每个普通文件算一个 `<相对路径>\0<摘要>`：
+ *   - 不跟随符号链接（与 ADR-134 同口径）；
+ *   - 大文件（> 10MB）用弱摘要（路径 + 大小 + mtime），避免哈希拖慢冻结/门禁；
+ *   - 目录不存储 / 为空 → 空数组（与「未设置」视为同一）。
+ *
+ * 结果按整项排序 —— 遍历顺序不影响最终哈希（C3 确定性）。
+ */
+const ACCEPTANCE_STRONG_DIGEST_LIMIT = 10 * 1024 * 1024;
+
+function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: string): string[] {
+  const raw = (dir ?? '').trim();
+  if (!raw) return [];
+  const base = isAbsolute(raw) ? raw : join(repoRoot, raw);
+  if (!existsSync(base)) return [];
+
+  const found: string[] = [];
+  const walk = (current: string): void => {
+    let entries: string[];
+    try {
+      entries = readdirSync(current);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(current, entry);
+      let stats: import('node:fs').Stats;
+      try {
+        stats = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (stats.isSymbolicLink()) continue;
+      if (stats.isDirectory()) {
+        walk(full);
+      } else if (stats.isFile()) {
+        const rel = relative(repoRoot, full).replace(/\\/g, '/');
+        const digest =
+          stats.size > ACCEPTANCE_STRONG_DIGEST_LIMIT
+            ? `weak:${stats.size}:${Math.trunc(stats.mtimeMs)}`
+            : hashContent(readFileSync(full, 'utf-8'));
+        found.push(`${rel}\u0000${digest}`);
+      }
+    }
+  };
+  walk(base);
+  return found.sort();
+}
+
+/**
+ * 门禁边界的规范化摘要（ADR-092 + ADR-153）。
+ *
+ * 覆盖三样东西 —— 它们都不在规格文件里，所以 `frozenHash` 管不到：
  *   - `writes`：写集（C9 运行时强制用的就是它，冻结时做过策略预检 / D-4 覆盖）；
- *   - `spec.gateCommands`：本片专属门禁命令（ADR-051）。
+ *   - `spec.gateCommands`：本片专属门禁命令（ADR-051）；
+ *   - `acceptance.dir` 下所有文件内容（ADR-153）—— 验收标准本身也必须钉住。
  *
  * 规范化口径（必须确定性、与实现无关）：
  *   - `writes`：正斜杠归一 + 去重 + **排序**（顺序无意义）；
  *   - `gateCommands`：按**原顺序**（顺序是语义，ADR-045），每项 `<name>\0<run>`；
- *   - 空 gateCommands 与「未设置」视为同一（都 = 用项目级命令）。
+ *   - 空 gateCommands 与「未设置」视为同一（都 = 用项目级命令）；
+ *   - 目录不存在 / 为空与「未设置」视为同一（ADR-153 决策 3）。
+ *
+ * `repoRoot` 用于解析相对 `acceptance.dir`（C1：状态在文件里，不绑进程 cwd）。
  *
  * 与 `frozenHash` 同前缀（`sha256:`），避免真假哈希分叉（见 ADR-075 §2）。
  */
-export function computeBoundaryHash(slice: {
-  writes: string[];
-  spec: { gateCommands?: Array<{ name: string; run: string }> };
-}): string {
+export function computeBoundaryHash(
+  slice: {
+    writes: string[];
+    spec: { gateCommands?: Array<{ name: string; run: string }> };
+    acceptance?: { dir?: string | null } | null;
+  },
+  repoRoot: string = process.cwd(),
+): string {
   const writes = Array.from(new Set((slice.writes ?? []).map((w) => w.replace(/\\/g, '/')))).sort();
   const gate = (slice.spec.gateCommands ?? []).map((c) => `${c.name}\u0000${c.run}`);
-  const payload = `${writes.join('\n')}\n--\n${gate.join('\n')}`;
+  const acceptance = collectAcceptanceEntries(slice.acceptance?.dir, repoRoot);
+  const payload = `${writes.join('\n')}\n--\n${gate.join('\n')}\n--\n${acceptance.join('\n')}`;
   return hashContent(payload);
 }
 

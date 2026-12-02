@@ -9,6 +9,7 @@
 
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, store } from './shared.js';
 
@@ -47,6 +48,18 @@ register('drift', async (args) => {
           type: 'spec.hash_mismatch',
           severity: 'error',
           message: `Spec file changed since freeze (hash: ${currentHash.slice(0, 12)}... ≠ frozen: ${slice.spec.frozenHash.slice(0, 12)}...)`,
+        });
+      }
+    }
+
+    // 1b. ADR-153：boundaryHash（writes + gateCommands + 验收文件内容）
+    if (slice.spec.boundaryHash) {
+      const current = computeBoundaryHash(slice, process.cwd());
+      if (current !== slice.spec.boundaryHash) {
+        issues.push({
+          type: 'boundary.hash_mismatch',
+          severity: 'error',
+          message: `Frozen boundary changed (writes, gateCommands or acceptance tests): ${current.slice(0, 12)}... ≠ frozen: ${slice.spec.boundaryHash.slice(0, 12)}...`,
         });
       }
     }
