@@ -17,6 +17,7 @@ import { EventStream } from '../../core/events/stream.js';
 // 两份实现哪怕只差一个 `sha256:` 前缀，就会表现为「刚冻结完就报 hash mismatch」。
 import { hashSpecFile as hashSpecFileCore } from '../../core/lifecycle/freeze.js';
 import { pathInWriteSet } from '../../core/pathspec/index.js';
+import { PROTECTED_PATTERNS } from '../../core/policy/engine.js';
 import type { PolicyConfig } from '../../core/policy/types.js';
 import { parsePolicyYaml, stripSurroundingQuotes } from '../../core/policy/yaml.js';
 import type { ExecutorAdapter, WriteGuardKind } from '../../core/ports/executor.js';
@@ -94,7 +95,7 @@ export function loadPolicyConfig(root?: string): LoadedPolicy {
       if (parsed.rules.length > 0) {
         return {
           rules: parsed.rules,
-          protected: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
+          protected: [...PROTECTED_PATTERNS],
           ...(parsed.arch ? { arch: parsed.arch } : {}),
           source: 'project',
         };
@@ -145,7 +146,7 @@ export function loadPolicyConfig(root?: string): LoadedPolicy {
         guidance: 'Acceptance tests are frozen with the spec.',
       },
     ],
-    protected: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
+    protected: [...PROTECTED_PATTERNS],
     source: 'fallback',
   };
 }

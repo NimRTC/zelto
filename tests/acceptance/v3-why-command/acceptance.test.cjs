@@ -84,7 +84,8 @@ test('命中 allow：src/foo.ts 放行', () => {
 });
 
 test('无规则落 default deny', () => {
-  const r = runCli(['why', 'scripts/foo.sh']);
+  // ADR-154：scripts/** 已进保护域，探针改用普通源码路径才落 default
+  const r = runCli(['why', 'src/foo.sh']);
   assert.equal(r.exit, 0);
   assert.ok(/deny/.test(r.out), `应结论 deny：${r.out}`);
   assert.ok(/default/.test(r.out), `应落 default deny：${r.out}`);

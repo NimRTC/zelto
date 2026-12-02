@@ -40,9 +40,13 @@
 /**
  * 工具脚本目录名（**顶层**目录名）。
  *
- * 只认仓库根下的这两个约定名 —— 见 `isToolingFile` 的说明。
+ * ADR-154：`scripts/` 已移出工具目录名单 —— 门禁脚本决定判定怎么被执行，
+ * 必须进架构扫描，让报告能看到谁改了它（保护域拦 agent，架构报告留痕）。
+ * 只保留 `tools/`（真正的开发期辅助工具，不属于本项目架构）。
+ *
+ * 只认仓库根下的这一个约定名 —— 见 `isToolingFile` 的说明。
  */
-const TOOLING_DIR_NAMES = new Set(['tools', 'scripts']);
+const TOOLING_DIR_NAMES = new Set(['tools']);
 
 /**
  * 是不是工具脚本（相对项目根，正斜杠路径）。

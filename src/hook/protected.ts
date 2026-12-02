@@ -29,6 +29,12 @@ export const PROTECTED_PATTERNS: readonly string[] = [
   '.cursor/rules/**',
   'zelto-hook',
   'zelto-hook.exe',
+  '.github/workflows/**',
+  'scripts/**',
+  'package.json',
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'yarn.lock',
 ];
 
 export function globToRegExp(pattern: string): RegExp {
@@ -39,7 +45,8 @@ export function globToRegExp(pattern: string): RegExp {
     .replace(/\*/g, '[^/]*')
     .replace(/<<<DS>>>\//g, '(.+/|)')
     .replace(/<<<DSB>>>/g, '.*');
-  return new RegExp(`^${regexStr}$`);
+  // ADR-154：与 core/policy/engine.ts 同步 —— 全平台大小写不敏感。
+  return new RegExp(`^${regexStr}$`, 'i');
 }
 
 export function matchPath(pattern: string, path: string): boolean {

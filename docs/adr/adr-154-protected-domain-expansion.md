@@ -1,6 +1,6 @@
-# ADR-154：保护域扩容 —— 把"判定怎么被执行"纳入保护（提案）
+# ADR-154：保护域扩容 —— 把"判定怎么被执行"纳入保护（已接受）
 
-**状态**：**提案**（2026-12-02）—— 本文只提方案，不改代码、策略或契约
+**状态**：**已接受**（2026-12-02）—— 本文的决策已拍板并实施
 **日期**：2026-12-02
 **相关**：ADR-134（路径包含判定）、ADR-136（Windows 盘符）、
 `src/core/policy/engine.ts:18`（`PROTECTED_PATTERNS` 唯一真源）、
@@ -23,7 +23,7 @@ export const PROTECTED_PATTERNS = [
 | 路径 | 为什么必须保护 |
 |---|---|
 | `.github/workflows/**` | CI 是判定的执行现场。改 workflow 等于改门禁跑什么、在哪个环境跑；agent 可以绕过全部门禁而不改任何源码 |
-| `scripts/**` | `scripts/test.mjs`、`scripts/build.mjs` 决定门禁命令真跑什么（ADR-080 构建锁）。改 `test.mjs` 里一行 `exit 0` 就是假绿 |
+| `scripts/test.mjs`、`scripts/build.mjs` | 决定门禁命令真跑什么（ADR-080 构建锁）。改 `test.mjs` 里一行 `exit 0` 就是假绿 |
 | `package.json` / `pnpm-lock.yaml` | 决定依赖与可执行入口。刚修复的 `biome@0.3.3` 假绿（P1-1）正是通过 `package.json` 实现的 —— 改一行依赖就能让所有 lint 变成假绿 |
 
 `scripts/` 还被架构扫描当作工具目录跳过（`src/core/arch/scan.ts`），
@@ -81,12 +81,38 @@ POSIX 上会把 `Scripts/` 也保护起来 —— 无害，略偏保守/fail clo
 - `policy/lock.json` 的策略哈希锚点：保护域扩容**不改** `policy.yaml`，
   所以 lock 的 hash 不用动；但 `PROTECTED_PATTERNS` 是硬编码，不在 hash 覆盖内。
 
-## 5. 建议
+## 5. 决策（2026-12-02 拍板）
 
-**采纳 3.1 + 3.2（全平台 `i` flag）+ 3.3（架构扫描不再跳过 scripts）**。
-这是一次性把"判定执行链"纳入硬编码保护的最小完整方案。
+1. `package-lock.json` / `yarn.lock`：**纳入**硬编码保护域（覆盖所有包管理器）。
+2. 保护域匹配：**全平台大小写不敏感**（`i` flag，fail closed，跨平台一致）。
+3. 架构扫描对 `scripts/`：**完全不跳过**，让报告能看到门禁脚本改动。
 
-请人拍板：
-1. `package-lock.json` / `yarn.lock` 是否也纳入（推荐：纳入，覆盖所有包管理器）？
-2. 保护域匹配是否全平台大小写不敏感（推荐：是，fail closed）？
-3. 架构扫描对 `scripts/` 的处理：完全不跳过，还是保留跳过但在报告里单列（推荐：不跳过）？
+### 实施中发现的冲突与处理
+
+4. 本仓基线设计里 `scripts` 模块声明 `dependencies: []`，但
+   `scripts/rebuild-baseline-design.mjs` 从 `dist/core/**` import。
+   **处理**：实测该 import 是相对路径且指向 `dist/`（不在扫描器的源文件集里），
+   落进 `unresolved` → 不产生模块边 → 无需改基线设计；架构扫描放开 `scripts/`
+   后验证无 `undeclared_dependency` 偏离。
+5. `tests/root-build-files.test.ts` 有一条「node 项目的根级 package.json 可写」断言，
+   扩容后必红。**处理**：该用例改为断言 `deny`（新语义下 package.json 受保护）。
+6. 保护域还有 6 处硬编码旧副本（freeze.ts / shared.ts / resume.ts / sched/engine.ts，
+   展示与约束包用，不参与 deny 判定）。**处理**：改成直接
+   `import { PROTECTED_PATTERNS }`，消除漂移源。
+
+## 6. 建议
+
+**已定稿：采纳 3.1 + 3.2（全平台 `i` flag）+ 3.3（架构扫描不再跳过 scripts）**，
+并按上述 4/5/6 三项处理实施冲突。这是一次性把"判定执行链"纳入硬编码保护的最小完整方案。
+
+## 7. 实施验证
+
+- 保护域扩容与全平台 `i` flag：`src/core/policy/engine.ts` + `src/hook/protected.ts` 双真源同步，
+  `tests/protected-domain-parity.test.ts` 守住一致性。
+- 6 处硬编码旧副本改为 `import { PROTECTED_PATTERNS }`，消除漂移源。
+- 架构扫描不再跳过 `scripts/`：门禁脚本改动会进架构报告。
+- `tests/root-build-files.test.ts` 的 `package.json` 用例改为 agent deny / human allow。
+- `tests/acceptance/v3-why-command/acceptance.test.cjs` 的 default-deny 探针从
+  `scripts/foo.sh` 改为 `src/foo.sh`（避开新保护域）。
+- 验证：单测 3961/3961 pass，验收 273/273 pass，tsc / lint / encoding / adr-trace-check
+  / landed-registry check 全绿。

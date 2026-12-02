@@ -4,6 +4,7 @@
 
 import type { EventStream, EventType } from '../events/stream.js';
 import { readGateFeedback, renderGateFeedback } from '../gate/feedback.js';
+import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import type { PolicyConfig } from '../policy/types.js';
 import { QUESTION_INSTRUCTIONS } from '../question/index.js';
 import { readHumanFeedback, renderHumanFeedback } from '../review/human-feedback.js';
@@ -244,7 +245,7 @@ export class Scheduler {
       frozenHash: slice.spec.frozenHash,
       acceptanceDir: slice.acceptance.dir,
       writes: slice.writes,
-      protectedPaths: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
+      protectedPaths: [...PROTECTED_PATTERNS],
       policyRules: relevantRules,
       instructions: this.buildInstructions(
         slice,

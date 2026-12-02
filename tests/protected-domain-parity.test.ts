@@ -41,6 +41,16 @@ describe('保护域定义一致', () => {
       '.cursor/rules/zelto.mdc',
       'zelto-hook',
       'zelto-hook.exe',
+      '.github/workflows/ci.yml',
+      'scripts/test.mjs',
+      'package.json',
+      'pnpm-lock.yaml',
+      'package-lock.json',
+      'yarn.lock',
+      // ADR-154：全平台大小写不敏感
+      'PACKAGE.JSON',
+      'Scripts/Test.mjs',
+      'POLICY/POLICY.YAML',
       'src/core/policy/engine.ts',
       'tests/policy-engine.test.ts',
       'docs/zelto-技术架构.md',
@@ -49,6 +59,9 @@ describe('保护域定义一致', () => {
       'my-AGENTS.md',
       'src/.zelto/x.ts',
       'a/policy/b/c.ts',
+      'script/test.mjs',
+      'packages/x/package.json',
+      'SRC/core/a.ts',
     ];
 
     for (const p of probes) {
@@ -69,6 +82,35 @@ describe('保护域定义一致', () => {
     ]) {
       assert.equal(coreIsProtectedPath(p), true, `${p} 应在保护域内`);
       assert.equal(hookIsProtectedPath(p), true, `${p} 应在保护域内`);
+    }
+  });
+
+  it('ADR-154：判定执行链的文件与大小写变体都在保护域内', () => {
+    for (const p of [
+      '.github/workflows/ci.yml',
+      'scripts/test.mjs',
+      'package.json',
+      'pnpm-lock.yaml',
+      'package-lock.json',
+      'yarn.lock',
+      'PACKAGE.JSON',
+      'Scripts/Test.mjs',
+      'POLICY/POLICY.YAML',
+    ]) {
+      assert.equal(coreIsProtectedPath(p), true, `${p} 应在保护域内`);
+      assert.equal(hookIsProtectedPath(p), true, `${p} 应在保护域内`);
+    }
+  });
+
+  it('ADR-154：普通源码与相似路径不被误伤', () => {
+    for (const p of [
+      'src/core/a.ts',
+      'script/test.mjs',
+      'packages/x/package.json',
+      'SRC/core/a.ts',
+    ]) {
+      assert.equal(coreIsProtectedPath(p), false, `${p} 不该在保护域内`);
+      assert.equal(hookIsProtectedPath(p), false, `${p} 不该在保护域内`);
     }
   });
 });

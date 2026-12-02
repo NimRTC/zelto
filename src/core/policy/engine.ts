@@ -22,6 +22,12 @@ export const PROTECTED_PATTERNS: readonly string[] = [
   '.cursor/rules/**',
   'zelto-hook',
   'zelto-hook.exe',
+  '.github/workflows/**',
+  'scripts/**',
+  'package.json',
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'yarn.lock',
 ];
 
 export function matchPath(pattern: string, path: string): boolean {
@@ -34,7 +40,8 @@ export function matchPath(pattern: string, path: string): boolean {
     .replace(/\*/g, '[^/]*')
     .replace(/<<<DS>>>\//g, '(.+/|)') // **/ → zero-or-more dirs (with optional /)
     .replace(/<<<DSB>>>/g, '.*'); // bare ** → any path
-  return new RegExp(`^${regexStr}$`).test(path);
+  // ADR-154：全平台大小写不敏感（fail closed，跨平台一致）。
+  return new RegExp(`^${regexStr}$`, 'i').test(path);
 }
 
 export function isProtectedPath(path: string): boolean {

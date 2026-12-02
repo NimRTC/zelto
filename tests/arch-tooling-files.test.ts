@@ -13,14 +13,16 @@ import type { ModuleSpec } from '../src/core/arch/types.js';
 
 test('isToolingFile：顶层工具目录下的文件是工具脚本', () => {
   assert.equal(isToolingFile('tools/check_engine_layering.py'), true);
-  assert.equal(isToolingFile('scripts/api_freeze_scan.js'), true);
-  assert.equal(isToolingFile('scripts/build_dtls_cert.py'), true);
+  // ADR-154：scripts/ 已移出工具目录名单 —— 门禁脚本必须进架构扫描
+  assert.equal(isToolingFile('scripts/api_freeze_scan.js'), false);
+  assert.equal(isToolingFile('scripts/build_dtls_cert.py'), false);
   assert.equal(isToolingFile('tools/nested/deep/helper.py'), true);
 });
 
 test('isToolingFile：大小写不敏感', () => {
   assert.equal(isToolingFile('Tools/check.py'), true);
-  assert.equal(isToolingFile('Scripts/check.py'), true);
+  // ADR-154：scripts/ 不再是工具目录（大小写变体同理）
+  assert.equal(isToolingFile('Scripts/check.py'), false);
 });
 
 test('isToolingFile：只认顶层 —— 模块内部的同名目录不是工具脚本', () => {
@@ -46,8 +48,8 @@ test('partitionToolingFiles：把路径分成工具脚本与其余两组', () =>
     'scripts/c.js',
     'src/engine/tools/d.py',
   ]);
-  assert.deepEqual(toolingFiles, ['tools/b.py', 'scripts/c.js']);
-  assert.deepEqual(otherFiles, ['src/a.ts', 'src/engine/tools/d.py']);
+  assert.deepEqual(toolingFiles, ['tools/b.py']);
+  assert.deepEqual(otherFiles, ['src/a.ts', 'scripts/c.js', 'src/engine/tools/d.py']);
 });
 
 // ─── 扫描：工具脚本不报「文件无归属」 ─────────────────────────────────────
@@ -89,7 +91,11 @@ test('报告：工具脚本不报「文件无归属」偏离（ADR-138）', () =
     !unmappedFiles.includes('tools/check_engine_layering.py'),
     '工具脚本不该报「文件无归属」',
   );
-  assert.ok(!unmappedFiles.includes('scripts/api_freeze_scan.js'), '工具脚本不该报「文件无归属」');
+  // ADR-154：scripts/ 不再豁免 —— 门禁脚本必须被架构报告看见
+  assert.ok(
+    unmappedFiles.includes('scripts/api_freeze_scan.js'),
+    'scripts/ 下的脚本必须进架构判定，无归属要照报',
+  );
   // 生产文件的无归属仍然要报 —— 别把人真该修的事一起吞掉
   assert.ok(unmappedFiles.includes('src/loose.ts'), '生产代码的无归属必须继续报');
 });
@@ -153,10 +159,11 @@ test('覆盖统计：工具脚本仍计入文件数（排除的是偏离判定�
   const scan = scanArchitecture(root, MODULES);
   // 工具脚本仍是仓库的一部分 —— 报告必须能说清「多少文件没参与验证」
   assert.equal(scan.coverage.totalFiles, 4);
-  // ADR-138：工具脚本**单独计数**，不混进语言分母
-  assert.equal(scan.coverage.toolingFiles, 2);
-  // Python 分母只数项目自己的生产文件，不含工具脚本
+  // ADR-154：scripts/ 已移出工具目录名单，只有 tools/ 单独计数
+  assert.equal(scan.coverage.toolingFiles, 1);
+  // scripts/scan.js 现在是普通生产文件，计入 TypeScript / JavaScript 分母
   assert.equal(scan.coverage.counts.python, 0);
+  assert.equal(scan.coverage.counts.typescript, 3);
   // 已验证的文件数只算生产代码 —— 工具脚本不产生依赖边，不算「已验证」
-  assert.equal(scan.coverage.verifiedFiles, 2);
+  assert.equal(scan.coverage.verifiedFiles, 3);
 });

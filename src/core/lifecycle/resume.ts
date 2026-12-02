@@ -9,6 +9,7 @@
 //
 // C3: 判定确定性 —— 委托给 Scheduler，本模块不另立判据。
 
+import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import type { ArchGuardRule, PolicyConfig, PolicyRule } from '../policy/types.js';
 import { Scheduler } from '../sched/engine.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
@@ -127,7 +128,7 @@ async function buildPolicyConfig(repoRoot: string): Promise<PolicyConfig> {
   if (loaded && loaded.rules.length > 0) {
     return {
       rules: loaded.rules as unknown as PolicyRule[],
-      protected: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
+      protected: [...PROTECTED_PATTERNS],
       ...(loaded.arch ? { arch: loaded.arch as unknown as ArchGuardRule[] } : {}),
     };
   }
@@ -146,7 +147,7 @@ async function buildPolicyConfig(repoRoot: string): Promise<PolicyConfig> {
         basis: 'policy.yaml#allow-tests',
       },
     ],
-    protected: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
+    protected: [...PROTECTED_PATTERNS],
   };
 }
 
