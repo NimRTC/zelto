@@ -37,7 +37,14 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path
  *
  * **与 T3 的差异**：T3 的第 5 条把**所有** `scheme:` 前缀都拒了，包括
  * Windows 盘符 `C:`。zelto 是**跨平台**的（Windows 上 `C:\foo` 是正常路径），
- * 所以第 5 条要排除盘符形态（`^[A-Za-z]:[\\/]`）。
+ * 所以第 5 条要排除盘符形态（`^[A-Za-z]:[\\/]`）—— **但只在 Windows 上**。
+ *
+ * **为什么盘符豁免必须按平台分**（ADR-136 验收标准第 5 条「在 Windows 上」）：
+ * 在 POSIX 上 `C:/foo/bar` **不是绝对路径** —— 它没有前导 `/`，于是被当成
+ * 相对路径拼到 worktree 上，落成 `<worktree>/C:/foo/bar`，**落在写集内 → 放行**。
+ * 而 agent 想写的是另一个文件（Windows 盘符路径）。这正是本函数存在的
+ * 理由：「对 agent 来说可能指另一个文件，比拼起来之后指的文件不同」。
+ * 参照 T3：它**无条件**拒盘符前缀 —— 那才是 POSIX 上的正确行为。
  *
  * C2：只用 Node 内置，零第三方依赖。
  */
@@ -57,8 +64,13 @@ export function isCheckablePath(value: unknown): value is string {
   if (value.startsWith('~')) return false;
 
   // 5. URL scheme（`file://` / `http://` / …）—— 不是本地路径。
-  //    Windows 盘符形态（`C:\` / `C:/`）要排除：那是正常的绝对路径。
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) && !/^[A-Za-z]:[\\/]/.test(value)) return false;
+  //    Windows 盘符形态（`C:\` / `C:/`）在 **Windows 上**要排除：
+  //    那是正常的绝对路径。
+  //    在 POSIX 上**不豁免** —— 那里 `C:/x` 是相对路径，拼到 worktree 上
+  //    就落进写集里（见上方说明）。盘符一律按「非路径」拒。
+  const isDriveLetter = /^[A-Za-z]:[\\/]/.test(value);
+  const driveLetterIsLocal = sep !== '/' && isDriveLetter;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) && !driveLetterIsLocal) return false;
 
   // 6. POSIX 主机上的反斜杠 —— `a\b` 与 `a/b` 在 POSIX 上含义不同。
   //    Windows 上反斜杠是正常分隔符，放行。
@@ -66,7 +78,6 @@ export function isCheckablePath(value: unknown): value is string {
 
   return true;
 }
-
 
 /**
  * 单次判定批次内的祖先 realpath 缓存（ADR-134 决策四）。
@@ -117,7 +128,8 @@ function stripLongPathPrefix(p: string): string {
  */
 function toAbsolutePreservingDotDot(target: string, worktreeRoot: string): string {
   if (isAbsolute(target)) return target;
-  const root = worktreeRoot.endsWith('/') || worktreeRoot.endsWith('\\') ? worktreeRoot : worktreeRoot + sep;
+  const root =
+    worktreeRoot.endsWith('/') || worktreeRoot.endsWith('\\') ? worktreeRoot : worktreeRoot + sep;
   return root + target;
 }
 
@@ -188,7 +200,10 @@ export function canonicalContainment(
   worktreeRoot: string,
   cache: AncestorRealpathCache = createAncestorRealpathCache(),
 ): ContainmentOutcome {
-  const canonicalTarget = realpathCanonicalize(toAbsolutePreservingDotDot(target, worktreeRoot), cache);
+  const canonicalTarget = realpathCanonicalize(
+    toAbsolutePreservingDotDot(target, worktreeRoot),
+    cache,
+  );
   if (canonicalTarget === null) return { kind: 'unresolvable' };
   const canonicalRoot = canonicalRootOf(worktreeRoot, cache);
   const rel = toPosix(relative(canonicalRoot, canonicalTarget));

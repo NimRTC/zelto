@@ -324,16 +324,33 @@ describe('isCheckablePath —— 形状判据（ADR-136）', () => {
     assert.equal(isCheckablePath('a/b/c.txt'), true);
   });
 
-  it('Windows 盘符 → 是路径（zelto 跨平台，不能照抄只跑 POSIX 的 T3）', () => {
-    // Windows 上 `C:\foo\bar` 是正常绝对路径。
-    // POSIX 上 `C:\foo\bar` 含反斜杠 → 不是路径（第 6 条）。
+  it('Windows 盘符 → **在 Windows 上**是路径；POSIX 上不是路径', () => {
+    // ADR-136 验收标准第 5 条：「Windows 盘符 `C:\foo\bar`（**在 Windows 上**）→ 是路径」。
+    //
+    // 为什么盘符豁免必须**按平台分**（这是本用例的核心）：
+    // 在 POSIX 上 `C:/foo/bar` **不是绝对路径** —— 它没有前导 `/`，于是被当成
+    // 相对路径拼到 worktree 上，落成 `<worktree>/C:/foo/bar`，
+    // **落在写集内 → 放行**。而 agent 想写的是另一个文件（Windows 盘符路径）。
+    // 这正是 ADR-136 的立论：「对 agent 来说可能指另一个文件，
+    // 比拼起来之后指的文件不同」。
+    //
+    // 参照 T3：它**无条件**拒盘符前缀 —— 那才是 POSIX 上的正确行为。
     if (process.platform === 'win32') {
       assert.equal(isCheckablePath('C:\\foo\\bar'), true);
       assert.equal(isCheckablePath('C:/foo/bar'), true);
     } else {
+      // POSIX 上 `C:\foo\bar` 含反斜杠 → 第 6 条拒；
+      // `C:/foo/bar` 无反斜杠 → 靠**第 5 条**拒（盘符不豁免）。
       assert.equal(isCheckablePath('C:\\foo\\bar'), false);
       assert.equal(isCheckablePath('C:/foo/bar'), false);
     }
+  });
+
+  it('盘符相对路径（`C:foo`）→ 在任何平台都不是路径', () => {
+    // `C:foo` 是 Win32 的「当前盘符目录下的相对路径」—— 不是可判定路径。
+    // Windows 上它也不豁免（第 5 条只豁免 `C:` + 分隔符的形态）。
+    assert.equal(isCheckablePath('C:foo/bar'), false);
+    assert.equal(isCheckablePath('C:'), false);
   });
 
   it('POSIX 主机上的反斜杠 → 不是路径（`a\\b` 与 `a/b` 含义不同）', () => {
