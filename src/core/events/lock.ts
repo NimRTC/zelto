@@ -71,12 +71,20 @@ export function lockPathFor(eventFile: string): string {
   return join(dirname(eventFile), `${eventFile.split(/[\\/]/).pop() ?? 'events'}${LOCK_SUFFIX}`);
 }
 
-/** 锁文件内容 —— 记下持有者与时间，便于陈旧判定与事后排查。 */
-interface LockPayload {
+/**
+ * 锁持有者的标识 —— 释放时用来核对「这把锁还是不是我的」。
+ *
+ * 为什么要核对：临界区超过 `staleMs` 时，另一个进程会按陈旧锁自愈接管；
+ * 原持有者随后 `release()` 若无条件 unlink，就会**删掉别人的锁**，
+ * 让接管者的「读链尾 → 算 hash → 写」临界区失去保护，链照样断。
+ */
+interface LockIdentity {
   pid: number;
   acquiredAt: number;
   host: string;
 }
+
+interface LockPayload extends LockIdentity {}
 
 function readLockPayload(lockPath: string): LockPayload | null {
   try {
@@ -157,17 +165,17 @@ export function acquireEventLock(eventFile: string, options: LockOptions = {}): 
     // 不需要第三方锁库（C2）。
     try {
       const fd = openSync(lockPath, 'wx');
-      const payload: LockPayload = {
+      const identity: LockIdentity = {
         pid: process.pid,
         acquiredAt: Date.now(),
         host: process.env.COMPUTERNAME ?? process.env.HOSTNAME ?? '',
       };
       try {
-        writeSync(fd, JSON.stringify(payload));
+        writeSync(fd, JSON.stringify(identity));
       } finally {
         closeSync(fd);
       }
-      return makeHandle(lockPath);
+      return makeHandle(lockPath, identity);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST') {
@@ -179,9 +187,9 @@ export function acquireEventLock(eventFile: string, options: LockOptions = {}): 
     // ── 锁已存在：判断是否陈旧 ───────────────────────────────────
     //
     // 陈旧锁自愈：持有者崩溃会让锁留在盘上，没有自愈就永久卡死。
+    // 自愈只删「已经陈旧的锁」；若此刻锁已被别的进程重新拿下，
+    // 读到的身份/年龄已经更新，本轮就不再接管，下一轮重试。
     if (isStaleLock(lockPath, staleMs)) {
-      // 接管。`unlink` 可能因为别的进程刚接管而失败 —— 那不算错，
-      // 下一轮重试即可。
       try {
         unlinkSync(lockPath);
       } catch {
@@ -196,7 +204,7 @@ export function acquireEventLock(eventFile: string, options: LockOptions = {}): 
   }
 }
 
-function makeHandle(lockPath: string): LockHandle {
+function makeHandle(lockPath: string, identity: LockIdentity): LockHandle {
   let released = false;
   return {
     path: lockPath,
@@ -204,12 +212,20 @@ function makeHandle(lockPath: string): LockHandle {
       if (released) return;
       released = true;
       try {
+        // 自己的锁可能已经被陈旧自愈接管，文件里是别人的身份 ——
+        // 无条件 unlink 会删掉别人的锁，让别人的临界区失去保护。
+        const current = readLockPayload(lockPath);
+        if (current && !sameLockIdentity(current, identity)) return;
         unlinkSync(lockPath);
       } catch {
         // 释放失败不能让调用方崩 —— 交给陈旧锁自愈兜底
       }
     },
   };
+}
+
+function sameLockIdentity(a: LockIdentity, b: LockIdentity): boolean {
+  return a.pid === b.pid && a.acquiredAt === b.acquiredAt && a.host === b.host;
 }
 
 /**

@@ -1291,6 +1291,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
             }
             currentTpCommand.phase = raw as GatePhase;
           }
+          // biome-ignore lint/complexity/noUselessContinue: 与主 gate 段的 phase 分支保持同一结构；此处显式跳过本行后续解析
           continue;
         }
       }

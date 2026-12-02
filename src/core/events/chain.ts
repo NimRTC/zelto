@@ -109,22 +109,24 @@ function stripBom(line: string): string {
 }
 
 /**
- * 读一个事件文件的全部行（容错：读不懂的行跳过）。
+ * 读一个事件文件的全部行。
  *
- * **为什么读不懂的行要跳过而不是抛错**：事件流是 C4 说的「追溯的唯一证据载体」，
- * 一行读不懂就被静默丢掉，等于**证据凭空消失**（`stream.ts` 里的同款注释）。
+ * C4 要求事件流是「追溯的唯一证据载体」。所以：
+ * - **文件不存在**：返回空数组（还没有任何事件，正常）；
+ * - **单行解析失败**：由 `readEventRecords` 跳过，不在这里处理；
+ * - **文件存在但读不出来**（权限、IO 错误、磁盘抖动）：**抛错**。
+ *
+ * 为什么读失败不能吞成空数组：`appendChainedEvent` 在锁内用本函数读链尾，
+ * 读失败返回 `[]` → 新事件的 `prevHash` 变 null → 链被自己的写入弄断，
+ * 而命令还返回成功。宁可当场失败，也不许静默制造断链。
  */
 export function readEventLines(eventFile: string): string[] {
-  try {
-    if (!existsSync(eventFile)) return [];
-    const content = readFileSync(eventFile, 'utf-8');
-    return content
-      .split('\n')
-      .filter((l) => l.trim().length > 0)
-      .map(stripBom);
-  } catch {
-    return [];
-  }
+  if (!existsSync(eventFile)) return [];
+  const content = readFileSync(eventFile, 'utf-8');
+  return content
+    .split('\n')
+    .filter((l) => l.trim().length > 0)
+    .map(stripBom);
 }
 
 /** 读事件文件并解析成对象（读不懂的行跳过）。 */

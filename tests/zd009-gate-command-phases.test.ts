@@ -18,12 +18,11 @@
 //
 // C3：纯计算（排序只是数组重排），不调模型、不触网。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-import { orderGateCommands, gatePhaseOf } from '../src/core/gate/types.js';
+import { describe, it } from 'node:test';
 import { parseConfigYaml } from '../src/core/config/loader.js';
 import type { GateCommand } from '../src/core/gate/types.js';
+import { gatePhaseOf, orderGateCommands } from '../src/core/gate/types.js';
 
 describe('ZD-009 · 门禁命令的阶段排序', () => {
   it('按 configure → default → build → test 排', () => {
@@ -139,6 +138,46 @@ gate:
     assert.ok(parsed);
     assert.equal(parsed.gate.profiles?.code?.[0].phase, 'configure');
     assert.equal(parsed.gate.profiles?.code?.[1].phase, 'build');
+  });
+
+  it('targetProject.gate 的命令也能带阶段', () => {
+    const parsed = parseConfigYaml(`
+targetProject:
+  path: ../target
+  gate:
+    commands:
+      - name: configure
+        run: cmake -S . -B build
+        phase: configure
+      - name: build
+        run: cmake --build build
+        phase: build
+      - name: test
+        run: ctest --test-dir build
+        phase: test
+`);
+    if (!parsed?.targetProject?.gate) throw new Error('targetProject.gate 没解析出来');
+    const cmds = parsed.targetProject.gate.commands;
+    assert.equal(cmds.length, 3);
+    assert.equal(cmds[0].phase, 'configure');
+    assert.equal(cmds[1].phase, 'build');
+    assert.equal(cmds[2].phase, 'test');
+  });
+
+  it('targetProject.gate 不认识的阶段名报错', () => {
+    assert.throws(
+      () =>
+        parseConfigYaml(`
+targetProject:
+  path: ../target
+  gate:
+    commands:
+      - name: build
+        run: cmake --build build
+        phase: buidl
+`),
+      /phase: "buidl" 不认识/,
+    );
   });
 
   it('**不认识的阶段名报错**（不静默当默认值）', () => {

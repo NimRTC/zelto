@@ -24,10 +24,10 @@
 // 同一进程里的两个 append 是顺序的，撞不到号。
 // 所以这里真的起 N 个 node 进程。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -37,9 +37,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
-
-import { EventStream } from '../src/core/events/stream.js';
 import {
   appendChainedEvent,
   buildChainedEnvelope,
@@ -47,11 +46,13 @@ import {
   eventFilePath,
   findChainTail,
   findMaxRunSeq,
+  readEventLines,
   readEventRecords,
   sha256Hex,
   stableStringify,
 } from '../src/core/events/chain.js';
 import { acquireEventLock, isStaleLock, lockPathFor } from '../src/core/events/lock.js';
+import { EventStream } from '../src/core/events/stream.js';
 import { appendDecisionEvent } from '../src/hook/pretool.js';
 
 // ─── 测试夹具 ─────────────────────────────────────────────────────────
@@ -82,6 +83,108 @@ function makeFixture(): Fixture {
 /** 读事件文件里的全部信封。 */
 function readEnvelopes(eventFile: string): Array<Record<string, unknown>> {
   return readEventRecords(eventFile) as unknown as Array<Record<string, unknown>>;
+}
+
+// ─── 读失败不得被当成空流（P1） ──────────────────────────────────────
+
+describe('事件读失败不能静默断链', () => {
+  it('文件读不出来（readFileSync 抛错）时 readEventLines 向上抛，不返回空数组', () => {
+    const fx = makeFixture();
+    try {
+      writeFileSync(fx.eventFile, 'existing\n', 'utf-8');
+      // POSIX 上 chmod 000 能让 readFileSync 抛 EACCES；Windows 上管理员权限
+      // 仍可读，所以这里只在能力具备时断言，否则用下面的 append 用例覆盖。
+      chmodSync(fx.eventFile, 0o000);
+      try {
+        let threw = false;
+        try {
+          readFileSync(fx.eventFile, 'utf-8');
+        } catch {
+          threw = true;
+        }
+        if (threw) assert.throws(() => readEventLines(fx.eventFile));
+      } finally {
+        chmodSync(fx.eventFile, 0o644);
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it('存在的文件读不出来时，appendChainedEvent 失败且不会追加断链事件', () => {
+    const fx = makeFixture();
+    try {
+      const before = `${JSON.stringify({
+        ts: '2026-01-01T00:00:00.000Z',
+        runSeq: 1,
+        slice: 'slice-x',
+        run: null,
+        type: 'spec.drafted',
+        actor: 'cli',
+        payload: {},
+        prevHash: null,
+        hash: 'oldhash',
+      })}\n`;
+      writeFileSync(fx.eventFile, before, 'utf-8');
+      chmodSync(fx.eventFile, 0o000);
+      try {
+        assert.throws(() =>
+          appendChainedEvent({
+            eventFile: fx.eventFile,
+            slice: 'slice-x',
+            type: 'spec.checked',
+            actor: 'cli',
+            payload: {},
+            lock: { timeoutMs: 500 },
+          }),
+        );
+      } finally {
+        chmodSync(fx.eventFile, 0o644);
+      }
+      assert.equal(readFileSync(fx.eventFile, 'utf-8'), before, '失败时事件文件不能被改写');
+    } finally {
+      fx.cleanup();
+    }
+  });
+});
+
+// ─── 锁释放不得删掉别人的锁（P2） ────────────────────────────────────
+
+describe('陈旧锁接管后原持有者不能删掉新锁', () => {
+  it('超时的持有者 release() 后，接管者的锁仍在', () => {
+    const fx = makeFixture();
+    try {
+      const lockPath = lockPathFor(fx.eventFile);
+      mkdirSync(join(fx.root, '.zelto', 'events', 'slice-x'), { recursive: true });
+
+      const stale = acquireEventLock(fx.eventFile, { staleMs: 20, timeoutMs: 100 });
+      assert.ok(stale, '第一次应当拿到锁');
+      sleepSyncForTest(30);
+
+      // 另一个进程「接管」—— 用不同 pid / acquiredAt 写一份锁文件
+      const successor = {
+        pid: process.pid + 1,
+        acquiredAt: Date.now(),
+        host: 'successor',
+      };
+      writeFileSync(lockPath, JSON.stringify(successor), 'utf-8');
+
+      stale.release();
+
+      assert.deepEqual(
+        JSON.parse(readFileSync(lockPath, 'utf-8')),
+        successor,
+        '释放旧锁不能删掉接管者重新拿到的锁',
+      );
+    } finally {
+      fx.cleanup();
+    }
+  });
+});
+
+function sleepSyncForTest(ms: number): void {
+  const shared = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(shared, 0, 0, ms);
 }
 
 // ─── 验收标准 1：hook 写的 policy.decision 事件带 hash 与 prevHash ───
@@ -408,7 +511,9 @@ describe('ADR-149 · 验收标准 8：hook 拿不到锁', () => {
 
       const originalWrite = process.stderr.write.bind(process.stderr);
       let captured = '';
-      (process.stderr as unknown as { write: (chunk: string) => boolean }).write = (chunk: string) => {
+      (process.stderr as unknown as { write: (chunk: string) => boolean }).write = (
+        chunk: string,
+      ) => {
         captured += chunk;
         return true;
       };
@@ -488,7 +593,11 @@ describe('ADR-149 · 验收标准 10：历史事件不被改写', () => {
         actor: 'hook',
         payload: { decision: 'allow' },
       };
-      writeFileSync(fx.eventFile, `${JSON.stringify(existing[0])}\n${JSON.stringify(legacy)}\n`, 'utf-8');
+      writeFileSync(
+        fx.eventFile,
+        `${JSON.stringify(existing[0])}\n${JSON.stringify(legacy)}\n`,
+        'utf-8',
+      );
 
       const before = readFileSync(fx.eventFile, 'utf-8');
 
@@ -521,17 +630,27 @@ describe('ADR-149 · 验收标准 11：hook 的窄依赖', () => {
     const offenders: string[] = [];
     const allowed = new Set(['../core/events/chain.js']);
 
-    for (const file of ['pretool.ts', 'index.ts', 'harness.ts', 'paths.ts', 'protected.ts', 'acp.ts', 'acp-always.ts', 'managed-spec.ts']) {
+    for (const file of [
+      'pretool.ts',
+      'index.ts',
+      'harness.ts',
+      'paths.ts',
+      'protected.ts',
+      'acp.ts',
+      'acp-always.ts',
+      'managed-spec.ts',
+    ]) {
       const full = join(hookDir, file);
       if (!existsSync(full)) continue;
       const src = readFileSync(full, 'utf-8');
       const re = /from\s+['"]([^'"]+)['"]/g;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(src)) !== null) {
+      let m: RegExpExecArray | null = re.exec(src);
+      while (m !== null) {
         const spec = m[1];
         // 只看指向 core 的 import
         if (!/core/.test(spec)) continue;
         if (!allowed.has(spec)) offenders.push(`${file} → ${spec}`);
+        m = re.exec(src);
       }
     }
 
@@ -592,7 +711,16 @@ describe('ADR-149 · 上链原语的正确性', () => {
   it('findChainTail 只认已上链的事件（老事件没有 hash）', () => {
     const envs = [
       { ts: 't', runSeq: 1, slice: 's', run: null, type: 'a.b', actor: 'x', payload: {} },
-      { ts: 't', runSeq: 2, slice: 's', run: null, type: 'a.b', actor: 'x', payload: {}, hash: 'h1' },
+      {
+        ts: 't',
+        runSeq: 2,
+        slice: 's',
+        run: null,
+        type: 'a.b',
+        actor: 'x',
+        payload: {},
+        hash: 'h1',
+      },
       { ts: 't', runSeq: 3, slice: 's', run: null, type: 'a.b', actor: 'x', payload: {} },
     ];
     assert.equal(findChainTail(envs as never), 'h1', '老事件没有 hash，不能当链尾');
