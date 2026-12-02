@@ -1,13 +1,7 @@
 // Slice state machine — states and transitions
 // See docs/zelto-技术架构.md §5.2
 
-export type SliceState =
-  | 'draft'
-  | 'clarifying'
-  | 'frozen'
-  | 'running'
-  | 'completed'
-  | 'abandoned';
+export type SliceState = 'draft' | 'clarifying' | 'frozen' | 'running' | 'completed' | 'abandoned';
 
 export type SliceEvent =
   | 'CLARIFY_START'

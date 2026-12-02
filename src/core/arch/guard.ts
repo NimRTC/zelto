@@ -61,10 +61,7 @@ function actionOf(kind: DeviationKind, guard?: GuardRule[]): Decision {
  * 缺 `arch:` 段时全按 deny —— 与今天的 `--strict`（`report.ok`）完全一致。
  * 软偏离（`unverifiable_dependency`）与未知 kind 永不计入结论。
  */
-export function judgeArchGuard(
-  report: ArchitectureReport,
-  guard?: GuardRule[],
-): GuardVerdict {
+export function judgeArchGuard(report: ArchitectureReport, guard?: GuardRule[]): GuardVerdict {
   const counts = new Map<DeviationKind, number>();
   for (const dev of report.deviations) {
     counts.set(dev.kind, (counts.get(dev.kind) ?? 0) + 1);
@@ -141,7 +138,10 @@ export function isDeviationRelevantToSlice(
       return file !== null && pathInWriteSet(file, writes);
     }
     case 'cycle': {
-      const members = dev.to.split(' → ').map((s) => s.trim()).filter(Boolean);
+      const members = dev.to
+        .split(' → ')
+        .map((s) => s.trim())
+        .filter(Boolean);
       if (dev.from) members.push(dev.from);
       return members.some((m) => relevantModules.has(m));
     }

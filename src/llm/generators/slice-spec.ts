@@ -16,8 +16,8 @@
 // C2: 只依赖 core/ports，不 import adapters/。
 
 import type { LlmAdapter } from '../../core/ports/llm.js';
+import { type DesignContext, renderDesignContext } from '../design-context.js';
 import { SLICE_SPEC_PROMPT } from '../prompts/slice-spec.js';
-import { renderDesignContext, type DesignContext } from '../design-context.js';
 
 /** 生成一份切片规格所需要的已知信息 */
 export interface SliceSpecInput {
@@ -79,9 +79,7 @@ export const TBD_PLACEHOLDER = 'TBD（需人确认）';
  */
 export function renderRequirementDetails(input: SliceSpecInput): string {
   const details = input.requirementDetails ?? [];
-  const aspectsById = new Map(
-    (input.requirementAspects ?? []).map((a) => [a.id, a.aspects]),
-  );
+  const aspectsById = new Map((input.requirementAspects ?? []).map((a) => [a.id, a.aspects]));
   if (details.length === 0) {
     return '（本片没有关联的需求条目 —— 规格的「需求」章节写「无」，验收标准需人补齐后再确认规格）';
   }
@@ -130,8 +128,7 @@ export async function generateSliceSpec(
     return buildDeterministicSliceSpec(input);
   }
 
-  const prompt = SLICE_SPEC_PROMPT
-    .replace('{{SLICE_ID}}', input.sliceId)
+  const prompt = SLICE_SPEC_PROMPT.replace('{{SLICE_ID}}', input.sliceId)
     .replace('{{TITLE}}', input.title)
     .replace('{{MODULE}}', input.module)
     .replace('{{VERSION}}', input.version)
@@ -145,8 +142,7 @@ export async function generateSliceSpec(
     messages: [
       {
         role: 'system',
-        content:
-          '你是一个资深工程师，为单个切片撰写实现规格。只输出 Markdown，不要额外解释。',
+        content: '你是一个资深工程师，为单个切片撰写实现规格。只输出 Markdown，不要额外解释。',
       },
       { role: 'user', content: prompt },
     ],
@@ -209,9 +205,7 @@ export function buildDeterministicSliceSpec(input: SliceSpecInput): string {
     // 「验收口径」与「测试形态」两个侧面 —— 那正是「怎么验证」的答案。
     // 合成一条「满足需求 X；验证方式：有对应测试」等于把答案丢了，
     // 人还是得自己回去把口径抄成验收标准。
-    const aspectsById = new Map(
-      (input.requirementAspects ?? []).map((a) => [a.id, a.aspects]),
-    );
+    const aspectsById = new Map((input.requirementAspects ?? []).map((a) => [a.id, a.aspects]));
     let n = 0;
     for (const req of requirements) {
       const aspects = aspectsById.get(req);
@@ -243,7 +237,7 @@ function buildRiskItems(input: SliceSpecInput): string[] {
   if (!input.requirements || input.requirements.length === 0) {
     risks.push('- 未关联需求条目：追溯链在本片断开（ADR-032）');
   }
-  risks.push('- 实现细节与测试策略：' + TBD_PLACEHOLDER);
+  risks.push(`- 实现细节与测试策略：${TBD_PLACEHOLDER}`);
   return risks;
 }
 

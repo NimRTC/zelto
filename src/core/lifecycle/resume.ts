@@ -9,8 +9,8 @@
 //
 // C3: 判定确定性 —— 委托给 Scheduler，本模块不另立判据。
 
-import { Scheduler } from '../sched/engine.js';
 import type { ArchGuardRule, PolicyConfig, PolicyRule } from '../policy/types.js';
+import { Scheduler } from '../sched/engine.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
@@ -81,20 +81,30 @@ export async function resumeSlice(
         advisories.push(
           `自动重试预算已用尽（${autoResolvedBefore}/${maxRetries}）—— 重跑后第一次失败就会停机`,
         );
-        advisories.push(
-          `修好问题后若要恢复自动重试：zelto resume ${sliceId} --reset-retry`,
-        );
+        advisories.push(`修好问题后若要恢复自动重试：zelto resume ${sliceId} --reset-retry`);
       }
     }
 
     if (options.abandon) {
-      return ok('切片已放弃', { sliceId, state: after.state, resolution: 'manual_abandon' }, advisories);
+      return ok(
+        '切片已放弃',
+        { sliceId, state: after.state, resolution: 'manual_abandon' },
+        advisories,
+      );
     }
     if (options.skip) {
-      return ok('停机已标记为解决（未重跑）', { sliceId, state: after.state, resolution: 'manual_skip' }, advisories);
+      return ok(
+        '停机已标记为解决（未重跑）',
+        { sliceId, state: after.state, resolution: 'manual_skip' },
+        advisories,
+      );
     }
     if (before.stall.class !== null) {
-      return ok('已恢复以便重跑', { sliceId, state: after.state, resolution: 'manual_retry' }, advisories);
+      return ok(
+        '已恢复以便重跑',
+        { sliceId, state: after.state, resolution: 'manual_retry' },
+        advisories,
+      );
     }
     // 没有停机可恢复、也没别的动作时，只报预算那一句就够了 ——
     // 说「已恢复以便重跑」是假话（它本来就没停机）。

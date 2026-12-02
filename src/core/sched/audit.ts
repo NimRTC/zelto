@@ -14,8 +14,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { pathInWriteSet } from './paths.js';
 import { extractRequirementReferences } from '../spec/trace-extract.js';
+import { pathInWriteSet } from './paths.js';
 
 /**
  * zelto 自己写进 worktree 的文件。
@@ -378,11 +378,12 @@ export function isSubmoduleOnlyDirty(repoRoot: string, path: string): boolean {
 export function isSubmodulePointerMismatch(repoRoot: string, path: string): boolean {
   try {
     // index 里记的 gitlink
-    const recorded = execFileSync(
-      'git',
-      ['ls-files', '-s', '--', path],
-      { cwd: repoRoot, encoding: 'utf-8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] },
-    ).trim();
+    const recorded = execFileSync('git', ['ls-files', '-s', '--', path], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+      timeout: 60_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
     const match = recorded.match(/^160000 ([0-9a-f]{40})/);
     if (!match) return false; // 不是 gitlink → 不是 submodule
     const target = match[1];
@@ -390,11 +391,12 @@ export function isSubmodulePointerMismatch(repoRoot: string, path: string): bool
     // 工作区里那个 submodule 实际 checkout 的 commit
     const subDir = join(repoRoot, path);
     if (!existsSync(subDir)) return false;
-    const head = execFileSync(
-      'git',
-      ['rev-parse', 'HEAD'],
-      { cwd: subDir, encoding: 'utf-8', timeout: 60_000, stdio: ['ignore', 'pipe', 'pipe'] },
-    ).trim();
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: subDir,
+      encoding: 'utf-8',
+      timeout: 60_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
     if (!/^[0-9a-f]{40}$/.test(head)) return false;
 
     return head !== target;
@@ -435,10 +437,7 @@ export function hashFile(path: string): string | null {
  * @param root 规格所在目录（worktree 根）
  * @param integrity 锚点：规格路径 + 冻结时提取到的需求文本
  */
-export function missingFrozenRequirements(
-  root: string,
-  integrity: SpecIntegrity,
-): string[] {
+export function missingFrozenRequirements(root: string, integrity: SpecIntegrity): string[] {
   const specPath = integrity.specPath.replace(/\\/g, '/');
   let content: string;
   try {
@@ -574,10 +573,7 @@ export function sliceCommits(
 ): SliceCommits {
   let log: string;
   try {
-    log = git(
-      ['log', '--format=%H%x00%B%x00%x00', `${baseCommit}..${headCommit}`],
-      repoRoot,
-    );
+    log = git(['log', '--format=%H%x00%B%x00%x00', `${baseCommit}..${headCommit}`], repoRoot);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // 读不出来**必须**说出来 —— 静默返回空 = 「已提交部分没被审计」
@@ -642,8 +638,9 @@ export function declaredSliceIds(message: string): string[] {
 
   // 1. trailer：`Refs-Slice:` / `Refs-Slices:`
   const trailerPattern = /^Refs-Slices?:\s*(.+)$/gim;
-  let match: RegExpExecArray | null;
-  while ((match = trailerPattern.exec(text)) !== null) {
+  for (;;) {
+    const match = trailerPattern.exec(text);
+    if (match === null) break;
     for (const part of match[1].split(/[,;\s]+/)) {
       const id = part.trim();
       if (id) ids.push(id);
@@ -907,9 +904,7 @@ export function auditWorktreeWrites(
 
   // 预置脏（D-29）：运行开始时 worktree 就已经脏的路径不算越界，
   // 只从 violations 里排除，changed 里照样保留以便审计。
-  const baseline = new Set(
-    (options.baselineChanged ?? []).map((p) => p.replace(/\\/g, '/')),
-  );
+  const baseline = new Set((options.baselineChanged ?? []).map((p) => p.replace(/\\/g, '/')));
 
   const all = [...changed];
   const violations = all.filter(

@@ -19,22 +19,23 @@
 import { classifyLiveness, readSessionLiveness } from '../../core/activity/index.js';
 import {
   decideRecovery,
+  MAX_AUTO_RECOVERIES,
   readRecoveries,
   recordEscalation,
   recordRecovery,
-  MAX_AUTO_RECOVERIES,
 } from '../../core/activity/watchdog.js';
+import { findRunConclusion, isProcessAlive, type RunConclusion } from '../../core/sched/index.js';
 import { events, store } from './shared.js';
-import { isProcessAlive } from '../../core/sched/index.js';
-import { findRunConclusion, type RunConclusion } from '../../core/sched/index.js';
-import { type TaskInfo, mergeSessionLiveness, saveTask } from './task-store.js';
+import { mergeSessionLiveness, saveTask, type TaskInfo } from './task-store.js';
 
 /** 任务当前的活性判定（与 `zelto status` / 驾驶舱同一口径）。 */
 export function taskLivenessOf(task: TaskInfo): ReturnType<typeof classifyLiveness> {
   let session: ReturnType<typeof readSessionLiveness> = null;
   try {
     session = readSessionLiveness(process.cwd(), task.sessionId);
-  } catch { /* 会话文件读不到就用任务文件本身 */ }
+  } catch {
+    /* 会话文件读不到就用任务文件本身 */
+  }
   const merged = mergeSessionLiveness(task, session);
 
   // ADR-129 补强（实测 nimrtc-v14 A3，2026-11-26）：**主管已死就是硬证据**。
@@ -149,7 +150,9 @@ export async function maybeRecoverDeadTask(
   if (task.supervisorPid !== undefined || task.runId !== undefined) {
     const { hasRun, conclusion } = await findTaskRunConclusion(task);
     const supervisorGone =
-      task.supervisorPid !== undefined ? !isProcessAlive(task.supervisorPid) : live.state === 'dead';
+      task.supervisorPid !== undefined
+        ? !isProcessAlive(task.supervisorPid)
+        : live.state === 'dead';
     if (hasRun && conclusion === null && supervisorGone) {
       try {
         await events.append(task.sliceId, 'run.aborted', 'watchdog', {
@@ -161,7 +164,9 @@ export async function maybeRecoverDeadTask(
           reason: `主管已不在且这一轮没有结论（接管收尾）：${live.reason}`,
           supervisorGone: true,
         });
-      } catch { /* 事件写不上就退回原有路径 */ }
+      } catch {
+        /* 事件写不上就退回原有路径 */
+      }
     }
   }
 
@@ -177,7 +182,9 @@ export async function maybeRecoverDeadTask(
     try {
       const s = await store.read(task.sliceId).catch(() => null);
       if (s && s.state === 'running') await store.transit(task.sliceId, 'RUN_FINISH');
-    } catch { /* 切片不在 running 就不强掰 */ }
+    } catch {
+      /* 切片不在 running 就不强掰 */
+    }
     await events.append(task.sliceId, 'run.aborted', 'watchdog', {
       sliceId: task.sliceId,
       taskId: task.taskId,

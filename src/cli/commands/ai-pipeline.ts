@@ -2,52 +2,67 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { VersionPlan } from '../../core/version/types.js';
-import type { NewVersionSlice } from '../../core/version/create.js';
-import { RequirementStore } from '../../core/requirements/store.js';
-import { collectCriterionIds, extractCriterionIds } from '../../core/requirements/criteria.js';
-import { DesignStore } from '../../core/design/store.js';
+import {
+  describeGuardKinds,
+  designGuard,
+  loadWholeGraphGuard,
+} from '../../core/arch/guard-wiring.js';
+import {
+  ContractBaselineStore,
+  ContractRegistry,
+  diffSchemas,
+} from '../../core/contracts/index.js';
 import { deriveModules } from '../../core/design/derive.js';
-import { VersionStore } from '../../core/version/store.js';
-import { SliceStore, checkSliceId } from '../../core/slice/store.js';
-import type { SliceData } from '../../core/slice/store.js';
-import { checkVersionLabel } from '../../core/version/branch.js';
+import { DesignStore } from '../../core/design/store.js';
+import type { DesignDoc } from '../../core/design/types.js';
+import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 // ADR-147 决策一：草稿的确认/作废搬进 core —— CLI 与 Web 驾驶舱调同一份。
 import { confirmDraft, discardDraft } from '../../core/pending/draft-actions.js';
-import type { RequirementDoc } from '../../core/requirements/types.js';
-import type { DesignDoc } from '../../core/design/types.js';
-import { generateRequirements, refineRequirements } from '../../llm/generators/requirements.js';
-import { generateDesign, refineDesign } from '../../llm/generators/design.js';
-import { generateSlicePlan, generateVersion } from '../../llm/generators/slice-plan.js';
-import { register } from './shared.js';
-import { events, ZELTO_DIR, SLICES_DIR, EVENTS_DIR, loadConfig, createLlmFromConfig, hashSpecFile, validateVersionLabelArg } from './shared.js';
-import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
-import { createSpecDraft } from './slice-spec.js';
-import { RevisionStore } from '../../core/review/index.js';
-import { designFacts, planFacts, requirementFacts, showDraft } from './draft-review.js';
-import { executeSlicesByPhase, printParallelSummary } from './parallel-executor.js';
-import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
-import { branchExists, isMergedIntoHead, isMergedIntoRef } from './merge-executor.js';
 import {
-  branchOfVersion,
-  prepareVersionWorkspace,
-  formatCrossVersionConflicts,
-  detectCrossVersionConflictsFor,
-} from './version-runtime.js';
-import { worktreeManager } from './shared.js';
-import { resolveWriteSet } from './run-support.js';
-import { describeGuardKinds, designGuard, loadWholeGraphGuard } from '../../core/arch/guard-wiring.js';
-import { getDefaultFormatter } from '../output-formatter.js';
-import { evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
-import { ContractBaselineStore, ContractRegistry, diffSchemas } from '../../core/contracts/index.js';
-import {
-  RegressionBaselineStore,
   compareRegression,
   hasRegression,
   mergeTapResults,
   parseTapResults,
+  RegressionBaselineStore,
   renderRegression,
 } from '../../core/regression/index.js';
+import { collectCriterionIds, extractCriterionIds } from '../../core/requirements/criteria.js';
+import { RequirementStore } from '../../core/requirements/store.js';
+import type { RequirementDoc } from '../../core/requirements/types.js';
+import { RevisionStore } from '../../core/review/index.js';
+import type { SliceData } from '../../core/slice/store.js';
+import { SliceStore } from '../../core/slice/store.js';
+import { evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
+import type { NewVersionSlice } from '../../core/version/create.js';
+import { VersionStore } from '../../core/version/store.js';
+import type { VersionPlan } from '../../core/version/types.js';
+import { generateDesign, refineDesign } from '../../llm/generators/design.js';
+import { generateRequirements, refineRequirements } from '../../llm/generators/requirements.js';
+import { generateSlicePlan, generateVersion } from '../../llm/generators/slice-plan.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { designFacts, planFacts, requirementFacts, showDraft } from './draft-review.js';
+import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
+import { branchExists, isMergedIntoHead, isMergedIntoRef } from './merge-executor.js';
+import { executeSlicesByPhase, printParallelSummary } from './parallel-executor.js';
+import { resolveWriteSet } from './run-support.js';
+import {
+  createLlmFromConfig,
+  events,
+  hashSpecFile,
+  loadConfig,
+  register,
+  SLICES_DIR,
+  validateVersionLabelArg,
+  worktreeManager,
+  ZELTO_DIR,
+} from './shared.js';
+import { createSpecDraft } from './slice-spec.js';
+import {
+  branchOfVersion,
+  detectCrossVersionConflictsFor,
+  formatCrossVersionConflicts,
+  prepareVersionWorkspace,
+} from './version-runtime.js';
 
 // ─── 版本级验收 ──────────────────────────────────────────────────────────────
 
@@ -185,7 +200,7 @@ function extractReasonArg(args: string[]): string | null {
  * 判定是确定性的：不调模型、不触网（C3）。
  */
 async function runVersionAcceptance(
-  versionLabel: string,
+  _versionLabel: string,
   commands: Array<{ name: string; run: string }>,
   timeoutSec: number,
   codeRoot: string = process.cwd(),
@@ -201,14 +216,28 @@ async function runVersionAcceptance(
     const outcome = await new Promise<{ code: number | null; output: string }>((resolve) => {
       exec(
         cmd.run,
-        { cwd: codeRoot, timeout: timeoutSec * 1000, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+        {
+          cwd: codeRoot,
+          timeout: timeoutSec * 1000,
+          maxBuffer: 10 * 1024 * 1024,
+          windowsHide: true,
+        },
         (err, stdout, stderr) => {
-          const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0;
+          const code = err
+            ? typeof (err as { code?: unknown }).code === 'number'
+              ? (err as { code: number }).code
+              : 1
+            : 0;
           resolve({ code, output: `${stdout ?? ''}${stderr ?? ''}` });
         },
       );
     });
-    results.push({ name: cmd.name, passed: outcome.code === 0, code: outcome.code, output: outcome.output });
+    results.push({
+      name: cmd.name,
+      passed: outcome.code === 0,
+      code: outcome.code,
+      output: outcome.output,
+    });
   }
 
   const passed = results.every((r) => r.passed);
@@ -216,7 +245,10 @@ async function runVersionAcceptance(
     const icon = r.passed ? '✅' : '❌';
     process.stdout.write(`    ${icon} ${r.name}（exit ${r.code ?? 'signal'}）\n`);
     if (!r.passed) {
-      const tail = r.output.split('\n').filter((l) => l.trim()).slice(-8);
+      const tail = r.output
+        .split('\n')
+        .filter((l) => l.trim())
+        .slice(-8);
       for (const line of tail) {
         process.stdout.write(`       ${line.slice(0, 200)}\n`);
       }
@@ -234,9 +266,7 @@ async function runVersionAcceptance(
  *
  * 判据是纯计算：读文件、算差集。不调模型、不触网（C3）。
  */
-async function runContractEvolutionCheck(
-  codeRoot: string = process.cwd(),
-): Promise<{
+async function runContractEvolutionCheck(codeRoot: string = process.cwd()): Promise<{
   hasBaseline: boolean;
   breaking: number;
   details: string[];
@@ -344,7 +374,10 @@ register('require', async (args) => {
       extractReasonArg(args),
     );
     if (!outcome.ok) {
-      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      f.error(
+        outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE',
+        outcome.reason,
+      );
       return 1;
     }
     f.success(`Requirement "${id}" confirmed.`);
@@ -367,7 +400,10 @@ register('require', async (args) => {
     // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
     const outcome = await discardDraft({ zeltoDir: ZELTO_DIR, events }, 'require', id, reason);
     if (!outcome.ok) {
-      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      f.error(
+        outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE',
+        outcome.reason,
+      );
       return 1;
     }
     f.success(`Requirement "${id}" discarded.`);
@@ -389,13 +425,19 @@ register('require', async (args) => {
     }
     const doc = await reqStore.read(id);
     if (doc.status !== 'draft') {
-      f.error('INVALID_STATE', `Requirement "${id}" is already ${doc.status}. Can only refine draft requirements.`);
+      f.error(
+        'INVALID_STATE',
+        `Requirement "${id}" is already ${doc.status}. Can only refine draft requirements.`,
+      );
       return 1;
     }
 
     const llm = createLlmFromConfig('ai-pipeline', 'cli');
     if (!llm) {
-      f.error('LLM_NOT_CONFIGURED', 'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).');
+      f.error(
+        'LLM_NOT_CONFIGURED',
+        'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).',
+      );
       return 1;
     }
 
@@ -438,7 +480,10 @@ register('require', async (args) => {
 
   const llm = createLlmFromConfig('ai-pipeline', 'cli');
   if (!llm) {
-    f.error('LLM_NOT_CONFIGURED', 'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).');
+    f.error(
+      'LLM_NOT_CONFIGURED',
+      'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).',
+    );
     return 1;
   }
 
@@ -492,7 +537,9 @@ register('design', async (args) => {
     f.out('       zelto design confirm <id>');
     f.out('       zelto design discard <id> [--reason "<说明>"]');
     f.out('       zelto design refine <id> <feedback>');
-    f.out('       zelto design patch <id> --module <name> --path <glob>   修正已确认设计的模块字段');
+    f.out(
+      '       zelto design patch <id> --module <name> --path <glob>   修正已确认设计的模块字段',
+    );
     return 1;
   }
 
@@ -503,7 +550,15 @@ register('design', async (args) => {
       f.out('No designs found.');
       return 0;
     }
-    f.data(list.map((d) => ({ id: d.id, status: d.status, reqId: d.requirementId, title: d.title, modules: d.moduleCount })));
+    f.data(
+      list.map((d) => ({
+        id: d.id,
+        status: d.status,
+        reqId: d.requirementId,
+        title: d.title,
+        modules: d.moduleCount,
+      })),
+    );
     return 0;
   }
 
@@ -533,7 +588,10 @@ register('design', async (args) => {
       extractReasonArg(args),
     );
     if (!outcome.ok) {
-      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      f.error(
+        outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE',
+        outcome.reason,
+      );
       return 1;
     }
     f.success(`Design "${id}" confirmed.`);
@@ -551,7 +609,10 @@ register('design', async (args) => {
     // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
     const outcome = await discardDraft({ zeltoDir: ZELTO_DIR, events }, 'design', id, reason);
     if (!outcome.ok) {
-      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      f.error(
+        outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE',
+        outcome.reason,
+      );
       return 1;
     }
     f.success(`Design "${id}" discarded.`);
@@ -573,13 +634,19 @@ register('design', async (args) => {
     }
     const doc = await designStore.read(id);
     if (doc.status !== 'draft') {
-      f.error('INVALID_STATE', `Design "${id}" is already ${doc.status}. Can only refine draft designs.`);
+      f.error(
+        'INVALID_STATE',
+        `Design "${id}" is already ${doc.status}. Can only refine draft designs.`,
+      );
       return 1;
     }
 
     const llm = createLlmFromConfig('ai-pipeline', 'cli');
     if (!llm) {
-      f.error('LLM_NOT_CONFIGURED', 'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).');
+      f.error(
+        'LLM_NOT_CONFIGURED',
+        'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).',
+      );
       return 1;
     }
 
@@ -607,12 +674,14 @@ register('design', async (args) => {
     f.success(`Design "${id}" updated.`);
     f.out(`   Title: ${result.title}`);
     f.out(`\nModules:`);
-    f.data(result.modules.map((m) => ({
-      name: m.name,
-      description: m.description,
-      files: m.filePatterns.length > 0 ? m.filePatterns.join(', ') : '(none)',
-      deps: m.dependencies.length > 0 ? m.dependencies.join(', ') : '(none)',
-    })));
+    f.data(
+      result.modules.map((m) => ({
+        name: m.name,
+        description: m.description,
+        files: m.filePatterns.length > 0 ? m.filePatterns.join(', ') : '(none)',
+        deps: m.dependencies.length > 0 ? m.dependencies.join(', ') : '(none)',
+      })),
+    );
     f.out(`Review the change: zelto design show ${id} --diff`);
     f.out(`Run again: zelto design refine ${id} <more feedback>`);
     f.out(`Or confirm: zelto design confirm ${id}`);
@@ -628,7 +697,10 @@ register('design', async (args) => {
   // zelto design <req-id>
   const reqId = subcmd;
   if (!reqId || reqId.startsWith('--')) {
-    f.error('USAGE', 'Usage: zelto design <req-id> | zelto design list | zelto design confirm <id>');
+    f.error(
+      'USAGE',
+      'Usage: zelto design <req-id> | zelto design list | zelto design confirm <id>',
+    );
     return 1;
   }
 
@@ -639,20 +711,28 @@ register('design', async (args) => {
   }
   const req = await reqStore.read(reqId);
   if (req.status !== 'confirmed') {
-    f.error('INVALID_STATE', `Requirement "${reqId}" is not confirmed. Run "zelto require confirm ${reqId}" first.`);
+    f.error(
+      'INVALID_STATE',
+      `Requirement "${reqId}" is not confirmed. Run "zelto require confirm ${reqId}" first.`,
+    );
     return 1;
   }
 
   const llm = createLlmFromConfig('ai-pipeline', 'cli');
   if (!llm) {
-    f.error('LLM_NOT_CONFIGURED', 'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).');
+    f.error(
+      'LLM_NOT_CONFIGURED',
+      'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).',
+    );
     return 1;
   }
 
   f.out('Generating design document...');
   // 先扫一遍真实仓库 —— 模型看见目录才会把模块路径写对（nimrtc v1.4 演练的教训）
   const { scanProject } = await import('../../core/project/scanner.js');
-  const { summarizeProjectStructure, renderStructureSection } = await import('../../llm/project-context.js');
+  const { summarizeProjectStructure, renderStructureSection } = await import(
+    '../../llm/project-context.js'
+  );
   let projectStructure: string | undefined;
   try {
     const map = scanProject(process.cwd());
@@ -693,12 +773,14 @@ register('design', async (args) => {
   f.success(`Design created: ${id}`);
   f.out(`   Title: ${result.title}`);
   f.out(`\nModules:`);
-  f.data(result.modules.map((m) => ({
-    name: m.name,
-    description: m.description,
-    files: m.filePatterns.length > 0 ? m.filePatterns.join(', ') : '(none)',
-    deps: m.dependencies.length > 0 ? m.dependencies.join(', ') : '(none)',
-  })));
+  f.data(
+    result.modules.map((m) => ({
+      name: m.name,
+      description: m.description,
+      files: m.filePatterns.length > 0 ? m.filePatterns.join(', ') : '(none)',
+      deps: m.dependencies.length > 0 ? m.dependencies.join(', ') : '(none)',
+    })),
+  );
   f.out(`Run: zelto design confirm ${id}`);
   f.out(`Review it: zelto design show ${id}`);
   return 0;
@@ -753,10 +835,14 @@ function parseNewVersionSlices(args: string[]): NewVersionSlice[] {
     if (arg === '--write') {
       const v = value(i);
       if (v) {
-        current.writes.push(...v.split(',').map((s) => s.trim()).filter(Boolean));
+        current.writes.push(
+          ...v
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        );
         i++;
       }
-      continue;
     }
   }
   return out;
@@ -782,7 +868,10 @@ async function planAddVersionDeterministic(args: string[]): Promise<number> {
   const id = args[0];
   const versionLabel = args[1];
   if (!id || id.startsWith('--') || !versionLabel || versionLabel.startsWith('--')) {
-    f.error('USAGE', 'Usage: zelto plan version <plan-id> <v> --description <text> [--depends-on <v>] [--slice <id> --slice-title <t> --slice-module <m> --write <p>...] [--slices-file <json>]');
+    f.error(
+      'USAGE',
+      'Usage: zelto plan version <plan-id> <v> --description <text> [--depends-on <v>] [--slice <id> --slice-title <t> --slice-module <m> --write <p>...] [--slices-file <json>]',
+    );
     return 1;
   }
 
@@ -796,9 +885,7 @@ async function planAddVersionDeterministic(args: string[]): Promise<number> {
     }
     return values;
   };
-  const description = optionValues('--description')
-    .join(' ')
-    .trim();
+  const description = optionValues('--description').join(' ').trim();
   if (!description) {
     f.error('USAGE', '缺 --description（这一版做什么、为什么这样分波）。');
     return 1;
@@ -811,7 +898,10 @@ async function planAddVersionDeterministic(args: string[]): Promise<number> {
   }
   const plan = await versionStore.read(id);
   if (plan.status !== 'confirmed') {
-    f.error('INVALID_STATE', `计划 "${id}" 还是 ${plan.status} —— 先 zelto plan confirm ${id}，或用 zelto plan patch 改草稿。`);
+    f.error(
+      'INVALID_STATE',
+      `计划 "${id}" 还是 ${plan.status} —— 先 zelto plan confirm ${id}，或用 zelto plan patch 改草稿。`,
+    );
     return 1;
   }
 
@@ -825,7 +915,13 @@ async function planAddVersionDeterministic(args: string[]): Promise<number> {
       const parsed = JSON.parse(readFileSync(slicesFile, 'utf-8')) as unknown;
       if (!Array.isArray(parsed)) throw new Error('顶层必须是 JSON 数组');
       slices = parsed.map((raw) => {
-        const s = raw as { id?: unknown; title?: unknown; module?: unknown; writes?: unknown; specPath?: unknown };
+        const s = raw as {
+          id?: unknown;
+          title?: unknown;
+          module?: unknown;
+          writes?: unknown;
+          specPath?: unknown;
+        };
         if (typeof s.id !== 'string' || !s.id) throw new Error('每一项都要有字符串 id');
         return {
           id: s.id,
@@ -842,9 +938,16 @@ async function planAddVersionDeterministic(args: string[]): Promise<number> {
   }
 
   const { createVersion } = await import('../../core/version/create.js');
-  const { plan: next, version, problems } = createVersion(plan, {
+  const {
+    plan: next,
+    version,
+    problems,
+  } = createVersion(plan, {
     version: versionLabel,
-    dependsOn: optionValues('--depends-on').flatMap((v) => v.split(',')).map((s) => s.trim()).filter(Boolean),
+    dependsOn: optionValues('--depends-on')
+      .flatMap((v) => v.split(','))
+      .map((s) => s.trim())
+      .filter(Boolean),
     description,
     slices,
   });
@@ -875,7 +978,8 @@ async function planAddVersionDeterministic(args: string[]): Promise<number> {
     f.out(`     写集：${s.writes.join(', ')}`);
   }
   f.out('下一步：给每片确认规格，再启动：');
-  for (const s of version.slices) f.out(`   zelto spec draft ${s.id}   →   zelto spec confirm ${s.id}`);
+  for (const s of version.slices)
+    f.out(`   zelto spec draft ${s.id}   →   zelto spec confirm ${s.id}`);
   f.out(`   zelto version start ${version.version} --plan ${id}`);
   return 0;
 }
@@ -893,8 +997,12 @@ register('plan', async (args) => {
     f.out('       zelto plan confirm <id>');
     f.out('       zelto plan discard <id> [--reason "<说明>"]');
     f.out('       zelto plan add-version <id> <description>');
-    f.out('       zelto plan version <id> <v> --description <text> [--depends-on <v>] [--slice <id>...]');
-    f.out('       zelto plan patch <id> --version <v> [--add-slice <id> | --remove-slice <id> | --slice <id> --write <p>...]');
+    f.out(
+      '       zelto plan version <id> <v> --description <text> [--depends-on <v>] [--slice <id>...]',
+    );
+    f.out(
+      '       zelto plan patch <id> --version <v> [--add-slice <id> | --remove-slice <id> | --slice <id> --write <p>...]',
+    );
     return 1;
   }
 
@@ -909,7 +1017,9 @@ register('plan', async (args) => {
       f.out('No plans found.');
       return 0;
     }
-    f.data(list.map((p) => ({ id: p.id, status: p.status, title: p.title, versions: p.versionCount })));
+    f.data(
+      list.map((p) => ({ id: p.id, status: p.status, title: p.title, versions: p.versionCount })),
+    );
     return 0;
   }
 
@@ -942,7 +1052,10 @@ register('plan', async (args) => {
       extractReasonArg(args),
     );
     if (!outcome.ok) {
-      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      f.error(
+        outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE',
+        outcome.reason,
+      );
       return 1;
     }
     const versionStore = new VersionStore(ZELTO_DIR);
@@ -978,7 +1091,10 @@ register('plan', async (args) => {
     // ADR-147 决策一：草稿处置搬进 core —— CLI 与 Web 驾驶舱调同一份。
     const outcome = await discardDraft({ zeltoDir: ZELTO_DIR, events }, 'plan', id, reason);
     if (!outcome.ok) {
-      f.error(outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE', outcome.reason);
+      f.error(
+        outcome.kindOfFailure === 'not_found' ? 'NOT_FOUND' : 'INVALID_STATE',
+        outcome.reason,
+      );
       return 1;
     }
     f.success(`Plan "${id}" discarded.`);
@@ -1012,13 +1128,19 @@ register('plan', async (args) => {
       const design = await designStore.read(plan.designId);
       designBody = design.body;
     } catch {
-      f.error('NOT_FOUND', `Design "${plan.designId}" not found. Cannot generate version without design context.`);
+      f.error(
+        'NOT_FOUND',
+        `Design "${plan.designId}" not found. Cannot generate version without design context.`,
+      );
       return 1;
     }
 
     const llm = createLlmFromConfig('ai-pipeline', 'cli');
     if (!llm) {
-      f.error('LLM_NOT_CONFIGURED', 'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).');
+      f.error(
+        'LLM_NOT_CONFIGURED',
+        'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).',
+      );
       return 1;
     }
 
@@ -1058,7 +1180,10 @@ register('plan', async (args) => {
   // zelto plan <design-id>
   const designId = subcmd;
   if (!designId || designId.startsWith('--')) {
-    f.error('USAGE', 'Usage: zelto plan <design-id> | zelto plan list | zelto plan confirm <id> | zelto plan add-version <id> <desc> | zelto plan version <id> <v> --description <text> --slice <id> ...');
+    f.error(
+      'USAGE',
+      'Usage: zelto plan <design-id> | zelto plan list | zelto plan confirm <id> | zelto plan add-version <id> <desc> | zelto plan version <id> <v> --description <text> --slice <id> ...',
+    );
     return 1;
   }
 
@@ -1069,13 +1194,19 @@ register('plan', async (args) => {
   }
   const design = await designStore.read(designId);
   if (design.status !== 'confirmed') {
-    f.error('INVALID_STATE', `Design "${designId}" is not confirmed. Run "zelto design confirm ${designId}" first.`);
+    f.error(
+      'INVALID_STATE',
+      `Design "${designId}" is not confirmed. Run "zelto design confirm ${designId}" first.`,
+    );
     return 1;
   }
 
   const llm = createLlmFromConfig('ai-pipeline', 'cli');
   if (!llm) {
-    f.error('LLM_NOT_CONFIGURED', 'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).');
+    f.error(
+      'LLM_NOT_CONFIGURED',
+      'LLM not configured. Set ZELTO_LLM_API_KEY (or add llm.apiKey to .zelto/config.yaml).',
+    );
     return 1;
   }
 
@@ -1193,7 +1324,10 @@ register('version', async (args) => {
     for (const p of plans) {
       const plan = await versionStore.read(p.id);
       const vIcons: Record<string, string> = {
-        planned: '⏳', in_progress: '🔄', integrated: '✅', delivered: '🚀',
+        planned: '⏳',
+        in_progress: '🔄',
+        integrated: '✅',
+        delivered: '🚀',
       };
       f.out(`Plan: ${p.id} (${p.status})`);
       f.out(`  Title: ${plan.title}`);
@@ -1235,7 +1369,7 @@ register('version', async (args) => {
     return 0;
   }
 
-// zelto version deliver
+  // zelto version deliver
   if (subcmd === 'deliver') {
     const versionLabel = args[1];
     if (!versionLabel || versionLabel.startsWith('--')) {
@@ -1273,7 +1407,10 @@ register('version', async (args) => {
     }
 
     if (version.status !== 'in_progress' && version.status !== 'integrated') {
-      f.error('INVALID_STATE', `Version "${versionLabel}" is ${version.status}. Must be "in_progress" to deliver.`);
+      f.error(
+        'INVALID_STATE',
+        `Version "${versionLabel}" is ${version.status}. Must be "in_progress" to deliver.`,
+      );
       return 1;
     }
 
@@ -1341,7 +1478,9 @@ register('version', async (args) => {
     }
 
     if (hasVersionBranch) {
-      f.out(`   验收目录：${versionWorktreeExists ? manager.versionRelativePathFor(versionLabel) : '主仓（版本工作目录不存在）'}`);
+      f.out(
+        `   验收目录：${versionWorktreeExists ? manager.versionRelativePathFor(versionLabel) : '主仓（版本工作目录不存在）'}`,
+      );
     }
 
     // ── 第二步：架构护栏（整图结论作为交付门，ADR-027 Q2）────────
@@ -1362,7 +1501,10 @@ register('version', async (args) => {
         f.out(`   ${describeGuardKinds(designVerdict.verdict, 'blocked')}`);
         f.out(`   设计：${archGuard.designId}「${archGuard.designTitle}」`);
         f.out('');
-        f.out('👉 修好偏离，或改 policy.yaml 的 arch 段后重新验收：zelto version deliver ' + versionLabel);
+        f.out(
+          '👉 修好偏离，或改 policy.yaml 的 arch 段后重新验收：zelto version deliver ' +
+            versionLabel,
+        );
         return 1;
       }
       const pending = designVerdict.verdict.perKind.filter((k) => k.needsConfirm && k.count > 0);
@@ -1383,7 +1525,7 @@ register('version', async (args) => {
       for (const line of contractCheck.details) f.out(`   ${line}`);
       f.out('');
       f.out('👉 确认这次契约变化可以接受后更新基线：zelto contract baseline');
-      f.out('   然后重新验收：zelto version deliver ' + versionLabel);
+      f.out(`   然后重新验收：zelto version deliver ${versionLabel}`);
       return 1;
     }
 
@@ -1404,7 +1546,7 @@ register('version', async (args) => {
         if (!r.passed) f.out(`   - ${r.name}（exit ${r.code ?? 'signal'}）`);
       }
       f.out('');
-      f.out('👉 修好之后重新验收：zelto version deliver ' + versionLabel);
+      f.out(`👉 修好之后重新验收：zelto version deliver ${versionLabel}`);
       return 1;
     }
 
@@ -1419,7 +1561,11 @@ register('version', async (args) => {
       f.out('');
       f.out('ℹ️  验收输出里读不出 TAP 用例列表 —— 本次不记录回归基线（不猜别的运行器格式）');
     } else {
-      const previousVersion = findPreviousDeliveredVersion(targetPlan, versionLabel, regressionStore);
+      const previousVersion = findPreviousDeliveredVersion(
+        targetPlan,
+        versionLabel,
+        regressionStore,
+      );
 
       if (previousVersion) {
         const previousBaseline = await regressionStore.read(targetPlan.id, previousVersion);
@@ -1431,36 +1577,52 @@ register('version', async (args) => {
         );
 
         if (hasRegression(report)) {
-          await events.append(versionEventKey(versionLabel), 'version.regression_detected', 'zelto', {
-            version: versionLabel,
-            previousVersion,
-            regressed: report.regressed.length,
-            degraded: report.degraded.length,
-            missing: report.missing.length,
-            fixed: report.fixed.length,
-          });
+          await events.append(
+            versionEventKey(versionLabel),
+            'version.regression_detected',
+            'zelto',
+            {
+              version: versionLabel,
+              previousVersion,
+              regressed: report.regressed.length,
+              degraded: report.degraded.length,
+              missing: report.missing.length,
+              fixed: report.fixed.length,
+            },
+          );
 
           if (!args.includes('--accept-regression')) {
             f.out('');
-            f.out(`❌ 版本 ${versionLabel} 相对版本 ${previousVersion} 有回归 —— 状态保持 in_progress`);
+            f.out(
+              `❌ 版本 ${versionLabel} 相对版本 ${previousVersion} 有回归 —— 状态保持 in_progress`,
+            );
             f.out(renderRegression(report));
             f.out('');
-            f.out('👉 修好回归，或显式接受这次回归：zelto version deliver ' + versionLabel + ' --accept-regression');
+            f.out(
+              '👉 修好回归，或显式接受这次回归：zelto version deliver ' +
+                versionLabel +
+                ' --accept-regression',
+            );
             return 1;
           }
 
           f.out('');
           f.out('⚠️  已显式接受本次回归：');
           f.out(renderRegression(report));
-          await events.append(versionEventKey(versionLabel), 'version.regression_detected', 'zelto', {
-            version: versionLabel,
-            previousVersion,
-            regressed: report.regressed.length,
-            degraded: report.degraded.length,
-            missing: report.missing.length,
-            fixed: report.fixed.length,
-            accepted: true,
-          });
+          await events.append(
+            versionEventKey(versionLabel),
+            'version.regression_detected',
+            'zelto',
+            {
+              version: versionLabel,
+              previousVersion,
+              regressed: report.regressed.length,
+              degraded: report.degraded.length,
+              missing: report.missing.length,
+              fixed: report.fixed.length,
+              accepted: true,
+            },
+          );
         }
       }
 
@@ -1507,7 +1669,7 @@ register('version', async (args) => {
     const nextVersion = targetPlan.versions.find((v) => v.status === 'planned');
     if (nextVersion) {
       const depsReady = nextVersion.dependsOn.every((dep) => {
-        const dv = targetPlan!.versions.find((v) => v.version === dep);
+        const dv = targetPlan?.versions.find((v) => v.version === dep);
         return dv && (dv.status === 'integrated' || dv.status === 'delivered');
       });
       if (depsReady) {
@@ -1521,13 +1683,19 @@ register('version', async (args) => {
   if (subcmd === 'start') {
     const versionLabel = args[1];
     if (!versionLabel || versionLabel.startsWith('--')) {
-      f.error('USAGE', 'Usage: zelto version start <version-label> [--plan <plan-id>] [--retry-failed]');
+      f.error(
+        'USAGE',
+        'Usage: zelto version start <version-label> [--plan <plan-id>] [--retry-failed]',
+      );
       return 1;
     }
     if (!validateVersionLabelArg(versionLabel, f)) return 1;
 
     if (args.includes('--auto')) {
-      f.error('INVALID_ARGS', 'zelto version start --auto 已移除：签字必须由人行使（AGENTS.md 禁区：一键批准 / 自动合并）。');
+      f.error(
+        'INVALID_ARGS',
+        'zelto version start --auto 已移除：签字必须由人行使（AGENTS.md 禁区：一键批准 / 自动合并）。',
+      );
       f.out('   请逐个签字：zelto sign <slice-id> --approve');
       return 1;
     }
@@ -1572,7 +1740,10 @@ register('version', async (args) => {
     for (const dep of version.dependsOn) {
       const depVersion = targetPlan.versions.find((v) => v.version === dep);
       if (depVersion && depVersion.status !== 'integrated' && depVersion.status !== 'delivered') {
-        f.error('BLOCKED', `Dependency ${dep} is not yet integrated (status: ${depVersion.status}).`);
+        f.error(
+          'BLOCKED',
+          `Dependency ${dep} is not yet integrated (status: ${depVersion.status}).`,
+        );
         return 1;
       }
     }
@@ -1647,8 +1818,16 @@ register('version', async (args) => {
         continue;
       }
 
-      if (existing && existing.state !== 'draft' && existing.state !== 'clarifying' && existing.state !== 'frozen') {
-        f.error('INVALID_STATE', `"${sliceDef.id}" 处于 ${existing.state}，不能直接开跑。先处理它（zelto resume / zelto abandon）。`);
+      if (
+        existing &&
+        existing.state !== 'draft' &&
+        existing.state !== 'clarifying' &&
+        existing.state !== 'frozen'
+      ) {
+        f.error(
+          'INVALID_STATE',
+          `"${sliceDef.id}" 处于 ${existing.state}，不能直接开跑。先处理它（zelto resume / zelto abandon）。`,
+        );
         return 1;
       }
 
@@ -1688,7 +1867,9 @@ register('version', async (args) => {
         // 正式规格不存在 → 生成**草稿**，等人确认（ADR-034）。
         // 这一片不冻结：追溯的出处必须是人确认过的规格，而不是工具刚写的东西。
         const draft = await createSpecDraft(sliceDef.id);
-        f.out(`  📝 "${sliceDef.id}" 还没有确认过的规格 —— 已生成草稿：${draft?.path ?? '(生成失败)'}`);
+        f.out(
+          `  📝 "${sliceDef.id}" 还没有确认过的规格 —— 已生成草稿：${draft?.path ?? '(生成失败)'}`,
+        );
         pendingConfirm.push(sliceDef.id);
         continue;
       }
@@ -1713,7 +1894,10 @@ register('version', async (args) => {
           await sliceStore.write(sliceData);
         }
         if (gate.blocking.length > 0) {
-          f.error('BLOCKED', `"${sliceDef.id}" 追溯不合格，拒绝冻结：${gate.blocking.map((v) => v.message).join('；')}`);
+          f.error(
+            'BLOCKED',
+            `"${sliceDef.id}" 追溯不合格，拒绝冻结：${gate.blocking.map((v) => v.message).join('；')}`,
+          );
           return 1;
         }
 
@@ -1870,8 +2054,8 @@ register('version', async (args) => {
   f.error(
     'USAGE',
     'Usage: zelto version status | zelto version start <ver> [--plan <id>] | ' +
-    'zelto version deliver <ver> [--plan <id>] | zelto version adopt <ver> [--plan <id>] | ' +
-    'zelto version ship <ver> [--plan <id>] | zelto version cleanup <ver>',
+      'zelto version deliver <ver> [--plan <id>] | zelto version adopt <ver> [--plan <id>] | ' +
+      'zelto version ship <ver> [--plan <id>] | zelto version cleanup <ver>',
   );
   return 1;
 });

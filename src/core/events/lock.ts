@@ -14,7 +14,15 @@
 //
 // C1: 锁文件是**临时协调物**，不是状态 —— 持有即释放，陈旧即自愈。
 
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 /**
@@ -126,14 +134,11 @@ function ageOfFile(lockPath: string): number {
  * @param eventFile 要保护的事件文件路径
  * @param options 超时与陈旧阈值
  */
-export function acquireEventLock(
-  eventFile: string,
-  options: LockOptions = {},
-): LockHandle | null {
+export function acquireEventLock(eventFile: string, options: LockOptions = {}): LockHandle | null {
   const staleMs = options.staleMs ?? STALE_LOCK_MS;
   const timeoutMs = options.timeoutMs ?? 5_000;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
-  const sync = options.sync ?? true;
+  const _sync = options.sync ?? true;
 
   const lockPath = lockPathFor(eventFile);
   const deadline = Date.now() + timeoutMs;

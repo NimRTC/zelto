@@ -24,8 +24,8 @@ the acceptance checks frozen alongside that spec.
 - **Gates you can't argue with.** The deterministic layer never calls a model. Acceptance
   checks are frozen with the spec, so an agent cannot make a gate pass by editing the test.
 - **Agent-agnostic by construction.** Policy and gate decisions live in zelto, not in the
-  harness. Two executors today: `claude-agent` (CLI spawn, default) and `claude-agent-sdk`
-  (opt in with `--adapter claude-agent-sdk`); others plug in as adapters.
+  harness. Four executors today: `claude-agent` (CLI spawn, default), `claude-agent-sdk`,
+  `cursor-agent`, and `acp` (opt in with `--adapter <name>`); others plug in as adapters.
 - **Everything is a file.** Slices, events, locks — no daemon, no database, no account.
   `grep` and `git log` are your audit tools.
 - **Planning you can review in one screen.** `zelto require|design|plan show <id>` prints
@@ -114,9 +114,10 @@ Protected paths are hard-coded outside policy reach, and `core/` has zero third-
 ## Status
 
 - **Pre-1.0.** CLI flags, config schema, and event format may change without migration.
-- **Two executors, default included.** `claude-agent` (CLI spawn) is the default; `claude-agent-sdk`
-  is opt-in via `--adapter claude-agent-sdk`. The policy/gate layer is harness-agnostic,
-  but claiming more harnesses before the adapters exist would be a lie.
+- **Four executors, default included.** `claude-agent` (CLI spawn) is the default;
+  `claude-agent-sdk`, `cursor-agent`, and `acp` are opt-in via `--adapter <name>`.
+  The policy/gate layer is harness-agnostic — every executor goes through the same
+  write-set reservation and write-boundary audit.
 - **Install from npm.** `npm i -g zelto@0.7.1` gives you this version's CLI.
   `0.6.0` is superseded (its README wrongly said "not yet on npm"). For development,
   install from source:
@@ -220,7 +221,7 @@ zelto/
 │   │   ├── commands/   slice/pipeline/governance/panoramic command groups
 │   │   └── policy/     policy CLI entry
 │   ├── hook/           standalone verdict process (git hooks / CI gate)
-│   ├── adapters/       executor adapters (`claude-agent` default, `claude-agent-sdk` opt-in)
+│   ├── adapters/       4 executors (`claude-agent` default; `claude-agent-sdk`, `cursor-agent`, `acp`)
 │   └── llm/            passage B only: drafts and suggestions, never verdicts
 ├── contracts/schemas/  JSON Schema source of truth
 ├── policy/             policy.yaml + lock.json

@@ -14,7 +14,7 @@
 // 读**只**从 `.zelto/` 读（那是运行时真源）；写**同时**写两份。
 // 两份不做双向同步 —— 那会让「谁是权威」变成一个新问题。
 
-import { readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteText } from '../io/atomic-write.js';
 import type { VersionPlan, VersionStatus, VersionSummary } from './types.js';

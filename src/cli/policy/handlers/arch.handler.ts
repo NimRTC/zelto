@@ -26,7 +26,6 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { atomicWriteText } from '../../../core/io/atomic-write.js';
-import { validateArchGuardRule } from '../../../core/policy/validator.js';
 import {
   appendToSection,
   hasSection,
@@ -35,6 +34,7 @@ import {
   replaceSectionEntry,
 } from '../../../core/policy/section-editor.js';
 import type { ArchGuardRule, Decision } from '../../../core/policy/types.js';
+import { validateArchGuardRule } from '../../../core/policy/validator.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -204,13 +204,7 @@ export async function editArchGuard(options: ArchEditOptions): Promise<ArchHandl
     return { success: false, kind, errors, arch: current, anchorNeedsUpdate: false };
   }
 
-  const updatedYaml = replaceSectionEntry(
-    yaml,
-    'arch',
-    'kind',
-    kind,
-    buildArchBlock(updatedRule),
-  );
+  const updatedYaml = replaceSectionEntry(yaml, 'arch', 'kind', kind, buildArchBlock(updatedRule));
   // ADR-082：写失败或内容没变 → 不能报告成功。
   try {
     const changed = await writePolicyYaml(updatedYaml);
@@ -410,7 +404,10 @@ function readField(block: string[], field: string): string | undefined {
     const trimmed = line.trim();
     if (!trimmed.startsWith(prefix)) continue;
     const value = trimmed.slice(prefix.length).trim();
-    if (value.length >= 2 && ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))) {
+    if (
+      value.length >= 2 &&
+      ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))
+    ) {
       return value.slice(1, -1);
     }
     return value;

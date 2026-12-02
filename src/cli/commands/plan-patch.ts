@@ -23,11 +23,6 @@
 // C4: 事件是追溯的唯一证据载体 —— 这次修正也必须留痕。
 
 import { createInterface } from 'node:readline';
-import { VersionStore } from '../../core/version/store.js';
-import {
-  formatPlanCopyRefresh,
-  refreshPlanCopiesIntoAllVersionWorkspaces,
-} from '../../core/version/plan-copy.js';
 import {
   applyPlanPatch,
   findDuplicateSliceIds,
@@ -35,9 +30,14 @@ import {
   type SlicePatch,
   type VersionPatch,
 } from '../../core/version/patch.js';
+import {
+  formatPlanCopyRefresh,
+  refreshPlanCopiesIntoAllVersionWorkspaces,
+} from '../../core/version/plan-copy.js';
+import { VersionStore } from '../../core/version/store.js';
 import type { VersionSlice } from '../../core/version/types.js';
-import { register, events, ZELTO_DIR } from './shared.js';
 import { getDefaultFormatter } from '../output-formatter.js';
+import { events, register, ZELTO_DIR } from './shared.js';
 
 const f = getDefaultFormatter();
 
@@ -117,7 +117,10 @@ function parsePlanPatch(args: string[]): PlanPatch {
   if (dependsOn.length > 0) v.dependsOn = splitPatterns(dependsOn);
 
   const status = optionValue(args, '--status');
-  if (status !== undefined && ['planned', 'in_progress', 'integrated', 'delivered'].includes(status)) {
+  if (
+    status !== undefined &&
+    ['planned', 'in_progress', 'integrated', 'delivered'].includes(status)
+  ) {
     v.status = status as VersionPatch['status'];
   }
 
@@ -245,7 +248,6 @@ function parsePlanPatch(args: string[]): PlanPatch {
       if (!value || value.startsWith('--')) continue;
       current.patch.note = value;
       i++;
-      continue;
     }
   }
 
@@ -281,13 +283,19 @@ function parsePlanPatch(args: string[]): PlanPatch {
 export async function planPatch(args: string[]): Promise<number> {
   const id = args[0];
   if (!id || id.startsWith('--')) {
-    f.error('USAGE', 'Usage: zelto plan patch <plan-id> --version <v> [--add-slice <id> ...] [--remove-slice <id>] [--move-slice <id> --from <version>] [--remove-version] [--slice <id> --write <p> ... --slice-state <s> --slice-note <text>] [--tag <name|none>] [--base-commit <sha|none>]');
+    f.error(
+      'USAGE',
+      'Usage: zelto plan patch <plan-id> --version <v> [--add-slice <id> ...] [--remove-slice <id>] [--move-slice <id> --from <version>] [--remove-version] [--slice <id> --write <p> ... --slice-state <s> --slice-note <text>] [--tag <name|none>] [--base-commit <sha|none>]',
+    );
     return 1;
   }
 
   const patch = parsePlanPatch(args);
   if (patch.versions.length === 0) {
-    f.error('USAGE', 'Nothing to patch. Use --version <v> with --add-slice / --remove-slice / --slice.');
+    f.error(
+      'USAGE',
+      'Nothing to patch. Use --version <v> with --add-slice / --remove-slice / --slice.',
+    );
     return 1;
   }
 
@@ -303,7 +311,10 @@ export async function planPatch(args: string[]): Promise<number> {
   // 「写入之前要不要问人」判定得比预演早 —— 预演本身不需要确认。
   const interactive = !args.includes('--yes');
   if (interactive && !args.includes('--info') && !process.stdin.isTTY) {
-    f.error('NOT_TTY', 'Not a TTY — cannot ask for confirmation. Re-run with --yes to apply without prompting.');
+    f.error(
+      'NOT_TTY',
+      'Not a TTY — cannot ask for confirmation. Re-run with --yes to apply without prompting.',
+    );
     return 1;
   }
 
@@ -339,7 +350,10 @@ export async function planPatch(args: string[]): Promise<number> {
   // 在这里查出来比在合并时炸掉好。
   const duplicates = findDuplicateSliceIds(patched);
   if (duplicates.length > 0) {
-    f.error('DUPLICATE', `Slice id(s) appear in more than one version: ${duplicates.join(', ')}. Fix before applying.`);
+    f.error(
+      'DUPLICATE',
+      `Slice id(s) appear in more than one version: ${duplicates.join(', ')}. Fix before applying.`,
+    );
     return 1;
   }
 

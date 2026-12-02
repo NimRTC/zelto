@@ -9,21 +9,22 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { EventStream } from '../../core/events/stream.js';
-import type { MergePhase, MergePlan } from '../../core/sched/merge.js';
-import {
-  isZeltoManagedSpecPath,
-  isZeltoStatePath,
-} from '../../core/project/managed-paths.js';
-import { parsePorcelainStatus, isSubmoduleOnlyDirty, isSubmodulePointerMismatch } from '../../core/sched/audit.js';
-import { clearUntrackedManagedSpecs } from '../../core/project/untracked-specs.js';
 import { isUntouchedAcceptanceSkeleton } from '../../core/project/managed-acceptance.js';
+import { isZeltoManagedSpecPath, isZeltoStatePath } from '../../core/project/managed-paths.js';
+import { clearUntrackedManagedSpecs } from '../../core/project/untracked-specs.js';
+import {
+  isSubmoduleOnlyDirty,
+  isSubmodulePointerMismatch,
+  parsePorcelainStatus,
+} from '../../core/sched/audit.js';
+import type { MergePhase, MergePlan } from '../../core/sched/merge.js';
+import { SliceStore } from '../../core/slice/store.js';
 import {
   branchOfVersion,
   readVersionPlans,
   resolveSliceOwnership,
 } from '../../core/version/branch.js';
 import { VersionStore } from '../../core/version/store.js';
-import { SliceStore } from '../../core/slice/store.js';
 import { pathDiffersFromAnyRef } from './version-runtime.js';
 
 /** 参与合并的切片信息 */
@@ -234,7 +235,11 @@ export function isStaleBase(
  *
  * ref 是分支的祖先 → 分支可以快进；否则两条历史已分叉。
  */
-export function canFastForward(branch: string, repoRoot: string, targetRef: string = 'HEAD'): boolean {
+export function canFastForward(
+  branch: string,
+  repoRoot: string,
+  targetRef: string = 'HEAD',
+): boolean {
   return git(['merge-base', '--is-ancestor', targetRef, branch], repoRoot).ok;
 }
 
@@ -472,13 +477,17 @@ export async function executeMergePlan(
     }
 
     if (submoduleDirtyOnly.length > 0) {
-      log(`  ℹ️  ${submoduleDirtyOnly.length} 个 submodule 只有内部脏标记（指针未变，不影响合并）：`);
+      log(
+        `  ℹ️  ${submoduleDirtyOnly.length} 个 submodule 只有内部脏标记（指针未变，不影响合并）：`,
+      );
       for (const m of submoduleDirtyOnly.slice(0, 5)) log(`     ${m}`);
       if (submoduleDirtyOnly.length > 5) log('     …');
     }
 
     if (submodulePointerMismatch.length > 0) {
-      log(`  ℹ️  ${submodulePointerMismatch.length} 个 submodule 的指针与 index 记录不一致（与本次合并无关，不影响合并）：`);
+      log(
+        `  ℹ️  ${submodulePointerMismatch.length} 个 submodule 的指针与 index 记录不一致（与本次合并无关，不影响合并）：`,
+      );
       for (const m of submodulePointerMismatch.slice(0, 5)) log(`     ${m}`);
       if (submodulePointerMismatch.length > 5) log('     …');
     }
@@ -541,7 +550,9 @@ export async function executeMergePlan(
       if (cleanup.backups.length > 0) {
         // ZD-056：内容不一致时「保留工作区副本」让 git merge 必然失败 ——
         // 工作区那份是更早的冻结版，分支版才是本切片的产物。先备份再让位。
-        log(`  ℹ️  ${cleanup.backups.length} 个规格文件副本与 ${ref} 不同（工作区是更早的冻结版），已备份后以分支版为准：`);
+        log(
+          `  ℹ️  ${cleanup.backups.length} 个规格文件副本与 ${ref} 不同（工作区是更早的冻结版），已备份后以分支版为准：`,
+        );
         for (const b of cleanup.backups.slice(0, 5)) log(`     ${b.path}`);
         if (cleanup.backups.length > 5) log('     …');
       }
@@ -571,7 +582,9 @@ export async function executeMergePlan(
   for (const phase of plan.phases) {
     if (phase.strategy === 'manual' || phase.strategy === 'rebase_onto') {
       log(`  ⏭️  Phase ${phase.phase}: 策略 "${phase.strategy}" 不自动执行，需人工处理。`);
-      log(`     手动合并：git merge ${phase.slices.map((id) => byId.get(id)?.branch ?? id).join(' ')}`);
+      log(
+        `     手动合并：git merge ${phase.slices.map((id) => byId.get(id)?.branch ?? id).join(' ')}`,
+      );
       continue;
     }
     await executePhase(
@@ -720,7 +733,11 @@ async function syncVersionPlanAfterMerge(ctx: {
     if (!allIn) continue;
 
     version.status = 'integrated';
-    await new VersionStore(join(repoRoot, '.zelto')).updateVersionStatus(plan.id, version.version, 'integrated');
+    await new VersionStore(join(repoRoot, '.zelto')).updateVersionStatus(
+      plan.id,
+      version.version,
+      'integrated',
+    );
     ctx.log(`  ℹ️  版本 ${version.version} 的切片已全部合入 ${ctx.targetLabel} → 状态 integrated`);
 
     try {
@@ -792,7 +809,10 @@ async function executePhase(
 
     // 基点漂移检测：base 不再等于目标 ref → 目标分支已前进（ADR-056 §3.3）
     const stale = isStaleBase(info.baseCommit, targetDir, targetRef);
-    const ff = phase.strategy === 'sequential_ff' && !stale && canFastForward(info.branch, targetDir, targetRef);
+    const ff =
+      phase.strategy === 'sequential_ff' &&
+      !stale &&
+      canFastForward(info.branch, targetDir, targetRef);
     const useMergeCommit = phase.strategy === 'merge_commit' || !ff;
 
     if (stale) {
@@ -847,7 +867,9 @@ async function executePhase(
           log(`       1) 删除副本（zelto 管理的规格，分支上的版本才是正式产物）：`);
           log(`          git -C "${targetDir}" clean -f -- ${blocked.slice(0, 5).join(' ')}`);
           log(`       2) 保留副本内容（先手工备份），再删除：`);
-          log(`          cp "${blocked[0]}" /tmp/ && git -C "${targetDir}" clean -f -- ${blocked[0]}`);
+          log(
+            `          cp "${blocked[0]}" /tmp/ && git -C "${targetDir}" clean -f -- ${blocked[0]}`,
+          );
           return;
         }
       }
@@ -865,6 +887,8 @@ async function executePhase(
       mergeCommit: refCommit(targetDir, targetRef) ?? headCommit(targetDir),
       target: targetLabel,
     });
-    log(`  ✅ ${id} 已合入${targetLabel === 'main' ? '' : ` ${targetLabel}`}（${useMergeCommit ? '合并提交' : 'fast-forward'}）`);
+    log(
+      `  ✅ ${id} 已合入${targetLabel === 'main' ? '' : ` ${targetLabel}`}（${useMergeCommit ? '合并提交' : 'fast-forward'}）`,
+    );
   }
 }

@@ -116,7 +116,7 @@ export interface ScopeMatch {
  */
 export function parseScopeConfig(block: string): ScopeConfig | null {
   const rules: ScopeRule[] = [];
-  let fallback: 'full' = 'full';
+  const fallback: 'full' = 'full';
 
   const lines = block.split('\n');
   let inRules = false;
@@ -125,7 +125,7 @@ export function parseScopeConfig(block: string): ScopeConfig | null {
   let currentIndent = 0;
 
   const flush = (): void => {
-    if (current && current.match && current.labels.length > 0) {
+    if (current?.match && current.labels.length > 0) {
       rules.push({ match: current.match, labels: current.labels });
     }
     current = null;
@@ -150,7 +150,7 @@ export function parseScopeConfig(block: string): ScopeConfig | null {
       if (raw2 && raw2 !== 'full') {
         throw new Error(
           `gate.scope.fallback 只认识 "full"（收到 "${raw2}"）。` +
-          `不认识的取值一律不猜 —— 静默按 full 处理会掩盖配置错误。`,
+            `不认识的取值一律不猜 —— 静默按 full 处理会掩盖配置错误。`,
         );
       }
       continue;
@@ -188,7 +188,6 @@ export function parseScopeConfig(block: string): ScopeConfig | null {
       }
       if (indent <= currentIndent) continue;
       current.match = stripQuotes(trimmed.slice(6).trim());
-      continue;
     }
   }
   flush();
@@ -467,7 +466,7 @@ export function selectScopedTestNames(
   jsonText: string,
   labels: string[],
 ): { names: string[]; total: number } | null {
-  if (!jsonText || !jsonText.trim()) return null;
+  if (!jsonText?.trim()) return null;
   if (labels.length === 0) return null;
 
   let parsed: unknown;

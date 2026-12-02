@@ -11,22 +11,25 @@
 
 import { join } from 'node:path';
 import { SignManager, type SignRequest } from '../../core/gate/sign.js';
+import { buildBranchIndex } from '../../core/git/facts.js';
 import {
   collectPendingFacts,
-  rankPending,
   groupPending,
-  topPending,
   type PendingItem,
   type PendingSource,
+  rankPending,
+  topPending,
 } from '../../core/pending/index.js';
-import { buildBranchIndex } from '../../core/git/facts.js';
-import { store, events, ZELTO_DIR, worktreeManager } from './shared.js';
+import { events, store, worktreeManager, ZELTO_DIR } from './shared.js';
 
 /** 一条待办（CLI 侧对外的形状 —— 与 core 的 PendingItem 同构）。 */
-export type { PendingItem, PendingKind } from '../../core/pending/index.js';
-
 /** 各类待办的原始事实 —— 与 core 的 PendingFacts 同构。 */
-export type { PendingFacts, PendingFact } from '../../core/pending/index.js';
+export type {
+  PendingFact,
+  PendingFacts,
+  PendingItem,
+  PendingKind,
+} from '../../core/pending/index.js';
 
 /**
  * 收集 CLI 侧的全部待办事实。

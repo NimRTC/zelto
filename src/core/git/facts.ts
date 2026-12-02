@@ -173,27 +173,20 @@ export interface RefTree {
 }
 
 /** 取某个 ref 的文件树（按 ref 缓存 —— 同一轮里同一 ref 只查一次）。 */
-export function refTree(
-  cache: Map<string, RefTree>,
-  ref: string,
-  repoRoot: string,
-): RefTree {
+export function refTree(cache: Map<string, RefTree>, ref: string, repoRoot: string): RefTree {
   const hit = cache.get(ref);
   if (hit) return hit;
 
   const files = new Set<string>();
   const dirs = new Set<string>();
-  const res = git(
-    ['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', ref],
-    repoRoot,
-  );
+  const res = git(['-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', ref], repoRoot);
   if (res.ok) {
     for (const raw of res.stdout.split('\n')) {
       const f = raw.trim();
       if (!f) continue;
       files.add(f);
       const parts = f.split('/');
-      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/') + '/');
+      for (let i = 1; i < parts.length; i++) dirs.add(`${parts.slice(0, i).join('/')}/`);
     }
   }
   const tree: RefTree = { files, dirs };
@@ -301,15 +294,7 @@ export function deletedPathsInRef(
 
   const paths = new Set<string>();
   const res = git(
-    [
-      '-c',
-      'core.quotePath=false',
-      'log',
-      '--diff-filter=D',
-      '--name-only',
-      '--format=',
-      ref,
-    ],
+    ['-c', 'core.quotePath=false', 'log', '--diff-filter=D', '--name-only', '--format=', ref],
     repoRoot,
   );
   if (res.ok) {

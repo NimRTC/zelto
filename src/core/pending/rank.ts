@@ -9,7 +9,7 @@
 //
 // 优先级表见 `types.ts` 的注释 —— 每一条都有理由，不是拍脑袋。
 
-import type { PendingFacts, PendingItem, PendingKind, PendingFact } from './types.js';
+import type { PendingFact, PendingFacts, PendingItem, PendingKind } from './types.js';
 
 /** 各类别的排序权重 —— 与 `types.ts` 的优先级表一一对应。 */
 export const PENDING_PRIORITY: Record<PendingKind, number> = {
@@ -133,6 +133,9 @@ export function rankPending(facts: PendingFacts): PendingItem[] {
         prepare: f.prepare,
         action: f.action,
         reason: f.reason ?? '',
+        // `then` 是领域字段（「紧接着的第二步」），不是 Promise 的 thenable ——
+        // 这条记录是纯数据，全程同步读取，不进任何 `await`/`.then()` 链。
+        // biome-ignore lint/suspicious/noThenProperty: 领域字段「紧接着的第二步」，非 thenable
         ...(f.then ? { then: f.then } : {}),
         ...(f.scope ? { scope: f.scope } : {}),
         ...(f.label !== undefined ? { label: f.label } : {}),
@@ -176,7 +179,12 @@ export function groupPending(items: PendingItem[]): Array<{
   priority: number;
   items: PendingItem[];
 }> {
-  const groups: Array<{ kind: PendingKind; label: string; priority: number; items: PendingItem[] }> = [];
+  const groups: Array<{
+    kind: PendingKind;
+    label: string;
+    priority: number;
+    items: PendingItem[];
+  }> = [];
   const byKind = new Map<PendingKind, PendingItem[]>();
   for (const item of items) {
     const list = byKind.get(item.kind) ?? [];

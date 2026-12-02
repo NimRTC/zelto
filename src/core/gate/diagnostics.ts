@@ -171,7 +171,9 @@ function parseCtest(output: string): GateFailureExtraction {
     }
     if (inFailedBlock) {
       // 清单行形如 `  1234 - VideoCapture.SwitchDevice (Failed)`
-      const m = line.match(/^\s*(\d+)\s*-\s*(.+?)\s*\((?:Failed|Timeout|Not Run|Exception|Subprocess aborted|[^)]*)\)\s*$/i);
+      const m = line.match(
+        /^\s*(\d+)\s*-\s*(.+?)\s*\((?:Failed|Timeout|Not Run|Exception|Subprocess aborted|[^)]*)\)\s*$/i,
+      );
       if (m) {
         failedNames.push(m[2].trim());
         continue;
@@ -190,7 +192,9 @@ function parseCtest(output: string): GateFailureExtraction {
   // 2) 逐行 `N/M Test #N: <name> ...***Failed` 也记一份（清单缺失时的兜底）。
   const failedMarkers = new Set<string>();
   for (const line of lines) {
-    const m = line.match(/Test\s+#?\d+:\s*(.+?)\s*\.*\s*\*{2,}(Failed|Timeout|Exception|Subprocess aborted|SEGFAULT|SIGSEGV|[A-Z]+)\b/i);
+    const m = line.match(
+      /Test\s+#?\d+:\s*(.+?)\s*\.*\s*\*{2,}(Failed|Timeout|Exception|Subprocess aborted|SEGFAULT|SIGSEGV|[A-Z]+)\b/i,
+    );
     if (m) failedMarkers.add(m[1].trim());
   }
 
@@ -412,12 +416,16 @@ function parseNodeSpec(output: string): GateFailureExtraction {
       const l = lines[j];
       // 顶层标记（无缩进）结束本段
       if (/^\s*[✔✖✗×]/.test(l) && !/^\s{2,}/.test(l)) break;
-      if (/^\s*(?:ℹ|#)\s*(pass|fail|tests|suites|duration|cancelled|skipped|todo)\b/i.test(l)) break;
+      if (/^\s*(?:ℹ|#)\s*(pass|fail|tests|suites|duration|cancelled|skipped|todo)\b/i.test(l))
+        break;
       body.push(l);
     }
     // 取断言消息：优先含 AssertionError / Error 的行，否则取非空首行。
     const nonEmpty = body.map((l) => l.trimEnd()).filter((l) => l.trim().length > 0);
-    let message = nonEmpty.find((l) => /(?:AssertionError|Error|throw|expected|but got)/i.test(l)) ?? nonEmpty[0] ?? '';
+    let message =
+      nonEmpty.find((l) => /(?:AssertionError|Error|throw|expected|but got)/i.test(l)) ??
+      nonEmpty[0] ??
+      '';
     message = message.trim();
     const loc = nonEmpty.join('\n').match(/((?:file:\/\/)?[^\s()]+\.(?:m?[jt]s):\d+:\d+)/);
     failures.push({
@@ -556,7 +564,9 @@ function pickAssertionLines(lines: string[]): string[] {
     const t = l.trim();
     if (t.length === 0) continue;
     if (
-      /(?:assert|expect|error|fail|throw|exception|mismatch|does not|expected|actual|but got|which is)/i.test(t) ||
+      /(?:assert|expect|error|fail|throw|exception|mismatch|does not|expected|actual|but got|which is)/i.test(
+        t,
+      ) ||
       /^\s*(?:expected|actual|received|value of|which is)\b/i.test(t) ||
       /[^\s:]+\.(?:c|cc|cpp|cxx|h|hpp|m?[jt]sx?):\d+/.test(t)
     ) {
@@ -688,7 +698,7 @@ const CTEST_EXEC_EXTENSIONS = new Set(['exe', 'cmd', 'bat', 'com', 'sh']);
  *
  * 没扩展名（`/usr/bin/ctest`）也算工具 —— POSIX 下 ctest 就是无扩展名的。
  */
-function isPathToCtestTool(prefix: string, token: string): boolean {
+function isPathToCtestTool(_prefix: string, token: string): boolean {
   const dot = token.indexOf('.');
   if (dot < 0) return true; // 无扩展名 —— POSIX 的 ctest
   const ext = token.slice(dot + 1).toLowerCase();

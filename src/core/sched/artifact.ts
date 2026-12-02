@@ -11,12 +11,12 @@ import { pathMatches } from './paths.js';
  * Categories of artifacts.
  */
 export type ArtifactCategory =
-  | 'type_definition'  // .d.ts, interfaces, types.ts
-  | 'api_contract'     // API routes, handler signatures
-  | 'schema'           // JSON Schema, data contracts
-  | 'config'           // configuration files
-  | 'test_fixture'     // test fixtures, mocks
-  | 'documentation';   // documentation files
+  | 'type_definition' // .d.ts, interfaces, types.ts
+  | 'api_contract' // API routes, handler signatures
+  | 'schema' // JSON Schema, data contracts
+  | 'config' // configuration files
+  | 'test_fixture' // test fixtures, mocks
+  | 'documentation'; // documentation files
 
 /**
  * Mapping from file pattern to logical artifact.

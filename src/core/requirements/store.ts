@@ -1,7 +1,7 @@
 // RequirementStore — file-based persistence for requirement documents
 // Stored as Markdown files in .zelto/requirements/<id>.md with YAML frontmatter
 
-import { readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteText } from '../io/atomic-write.js';
 import type { RequirementDoc, RequirementStatus, RequirementSummary } from './types.js';

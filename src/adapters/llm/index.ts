@@ -47,9 +47,7 @@ export class DeepSeekAdapter implements LlmAdapter {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => 'unknown error');
-      throw new Error(
-        `DeepSeek API error (${response.status}): ${errorText}`,
-      );
+      throw new Error(`DeepSeek API error (${response.status}): ${errorText}`);
     }
 
     const json = (await response.json()) as {

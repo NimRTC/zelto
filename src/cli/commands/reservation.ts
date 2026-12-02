@@ -8,11 +8,7 @@
 // `zelto reservation reap` 按 pid 判定僵尸预约并清理。
 
 import { resolve } from 'node:path';
-import {
-  ReservationStore,
-  isProcessAlive,
-  reapStaleReservations,
-} from '../../core/sched/index.js';
+import { isProcessAlive, ReservationStore, reapStaleReservations } from '../../core/sched/index.js';
 import { events } from './shared.js';
 
 function store(): ReservationStore {
@@ -92,7 +88,8 @@ export async function reservationCommand(args: string[]): Promise<number> {
         return 1;
       }
       await events.append(target, 'reservation.released', 'cli', {
-        sliceId: target, reason: 'manual release',
+        sliceId: target,
+        reason: 'manual release',
       });
       console.log(`✅ Released reservation for "${target}".`);
       return 0;
@@ -106,7 +103,8 @@ export async function reservationCommand(args: string[]): Promise<number> {
       }
       for (const id of reaped) {
         await events.append(id, 'reservation.released', 'cli', {
-          sliceId: id, reason: 'stale — owning process is gone',
+          sliceId: id,
+          reason: 'stale — owning process is gone',
         });
         console.log(`✅ Reaped stale reservation for "${id}".`);
       }

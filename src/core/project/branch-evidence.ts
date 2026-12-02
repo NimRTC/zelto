@@ -185,7 +185,7 @@ export const defaultAsyncGitProbe: AsyncGitProbe = {
   async readAtHeadMany(dir, relPaths) {
     const out = new Map<string, string | null>(relPaths.map((p) => [p, null]));
     if (relPaths.length === 0) return out;
-    const input = relPaths.map((p) => `HEAD:${p}`).join('\n') + '\n';
+    const input = `${relPaths.map((p) => `HEAD:${p}`).join('\n')}\n`;
     const r = await catFileBatch(dir, input);
     if (!r.ok) return out;
     let offset = 0;
@@ -207,10 +207,7 @@ export const defaultAsyncGitProbe: AsyncGitProbe = {
   },
 };
 
-const catFileBatch = (
-  cwd: string,
-  input: string,
-): Promise<{ ok: boolean; stdout: string }> =>
+const catFileBatch = (cwd: string, input: string): Promise<{ ok: boolean; stdout: string }> =>
   new Promise((resolve) => {
     let out = '';
     let settled = false;

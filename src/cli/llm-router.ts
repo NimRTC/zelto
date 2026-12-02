@@ -19,10 +19,7 @@ type CommandHandler = (args: string[]) => Promise<number>;
 /**
  * Translate user intent into a command plan using LLM.
  */
-async function translateIntent(
-  llm: LlmAdapter,
-  userInput: string,
-): Promise<RouterPlan> {
+async function translateIntent(llm: LlmAdapter, userInput: string): Promise<RouterPlan> {
   const prompt = `${COMMAND_ROUTER_PROMPT}\n\n用户输入：${userInput}`;
 
   const response = await llm.chat({
@@ -159,9 +156,9 @@ export async function routeAndExecute(
 
   for (const step of plan.steps) {
     stepIndex++;
-    const argsDisplay = step.args.map((a) =>
-      a.length > 60 ? a.slice(0, 60) + '...' : a,
-    ).join(' ');
+    const argsDisplay = step.args
+      .map((a) => (a.length > 60 ? a.slice(0, 60) + '...' : a))
+      .join(' ');
 
     console.log(`\n── Step ${stepIndex}: zelto ${step.command} ${argsDisplay} ──`);
 

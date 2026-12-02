@@ -1,4 +1,4 @@
-import type { Report } from "./report-generator.js";
+import type { Report } from './report-generator.js';
 
 /**
  * Renders a Report into a pretty-printed JSON string.

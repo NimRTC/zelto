@@ -2,9 +2,9 @@
 
 import type { LlmAdapter } from '../../core/ports/llm.js';
 import type { RequirementDoc } from '../../core/requirements/types.js';
-import { REQUIREMENTS_PROMPT } from '../prompts/requirements.js';
 import { REFINE_REQUIREMENTS_PROMPT } from '../prompts/refine-requirements.js';
-import { isPlaceholderTitle, fallbackTitleFrom } from './placeholder-title.js';
+import { REQUIREMENTS_PROMPT } from '../prompts/requirements.js';
+import { fallbackTitleFrom, isPlaceholderTitle } from './placeholder-title.js';
 
 export async function generateRequirements(
   llm: LlmAdapter,
@@ -34,9 +34,10 @@ export async function refineRequirements(
   currentSpec: string,
   feedback: string,
 ): Promise<Pick<RequirementDoc, 'title' | 'spec' | 'acceptanceCriteria'>> {
-  const prompt = REFINE_REQUIREMENTS_PROMPT
-    .replace('{{CURRENT_SPEC}}', currentSpec)
-    .replace('{{FEEDBACK}}', feedback);
+  const prompt = REFINE_REQUIREMENTS_PROMPT.replace('{{CURRENT_SPEC}}', currentSpec).replace(
+    '{{FEEDBACK}}',
+    feedback,
+  );
 
   const response = await llm.chat({
     messages: [

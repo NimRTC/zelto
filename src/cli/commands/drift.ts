@@ -7,10 +7,10 @@
  * C3: deterministic only — no model calls, no network
  */
 
-import { existsSync } from 'node:fs';
 import { execSync } from 'node:child_process';
-import { register, store, events, hashSpecFile } from './shared.js';
+import { existsSync } from 'node:fs';
 import { getDefaultFormatter } from '../output-formatter.js';
+import { events, hashSpecFile, register, store } from './shared.js';
 
 interface DriftIssue {
   type: string;
@@ -37,7 +37,11 @@ register('drift', async (args) => {
     if (slice.spec.frozenHash) {
       const currentHash = hashSpecFile(slice.spec.path);
       if (!currentHash) {
-        issues.push({ type: 'spec.missing', severity: 'error', message: `Spec file not found: ${slice.spec.path}` });
+        issues.push({
+          type: 'spec.missing',
+          severity: 'error',
+          message: `Spec file not found: ${slice.spec.path}`,
+        });
       } else if (currentHash !== slice.spec.frozenHash) {
         issues.push({
           type: 'spec.hash_mismatch',
@@ -91,10 +95,11 @@ register('drift', async (args) => {
     // 4. Check for uncommitted changes in write-set
     if (slice.writes.length > 0) {
       try {
-        const uncommitted = execSync(
-          `git status --porcelain -- ${slice.writes.join(' ')}`,
-          { encoding: 'utf-8', timeout: 5000, cwd: process.cwd() },
-        ).trim();
+        const uncommitted = execSync(`git status --porcelain -- ${slice.writes.join(' ')}`, {
+          encoding: 'utf-8',
+          timeout: 5000,
+          cwd: process.cwd(),
+        }).trim();
         if (uncommitted) {
           const lines = uncommitted.split('\n').filter(Boolean);
           issues.push({
@@ -113,7 +118,10 @@ register('drift', async (args) => {
     if (hasErrors !== slice.drift.detected) {
       slice.drift.detected = hasErrors;
       slice.drift.reason = hasErrors
-        ? issues.filter((i) => i.severity === 'error').map((i) => i.message).join('; ')
+        ? issues
+            .filter((i) => i.severity === 'error')
+            .map((i) => i.message)
+            .join('; ')
         : null;
       slice.drift.at = hasErrors ? new Date().toISOString() : null;
       await store.write(slice);
@@ -154,7 +162,9 @@ register('drift', async (args) => {
 
     const errorCount = issues.filter((i) => i.severity === 'error').length;
     const warningCount = issues.filter((i) => i.severity === 'warning').length;
-    f.out(`  Result:  ${errorCount > 0 ? `❌ ${errorCount} error(s)` : ''}${errorCount > 0 && warningCount > 0 ? ', ' : ''}${warningCount > 0 ? `⚠️ ${warningCount} warning(s)` : ''}${errorCount === 0 && warningCount === 0 ? '✅ No drift' : ''}`);
+    f.out(
+      `  Result:  ${errorCount > 0 ? `❌ ${errorCount} error(s)` : ''}${errorCount > 0 && warningCount > 0 ? ', ' : ''}${warningCount > 0 ? `⚠️ ${warningCount} warning(s)` : ''}${errorCount === 0 && warningCount === 0 ? '✅ No drift' : ''}`,
+    );
 
     return errorCount > 0 ? 1 : 0;
   } catch (err) {

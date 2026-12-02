@@ -5,13 +5,13 @@
  * C6: cli/policy/ 可依赖 core/，但 core/ 不得依赖 cli/policy/。
  */
 
-import type { PolicyRule } from "../../core/policy/types.js";
+import type { PolicyRule } from '../../core/policy/types.js';
 
 // ---------------------------------------------------------------------------
 // 输出模式
 // ---------------------------------------------------------------------------
 
-export type OutputFormat = "text" | "json";
+export type OutputFormat = 'text' | 'json';
 
 // ---------------------------------------------------------------------------
 // CLI 层类型（非 core 层概念，此处定义）
@@ -72,31 +72,31 @@ function formatJson(data: unknown, pretty = false): string {
 
 function formatRulesText(rules: PolicyRule[]): string {
   if (rules.length === 0) {
-    return "No policy rules defined.";
+    return 'No policy rules defined.';
   }
 
   const lines: string[] = [];
   for (const rule of rules) {
     lines.push(formatRuleOneLine(rule));
   }
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 function formatRuleOneLine(rule: PolicyRule): string {
   const action = rule.action;
-  const desc = rule.description || "(no description)";
-  const matchPath = rule.match?.path ?? "*";
+  const desc = rule.description || '(no description)';
+  const matchPath = rule.match?.path ?? '*';
   return `  [${rule.id}] ${action} — ${desc} (${matchPath})`;
 }
 
 function formatRuleDetail(rule: PolicyRule): string {
   const lines: string[] = [];
   lines.push(`Rule: ${rule.id}`);
-  lines.push(`  Description: ${rule.description || "(none)"}`);
+  lines.push(`  Description: ${rule.description || '(none)'}`);
   lines.push(`  Action:      ${rule.action}`);
-  lines.push(`  Match Path:  ${rule.match?.path ?? "(none)"}`);
-  lines.push(`  Operation:   ${rule.match?.operation ?? "(any)"}`);
-  lines.push(`  Harness:     ${rule.match?.harness ?? "(any)"}`);
+  lines.push(`  Match Path:  ${rule.match?.path ?? '(none)'}`);
+  lines.push(`  Operation:   ${rule.match?.operation ?? '(any)'}`);
+  lines.push(`  Harness:     ${rule.match?.harness ?? '(any)'}`);
   lines.push(`  Basis:       ${rule.basis}`);
   if (rule.guidance) {
     lines.push(`  Guidance:    ${rule.guidance}`);
@@ -104,43 +104,43 @@ function formatRuleDetail(rule: PolicyRule): string {
   if (rule.priority !== undefined) {
     lines.push(`  Priority:    ${rule.priority}`);
   }
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 function formatValidationText(result: ValidationResult): string {
   if (result.valid) {
-    return "Validation: PASSED";
+    return 'Validation: PASSED';
   }
 
-  const lines: string[] = ["Validation: FAILED"];
+  const lines: string[] = ['Validation: FAILED'];
   for (const err of result.errors) {
     lines.push(formatErrorOneLine(err));
   }
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 function formatErrorOneLine(error: ValidationError): string {
-  const code = error.code ? ` [${error.code}]` : "";
-  const path = error.path ? `${error.path}: ` : "";
+  const code = error.code ? ` [${error.code}]` : '';
+  const path = error.path ? `${error.path}: ` : '';
   return `  ✗ ${path}${error.message}${code}`;
 }
 
 function formatRecordsText(records: PolicyRecord[]): string {
   if (records.length === 0) {
-    return "No audit records found.";
+    return 'No audit records found.';
   }
 
   const lines: string[] = [];
   for (const rec of records) {
     lines.push(formatRecordOneLine(rec));
   }
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 function formatRecordOneLine(record: PolicyRecord): string {
-  const action = record.action ?? "unknown";
-  const ts = record.timestamp ? new Date(record.timestamp).toISOString() : "-";
-  const reason = record.reason ? ` — ${record.reason}` : "";
+  const action = record.action ?? 'unknown';
+  const ts = record.timestamp ? new Date(record.timestamp).toISOString() : '-';
+  const reason = record.reason ? ` — ${record.reason}` : '';
   return `  [${ts}] ${record.ruleId}: ${action}${reason}`;
 }
 
@@ -148,48 +148,41 @@ function formatRecordDetail(record: PolicyRecord): string {
   const lines: string[] = [];
   lines.push(`Record: ${record.id}`);
   lines.push(`  Rule:       ${record.ruleId}`);
-  lines.push(`  Action:     ${record.action ?? "unknown"}`);
-  lines.push(`  Timestamp:  ${record.timestamp ? new Date(record.timestamp).toISOString() : "-"}`);
+  lines.push(`  Action:     ${record.action ?? 'unknown'}`);
+  lines.push(`  Timestamp:  ${record.timestamp ? new Date(record.timestamp).toISOString() : '-'}`);
   if (record.reason) {
     lines.push(`  Reason:     ${record.reason}`);
   }
   if (record.changes && record.changes.length > 0) {
-    lines.push(`  Changes:    ${record.changes.join(", ")}`);
+    lines.push(`  Changes:    ${record.changes.join(', ')}`);
   }
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
-function formatCheckResultsText(
-  entries: CheckResultEntry[],
-  summary: CheckSummary,
-): string {
+function formatCheckResultsText(entries: CheckResultEntry[], summary: CheckSummary): string {
   const lines: string[] = [];
 
   if (entries.length === 0) {
-    lines.push("No matching rules found.");
-    return lines.join("\n");
+    lines.push('No matching rules found.');
+    return lines.join('\n');
   }
 
   for (const entry of entries) {
-    const icon = entry.matched
-      ? entry.rule.action === "deny"
-        ? "✗"
-        : "✓"
-      : "○";
+    const icon = entry.matched ? (entry.rule.action === 'deny' ? '✗' : '✓') : '○';
     const actionLabel = entry.rule.action;
     lines.push(
-      `  ${icon} [${entry.rule.id}] ${actionLabel} ${entry.matched ? "MATCHED" : "not matched"}`,
+      `  ${icon} [${entry.rule.id}] ${actionLabel} ${entry.matched ? 'MATCHED' : 'not matched'}`,
     );
     if (entry.details) {
       lines.push(`       ${entry.details}`);
     }
   }
 
-  lines.push("");
+  lines.push('');
   lines.push(
     `  Summary: ${summary.total} rules, ${summary.matched} matched, ${summary.blocked} blocked`,
   );
-  return lines.join("\n");
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +212,7 @@ export interface OutputFormatter {
 }
 
 export function createOutputFormatter(options: FormatOptions): OutputFormatter {
-  const isJson = options.format === "json";
+  const isJson = options.format === 'json';
   const pretty = options.pretty ?? true;
 
   function output<T>(textFn: () => string, data: T): string {
@@ -252,14 +245,8 @@ export function createOutputFormatter(options: FormatOptions): OutputFormatter {
       return output(() => formatRecordDetail(record), record);
     },
 
-    checkResults(
-      entries: CheckResultEntry[],
-      summary: CheckSummary,
-    ): string {
-      return output(
-        () => formatCheckResultsText(entries, summary),
-        { entries, summary },
-      );
+    checkResults(entries: CheckResultEntry[], summary: CheckSummary): string {
+      return output(() => formatCheckResultsText(entries, summary), { entries, summary });
     },
   };
 }

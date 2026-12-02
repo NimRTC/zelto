@@ -14,9 +14,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
-  POLICY_LOCK_PATH,
   checkPolicyAnchor,
   computePolicyHash,
+  POLICY_LOCK_PATH,
   writePolicyLock,
 } from '../../../core/policy/lock.js';
 import { colors } from '../../color.js';
@@ -90,7 +90,9 @@ export async function lockPolicy(options: PolicyLockOptions): Promise<number> {
 
   if (!status.hasLock) {
     console.log(`${colors.yellow('⚠')} 尚未锚定 —— ${POLICY_LOCK_PATH} 不存在`);
-    console.log(`  ${colors.dim('锚定后，策略被改动就能被检出。跑 zelto policy lock --update 锚定。')}`);
+    console.log(
+      `  ${colors.dim('锚定后，策略被改动就能被检出。跑 zelto policy lock --update 锚定。')}`,
+    );
     return 0;
   }
 
@@ -103,7 +105,9 @@ export async function lockPolicy(options: PolicyLockOptions): Promise<number> {
   if (status.mismatch) {
     console.log('');
     console.log(`${colors.red('✗')} 失配：策略内容与锚点对不上。`);
-    console.log(`  ${colors.dim('策略被改过而锚点没动。确认改动是有意的，跑 zelto policy lock --update 改锚。')}`);
+    console.log(
+      `  ${colors.dim('策略被改过而锚点没动。确认改动是有意的，跑 zelto policy lock --update 改锚。')}`,
+    );
     return 1;
   }
 

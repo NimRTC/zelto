@@ -101,10 +101,7 @@ export class RuntimeBudgetGuard {
  * @param spentUsd 已花费（null = 测不到）
  * @param limitUsd 上限（Infinity = 不限）
  */
-export function isOverBudget(
-  spentUsd: number | null,
-  limitUsd: number,
-): boolean {
+export function isOverBudget(spentUsd: number | null, limitUsd: number): boolean {
   if (!Number.isFinite(limitUsd)) return false; // 不限 → 没有闸门
   if (spentUsd === null) return false; // 测不到 → 不判定超支
   if (!Number.isFinite(spentUsd) || spentUsd < 0) return false;

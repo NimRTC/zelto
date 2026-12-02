@@ -12,7 +12,7 @@
 // 「测到 0」与「没测到」严格分开：measured 是独立标志位。
 // 0 是有效数据（ADR-035 §3.5），把它当成「没测到」会让看板凭空少一片。
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BudgetCollector } from '../../core/budget/collector.js';
 import { events, ZELTO_DIR } from './shared.js';
@@ -170,7 +170,15 @@ export function collectCosts(): Map<string, SliceCost> {
     const modelOf = (name: string): ModelCost => {
       let m = modelMap.get(name);
       if (!m) {
-        m = { model: name, costUsd: 0, inputTokens: 0, outputTokens: 0, tokens: 0, calls: 0, llmCalls: 0 };
+        m = {
+          model: name,
+          costUsd: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          tokens: 0,
+          calls: 0,
+          llmCalls: 0,
+        };
         modelMap.set(name, m);
       }
       return m;
@@ -189,9 +197,10 @@ export function collectCosts(): Map<string, SliceCost> {
             cost.llmCompletionTokens += c;
             cost.llmTokens += num(e.payload?.totalTokens) || p + c;
 
-            const model = typeof e.payload?.model === 'string' && e.payload.model.trim()
-              ? e.payload.model
-              : '未标注模型';
+            const model =
+              typeof e.payload?.model === 'string' && e.payload.model.trim()
+                ? e.payload.model
+                : '未标注模型';
             const m = modelOf(model);
             m.llmCalls++;
             m.inputTokens += p;
@@ -215,9 +224,10 @@ export function collectCosts(): Map<string, SliceCost> {
               cost.agentInputTokens += inTok;
               cost.agentOutputTokens += outTok;
 
-              const model = typeof e.payload?.model === 'string' && e.payload.model.trim()
-                ? e.payload.model
-                : '未标注模型';
+              const model =
+                typeof e.payload?.model === 'string' && e.payload.model.trim()
+                  ? e.payload.model
+                  : '未标注模型';
               const m = modelOf(model);
               m.calls++;
               m.costUsd += amount;
@@ -231,9 +241,10 @@ export function collectCosts(): Map<string, SliceCost> {
               // 规划期的模型名在 reason 里（`llm:<model>`）——
               // 拿它跟 llm.called 的模型对上，两笔账才能合到一行
               const reason = typeof e.payload?.reason === 'string' ? e.payload.reason : '';
-              const model = reason.startsWith('llm:') && reason.slice(4).trim()
-                ? reason.slice(4).trim()
-                : '未标注模型';
+              const model =
+                reason.startsWith('llm:') && reason.slice(4).trim()
+                  ? reason.slice(4).trim()
+                  : '未标注模型';
               modelOf(model).costUsd += amount;
             }
           }
@@ -272,7 +283,15 @@ export function aggregateByModel(costMap: Map<string, SliceCost>): ModelCost[] {
     for (const m of c.models) {
       let agg = merged.get(m.model);
       if (!agg) {
-        agg = { model: m.model, costUsd: 0, inputTokens: 0, outputTokens: 0, tokens: 0, calls: 0, llmCalls: 0 };
+        agg = {
+          model: m.model,
+          costUsd: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          tokens: 0,
+          calls: 0,
+          llmCalls: 0,
+        };
         merged.set(m.model, agg);
       }
       agg.costUsd += m.costUsd;
@@ -415,16 +434,16 @@ export function readPendingSigns(): PendingSign[] {
 
 export function fmtCost(cost: number): string {
   if (!Number.isFinite(cost) || cost === 0) return '$0';
-  if (cost < 0.01) return '$' + cost.toFixed(4);
-  if (cost < 1) return '$' + cost.toFixed(3);
-  return '$' + cost.toFixed(2);
+  if (cost < 0.01) return `$${cost.toFixed(4)}`;
+  if (cost < 1) return `$${cost.toFixed(3)}`;
+  return `$${cost.toFixed(2)}`;
 }
 
 export function fmtTokens(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0';
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B';
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
   return String(Math.round(n));
 }
 

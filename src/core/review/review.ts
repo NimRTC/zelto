@@ -5,12 +5,12 @@
 // buildDraftReview 是纯函数：输入两份事实（当前稿 + 上一稿），
 // 输出一份给人看的评审。没有 IO、不调模型、不触网（C3）。
 
-import { diffOps, summarizeOps } from './diff.js';
 import {
   designDecisionPoints,
   planDecisionPoints,
   requirementDecisionPoints,
 } from './decision-points.js';
+import { diffOps, summarizeOps } from './diff.js';
 import { renderFacts } from './render.js';
 import type {
   DecisionPoint,
@@ -125,7 +125,9 @@ function buildSummary(
   const counts = countByKind(points);
 
   summary.push(`草稿类型: ${kind}`);
-  summary.push(`决策点: ${points.length} 条（新增 ${counts.added} / 移除 ${counts.removed} / 变更 ${counts.changed}）`);
+  summary.push(
+    `决策点: ${points.length} 条（新增 ${counts.added} / 移除 ${counts.removed} / 变更 ${counts.changed}）`,
+  );
 
   if (kind === 'requirement') {
     summary.push(`验收标准: ${(facts as RequirementFacts).acceptanceCriteria.length} 条`);
@@ -133,10 +135,7 @@ function buildSummary(
     summary.push(`模块: ${(facts as DesignFacts).modules.length} 个`);
   } else {
     const versions = (facts as PlanFacts).versions;
-    const slices = versions.reduce(
-      (acc, v) => acc + v.slices.length,
-      0,
-    );
+    const slices = versions.reduce((acc, v) => acc + v.slices.length, 0);
     summary.push(`版本: ${versions.length} 个 / 切片: ${slices} 个`);
   }
 

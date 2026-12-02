@@ -14,10 +14,19 @@
 // C4: 只读命令不写事件 —— 与 `zelto depgraph` / `zelto artifact check` 一致
 // C6: core/ 不依赖 adapters/ —— 本文件只 import core/ 与 Node 内置
 
-import { reviewBatch, planExecutionPhases, evaluateBatchConflicts, groupIssues } from '../../core/sched/batch.js';
+import {
+  loadWholeGraphGuard,
+  sliceGuardForWrites,
+  sliceGuardIssue,
+} from '../../core/arch/guard-wiring.js';
 import type { BatchIssue, BatchMember } from '../../core/sched/batch.js';
+import {
+  evaluateBatchConflicts,
+  groupIssues,
+  planExecutionPhases,
+  reviewBatch,
+} from '../../core/sched/batch.js';
 import { readDependencies, readEffectiveWriteSet, readSliceFacts } from './batch-facts.js';
-import { loadWholeGraphGuard, sliceGuardForWrites, sliceGuardIssue } from '../../core/arch/guard-wiring.js';
 import { register } from './shared.js';
 
 register('batch', async (args) => {
@@ -25,7 +34,9 @@ register('batch', async (args) => {
   const asJson = args.includes('--json');
 
   if (ids.length === 0) {
-    console.error('Usage: zelto batch <slice-id-1> [slice-id-2 ...] [--depends-on <id>=<dep>] [--json]');
+    console.error(
+      'Usage: zelto batch <slice-id-1> [slice-id-2 ...] [--depends-on <id>=<dep>] [--json]',
+    );
     console.error('');
     console.error('审核这批切片能否一起开工，并按依赖关系排出执行阶段。');
     console.error('只查不跑 —— 实际执行用 `zelto run --parallel`。');
@@ -88,23 +99,29 @@ register('batch', async (args) => {
   const ready = review.ready && plan.cycle === null && errors.length === 0;
 
   if (asJson) {
-    console.log(JSON.stringify({
-      slices: ids,
-      ready,
-      review: {
-        ready: review.ready,
-        errorCount: review.errorCount,
-        warningCount: review.warningCount,
-        issues: review.issues,
-      },
-      phases,
-      cycle: plan.cycle,
-      downgrades: plan.downgrades,
-      conflicts,
-      issues: allIssues,
-      errorCount: errors.length,
-      warningCount: warnings.length,
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          slices: ids,
+          ready,
+          review: {
+            ready: review.ready,
+            errorCount: review.errorCount,
+            warningCount: review.warningCount,
+            issues: review.issues,
+          },
+          phases,
+          cycle: plan.cycle,
+          downgrades: plan.downgrades,
+          conflicts,
+          issues: allIssues,
+          errorCount: errors.length,
+          warningCount: warnings.length,
+        },
+        null,
+        2,
+      ),
+    );
     return ready ? 0 : 1;
   }
 

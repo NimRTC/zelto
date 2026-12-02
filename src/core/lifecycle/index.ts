@@ -22,11 +22,16 @@
 // C2: 零第三方依赖、不 import adapters/。
 // C3: 判定确定性 —— 只读文件、纯计算 + 文件写，不调模型、不触网。
 
-export { freezeSlice, resolveEffectiveWrites, hashSpecFile, detectDefaultWrites } from './freeze.js';
-export { runGate } from './gate.js';
-export { resumeSlice } from './resume.js';
-export { ok, fail } from './types.js';
-export type { LifecycleContext, LifecycleOutcome } from './types.js';
 export type { FreezeOptions } from './freeze.js';
-export type { GateOptions, GateConfigSource } from './gate.js';
+export {
+  detectDefaultWrites,
+  freezeSlice,
+  hashSpecFile,
+  resolveEffectiveWrites,
+} from './freeze.js';
+export type { GateConfigSource, GateOptions } from './gate.js';
+export { runGate } from './gate.js';
 export type { ResumeOptions } from './resume.js';
+export { resumeSlice } from './resume.js';
+export type { LifecycleContext, LifecycleOutcome } from './types.js';
+export { fail, ok } from './types.js';

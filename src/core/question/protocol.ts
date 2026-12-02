@@ -125,8 +125,9 @@ function findMarker(output: string): { start: number; bodyStart: number } | null
   const prefix = /(?<![A-Za-z0-9_])(<{0,3}[ \t]*ZELTO_QUESTION\b[ \t]*:?)/g;
 
   let last: { start: number; bodyStart: number } | null = null;
-  let m: RegExpExecArray | null;
-  while ((m = prefix.exec(output)) !== null) {
+  for (;;) {
+    const m = prefix.exec(output);
+    if (m === null) break;
     last = { start: m.index, bodyStart: m.index + m[0].length };
     if (m[0].length === 0) prefix.lastIndex += 1;
   }

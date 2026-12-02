@@ -243,8 +243,12 @@ export interface AppendEventInput {
  *
  * @returns 写入的信封；拿不到锁且 `onLockTimeout === 'return-null'` 时返回 null
  */
-export function appendChainedEvent(input: AppendEventInput & { onLockTimeout?: 'throw' }): ChainEnvelope;
-export function appendChainedEvent(input: AppendEventInput & { onLockTimeout: 'return-null' }): ChainEnvelope | null;
+export function appendChainedEvent(
+  input: AppendEventInput & { onLockTimeout?: 'throw' },
+): ChainEnvelope;
+export function appendChainedEvent(
+  input: AppendEventInput & { onLockTimeout: 'return-null' },
+): ChainEnvelope | null;
 export function appendChainedEvent(input: AppendEventInput): ChainEnvelope | null {
   const onLockTimeout = input.onLockTimeout ?? 'throw';
 

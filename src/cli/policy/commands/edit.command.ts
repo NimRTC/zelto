@@ -6,11 +6,11 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { editPolicyRule as handlerEdit } from '../handlers/rules.handler.js';
-import type { EditHandlerResult } from '../handlers/rules.handler.js';
 import type { Decision } from '../../../core/policy/types.js';
 import { colors } from '../../color.js';
 import { writeOutput } from '../../output.js';
+import type { EditHandlerResult } from '../handlers/rules.handler.js';
+import { editPolicyRule as handlerEdit } from '../handlers/rules.handler.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -42,19 +42,32 @@ export interface EditOptions {
 // ---------------------------------------------------------------------------
 
 export async function editPolicyRule(options: EditOptions): Promise<number> {
-  const { ruleId, path, operation, action, basis, guidance, description, priority, json: isJson } = options;
+  const {
+    ruleId,
+    path,
+    operation,
+    action,
+    basis,
+    guidance,
+    description,
+    priority,
+    json: isJson,
+  } = options;
 
   const result: EditHandlerResult = await handlerEdit({
-    ruleId, path, operation, action, basis, guidance, description, priority,
+    ruleId,
+    path,
+    operation,
+    action,
+    basis,
+    guidance,
+    description,
+    priority,
   });
 
   if (!result.success) {
     if (isJson) {
-      writeOutput(
-        { success: false, error: result.message },
-        undefined,
-        { json: true },
-      );
+      writeOutput({ success: false, error: result.message }, undefined, { json: true });
     } else {
       console.error(`${colors.red('✗')} ${result.message}`);
     }
@@ -63,11 +76,7 @@ export async function editPolicyRule(options: EditOptions): Promise<number> {
 
   // Success output
   if (isJson) {
-    writeOutput(
-      { success: true, ruleId, changes: result.changes },
-      undefined,
-      { json: true },
-    );
+    writeOutput({ success: true, ruleId, changes: result.changes }, undefined, { json: true });
   } else {
     console.log(`${colors.green('✓')} Rule "${colors.cyan(ruleId)}" updated.`);
     for (const [field, value] of Object.entries(result.changes)) {

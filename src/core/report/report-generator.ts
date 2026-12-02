@@ -1,5 +1,5 @@
-import { renderTemplate } from "./markdown-generator.js";
-import type { ReportData } from "./report-analyzer.js";
+import { renderTemplate } from './markdown-generator.js';
+import type { ReportData } from './report-analyzer.js';
 
 /**
  * A section of a report with a heading, content, and heading level.
@@ -87,7 +87,7 @@ export class MarkdownGenerator {
    * @returns Markdown string
    */
   render(report: Report): string {
-    return renderTemplate("templates/report.hbs", {
+    return renderTemplate('templates/report.hbs', {
       title: report.title,
       sections: report.sections,
       metadata: report.metadata,
@@ -223,7 +223,9 @@ function renderReportDataMarkdown(data: ReportData): string {
     lines.push('');
     lines.push(`- Total Snapshots: ${data.snapshots.total}`);
     if (data.snapshots.latest && data.snapshots.latestAt) {
-      lines.push(`- Latest: \`${data.snapshots.latest}\` (${data.snapshots.latestAt.slice(0, 19)})`);
+      lines.push(
+        `- Latest: \`${data.snapshots.latest}\` (${data.snapshots.latestAt.slice(0, 19)})`,
+      );
     }
     lines.push('');
   }

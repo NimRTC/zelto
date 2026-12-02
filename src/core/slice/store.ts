@@ -1,13 +1,13 @@
 // Slice persistence — read/write .zelto/slices/<id>.json
 
-import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { mkdir, readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { atomicWriteText } from '../io/atomic-write.js';
 import { resolveWithin } from '../io/path-safe.js';
-import { type SliceState, transitionSlice, isTerminalState, type SliceEvent } from './state.js';
 import type { StallInfo } from '../stall/types.js';
 import type { SliceType } from './kind.js';
+import { isTerminalState, type SliceEvent, type SliceState, transitionSlice } from './state.js';
 
 /**
  * 切片 id 的合法字符白名单。
@@ -238,8 +238,10 @@ function normalizeStall(raw: unknown): StallInfo {
   const s = raw as Partial<StallInfo>;
   return {
     class: typeof s.class === 'string' ? s.class : null,
-    autoResolved: typeof s.autoResolved === 'number' && Number.isFinite(s.autoResolved) ? s.autoResolved : 0,
-    gateRetries: typeof s.gateRetries === 'number' && Number.isFinite(s.gateRetries) ? s.gateRetries : 0,
+    autoResolved:
+      typeof s.autoResolved === 'number' && Number.isFinite(s.autoResolved) ? s.autoResolved : 0,
+    gateRetries:
+      typeof s.gateRetries === 'number' && Number.isFinite(s.gateRetries) ? s.gateRetries : 0,
   };
 }
 
@@ -335,7 +337,7 @@ export class SliceStore {
     return files.filter((f) => f.endsWith('.json')).map((f) => f.replace('.json', ''));
   }
 
-  async transit(id: string, event: SliceEvent, by: string = 'system'): Promise<SliceData> {
+  async transit(id: string, event: SliceEvent, _by: string = 'system'): Promise<SliceData> {
     const slice = await this.read(id);
     const from = slice.state;
     const to = transitionSlice(from, event);
@@ -366,7 +368,13 @@ export class SliceStore {
    */
   async recordRun(
     id: string,
-    run: { ok: boolean; exitCode: number | null; at?: string; phase?: SliceRun['phase']; attempt?: number },
+    run: {
+      ok: boolean;
+      exitCode: number | null;
+      at?: string;
+      phase?: SliceRun['phase'];
+      attempt?: number;
+    },
   ): Promise<void> {
     const slice = await this.read(id);
     const entry: SliceRun = {
@@ -375,7 +383,8 @@ export class SliceStore {
       exitCode: run.exitCode ?? null,
     };
     if (run.phase) entry.phase = run.phase;
-    if (typeof run.attempt === 'number' && Number.isFinite(run.attempt)) entry.attempt = run.attempt;
+    if (typeof run.attempt === 'number' && Number.isFinite(run.attempt))
+      entry.attempt = run.attempt;
     slice.runs.push(entry);
     await this.write(slice);
   }

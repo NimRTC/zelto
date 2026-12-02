@@ -6,12 +6,12 @@
 
 export {
   judgeTrace,
-  traceCountsOf,
   type TraceCounts,
   type TraceJudgment,
   type TraceJudgmentInput,
   type TraceViolation,
   type TraceViolationCode,
+  traceCountsOf,
 } from './judgment.js';
 
 export {

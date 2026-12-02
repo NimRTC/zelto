@@ -35,9 +35,11 @@ export type {
  * 重新烧 token，并且会把重试预算烧光。
  */
 export function isAutoResolvable(stallClass: StallClass): boolean {
-  return stallClass === 'permission_prompt'
-    || stallClass === 'environment_failure'
-    || stallClass === 'context_exhaustion';
+  return (
+    stallClass === 'permission_prompt' ||
+    stallClass === 'environment_failure' ||
+    stallClass === 'context_exhaustion'
+  );
 }
 
 export function classifyStall(signal: {
@@ -55,7 +57,8 @@ export function classifyStall(signal: {
   if (signal.type === 'usage_limit') return 'usage_limit';
   if (signal.type === 'plan_approval_request') return 'plan_gate';
   if ((signal.attempts ?? 0) >= 2 || (signal.sameFailureCount ?? 0) >= 3) return 'cognitive_stuck';
-  if (signal.type === 'build_failure' || signal.type === 'test_failure') return 'environment_failure';
+  if (signal.type === 'build_failure' || signal.type === 'test_failure')
+    return 'environment_failure';
   return 'cognitive_stuck';
 }
 

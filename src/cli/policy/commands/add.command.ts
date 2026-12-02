@@ -9,10 +9,10 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { addPolicyRule as handlerAdd } from '../handlers/rules.handler.js';
-import type { AddHandlerResult } from '../handlers/rules.handler.js';
 import { colors } from '../../color.js';
 import { writeOutput } from '../../output.js';
+import type { AddHandlerResult } from '../handlers/rules.handler.js';
+import { addPolicyRule as handlerAdd } from '../handlers/rules.handler.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -59,15 +59,13 @@ export async function addPolicyRule(options: AddOptions): Promise<number> {
 
   if (!result.success) {
     if (options.json) {
-      writeOutput(
-        { success: false, errors: result.errors },
-        undefined,
-        { json: true },
-      );
+      writeOutput({ success: false, errors: result.errors }, undefined, { json: true });
     } else {
       console.error(`${colors.red('✗')} ${result.errors[0]?.message ?? '操作失败'}`);
       for (const err of result.errors.slice(1)) {
-        console.error(`  ${colors.red('✗')} ${err.message}${err.code ? ` [${colors.yellow(err.code)}]` : ''}`);
+        console.error(
+          `  ${colors.red('✗')} ${err.message}${err.code ? ` [${colors.yellow(err.code)}]` : ''}`,
+        );
       }
     }
     return 1;

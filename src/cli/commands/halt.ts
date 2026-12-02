@@ -18,13 +18,12 @@
 // C4: 每个动作写事件（拉闸、解除都留痕）
 
 import { resolve } from 'node:path';
-
-import { HaltStore, findStuckRunningSlices, rollbackHaltedSlices } from '../../core/halt/index.js';
-import type { HaltRollbackResult } from '../../core/halt/index.js';
-import { ReservationStore } from '../../core/sched/index.js';
 import { loadConfig } from '../../core/config/loader.js';
+import type { HaltRollbackResult } from '../../core/halt/index.js';
+import { findStuckRunningSlices, HaltStore, rollbackHaltedSlices } from '../../core/halt/index.js';
 import { DEFAULT_HALT_TTL_MS } from '../../core/halt/store.js';
-import { events, register, store, ZELTO_DIR, existingWorktreePath } from './shared.js';
+import { ReservationStore } from '../../core/sched/index.js';
+import { events, existingWorktreePath, register, store, ZELTO_DIR } from './shared.js';
 
 /**
  * 这个 halt store 用哪个默认 TTL。
@@ -75,7 +74,9 @@ async function printScene(): Promise<void> {
     if (worktree) console.log(`    worktree:  ${worktree}`);
     if (held) console.log(`    预约:       ${held.writes.join(', ') || '(空)'}`);
     if (slice.state === 'running') {
-      console.log('    ⚠️  running 状态的切片不会自动回退 —— 人工确认后 zelto resume 或 zelto abandon');
+      console.log(
+        '    ⚠️  running 状态的切片不会自动回退 —— 人工确认后 zelto resume 或 zelto abandon',
+      );
     }
   }
 
@@ -93,10 +94,7 @@ async function printScene(): Promise<void> {
  * 判定标准是确定性的（C3）：状态是 `running`，且持有预约的进程已经死了。
  * 批次还活着时不动 —— 不能跟正在跑的批次抢切片。
  */
-async function rollbackStuckSlices(
-  reason: string,
-  scope: string,
-): Promise<HaltRollbackResult[]> {
+async function rollbackStuckSlices(reason: string, scope: string): Promise<HaltRollbackResult[]> {
   const reservations = new ReservationStore(resolve(process.cwd(), '.zelto', 'locks'));
   const all = await reservations.list().catch(() => []);
   const stuck = await findStuckRunningSlices(store, all);
@@ -121,7 +119,9 @@ register('halt', async (args) => {
     console.log('Usage: zelto halt [--scope <scope>] [--reason <text>] [--ttl <sec>]');
     console.log('       zelto halt --list                       查看当前暂停请求');
     console.log('       zelto halt --clear [--scope <scope>]    解除暂停（不带 scope 时解除全部）');
-    console.log('       zelto halt --rollback [--reason <text>] 回退卡在 running 的切片（批次已崩时用）');
+    console.log(
+      '       zelto halt --rollback [--reason <text>] 回退卡在 running 的切片（批次已崩时用）',
+    );
     console.log('');
     console.log('Scopes: all（所有批次）| batch（zelto run --parallel）| version-<label>');
     console.log('');
@@ -145,7 +145,9 @@ register('halt', async (args) => {
       const v = args[i + 1];
       if (v === undefined || v.startsWith('--')) {
         console.error(`halt: ${a} 缺少取值`);
-        console.error('Usage: zelto halt [--scope <scope>] [--reason <text>] [--ttl <sec>] [--json]');
+        console.error(
+          'Usage: zelto halt [--scope <scope>] [--reason <text>] [--ttl <sec>] [--json]',
+        );
         return 1;
       }
       i++;
@@ -195,7 +197,7 @@ register('halt', async (args) => {
       if (h.expiresAt) {
         console.log(
           `    有效期: 至 ${h.expiresAt.slice(0, 19)}` +
-          (expired ? '（已过期 —— 不再拦新工作，但仍会停下正在跑的活）' : ''),
+            (expired ? '（已过期 —— 不再拦新工作，但仍会停下正在跑的活）' : ''),
         );
       } else {
         console.log('    有效期: 永不过期');
@@ -327,7 +329,9 @@ register('halt', async (args) => {
   console.log(`⏸️  已拉闸（scope: ${scope}）`);
   console.log(`   原因: ${reason}`);
   if (req.expiresAt) {
-    console.log(`   有效期: 至 ${req.expiresAt.slice(0, 19)}（过期后不再拦新工作，但仍会停下正在跑的活）`);
+    console.log(
+      `   有效期: 至 ${req.expiresAt.slice(0, 19)}（过期后不再拦新工作，但仍会停下正在跑的活）`,
+    );
   } else {
     console.log('   有效期: 永不过期');
   }

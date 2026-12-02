@@ -7,10 +7,10 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { removePolicyRule as handlerRemove } from '../handlers/rules.handler.js';
-import type { RemoveHandlerResult } from '../handlers/rules.handler.js';
 import { colors } from '../../color.js';
 import { writeOutput } from '../../output.js';
+import type { RemoveHandlerResult } from '../handlers/rules.handler.js';
+import { removePolicyRule as handlerRemove } from '../handlers/rules.handler.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,11 +34,7 @@ export async function removePolicyRule(options: RemoveOptions): Promise<number> 
 
   if (!result.success) {
     if (isJson) {
-      writeOutput(
-        { success: false, error: result.message },
-        undefined,
-        { json: true },
-      );
+      writeOutput({ success: false, error: result.message }, undefined, { json: true });
     } else {
       console.error(`${colors.red('✗')} ${result.message}`);
     }
@@ -47,11 +43,7 @@ export async function removePolicyRule(options: RemoveOptions): Promise<number> 
 
   // Success output
   if (isJson) {
-    writeOutput(
-      { success: true, removed: { id: ruleId } },
-      undefined,
-      { json: true },
-    );
+    writeOutput({ success: true, removed: { id: ruleId } }, undefined, { json: true });
   } else {
     console.log(`${colors.green('✓')} Rule "${colors.cyan(ruleId)}" removed.`);
   }

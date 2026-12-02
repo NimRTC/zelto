@@ -11,8 +11,13 @@
 // C3: 排阶段是确定性计算（不调模型、不触网）
 // C1: 状态只在文件里——这里只读文件、只产出计划
 
-import { affinityPreviousOf, planAffinityGroups, planExecutionPhases, splitPhaseByAffinity } from '../../core/sched/batch.js';
 import type { AffinityPlan, PhaseDowngrade } from '../../core/sched/batch.js';
+import {
+  affinityPreviousOf,
+  planAffinityGroups,
+  planExecutionPhases,
+  splitPhaseByAffinity,
+} from '../../core/sched/batch.js';
 import { readDependencies, readEffectiveWriteSet, readModuleMap } from './batch-facts.js';
 
 export interface ExecutionPlan {
@@ -110,9 +115,7 @@ export function printExecutionPlan(plan: ExecutionPlan): void {
   }
 
   for (const d of plan.downgrades) {
-    console.log(
-      `  ⚠️  ${d.sliceId} 与 ${d.conflictsWith.join(', ')} 写集重叠 —— 已降级为串行`,
-    );
+    console.log(`  ⚠️  ${d.sliceId} 与 ${d.conflictsWith.join(', ')} 写集重叠 —— 已降级为串行`);
   }
 
   if (plan.affinityGroups.length > 0) {

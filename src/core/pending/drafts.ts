@@ -14,8 +14,8 @@
 //
 // 只读：只 list，不改任何文件、不调模型、不触网（C3）。
 
-import { RequirementStore } from '../requirements/store.js';
 import { DesignStore } from '../design/store.js';
+import { RequirementStore } from '../requirements/store.js';
 import { VersionStore } from '../version/store.js';
 
 /** 一条待确认的规划草稿。 */

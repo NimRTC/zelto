@@ -15,7 +15,11 @@
 
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import type { Version, VersionPlan } from '../../core/version/types.js';
+import {
+  type CrossVersionConflict,
+  detectCrossVersionConflicts,
+  type VersionWriteSet,
+} from '../../core/sched/cross-version.js';
 import {
   branchOfVersion,
   versionBranchName,
@@ -23,11 +27,7 @@ import {
   versionWorktreeRelativePath,
 } from '../../core/version/branch.js';
 import { refreshPlanCopyIntoVersionWorkspace } from '../../core/version/plan-copy.js';
-import {
-  detectCrossVersionConflicts,
-  type CrossVersionConflict,
-  type VersionWriteSet,
-} from '../../core/sched/cross-version.js';
+import type { Version, VersionPlan } from '../../core/version/types.js';
 import { prepareVersionDependencies } from '../../core/worktree/dependencies.js';
 import type { WorktreeInfo } from '../../core/worktree/index.js';
 
@@ -108,8 +108,6 @@ export function pathDiffersFromAnyRef(
   return false;
 }
 
-
-
 /** 取分支 tip */
 export function branchTip(branch: string, repoRoot: string): string | null {
   const res = git(['rev-parse', '--verify', `${branch}^{commit}`], repoRoot);
@@ -154,11 +152,14 @@ export function resolveVersionBaseCommit(
   // 建起来之后，pin 进来的这个提交本身不再是分支 tip —— 只能靠计划里的
   // `baseCommit` 记住「从哪来」。没有这一条，基点永远退回主干 HEAD，
   // 正好是「从 main 拉」这个被明确排除的起点。
-  const pinned = version.baseCommit && version.baseCommit.trim();
+  const pinned = version.baseCommit?.trim();
   if (pinned) {
     const resolved = git(['rev-parse', '--verify', `${pinned}^{commit}`], repoRoot);
     if (resolved.ok && resolved.stdout.trim()) {
-      return { commit: resolved.stdout.trim(), source: `版本计划里钉死的基点 ${pinned.slice(0, 10)}` };
+      return {
+        commit: resolved.stdout.trim(),
+        source: `版本计划里钉死的基点 ${pinned.slice(0, 10)}`,
+      };
     }
     // 钉了但解析不出来 —— 不静默退回主干：那会悄悄换掉起点
     return {
@@ -358,7 +359,7 @@ function copyPlanIntoVersionWorkspace(
  * @param versions 各版本的写集（由调用方从切片文件收集）
  */
 export function detectCrossVersionConflictsFor(
-  currentVersion: string,
+  _currentVersion: string,
   versions: VersionWriteSet[],
 ): CrossVersionConflict[] {
   // 本版本**必须留在列表里** —— 两两比对要拿它跟别人比。
@@ -400,7 +401,9 @@ export function formatCrossVersionConflicts(conflicts: CrossVersionConflict[]): 
   }
   lines.push('');
   lines.push('   注意：这是**基于写集与工件命名**的启发式判断 ——');
-  lines.push('   它挡得住「两个版本都改 types.ts」，挡不住「一个版本改了语义、另一个按旧语义写」。');
+  lines.push(
+    '   它挡得住「两个版本都改 types.ts」，挡不住「一个版本改了语义、另一个按旧语义写」。',
+  );
   lines.push('   那类问题要到合并或版本级验收时才暴露。');
   return lines;
 }

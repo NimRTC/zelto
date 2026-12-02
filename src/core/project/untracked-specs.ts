@@ -104,7 +104,10 @@ function git(args: string[], cwd: string): string | null {
  * 别的差异一律保留：内容真的不一样就是不一样。
  */
 function normalizeContent(content: string): string {
-  return content.replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trimEnd();
+  return content
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+$/gm, '')
+    .trimEnd();
 }
 
 /**
@@ -195,7 +198,9 @@ export function clearUntrackedManagedSpecs(
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         result.conflicts.push(path);
-        result.notes.push(`${path}：工作区副本与 ${ref} 上的版本不同，且备份失败（${msg}），已保留`);
+        result.notes.push(
+          `${path}：工作区副本与 ${ref} 上的版本不同，且备份失败（${msg}），已保留`,
+        );
         continue;
       }
       result.backups.push({ path, backup });

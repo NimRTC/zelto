@@ -1,14 +1,14 @@
 // Report analyzer — reads project data from stores and computes aggregate statistics
 // Used by the report generator to produce Markdown/JSON status reports.
 
-import type { SliceData } from '../slice/store.js';
-import type { VersionPlan, Version } from '../version/types.js';
-import type { RequirementSummary } from '../requirements/types.js';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { DesignSummary } from '../design/types.js';
 import type { EventEnvelope } from '../events/stream.js';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
+import type { RequirementSummary } from '../requirements/types.js';
+import type { SliceData } from '../slice/store.js';
+import type { VersionPlan } from '../version/types.js';
 
 export interface SliceStatusDistribution {
   draft: number;
@@ -103,7 +103,13 @@ export async function analyzeReport(
 ): Promise<ReportData> {
   // Slice status distribution
   const dist: SliceStatusDistribution = {
-    draft: 0, clarifying: 0, frozen: 0, running: 0, completed: 0, abandoned: 0, total: slices.length,
+    draft: 0,
+    clarifying: 0,
+    frozen: 0,
+    running: 0,
+    completed: 0,
+    abandoned: 0,
+    total: slices.length,
   };
   for (const s of slices) {
     const stateKey = s.state as keyof SliceStatusDistribution;
@@ -184,9 +190,7 @@ export async function analyzeReport(
     }
     if (reason) {
       const sliceEvents = allEvents.get(s.id) ?? [];
-      const lastEvent = sliceEvents.length > 0
-        ? sliceEvents[sliceEvents.length - 1].type
-        : null;
+      const lastEvent = sliceEvents.length > 0 ? sliceEvents[sliceEvents.length - 1].type : null;
       anomalies.push({
         id: s.id,
         title: s.title,
@@ -233,7 +237,10 @@ export async function analyzeReport(
   try {
     const snapDir = join(process.cwd(), '.zelto', 'events', 'snapshots');
     if (existsSync(snapDir)) {
-      const files = readdirSync(snapDir).filter((f) => f.endsWith('.json')).sort().reverse();
+      const files = readdirSync(snapDir)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .reverse();
       snapshotTotal = files.length;
       if (files.length > 0) {
         snapshotLatest = files[0].replace(/\.json$/, '');

@@ -12,12 +12,13 @@
 // 不加 `--open` 时只打印将要提交的内容。
 
 import { join } from 'node:path';
-import { getDefaultFormatter } from '../output-formatter.js';
-import { register, events, store, ZELTO_DIR, worktreeManager } from './shared.js';
-import { collectSignReviewFacts } from '../sign-review/collect-facts.js';
-import { buildForgeTraceFacts, renderPrBody } from '../../core/forge/index.js';
 import { GitHubForgeAdapter } from '../../adapters/github/index.js';
+import { buildForgeTraceFacts, renderPrBody } from '../../core/forge/index.js';
+import type { ForgePrResult } from '../../core/ports/forge.js';
 import { resolveSliceOwnership } from '../../core/version/branch.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { collectSignReviewFacts } from '../sign-review/collect-facts.js';
+import { events, register, store, worktreeManager, ZELTO_DIR } from './shared.js';
 
 register('forge', async (args: string[]): Promise<number> => {
   const f = getDefaultFormatter();
@@ -48,9 +49,10 @@ register('forge', async (args: string[]): Promise<number> => {
   const shouldOpen = args.includes('--open');
   const printBodyOnly = args.includes('--print-body');
   const baseIdx = args.indexOf('--base');
-  const explicitBase = baseIdx >= 0 && args[baseIdx + 1] && !args[baseIdx + 1].startsWith('--')
-    ? args[baseIdx + 1]
-    : null;
+  const explicitBase =
+    baseIdx >= 0 && args[baseIdx + 1] && !args[baseIdx + 1].startsWith('--')
+      ? args[baseIdx + 1]
+      : null;
 
   // ── 切片存在性 ──────────────────────────────────────────────────────
   if (!(await store.exists(sliceId))) {
@@ -186,7 +188,7 @@ register('forge', async (args: string[]): Promise<number> => {
     return 1;
   }
 
-  let result;
+  let result: ForgePrResult;
   try {
     result = await adapter.openPr({
       title: rendered.title,

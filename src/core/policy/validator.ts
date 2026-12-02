@@ -9,7 +9,7 @@
  * C3: core/policy/ is deterministic — no model calls, no network
  */
 
-import type { ArchGuardRule, PolicyConfig, Decision } from './types.js';
+import type { ArchGuardRule, Decision } from './types.js';
 import { parsePolicyYaml } from './yaml.js';
 
 // ---------------------------------------------------------------------------
@@ -570,7 +570,10 @@ export function validateRuleResult(rule: unknown): ValidationResult {
  *   - **错误**：策略文件本身不合法（`validate` 退出码 1）；
  *   - **警告**：不致命但人该知道（`validate` 仍退出 0，但会报出来）。
  */
-function validateYamlStructure(content: string): { errors: ValidationError[]; warnings: ValidationError[] } {
+function validateYamlStructure(content: string): {
+  errors: ValidationError[];
+  warnings: ValidationError[];
+} {
   const errors: ValidationError[] = [];
   const warnings: ValidationError[] = [];
 
@@ -618,7 +621,14 @@ function validateYamlStructure(content: string): { errors: ValidationError[]; wa
     if (inRules) {
       const originalTrimmed = line.trim();
       // Only check lines that have no leading whitespace (top-level keys)
-      if (line.length > 0 && line[0] !== ' ' && line[0] !== '\t' && originalTrimmed !== '' && !originalTrimmed.startsWith('#') && !originalTrimmed.startsWith('-')) {
+      if (
+        line.length > 0 &&
+        line[0] !== ' ' &&
+        line[0] !== '\t' &&
+        originalTrimmed !== '' &&
+        !originalTrimmed.startsWith('#') &&
+        !originalTrimmed.startsWith('-')
+      ) {
         const keyName = originalTrimmed.split(':')[0].trim();
         if (keyName === 'anchors') {
           // 老版本（ADR-039 之前）把策略哈希锚点写在策略自己体内。
@@ -627,7 +637,8 @@ function validateYamlStructure(content: string): { errors: ValidationError[]; wa
           // 接管路径整体走不通。认它、忽略它、报出来（ADR-040 §3.3）。
           warnings.push({
             path: `line:${lineIdx + 1}`,
-            message: 'Deprecated "anchors" section — the policy hash anchor now lives in policy/lock.json; this section is ignored',
+            message:
+              'Deprecated "anchors" section — the policy hash anchor now lives in policy/lock.json; this section is ignored',
             code: 'W_DEPRECATED_ANCHORS',
           });
         } else if (keyName !== 'rules' && keyName !== 'protected' && keyName !== 'arch') {

@@ -32,7 +32,7 @@
 // 本地 main/master，再退到远端 origin|ghssh|github/main。它只回答「这条战线的
 // 提交是不是已经在主干里」，不判定版本交付状态（那归 `version status`）。
 
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isValidVersionLabel } from '../version/branch.js';
@@ -100,10 +100,7 @@ function isDirectory(path: string): boolean {
 
 function hasZeltoState(dir: string): boolean {
   const zeltoDir = join(dir, '.zelto');
-  return (
-    existsSync(join(zeltoDir, 'slices')) ||
-    existsSync(join(zeltoDir, 'events'))
-  );
+  return existsSync(join(zeltoDir, 'slices')) || existsSync(join(zeltoDir, 'events'));
 }
 
 /**
@@ -172,7 +169,7 @@ export function discoverWorktrees(
       label,
       dir,
       hasZeltoState: true,
-      branch: git?.branch ?? (null),
+      branch: git?.branch ?? null,
       head: git?.head ?? null,
       evidence: `.zelto/version-worktrees/${label}/ 下有 .zelto 状态（ADR-056 版本分支 version/${label}）`,
       mergedIntoTrunk: git ? isMergedInto(repoRoot, git.head, trunk) : null,
@@ -198,7 +195,7 @@ export function discoverWorktrees(
       label: sliceId,
       dir,
       hasZeltoState: hasZeltoState(dir),
-      branch: git?.branch ?? (null),
+      branch: git?.branch ?? null,
       head: git?.head ?? null,
       evidence: `.zelto/worktrees/${sliceId}/ 存在（zelto run 的切片执行目录，分支 slice/${sliceId}）`,
     });
@@ -354,7 +351,13 @@ export async function readGitWorktrees(repoRoot: string): Promise<GitWorktreeEnt
   const r = await runGit(['worktree', 'list', '--porcelain'], repoRoot, 10_000);
   if (!r.ok) return [];
   const out: GitWorktreeEntry[] = [];
-  let cur: { path?: string; head?: string; branch?: string | null; bare?: boolean; detached?: boolean } = {};
+  let cur: {
+    path?: string;
+    head?: string;
+    branch?: string | null;
+    bare?: boolean;
+    detached?: boolean;
+  } = {};
   const flush = () => {
     if (!cur.path || cur.bare) {
       cur = {};

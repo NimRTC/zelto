@@ -30,21 +30,33 @@ export interface SectionSpec {
 /** 规格章节表 */
 export const SPEC_SECTIONS: SectionSpec[] = [
   { concept: 'Summary', aliases: ['Summary', 'Purpose', '目的'], required: true },
-  { concept: 'Acceptance Criteria', aliases: ['Acceptance Criteria', 'Acceptance', '验收标准'], required: true },
+  {
+    concept: 'Acceptance Criteria',
+    aliases: ['Acceptance Criteria', 'Acceptance', '验收标准'],
+    required: true,
+  },
   // 「需求」章节是追溯引用的另一种出处写法：有些规格先列需求再列验收标准。
   // 非必备——缺它只是拿不到这路出处，不构成规格缺陷（ADR-032 §3.3）。
   { concept: 'Requirements', aliases: ['Requirements', 'Requirement', '需求'], required: false },
   { concept: 'Scope', aliases: ['Scope', 'Range', '范围'], required: false },
   { concept: 'Design', aliases: ['Design', '设计'], required: false },
-  { concept: 'API / Interface Changes', aliases: ['API / Interface Changes', 'API Changes', 'API', '接口变更'], required: false },
+  {
+    concept: 'API / Interface Changes',
+    aliases: ['API / Interface Changes', 'API Changes', 'API', '接口变更'],
+    required: false,
+  },
   { concept: 'Risk', aliases: ['Risk', 'Risks', '风险'], required: false },
-  { concept: 'Testing Strategy', aliases: ['Testing Strategy', 'Testing', '测试策略', '测试计划'], required: false },
+  {
+    concept: 'Testing Strategy',
+    aliases: ['Testing Strategy', 'Testing', '测试策略', '测试计划'],
+    required: false,
+  },
 ];
 
 /** 必备章节的概念名 */
-export const REQUIRED_SECTIONS: string[] = SPEC_SECTIONS
-  .filter((s) => s.required)
-  .map((s) => s.concept);
+export const REQUIRED_SECTIONS: string[] = SPEC_SECTIONS.filter((s) => s.required).map(
+  (s) => s.concept,
+);
 
 /** 按概念名取章节定义 */
 export function sectionByConcept(concept: string): SectionSpec | undefined {

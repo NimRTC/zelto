@@ -3,8 +3,8 @@
 // suggestions, drafts, or analysis reports for human review.
 
 import type { SliceData } from '../../slice/store.js';
-import type { SpecAnalysis, SpecIssue, SemanticCheck } from '../types.js';
 import { extractSection, sectionByConcept } from '../format.js';
+import type { SemanticCheck, SpecAnalysis, SpecIssue } from '../types.js';
 import { findPlaceholders } from './placeholder.js';
 
 function countSections(specContent: string): number {
@@ -34,7 +34,7 @@ function estimateCompleteness(specContent: string): number {
   return Math.max(0, Math.min(1, volumeScore + structureScore + detailScore - placeholderPenalty));
 }
 
-function checkPlaceholders(slice: SliceData, specContent: string): SpecIssue | null {
+function checkPlaceholders(_slice: SliceData, specContent: string): SpecIssue | null {
   const hits = findPlaceholders(specContent);
   if (hits.length > 0) {
     return {
@@ -50,7 +50,7 @@ function checkPlaceholders(slice: SliceData, specContent: string): SpecIssue | n
   return null;
 }
 
-function checkConsistencyBetweenSections(slice: SliceData, specContent: string): SpecIssue | null {
+function checkConsistencyBetweenSections(_slice: SliceData, specContent: string): SpecIssue | null {
   // 「设计 / Design」章节：写了但是空的 = warning；压根没写 = info
   //
   // 区别对待是因为 zelto 自己生成的规格模板（cli/commands/shared.ts 的
@@ -93,7 +93,7 @@ function checkConsistencyBetweenSections(slice: SliceData, specContent: string):
   return null;
 }
 
-function checkTestingStrategy(slice: SliceData, specContent: string): SpecIssue | null {
+function checkTestingStrategy(_slice: SliceData, specContent: string): SpecIssue | null {
   const testing = sectionByConcept('Testing Strategy');
   if (!testing) return null;
 

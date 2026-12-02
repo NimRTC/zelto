@@ -12,7 +12,7 @@
 //
 // 判据全是纯计算（C3）：读两份基线，算差集。
 
-import { testKey, type TestResult } from './tap.js';
+import { type TestResult, testKey } from './tap.js';
 
 /** 一份回归对比报告 */
 export interface RegressionReport {

@@ -110,7 +110,10 @@ export function hasSection(yaml: string, section: SectionName): boolean {
  *          `end` 是这一段的正文结束位置（下一段标题行，或紧贴它的注释块起点）。
  *          段不存在时返回 null。
  */
-export function findSection(yaml: string, section: SectionName): { start: number; end: number } | null {
+export function findSection(
+  yaml: string,
+  section: SectionName,
+): { start: number; end: number } | null {
   const lines = yaml.split('\n');
   const header = `${section}:`;
 
@@ -227,11 +230,7 @@ export function findSectionEntry(
  * @param body - 新的正文行（**不含** `section:` 那一行）
  * @returns 新的 YAML 全文；段不存在时原样返回
  */
-export function replaceSectionBody(
-  yaml: string,
-  section: SectionName,
-  body: string[],
-): string {
+export function replaceSectionBody(yaml: string, section: SectionName, body: string[]): string {
   const lines = yaml.split('\n');
   const range = findSection(yaml, section);
   if (!range) return yaml;
@@ -254,11 +253,7 @@ export function replaceSectionBody(
  * @param body - 要追加的行
  * @returns 新的 YAML 全文
  */
-export function appendToSection(
-  yaml: string,
-  section: SectionName,
-  body: string[],
-): string {
+export function appendToSection(yaml: string, section: SectionName, body: string[]): string {
   const range = findSection(yaml, section);
   if (!range) {
     // 段不存在 → 在文件末尾创建
@@ -392,7 +387,9 @@ export function applyFieldEdits(
         else inline[k] = v;
       }
       const parts = Object.entries(inline).map(([k, v]) => `${k}: "${escapeYamlString(v)}"`);
-      result.push(`${line.slice(0, line.length - line.trimStart().length)}match: { ${parts.join(', ')} }`);
+      result.push(
+        `${line.slice(0, line.length - line.trimStart().length)}match: { ${parts.join(', ')} }`,
+      );
       continue;
     }
 
@@ -419,7 +416,9 @@ export function applyFieldEdits(
           i++; // 删掉这一行
           continue;
         }
-        result.push(`${nextLine.slice(0, nextLine.length - nextTrimmed.length)}${fieldKey}: "${escapeYamlString(newValue)}"`);
+        result.push(
+          `${nextLine.slice(0, nextLine.length - nextTrimmed.length)}${fieldKey}: "${escapeYamlString(newValue)}"`,
+        );
         i++;
       }
       continue;
@@ -434,7 +433,9 @@ export function applyFieldEdits(
         continue; // 删掉这一行
       }
       const indent = line.slice(0, line.length - line.trimStart().length);
-      result.push(`${indent}${fieldKey}: ${needsQuotes(newValue) ? `"${escapeYamlString(newValue)}"` : newValue}`);
+      result.push(
+        `${indent}${fieldKey}: ${needsQuotes(newValue) ? `"${escapeYamlString(newValue)}"` : newValue}`,
+      );
       continue;
     }
 
@@ -462,7 +463,10 @@ function parseInlineMatchBody(body: string): Record<string, string> {
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     let value = part.slice(idx + 1).trim();
-    if (value.length >= 2 && ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))) {
+    if (
+      value.length >= 2 &&
+      ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))
+    ) {
       value = value.slice(1, -1);
     }
     if (key) result[key] = value;
@@ -485,7 +489,10 @@ function escapeYamlString(value: string): string {
 
 /** 去掉一层引号 */
 function unquote(value: string): string {
-  if (value.length >= 2 && ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))) {
+  if (
+    value.length >= 2 &&
+    ((value[0] === '"' && value.endsWith('"')) || (value[0] === "'" && value.endsWith("'")))
+  ) {
     return value.slice(1, -1);
   }
   return value;

@@ -1,5 +1,5 @@
-import { readFile, access } from "node:fs/promises";
-import { join } from "node:path";
+import { access, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -49,23 +49,25 @@ export class SpecMdExecutor {
     }
 
     // 2. 读取并检查章节
-    const content = await readFile(filePath, "utf-8");
+    const content = await readFile(filePath, 'utf-8');
 
-    if (!content.includes("## Spec")) {
-      errors.push("缺少 ## Spec 章节");
+    if (!content.includes('## Spec')) {
+      errors.push('缺少 ## Spec 章节');
     }
 
-    if (!content.includes("## Checklists")) {
-      errors.push("缺少 ## Checklists 章节");
+    if (!content.includes('## Checklists')) {
+      errors.push('缺少 ## Checklists 章节');
     }
 
     // 3. 检查是否有 checklist 条目
     const checklistLines = content
-      .split("\n")
-      .filter((line) => line.trimStart().startsWith("- [ ]") || line.trimStart().startsWith("- [x]"));
+      .split('\n')
+      .filter(
+        (line) => line.trimStart().startsWith('- [ ]') || line.trimStart().startsWith('- [x]'),
+      );
 
     if (checklistLines.length === 0) {
-      errors.push("Checklists 中没有条目（需要至少一个 - [ ] 或 - [x] 条目）");
+      errors.push('Checklists 中没有条目（需要至少一个 - [ ] 或 - [x] 条目）');
     }
 
     return { valid: errors.length === 0, errors };
@@ -85,7 +87,7 @@ export class SpecMdExecutor {
         return {
           text,
           passed,
-          error: passed ? undefined : "Checklist 条目为空",
+          error: passed ? undefined : 'Checklist 条目为空',
         };
       } catch (err) {
         return {
@@ -101,38 +103,38 @@ export class SpecMdExecutor {
 
   private async readFile(sliceId: string): Promise<string> {
     const filePath = join(this.sliceRoot, `${sliceId}.md`);
-    return readFile(filePath, "utf-8");
+    return readFile(filePath, 'utf-8');
   }
 
   private extractSections(content: string): ParsedSpec {
-    const lines = content.split("\n");
+    const lines = content.split('\n');
     const specLines: string[] = [];
     const checklists: string[] = [];
 
-    let currentSection: "spec" | "checklists" | null = null;
+    let currentSection: 'spec' | 'checklists' | null = null;
 
     for (const line of lines) {
-      if (line.startsWith("## Spec")) {
-        currentSection = "spec";
+      if (line.startsWith('## Spec')) {
+        currentSection = 'spec';
         continue;
       }
-      if (line.startsWith("## Checklists")) {
-        currentSection = "checklists";
+      if (line.startsWith('## Checklists')) {
+        currentSection = 'checklists';
         continue;
       }
       // 遇到下一个二级标题则退出当前章节
-      if (line.startsWith("## ") && currentSection !== null) {
+      if (line.startsWith('## ') && currentSection !== null) {
         currentSection = null;
         continue;
       }
 
-      if (currentSection === "spec") {
+      if (currentSection === 'spec') {
         specLines.push(line);
-      } else if (currentSection === "checklists") {
+      } else if (currentSection === 'checklists') {
         const trimmed = line.trimStart();
-        if (trimmed.startsWith("- [ ]") || trimmed.startsWith("- [x]")) {
+        if (trimmed.startsWith('- [ ]') || trimmed.startsWith('- [x]')) {
           // 提取 checklist 文本（去掉 "- [ ] " 或 "- [x] " 前缀）
-          const text = trimmed.replace(/^- \[[ x]\] /, "").trim();
+          const text = trimmed.replace(/^- \[[ x]\] /, '').trim();
           if (text) {
             checklists.push(text);
           }
@@ -141,7 +143,7 @@ export class SpecMdExecutor {
     }
 
     return {
-      spec: specLines.join("\n").trim(),
+      spec: specLines.join('\n').trim(),
       checklists,
     };
   }

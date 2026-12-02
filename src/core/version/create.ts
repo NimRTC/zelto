@@ -26,9 +26,9 @@
 // C1: 状态只在文件里（本函数不写盘，写盘与事件由调用方负责）
 // C3: 纯计算，不调模型、不触网
 
-import type { VersionPlan, Version, VersionSlice, VersionStatus } from './types.js';
-import { normalizeWriteSet } from './patch.js';
 import { isValidVersionLabel } from './branch.js';
+import { normalizeWriteSet } from './patch.js';
+import type { Version, VersionPlan, VersionSlice, VersionStatus } from './types.js';
 
 /** 一个要建的切片（调用方给出的**全部**字段，不做任何补全猜测）。 */
 export interface NewVersionSlice {
@@ -161,7 +161,10 @@ export function createVersion(plan: VersionPlan, spec: NewVersionSpec): CreateVe
   }
 
   if (spec.slices.length === 0) {
-    problems.push({ kind: 'empty-slices', message: `版本 "${spec.version}" 没有切片 —— 空版本没有可执行的东西。` });
+    problems.push({
+      kind: 'empty-slices',
+      message: `版本 "${spec.version}" 没有切片 —— 空版本没有可执行的东西。`,
+    });
   }
 
   // 切片 id 的重复检查：计划内**全局**唯一（resolveSliceOwnership 靠它消歧）

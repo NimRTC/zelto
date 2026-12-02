@@ -16,8 +16,8 @@
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { extractAcceptanceCriteria } from './trace-extract.js';
 import { isPureTodoSkeleton } from '../project/managed-acceptance.js';
+import { extractAcceptanceCriteria } from './trace-extract.js';
 
 /** 骨架文件名 —— 必须能被门禁的测试文件识别规则（isTestFileName）认出来 */
 export const SKELETON_FILE_NAME = 'acceptance.test.cjs';
@@ -51,11 +51,15 @@ export interface SkeletonResult {
  * `test.todo` 列表，agent 必须把它改成真正的断言 —— 而这需要它落在
  * 写集里，否则 hook 会拦住 agent 改它。
  */
-export function acceptanceSkeletonTarget(acceptanceDir: string, root: string = process.cwd()): string {
+export function acceptanceSkeletonTarget(
+  acceptanceDir: string,
+  root: string = process.cwd(),
+): string {
   const raw = acceptanceDir.trim();
   const normalized = raw.replace(/[\\/]+$/, '');
   const abs = join(root, normalized);
-  const isDirShape = raw.endsWith('/') || raw.endsWith('\\') || (existsSync(abs) && statSync(abs).isDirectory());
+  const isDirShape =
+    raw.endsWith('/') || raw.endsWith('\\') || (existsSync(abs) && statSync(abs).isDirectory());
   // 路径统一成**正斜杠**（ADR-051 配套）：写集里的路径最终要与策略引擎、
   // hook 的判定比大小，而那些地方都按正斜杠归一。这里用 join() 会得到
   // Windows 的反斜杠 —— 同一个文件在写集里出现两次（`a/b` 与 `a\b`），
@@ -211,7 +215,8 @@ export function writeAcceptanceSkeleton(
 
   const normalized = raw.replace(/[\\/]+$/, '');
   const abs = join(root, normalized);
-  const isDirShape = raw.endsWith('/') || raw.endsWith('\\') || (existsSync(abs) && statSync(abs).isDirectory());
+  const isDirShape =
+    raw.endsWith('/') || raw.endsWith('\\') || (existsSync(abs) && statSync(abs).isDirectory());
 
   let target: string;
   if (isDirShape) {

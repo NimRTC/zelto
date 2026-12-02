@@ -84,10 +84,7 @@ export function describeAuthMethods(methods: AcpAuthMethod[]): string {
  *
  * @returns null 表示「不是鉴权问题」，按普通错误处理。
  */
-export function detectAuthRequired(
-  message: string,
-  methods: AcpAuthMethod[],
-): string | null {
+export function detectAuthRequired(message: string, methods: AcpAuthMethod[]): string | null {
   const lower = message.toLowerCase();
   const looksAuth =
     lower.includes('authentication required') ||

@@ -1,70 +1,77 @@
-export { type SchedResult, type SchedBlock, type SchedDecision, type ConstraintBundle, type AffinityContext, type AffinitySummary } from './types.js';
-export { Scheduler } from './engine.js';
 export {
-  type BatchMember,
-  type BatchReview,
-  type BatchIssue,
-  type BatchPhasePlan,
-  type PhaseDowngrade,
-  type ExecutionPhasePlan,
-  type WriteSetMember,
-  type AffinityPlan,
-  affinityPrefixOf,
-  planAffinityGroups,
-  affinityPreviousOf,
-  splitPhaseByAffinity,
-} from './batch.js';
-export {
-  pathMatches,
-  pathsOverlap,
-  writeSetsOverlap,
-  writeSetsConflict,
-  isAppendOnlyDocPath,
-  pathInWriteSet,
-} from './paths.js';
-export {
-  type WriteReservation,
-  type AcquireOptions,
-  ReservationStore,
-  isProcessAlive,
-  reapStaleReservations,
-  LOCKS_DIR,
-} from './reservation.js';
-export {
-  type ProcessRow,
-  readProcessTable,
-  findDescendants,
-  isProcessTreeAlive,
-  findPidsByCmdline,
-  invalidateProcessTable,
-} from './process-table.js';
-export {
-  type ManagedFile,
   type AuditOptions,
-  type SpecIntegrity,
-  type WriteAuditResult,
-  type SliceCommits,
   auditWorktreeWrites,
+  hashFile,
+  listChangedPaths,
+  listFilesUnder,
+  type ManagedFile,
   missingFrozenRequirements,
   parsePorcelainStatus,
-  hashFile,
-  listFilesUnder,
-  listChangedPaths,
+  type SliceCommits,
+  type SpecIntegrity,
+  type WriteAuditResult,
 } from './audit.js';
 export {
-  type VersionWriteSet,
+  type AffinityPlan,
+  affinityPrefixOf,
+  affinityPreviousOf,
+  type BatchIssue,
+  type BatchMember,
+  type BatchPhasePlan,
+  type BatchReview,
+  type ExecutionPhasePlan,
+  type PhaseDowngrade,
+  planAffinityGroups,
+  splitPhaseByAffinity,
+  type WriteSetMember,
+} from './batch.js';
+export {
   type CrossVersionConflict,
   detectCrossVersionConflicts,
   overlappingPaths,
+  type VersionWriteSet,
   versionsOverlap,
 } from './cross-version.js';
+export { Scheduler } from './engine.js';
 export {
-  type RunWatchdogInput,
-  type RunWatchdogAction,
-  SPAWN_GRACE_MS,
+  isAppendOnlyDocPath,
+  pathInWriteSet,
+  pathMatches,
+  pathsOverlap,
+  writeSetsConflict,
+  writeSetsOverlap,
+} from './paths.js';
+export {
+  findDescendants,
+  findPidsByCmdline,
+  invalidateProcessTable,
+  isProcessTreeAlive,
+  type ProcessRow,
+  readProcessTable,
+} from './process-table.js';
+export {
+  type AcquireOptions,
+  isProcessAlive,
+  LOCKS_DIR,
+  ReservationStore,
+  reapStaleReservations,
+  type WriteReservation,
+} from './reservation.js';
+export { findRunConclusion, type RunConclusion } from './run-conclusion.js';
+export { looksLikeRunId, makeRunId, runIdStamp, sliceIdFromRunId } from './run-id.js';
+export type {
+  AffinityContext,
+  AffinitySummary,
+  ConstraintBundle,
+  SchedBlock,
+  SchedDecision,
+  SchedResult,
+} from './types.js';
+export {
   decideRunWatchdog,
+  type RunWatchdogAction,
+  type RunWatchdogInput,
+  SPAWN_GRACE_MS,
   selectGenerationRecords,
   toWatchdogDecision,
 } from './watchdog-policy.js';
-export { runIdStamp, makeRunId, sliceIdFromRunId, looksLikeRunId } from './run-id.js';
-export { type RunConclusion, findRunConclusion } from './run-conclusion.js';

@@ -8,11 +8,10 @@
  * C4: every action writes append-only events — audit reads them
  */
 
-import { register } from './shared.js';
-import { store, events } from './shared.js';
 import { AuditTrail } from '../../core/audit/trail.js';
 import { colors } from '../color.js';
 import { writeOutput } from '../output.js';
+import { events, register, store } from './shared.js';
 
 register('audit', async (args) => {
   // `zelto audit verify <slice-id> [--json]` —— 只读校验事件哈希链（ADR-100 §4）。
@@ -38,12 +37,18 @@ register('audit', async (args) => {
     // 为什么不能只打 OK/BROKEN：`no-chain` 与 `ok` 的布尔值都是 true，
     // 合成一个「OK」就等于宣称「证据没被动过」—— 而实际上**什么都没验**。
     // 外部读者据此判断就会踩空。
-    console.log(`Chain: ${verdict.status === 'ok' ? 'OK' : verdict.status === 'broken' ? 'BROKEN' : 'NO CHAIN'}`);
-    console.log(`Checked: ${verdict.checked}  Unchained(老事件): ${verdict.unchained}  Head: ${verdict.head ?? '(none)'}`);
+    console.log(
+      `Chain: ${verdict.status === 'ok' ? 'OK' : verdict.status === 'broken' ? 'BROKEN' : 'NO CHAIN'}`,
+    );
+    console.log(
+      `Checked: ${verdict.checked}  Unchained(老事件): ${verdict.unchained}  Head: ${verdict.head ?? '(none)'}`,
+    );
     if (verdict.failures.length > 0) {
       console.log('Failures:');
       for (const f of verdict.failures) {
-        console.log(`  #${f.index} (runSeq ${f.runSeq ?? '?'}) — ${f.reason}${f.ts ? ` @ ${f.ts}` : ''}`);
+        console.log(
+          `  #${f.index} (runSeq ${f.runSeq ?? '?'}) — ${f.reason}${f.ts ? ` @ ${f.ts}` : ''}`,
+        );
       }
       // **断点时间**（ADR-149 决策五）——
       // 修好 hook 之后，历史那 10 片仍然是 `broken`
@@ -58,7 +63,9 @@ register('audit', async (args) => {
     }
     if (verdict.status === 'no-chain') {
       // 明确说清「没东西可验」，而不是让人以为「验过了」。
-      console.log('ℹ️  该流没有已上链事件（流不存在、为空，或全是上链前的老格式事件）——无链可验，不判假。');
+      console.log(
+        'ℹ️  该流没有已上链事件（流不存在、为空，或全是上链前的老格式事件）——无链可验，不判假。',
+      );
       console.log('    ⚠️  这**不是**「证据没被动过」的结论：本次没有验到任何链。');
     }
     return 0;
@@ -108,7 +115,9 @@ ${'Options:'}
   if (report.entries.length > 0) {
     const lastEntry = report.entries[report.entries.length - 1];
     console.log('');
-    console.log(`  ${colors.dim('Latest:')} ${lastEntry.summary} ${colors.dim(`(${lastEntry.eventType})`)}`);
+    console.log(
+      `  ${colors.dim('Latest:')} ${lastEntry.summary} ${colors.dim(`(${lastEntry.eventType})`)}`,
+    );
   }
 
   return 0;

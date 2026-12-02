@@ -23,9 +23,9 @@
 //
 // C2：core/ 内，不依赖 adapters/，只用 Node 内置。
 
-import { verifyArtifactsWithTree, type RefTree } from '../git/facts.js';
-import type { SliceData } from '../slice/store.js';
+import { type RefTree, verifyArtifactsWithTree } from '../git/facts.js';
 import type { SliceState } from '../slice/state.js';
+import type { SliceData } from '../slice/store.js';
 
 /** 追认的证据判定结果。 */
 export interface RetroEvidence {
@@ -138,9 +138,7 @@ export function verifyRetroEvidence(input: RetroEvidenceInput): RetroEvidence {
       target,
       satisfied: [],
       missing: [],
-      blocking: [
-        `写集含 glob（${globs.join('、')}）—— 无法逐条核实产物是否就位，不能追认。`,
-      ],
+      blocking: [`写集含 glob（${globs.join('、')}）—— 无法逐条核实产物是否就位，不能追认。`],
       advisories,
     };
   }
@@ -149,9 +147,7 @@ export function verifyRetroEvidence(input: RetroEvidenceInput): RetroEvidence {
   const { missing, satisfied } = verifyArtifactsWithTree(writes, target, repoRoot, treeCache);
 
   if (missing.length > 0) {
-    blocking.push(
-      `产物不在落点 "${target}" 上（缺 ${missing.length} 条）：${missing.join('、')}`,
-    );
+    blocking.push(`产物不在落点 "${target}" 上（缺 ${missing.length} 条）：${missing.join('、')}`);
     // 缺产物时要说清「落点在哪」—— 人可能想换个落点重来。
     advisories.push(
       `落点解析为 "${target}"。若产物确实在别处，先把产物合到落点（或用 --target 指定），再追认。`,

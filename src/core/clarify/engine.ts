@@ -6,8 +6,8 @@
 // question generation. This keeps core/ free of llm/ imports (C6) while allowing
 // the CLI layer to wire in LLM-powered question generation.
 
-import type { SliceData } from '../slice/store.js';
 import type { EventStream, EventType } from '../events/stream.js';
+import type { SliceData } from '../slice/store.js';
 
 export interface ClarifyQuestion {
   id: string;
@@ -199,7 +199,8 @@ export class ClarifyEngine {
         case 'oracle':
           if (answer.answer === 'External oracle') slice.acceptance.oracleSrc = 'external';
           else if (answer.answer === 'Human review') slice.acceptance.oracleSrc = 'human';
-          else if (answer.answer === 'Model-transcribed spec') slice.acceptance.oracleSrc = 'model-transcribed';
+          else if (answer.answer === 'Model-transcribed spec')
+            slice.acceptance.oracleSrc = 'model-transcribed';
           break;
       }
     }

@@ -119,9 +119,7 @@ export class DependencyGraph {
   topologicalSort(): DepGraphNode[] {
     const cycleInfo = this.checkCycles();
     if (cycleInfo) {
-      throw new Error(
-        `Circular dependency detected: ${cycleInfo.cycle.join(' → ')}`,
-      );
+      throw new Error(`Circular dependency detected: ${cycleInfo.cycle.join(' → ')}`);
     }
 
     // Calculate in-degree for each node
@@ -133,7 +131,7 @@ export class DependencyGraph {
       for (const dep of deps) {
         if (!this.nodes.has(dep)) continue; // skip unknown deps
         if (!adjacency.has(dep)) adjacency.set(dep, []);
-        adjacency.get(dep)!.push(id);
+        adjacency.get(dep)?.push(id);
         inDegree.set(id, (inDegree.get(id) ?? 0) + 1);
       }
     }
@@ -149,11 +147,11 @@ export class DependencyGraph {
       }
     }
 
-    let processed = 0;
+    let _processed = 0;
 
     while (queue.length > 0) {
       const current = queue.shift()!;
-      processed++;
+      _processed++;
 
       const currentPhase = phaseNodes.find((n) => n.sliceId === current)?.phase ?? 0;
 

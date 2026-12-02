@@ -133,8 +133,7 @@ export function renderPrBody(facts: ForgeTraceFacts, now: string): RenderedPr {
   lines.push('## 合并方式');
   lines.push('');
   lines.push(
-    `本 PR 由 zelto 驾驶舱开。**批准权在 zelto 里** —— ` +
-      `GitHub 上点 approve 不会触发合并。`,
+    `本 PR 由 zelto 驾驶舱开。**批准权在 zelto 里** —— ` + `GitHub 上点 approve 不会触发合并。`,
   );
   lines.push('');
   lines.push(`合并是显式动作：`);

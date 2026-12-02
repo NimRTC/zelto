@@ -14,8 +14,8 @@
 //
 // C3：只读文件，不调模型、不触网。
 
-import { branchOfVersion, readVersionPlans } from '../version/branch.js';
 import type { SliceData } from '../slice/store.js';
+import { branchOfVersion, readVersionPlans } from '../version/branch.js';
 import type { PendingFact } from './types.js';
 
 /** 长跑阈值（分钟）—— 与 `zelto dashboard` 一致。 */
@@ -88,8 +88,7 @@ export async function collectVersionTodos(
 
       // `--plan` 必须带上：多计划共用 v1/v2 标签，不带就是靠缺省蒙一个。
       // 先版本、后计划 —— 与 `zelto version <sub> <label> [--plan <id>]` 的参数顺序一致。
-      const withPlan = (sub: string) =>
-        `zelto version ${sub} ${version.version} --plan ${plan.id}`;
+      const withPlan = (sub: string) => `zelto version ${sub} ${version.version} --plan ${plan.id}`;
 
       // 版本分支存不存在 —— 不存在的话 `ship` 直接 NOT_FOUND（实测 2026-11-30：
       // `zelto version ship v1` 报「版本分支 "version/v1" 不存在 —— 先跑

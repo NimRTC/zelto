@@ -13,10 +13,10 @@
 import { resolve } from 'node:path';
 import { evaluatePolicy, isProtectedPath } from '../../core/policy/engine.js';
 import { isZeltoManagedSpecPath } from '../../core/project/managed-paths.js';
-import { ReservationStore, pathInWriteSet } from '../../core/sched/index.js';
-import { loadPolicyConfig, store, register } from './shared.js';
-import { writeOutput } from '../output.js';
+import { pathInWriteSet, ReservationStore } from '../../core/sched/index.js';
 import { colors } from '../color.js';
+import { writeOutput } from '../output.js';
+import { loadPolicyConfig, register, store } from './shared.js';
 
 export interface WhyExplanation {
   target: string;
@@ -51,9 +51,13 @@ async function findOwners(target: string): Promise<WhyExplanation['owners']> {
         if (pathInWriteSet(target, r.writes)) {
           out.push({ sliceId: r.sliceId, writes: [...r.writes], active: true });
         }
-      } catch { /* 单条坏预约不阻断解释 */ }
+      } catch {
+        /* 单条坏预约不阻断解释 */
+      }
     }
-  } catch { /* 无预约目录 = 无生效预约 */ }
+  } catch {
+    /* 无预约目录 = 无生效预约 */
+  }
 
   // 切片定义的 writes（潜在归属）：预约只在运行时存在，平时看定义。
   try {
@@ -66,9 +70,13 @@ async function findOwners(target: string): Promise<WhyExplanation['owners']> {
         if (writes.length > 0 && pathInWriteSet(target, writes)) {
           out.push({ sliceId: id, writes: [...writes], active: false });
         }
-      } catch { /* 坏切片跳过 */ }
+      } catch {
+        /* 坏切片跳过 */
+      }
     }
-  } catch { /* store 读不到就只报预约 */ }
+  } catch {
+    /* store 读不到就只报预约 */
+  }
   return out;
 }
 
@@ -103,7 +111,11 @@ function suggestionFor(
   return `被规则 ${ruleId ?? '(未知)'} 拒绝：先看 basis，再决定改策略还是改路径。`;
 }
 
-export async function explainWhy(target: string, operation: string, agentContext: boolean): Promise<WhyExplanation> {
+export async function explainWhy(
+  target: string,
+  operation: string,
+  agentContext: boolean,
+): Promise<WhyExplanation> {
   const config = loadPolicyConfig();
   const decision = evaluatePolicy(config, target, operation, 'cli', agentContext);
   const protectedHit = isProtectedPath(target) && operation === 'write';
@@ -120,11 +132,20 @@ export async function explainWhy(target: string, operation: string, agentContext
     protected: protectedHit,
     managedSpec,
     owners,
-    suggestion: suggestionFor(decision.decision, decision.ruleId, decision.guidance, protectedHit, managedSpec, owners),
+    suggestion: suggestionFor(
+      decision.decision,
+      decision.ruleId,
+      decision.guidance,
+      protectedHit,
+      managedSpec,
+      owners,
+    ),
   };
 }
 
-async function explainSlice(sliceId: string): Promise<{ found: boolean; text: string; json: unknown }> {
+async function explainSlice(
+  sliceId: string,
+): Promise<{ found: boolean; text: string; json: unknown }> {
   try {
     const s = await store.read(sliceId);
     const reservations = new ReservationStore(locksDir());
@@ -134,15 +155,19 @@ async function explainSlice(sliceId: string): Promise<{ found: boolean; text: st
       `  状态: ${s.state}  标题: ${s.title}`,
       `  写集: ${(s.writes ?? []).join(', ') || '(empty)'}`,
       `  预约: ${r ? (r.releasedAt ? `已释放（${r.releasedAt}）` : `生效中（pid ${r.pid}）`) : '无预约记录'}`,
-      `  规格: ${s.spec?.path ?? '(none)'}  冻结: ${s.spec?.frozenHash ? s.spec.frozenHash.slice(0, 16) + '…' : '(未冻结)'}`,
+      `  规格: ${s.spec?.path ?? '(none)'}  冻结: ${s.spec?.frozenHash ? `${s.spec.frozenHash.slice(0, 16)}…` : '(未冻结)'}`,
       `  建议: 用 \`zelto why <path> --operation write\` 看具体路径的判定；用 \`zelto reservation show ${sliceId}\` 看预约原文。`,
     ];
     return {
       found: true,
       text: lines.join('\n'),
       json: {
-        mode: 'slice', sliceId, state: s.state, title: s.title,
-        writes: s.writes ?? [], reservation: r,
+        mode: 'slice',
+        sliceId,
+        state: s.state,
+        title: s.title,
+        writes: s.writes ?? [],
+        reservation: r,
         spec: s.spec ?? null,
       },
     };
@@ -152,7 +177,9 @@ async function explainSlice(sliceId: string): Promise<{ found: boolean; text: st
 }
 
 function printUsage(): void {
-  console.log(`${colors.bold('Usage:')} zelto why <path> [--operation <read|write|execute>] [--as-human] [--json]`);
+  console.log(
+    `${colors.bold('Usage:')} zelto why <path> [--operation <read|write|execute>] [--as-human] [--json]`,
+  );
   console.log(`         zelto why <slice-id> [--json]`);
   console.log('');
   console.log('解释「这个路径能不能写、为什么」：结论 allow/deny/ask、命中的 ruleId + basis、');
@@ -170,9 +197,8 @@ register('why', async (args) => {
   const isJson = args.includes('--json');
   const positional = args.filter((a) => !a.startsWith('--'));
   const opIdx = args.indexOf('--operation');
-  const operation = opIdx >= 0 && args[opIdx + 1] && !args[opIdx + 1].startsWith('--')
-    ? args[opIdx + 1]
-    : 'write';
+  const operation =
+    opIdx >= 0 && args[opIdx + 1] && !args[opIdx + 1].startsWith('--') ? args[opIdx + 1] : 'write';
   const agentContext = !args.includes('--as-human');
 
   const target = positional[0];
@@ -180,7 +206,14 @@ register('why', async (args) => {
   // 无参数：按风险预案给引导，不输出堆栈，退出 0。
   if (!target || target === '--help' || target === '-h') {
     if (isJson) {
-      writeOutput({ usage: 'zelto why <path> [--operation <op>] [--as-human] [--json]', operationDefault: 'write' }, undefined, { json: true });
+      writeOutput(
+        {
+          usage: 'zelto why <path> [--operation <op>] [--as-human] [--json]',
+          operationDefault: 'write',
+        },
+        undefined,
+        { json: true },
+      );
       return 0;
     }
     if (!target) {
@@ -203,7 +236,11 @@ register('why', async (args) => {
   }
 
   // 切片模式：target 是已存在的切片 id（不含路径分隔符时优先试）。
-  const looksLikeSliceId = !target.includes('/') && !target.includes('\\') && !target.includes('.') && !target.includes('*');
+  const looksLikeSliceId =
+    !target.includes('/') &&
+    !target.includes('\\') &&
+    !target.includes('.') &&
+    !target.includes('*');
   if (looksLikeSliceId) {
     const sl = await explainSlice(target);
     if (sl.found) {
@@ -217,7 +254,9 @@ register('why', async (args) => {
     // 不是切片 id：按路径继续走，但多给一句面向运维的提示（风险 R3）。
     const exp = await explainWhy(target, operation, agentContext);
     if (isJson) {
-      writeOutput({ ...exp, note: `没有 id 为 "${target}" 的切片，已按路径解释。` }, undefined, { json: true });
+      writeOutput({ ...exp, note: `没有 id 为 "${target}" 的切片，已按路径解释。` }, undefined, {
+        json: true,
+      });
       return 0;
     }
     console.log(`（注：没有 id 为 "${target}" 的切片，按路径解释。用法见 zelto why --help）`);
@@ -236,20 +275,27 @@ register('why', async (args) => {
 });
 
 function printWhyText(exp: WhyExplanation): void {
-  const decisionColor = exp.decision === 'allow' ? colors.green : exp.decision === 'ask' ? colors.yellow : colors.red;
-  console.log(`${colors.bold('zelto why')} ${colors.cyan(exp.target)} (${exp.operation}${'、agent 上下文'})`);
+  const decisionColor =
+    exp.decision === 'allow' ? colors.green : exp.decision === 'ask' ? colors.yellow : colors.red;
+  console.log(
+    `${colors.bold('zelto why')} ${colors.cyan(exp.target)} (${exp.operation}${'、agent 上下文'})`,
+  );
   console.log(`  结论: ${decisionColor(exp.decision)}`);
   console.log(`  规则: ${exp.ruleId ?? '(none)'}  ${colors.dim(`basis: ${exp.basis}`)}`);
   if (exp.guidance && exp.guidance !== exp.suggestion) {
     console.log(`  依据: ${exp.guidance}`);
   }
-  console.log(`  保护域: ${exp.protected ? '是（agent 不得修改）' : '否'}  托管规格: ${exp.managedSpec ? '是' : '否'}`);
+  console.log(
+    `  保护域: ${exp.protected ? '是（agent 不得修改）' : '否'}  托管规格: ${exp.managedSpec ? '是' : '否'}`,
+  );
   if (exp.owners.length === 0) {
     console.log('  归属: 无切片写集覆盖该路径（无生效预约命中）');
   } else {
     console.log('  归属:');
     for (const o of exp.owners.slice(0, 5)) {
-      console.log(`    · ${o.sliceId}${o.active ? '（生效预约）' : '（切片写集）'}  writes: ${o.writes.join(', ')}`);
+      console.log(
+        `    · ${o.sliceId}${o.active ? '（生效预约）' : '（切片写集）'}  writes: ${o.writes.join(', ')}`,
+      );
     }
     if (exp.owners.length > 5) {
       console.log(`      …还有 ${exp.owners.length - 5} 个`);

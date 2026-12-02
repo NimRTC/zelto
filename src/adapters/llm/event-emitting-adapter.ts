@@ -4,12 +4,12 @@
 // C6: adapters/ imports from core/ (EventStream is in core/events/)
 // C7: events are informational records, not decisions
 
-import type { LlmAdapter, LlmRequest, LlmResponse } from './types.js';
 import type { EventStream } from '../../core/events/stream.js';
+import type { LlmAdapter, LlmRequest, LlmResponse } from './types.js';
 
 export interface ModelPricing {
-  inputPer1k: number;   // cost per 1K prompt tokens (e.g., 0.00027 = $0.27/1M)
-  outputPer1k: number;  // cost per 1K completion tokens (e.g., 0.00110 = $1.10/1M)
+  inputPer1k: number; // cost per 1K prompt tokens (e.g., 0.00027 = $0.27/1M)
+  outputPer1k: number; // cost per 1K completion tokens (e.g., 0.00110 = $1.10/1M)
 }
 
 export interface PricingTable {
@@ -17,13 +17,13 @@ export interface PricingTable {
 }
 
 const DEFAULT_PRICING: PricingTable = {
-  'deepseek-chat': { inputPer1k: 0.00027, outputPer1k: 0.00110 },
-  'deepseek-v4-flash-anthropic': { inputPer1k: 0.00027, outputPer1k: 0.00110 },
+  'deepseek-chat': { inputPer1k: 0.00027, outputPer1k: 0.0011 },
+  'deepseek-v4-flash-anthropic': { inputPer1k: 0.00027, outputPer1k: 0.0011 },
   'deepseek-reasoner': { inputPer1k: 0.00055, outputPer1k: 0.00219 },
-  'gpt-4o': { inputPer1k: 0.00250, outputPer1k: 0.01000 },
-  'gpt-4o-mini': { inputPer1k: 0.00015, outputPer1k: 0.00060 },
-  'claude-sonnet-4-20250514': { inputPer1k: 0.00300, outputPer1k: 0.01500 },
-  'claude-sonnet-5-5': { inputPer1k: 0.00300, outputPer1k: 0.01500 },
+  'gpt-4o': { inputPer1k: 0.0025, outputPer1k: 0.01 },
+  'gpt-4o-mini': { inputPer1k: 0.00015, outputPer1k: 0.0006 },
+  'claude-sonnet-4-20250514': { inputPer1k: 0.003, outputPer1k: 0.015 },
+  'claude-sonnet-5-5': { inputPer1k: 0.003, outputPer1k: 0.015 },
 };
 
 export class EventEmittingLlmAdapter implements LlmAdapter {

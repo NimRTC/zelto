@@ -20,12 +20,12 @@
 // C3：判定确定（只读文件 + 纯比较）。
 // C4：每次处置写 append-only 事件。
 
+import { DesignStore } from '../design/store.js';
 import type { EventStream } from '../events/stream.js';
 import { RequirementStore } from '../requirements/store.js';
-import { DesignStore } from '../design/store.js';
-import { VersionStore } from '../version/store.js';
 import { checkSliceId } from '../slice/store.js';
 import { checkVersionLabel } from '../version/branch.js';
+import { VersionStore } from '../version/store.js';
 
 /** 草稿的种类 —— 与 CLI 的子命令同名（require / design / plan）。 */
 export type DraftKind = 'require' | 'design' | 'plan';
@@ -85,7 +85,13 @@ export async function confirmDraft(
   if (kind === 'require') {
     const store = new RequirementStore(ctx.zeltoDir);
     if (!(await store.exists(id))) {
-      return { ok: false, kind, id, reason: `Requirement "${id}" not found.`, kindOfFailure: 'not_found' };
+      return {
+        ok: false,
+        kind,
+        id,
+        reason: `Requirement "${id}" not found.`,
+        kindOfFailure: 'not_found',
+      };
     }
     const doc = await store.read(id);
     if (doc.status === 'discarded') {
@@ -115,7 +121,13 @@ export async function confirmDraft(
   if (kind === 'design') {
     const store = new DesignStore(ctx.zeltoDir);
     if (!(await store.exists(id))) {
-      return { ok: false, kind, id, reason: `Design "${id}" not found.`, kindOfFailure: 'not_found' };
+      return {
+        ok: false,
+        kind,
+        id,
+        reason: `Design "${id}" not found.`,
+        kindOfFailure: 'not_found',
+      };
     }
     const doc = await store.read(id);
     if (doc.status === 'discarded') {
@@ -237,7 +249,13 @@ export async function discardDraft(
   if (kind === 'require') {
     const store = new RequirementStore(ctx.zeltoDir);
     if (!(await store.exists(id))) {
-      return { ok: false, kind, id, reason: `Requirement "${id}" not found.`, kindOfFailure: 'not_found' };
+      return {
+        ok: false,
+        kind,
+        id,
+        reason: `Requirement "${id}" not found.`,
+        kindOfFailure: 'not_found',
+      };
     }
     const doc = await store.read(id);
     if (doc.status !== 'draft') {
@@ -265,7 +283,13 @@ export async function discardDraft(
   if (kind === 'design') {
     const store = new DesignStore(ctx.zeltoDir);
     if (!(await store.exists(id))) {
-      return { ok: false, kind, id, reason: `Design "${id}" not found.`, kindOfFailure: 'not_found' };
+      return {
+        ok: false,
+        kind,
+        id,
+        reason: `Design "${id}" not found.`,
+        kindOfFailure: 'not_found',
+      };
     }
     const doc = await store.read(id);
     if (doc.status !== 'draft') {

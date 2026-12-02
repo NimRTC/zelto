@@ -26,7 +26,7 @@
 // C1: 状态只在文件里；C3: 纯计算，不调模型、不触网；
 // C4: 每次修正写 append-only 事件（由 CLI 层负责）。
 
-import type { VersionPlan, Version, VersionSlice } from './types.js';
+import type { Version, VersionPlan, VersionSlice } from './types.js';
 
 /** 一处要改的地方：某个版本里的某个切片 */
 export interface SlicePatch {

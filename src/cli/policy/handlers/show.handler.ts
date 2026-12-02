@@ -6,8 +6,8 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { loadPolicyConfig } from '../../commands/shared.js';
 import type { PolicyRule } from '../../../core/policy/types.js';
+import { loadPolicyConfig } from '../../commands/shared.js';
 
 // ---------------------------------------------------------------------------
 // Types

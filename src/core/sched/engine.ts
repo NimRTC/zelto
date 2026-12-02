@@ -2,15 +2,24 @@
 // C3: deterministic only — no model calls, no network
 // C1: state in files only — reads from SliceStore
 
-import type { SliceData, SliceStore } from '../slice/store.js';
 import type { EventStream, EventType } from '../events/stream.js';
-import type { PolicyConfig, PolicyRule } from '../policy/types.js';
-import type { SchedResult, SchedBlock, SchedDecision, ConstraintBundle, AffinityContext, GateCommandSummary, GateScopeSummary, GateFeedback, HumanFeedback } from './types.js';
+import { readGateFeedback, renderGateFeedback } from '../gate/feedback.js';
+import type { PolicyConfig } from '../policy/types.js';
 import { QUESTION_INSTRUCTIONS } from '../question/index.js';
+import { readHumanFeedback, renderHumanFeedback } from '../review/human-feedback.js';
+import type { SliceData, SliceStore } from '../slice/store.js';
 import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js';
 import { pathMatches, writeSetsConflict } from './paths.js';
-import { readGateFeedback, renderGateFeedback } from '../gate/feedback.js';
-import { readHumanFeedback, renderHumanFeedback } from '../review/human-feedback.js';
+import type {
+  AffinityContext,
+  ConstraintBundle,
+  GateCommandSummary,
+  GateFeedback,
+  GateScopeSummary,
+  HumanFeedback,
+  SchedBlock,
+  SchedResult,
+} from './types.js';
 
 /**
  * 找出写集里那个「全是 test.todo 的验收骨架」。
@@ -57,9 +66,10 @@ export class Scheduler {
       // 是 agent 停下来等人数码 —— 该答的是问题，不是 resume。
       let reason = `Slice is in state "${slice.state}", must be "frozen" or "completed"`;
       if (slice.state === 'running' && slice.stall.class !== null) {
-        reason = slice.stall.class === 'agent_question'
-          ? `Slice is waiting for an answer (agent_question) — answer it first: zelto ask`
-          : `Slice is stalled (${slice.stall.class}) and stuck in "running" — resume it first: zelto resume ${sliceId}`;
+        reason =
+          slice.stall.class === 'agent_question'
+            ? `Slice is waiting for an answer (agent_question) — answer it first: zelto ask`
+            : `Slice is stalled (${slice.stall.class}) and stuck in "running" — resume it first: zelto resume ${sliceId}`;
       }
       return {
         sliceId,
@@ -82,7 +92,10 @@ export class Scheduler {
     // 追溯准入（ADR-032 §3.1）：需求追溯为空 = 这段代码没有出处 → 不许开跑。
     // 判据唯一真源在 core/trace/；这里只做呈现翻译。
     // 基线切片不参与追溯链（它只描述现状、不改代码）。
-    const traceJudgment = judgeTrace({ trace: traceCountsOf(slice.trace), waiver: slice.traceWaiver });
+    const traceJudgment = judgeTrace({
+      trace: traceCountsOf(slice.trace),
+      waiver: slice.traceWaiver,
+    });
     const traceBlocking = slice.baseline ? [] : blockingViolations(traceJudgment);
     if (traceBlocking.length > 0) {
       const reason = `Trace incomplete: ${traceBlocking.map((v) => v.message).join('；')}`;
@@ -108,7 +121,9 @@ export class Scheduler {
       // Baseline slices don't write new code — they only capture existing state
       // Skip writes reservation check to avoid blocking on unrelated running slices
       await this.appendEvent(sliceId, 'sched.admitted', actor, {
-        sliceId, baseline: true, note: 'Baseline slice — writes reservation check skipped',
+        sliceId,
+        baseline: true,
+        note: 'Baseline slice — writes reservation check skipped',
       });
       return {
         sliceId,
@@ -168,7 +183,12 @@ export class Scheduler {
         reason: `Write-set conflicts with: ${blockedBy.join(', ')}`,
       };
 
-      await this.appendEvent(sliceId, 'sched.blocked', actor, block as unknown as Record<string, unknown>);
+      await this.appendEvent(
+        sliceId,
+        'sched.blocked',
+        actor,
+        block as unknown as Record<string, unknown>,
+      );
 
       return {
         sliceId,
@@ -224,14 +244,16 @@ export class Scheduler {
       frozenHash: slice.spec.frozenHash,
       acceptanceDir: slice.acceptance.dir,
       writes: slice.writes,
-      protectedPaths: [
-        'policy/**',
-        '.zelto/**',
-        'AGENTS.md',
-        '.cursor/rules/**',
-      ],
+      protectedPaths: ['policy/**', '.zelto/**', 'AGENTS.md', '.cursor/rules/**'],
       policyRules: relevantRules,
-      instructions: this.buildInstructions(slice, affinity ?? null, gateCommands, gateFeedback, humanFeedback, gateScope),
+      instructions: this.buildInstructions(
+        slice,
+        affinity ?? null,
+        gateCommands,
+        gateFeedback,
+        humanFeedback,
+        gateScope,
+      ),
       affinity: affinity ?? null,
       ...(gateCommands && gateCommands.length > 0 ? { gateCommands } : {}),
       ...(gateScope ? { gateScope } : {}),
@@ -321,7 +343,7 @@ export class Scheduler {
       const evts = await this.events.read(sliceId);
       for (let i = evts.length - 1; i >= 0; i--) {
         const p = evts[i].payload as Record<string, unknown>;
-        const c = p?.['mergeCommit'];
+        const c = p?.mergeCommit;
         if (typeof c === 'string' && c.length > 0) return c;
       }
     } catch {
@@ -451,7 +473,10 @@ export class Scheduler {
       try {
         await this.store.transit(sliceId, 'RUN_FINISH', 'zelto');
         await this.appendEvent(sliceId, 'slice.state.changed', 'zelto', {
-          sliceId, from: 'running', to: 'frozen', event: 'RUN_FINISH',
+          sliceId,
+          from: 'running',
+          to: 'frozen',
+          event: 'RUN_FINISH',
         });
       } catch {
         // 状态被别处改过 —— 不强改，分类照清，事件照写。

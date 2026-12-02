@@ -231,8 +231,9 @@ function collectTermCandidates(text: string): string[] {
   const found: string[] = [];
 
   const backticked = /`([^`\n]+)`/g;
-  let m: RegExpExecArray | null;
-  while ((m = backticked.exec(text)) !== null) {
+  for (;;) {
+    const m = backticked.exec(text);
+    if (m === null) break;
     const candidate = m[1].trim();
     if (!candidate || /\s/.test(candidate)) continue;
     // 只要标识符 —— 排除路径（路径不是术语）
@@ -243,7 +244,9 @@ function collectTermCandidates(text: string): string[] {
 
   // 驼峰词（至少两段、首段大写）
   const camel = /\b([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)\b/g;
-  while ((m = camel.exec(text)) !== null) {
+  for (;;) {
+    const m = camel.exec(text);
+    if (m === null) break;
     found.push(m[1]);
   }
 

@@ -85,7 +85,7 @@ export function readPolicyLock(rootDir: string): PolicyLock | null {
 export function writePolicyLock(rootDir: string, lock: PolicyLock): void {
   const path = policyLockPath(rootDir);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(lock, null, 2) + '\n', 'utf-8');
+  writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`, 'utf-8');
 }
 
 /** 策略内容的哈希（锚点记的就是它） */

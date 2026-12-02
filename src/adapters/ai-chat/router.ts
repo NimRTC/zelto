@@ -2,7 +2,7 @@
 // Uses keyword / pattern matching to classify natural-language input into intents.
 // No LLM calls — purely deterministic rules.
 
-import type { Intent, IntentCategory, RouterResult } from './types.js';
+import type { IntentCategory, RouterResult } from './types.js';
 
 // ─── Pattern Definitions ────────────────────────────────────────────────────────
 
@@ -350,7 +350,7 @@ export function route(input: string): RouterResult {
   const params: Record<string, string> = {};
   for (const [key, groupIdx] of Object.entries(pattern.paramKeys)) {
     const raw = match[groupIdx];
-    if (raw && raw.trim()) {
+    if (raw?.trim()) {
       params[key] = raw.trim();
     }
   }

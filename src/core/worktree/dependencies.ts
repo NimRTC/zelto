@@ -178,9 +178,7 @@ function installArgs(manager: PackageManager): string[] {
  * 改了就把锁文件还原（从 git checkout）并报错 ——
  * 依赖清单被悄悄改掉，比装不上更难查。
  */
-export function prepareVersionDependencies(
-  options: PrepareDependenciesOptions,
-): DependencyResult {
+export function prepareVersionDependencies(options: PrepareDependenciesOptions): DependencyResult {
   const plan = planVersionDependencies(options);
 
   if (plan.strategy === 'link') {
@@ -213,7 +211,8 @@ export function prepareVersionDependencies(
     });
   } catch (err) {
     const e = err as { stderr?: Buffer | string; stdout?: Buffer | string; message?: string };
-    const detail = String(e.stderr ?? '').trim() || String(e.stdout ?? '').trim() || e.message || String(err);
+    const detail =
+      String(e.stderr ?? '').trim() || String(e.stdout ?? '').trim() || e.message || String(err);
     return {
       ...plan,
       applied: false,
@@ -224,8 +223,7 @@ export function prepareVersionDependencies(
 
   // ── 锁文件校验 ──
   const after = readLockfileState(options.worktreePath);
-  const changed =
-    before.hash !== after.hash || before.file !== after.file;
+  const changed = before.hash !== after.hash || before.file !== after.file;
 
   if (changed) {
     // 还原锁文件 —— 依赖清单被改了就不该留着

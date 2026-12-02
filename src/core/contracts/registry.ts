@@ -1,9 +1,9 @@
 // Contract registry — load and validate against JSON Schema from contracts/schemas/
 
-import { readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, basename, extname } from 'node:path';
-import type { ContractSchema, ValidationResult, ValidationError } from './types.js';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, extname, join } from 'node:path';
+import type { ContractSchema, ValidationError, ValidationResult } from './types.js';
 
 export class ContractRegistry {
   private schemasDir: string;
@@ -92,7 +92,14 @@ export class ContractRegistry {
     if (!contract) {
       return {
         valid: false,
-        errors: [{ path: '', message: `Schema "${schemaName}" not found`, expected: 'registered schema', actual: schemaName }],
+        errors: [
+          {
+            path: '',
+            message: `Schema "${schemaName}" not found`,
+            expected: 'registered schema',
+            actual: schemaName,
+          },
+        ],
       };
     }
 
@@ -117,7 +124,12 @@ export class ContractRegistry {
       }
 
       if (typeStr !== 'array' && actualType !== typeStr) {
-        errors.push({ path, message: `Expected type ${typeStr}`, expected: typeStr, actual: actualType });
+        errors.push({
+          path,
+          message: `Expected type ${typeStr}`,
+          expected: typeStr,
+          actual: actualType,
+        });
       }
     }
 
@@ -127,7 +139,12 @@ export class ContractRegistry {
       const obj = data as Record<string, unknown>;
       for (const field of required) {
         if (!(field in obj)) {
-          errors.push({ path: `${path}.${field}`, message: `Missing required field`, expected: 'present', actual: 'undefined' });
+          errors.push({
+            path: `${path}.${field}`,
+            message: `Missing required field`,
+            expected: 'present',
+            actual: 'undefined',
+          });
         }
       }
     }
@@ -151,7 +168,12 @@ export class ContractRegistry {
     // enum check
     if (schema.enum && Array.isArray(schema.enum)) {
       if (!schema.enum.some((e) => e === data)) {
-        errors.push({ path, message: `Value not in enum`, expected: schema.enum.join(' | '), actual: String(data) });
+        errors.push({
+          path,
+          message: `Value not in enum`,
+          expected: schema.enum.join(' | '),
+          actual: String(data),
+        });
       }
     }
 
@@ -166,20 +188,40 @@ export class ContractRegistry {
     // minLength / maxLength
     if (typeof data === 'string') {
       if (schema.minLength != null && data.length < (schema.minLength as number)) {
-        errors.push({ path, message: `Too short`, expected: `>= ${schema.minLength}`, actual: String(data.length) });
+        errors.push({
+          path,
+          message: `Too short`,
+          expected: `>= ${schema.minLength}`,
+          actual: String(data.length),
+        });
       }
       if (schema.maxLength != null && data.length > (schema.maxLength as number)) {
-        errors.push({ path, message: `Too long`, expected: `<= ${schema.maxLength}`, actual: String(data.length) });
+        errors.push({
+          path,
+          message: `Too long`,
+          expected: `<= ${schema.maxLength}`,
+          actual: String(data.length),
+        });
       }
     }
 
     // minimum / maximum (number)
     if (typeof data === 'number') {
       if (schema.minimum != null && data < (schema.minimum as number)) {
-        errors.push({ path, message: `Below minimum`, expected: `>= ${schema.minimum}`, actual: String(data) });
+        errors.push({
+          path,
+          message: `Below minimum`,
+          expected: `>= ${schema.minimum}`,
+          actual: String(data),
+        });
       }
       if (schema.maximum != null && data > (schema.maximum as number)) {
-        errors.push({ path, message: `Above maximum`, expected: `<= ${schema.maximum}`, actual: String(data) });
+        errors.push({
+          path,
+          message: `Above maximum`,
+          expected: `<= ${schema.maximum}`,
+          actual: String(data),
+        });
       }
     }
 
@@ -187,22 +229,28 @@ export class ContractRegistry {
     if (Array.isArray(data) && schema.items) {
       const itemSchema = schema.items as Record<string, unknown>;
       for (let i = 0; i < data.length; i++) {
-        const itemResult = this.validateAgainstSchema(
-          data[i],
-          itemSchema,
-          `${path}[${i}]`,
-        );
+        const itemResult = this.validateAgainstSchema(data[i], itemSchema, `${path}[${i}]`);
         errors.push(...itemResult.errors);
       }
     }
 
     // additionalProperties
-    if (schema.additionalProperties === false && typeof data === 'object' && data !== null && !Array.isArray(data)) {
-      const properties = schema.properties as Record<string, unknown> ?? {};
+    if (
+      schema.additionalProperties === false &&
+      typeof data === 'object' &&
+      data !== null &&
+      !Array.isArray(data)
+    ) {
+      const properties = (schema.properties as Record<string, unknown>) ?? {};
       const obj = data as Record<string, unknown>;
       for (const key of Object.keys(obj)) {
         if (!(key in properties)) {
-          errors.push({ path: `${path}.${key}`, message: `Unexpected property`, expected: 'not present', actual: key });
+          errors.push({
+            path: `${path}.${key}`,
+            message: `Unexpected property`,
+            expected: 'not present',
+            actual: key,
+          });
         }
       }
     }

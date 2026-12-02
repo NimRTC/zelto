@@ -15,8 +15,8 @@
 // C4: 每个动作写 append-only 事件
 
 import type { EventStream } from '../events/stream.js';
-import type { SliceData, SliceStore } from '../slice/store.js';
 import { isProcessAlive, type WriteReservation } from '../sched/reservation.js';
+import type { SliceData, SliceStore } from '../slice/store.js';
 
 export interface HaltRollbackOptions {
   /** 人写的原因（写进事件，给人自己看） */

@@ -25,35 +25,41 @@
 // C3: deterministic, no model calls, no network
 
 import { join } from 'node:path';
-import { formatMergePlan } from '../../core/sched/merge.js';
-import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
-import {
-  register,
-  store,
-  events,
-  resolveSpecDir,
-  ZELTO_DIR,
-  worktreeManager,
-  validateVersionLabelArg,
-  inVersionContext,
-} from './shared.js';
 import { SignManager } from '../../core/gate/sign.js';
+import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
+import type { MergePlan } from '../../core/sched/merge.js';
+import { formatMergePlan } from '../../core/sched/merge.js';
 // ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
 import { buildMergePlan } from '../../core/sched/merge-plan.js';
-import { executeMergePlan, branchExists, verifyArtifactsInRef, type MergeSliceInfo } from './merge-executor.js';
 import {
+  AmbiguousOwnershipError,
+  resolveSliceOwnership,
+  type SliceOwnership,
+  UnresolvedOwnershipError,
+} from '../../core/version/branch.js';
+import {
+  branchExists,
+  executeMergePlan,
+  type MergeSliceInfo,
+  verifyArtifactsInRef,
+} from './merge-executor.js';
+import { createMergeOutput, printMergeJson } from './merge-output.js';
+import {
+  cleanupMergedSlices,
   collectMergeCandidates,
   commitPendingWorktrees,
-  cleanupMergedSlices,
   pushCurrentBranch,
 } from './merge-runner.js';
 import {
-  resolveSliceOwnership,
-  AmbiguousOwnershipError,
-  UnresolvedOwnershipError,
-  type SliceOwnership,
-} from '../../core/version/branch.js';
-import { createMergeOutput, printMergeJson } from './merge-output.js';
+  events,
+  inVersionContext,
+  register,
+  resolveSpecDir,
+  store,
+  validateVersionLabelArg,
+  worktreeManager,
+  ZELTO_DIR,
+} from './shared.js';
 
 /**
  * 从分支名反查它属于哪个版本。
@@ -109,7 +115,7 @@ register('merge', async (args) => {
   // ADR-147 决策十二：JSON 模式收走人话，结论进具名字段。
   const out = createMergeOutput(asJson);
   const say = (t: string) => out.say(t);
-  const fail = (t: string): number => {
+  const _fail = (t: string): number => {
     out.err(t);
     out.result.error = t.replace(/^❌\s*/, '').split('\n')[0] ?? t;
     if (asJson) printMergeJson(out.result);
@@ -183,13 +189,15 @@ register('merge', async (args) => {
     // label 是从**分支名反查**来的（`--target version/<label>`），
     // 不是从版本计划里读的真源 —— 所以它可能压根不是合法 label。
     // 不校验的话，`version/..` 这种目标分支会让工作目录指到 base 之外。
-    if (!validateVersionLabelArg(label, { error: (code, msg) => console.error(`❌ ${msg}`) })) {
+    if (!validateVersionLabelArg(label, { error: (_code, msg) => console.error(`❌ ${msg}`) })) {
       console.error(`   （来自目标分支 "${branch}"）`);
       process.exit(1);
     }
     if (!manager.versionExists(label)) {
-      console.error(`❌ 版本 "${label}" 的工作目录不存在：${manager.versionRelativePathFor(label)}`);
-      console.error('   先跑 zelto version start ' + label + ' —— 它会建这个目录。');
+      console.error(
+        `❌ 版本 "${label}" 的工作目录不存在：${manager.versionRelativePathFor(label)}`,
+      );
+      console.error(`   先跑 zelto version start ${label} —— 它会建这个目录。`);
       process.exit(1);
     }
     return { dir: manager.versionPathFor(label), label: branch };
@@ -217,7 +225,9 @@ register('merge', async (args) => {
         return 1;
       }
       console.error('没有待合并的切片（已批准且尚未合入主分支的都合并完了）。');
-      console.error('用法：zelto merge <slice-id> [slice-id ...] [--strategy <s>] [--dry-run] [--push] [--json]');
+      console.error(
+        '用法：zelto merge <slice-id> [slice-id ...] [--strategy <s>] [--dry-run] [--push] [--json]',
+      );
       console.error('      zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]');
       return 1;
     }
@@ -234,7 +244,9 @@ register('merge', async (args) => {
       return 1;
     }
     console.error('Usage: zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]');
-    console.error('       zelto merge <slice-id-1> [slice-id-2 ...] [--strategy <s>] [--dry-run] [--push] [--json]');
+    console.error(
+      '       zelto merge <slice-id-1> [slice-id-2 ...] [--strategy <s>] [--dry-run] [--push] [--json]',
+    );
     console.error('');
     console.error('Subcommands:');
     console.error('  plan     Show merge plan without executing');
@@ -490,7 +502,7 @@ register('merge', async (args) => {
 
   // Generate merge plan — dependencies come from the spec's "前置切片" section,
   // overridable with --depends-on.
-  let plan;
+  let plan: MergePlan;
   try {
     plan = await buildMergePlan({
       ids,

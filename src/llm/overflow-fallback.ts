@@ -104,7 +104,10 @@ export async function chatWithOverflowFallback(
   llm: LlmAdapter,
   buildPrompt: (injectable: string) => string,
   shrinkable: string,
-  options: { maxRetries?: number; request: Omit<LlmRequest, 'messages'> & { messages?: LlmRequest['messages'] } },
+  options: {
+    maxRetries?: number;
+    request: Omit<LlmRequest, 'messages'> & { messages?: LlmRequest['messages'] };
+  },
 ): Promise<LlmResponse> {
   const maxRetries = options.maxRetries ?? 1;
   let injectable = shrinkable;

@@ -2,14 +2,27 @@
 // Walks directory tree, identifies project type, maps modules.
 // No LLM calls, no network — pure file-system analysis.
 
-import { existsSync, readdirSync, statSync, readFileSync } from 'node:fs';
-import { join, relative, basename, dirname } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
 import type { ProjectMap, ProjectModule, ProjectType } from './types.js';
 
 const IGNORE_DIRS = new Set([
-  'node_modules', '.git', '.zelto', 'dist', 'dist-test', 'build',
-  'target', 'venv', '__pycache__', '.next', '.nuxt', 'coverage',
-  '.cache', 'tmp', 'out', '.claude',
+  'node_modules',
+  '.git',
+  '.zelto',
+  'dist',
+  'dist-test',
+  'build',
+  'target',
+  'venv',
+  '__pycache__',
+  '.next',
+  '.nuxt',
+  'coverage',
+  '.cache',
+  'tmp',
+  'out',
+  '.claude',
 ]);
 
 /**
@@ -28,9 +41,7 @@ const IGNORE_DIRS = new Set([
  */
 const ZELTO_GOVERNANCE_DIRS = new Set(['policy', 'specs']);
 
-const TEST_FILE_PATTERNS = [
-  /\.test\./, /\.spec\./, /_test\./, /test_/, /\.test\./, /__tests__\//,
-];
+const TEST_FILE_PATTERNS = [/\.test\./, /\.spec\./, /_test\./, /test_/, /\.test\./, /__tests__\//];
 
 const CONFIG_FILES: Record<string, ProjectType> = {
   'package.json': 'node',
@@ -38,7 +49,7 @@ const CONFIG_FILES: Record<string, ProjectType> = {
   'Cargo.toml': 'rust',
   'go.mod': 'go',
   'CMakeLists.txt': 'cpp',
-  'Makefile': 'cpp',
+  Makefile: 'cpp',
 };
 
 /**
@@ -87,7 +98,7 @@ function detectProjectType(rootDir: string): ProjectType {
   return 'unknown';
 }
 
-function isTestFile(name: string, relativePath: string): boolean {
+function isTestFile(_name: string, relativePath: string): boolean {
   if (TEST_FILE_PATTERNS.some((p) => p.test(relativePath))) return true;
   // Also check if inside a test directory
   if (relativePath.includes('/tests/') || relativePath.includes('/__test__/')) return true;
@@ -136,7 +147,11 @@ function collectFiles(
   return { files, testFiles };
 }
 
-function detectEntryPoint(moduleDir: string, rootDir: string, projectType: ProjectType): string | null {
+function detectEntryPoint(
+  moduleDir: string,
+  rootDir: string,
+  projectType: ProjectType,
+): string | null {
   const candidates: string[] = [];
   switch (projectType) {
     case 'node':
@@ -176,7 +191,7 @@ function buildModuleTree(
 
   try {
     const entries = readdirSync(dir);
-    let subdirs: string[] = [];
+    const subdirs: string[] = [];
 
     for (const entry of entries) {
       const fullPath = join(dir, entry);
@@ -185,7 +200,9 @@ function buildModuleTree(
       try {
         const s = statSync(fullPath);
         if (!s.isDirectory()) continue;
-      } catch { continue; }
+      } catch {
+        continue;
+      }
 
       subdirs.push(entry);
 
@@ -211,7 +228,7 @@ function buildModuleTree(
       const submodules = buildModuleTree(fullPath, rootDir, projectType, depth + 1);
       if (submodules.length > 0) {
         module.submodules = submodules.filter(
-          (sm) => files.some((f) => f.startsWith(sm.name + '/')) || sm.files.length > 0,
+          (sm) => files.some((f) => f.startsWith(`${sm.name}/`)) || sm.files.length > 0,
         );
       }
 
@@ -229,7 +246,9 @@ function buildModuleTree(
       };
       return [selfModule];
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   return modules;
 }
@@ -248,7 +267,9 @@ function detectTestCommand(rootDir: string): string | null {
         if ('ava' in deps) return 'npx ava';
       }
       return 'pnpm test';
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
   if (existsSync(join(rootDir, 'pyproject.toml'))) return 'pytest';
   if (existsSync(join(rootDir, 'Cargo.toml'))) return 'cargo test';
@@ -274,7 +295,9 @@ function detectLintCommand(rootDir: string): string | null {
         if ('prettier' in deps) return 'npx prettier --check .';
       }
       return null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
   // C++ lint detection
   if (existsSync(join(rootDir, '.clang-tidy'))) return 'clang-tidy src/**/*.cpp -- -std=c++17';
@@ -300,9 +323,13 @@ export function scanProject(rootDir: string): ProjectMap {
         if (statSync(fullPath).isDirectory()) {
           srcDirs.push(entry);
         }
-      } catch { /* skip */ }
+      } catch {
+        /* skip */
+      }
     }
-  } catch { /* skip */ }
+  } catch {
+    /* skip */
+  }
 
   // Detect config files
   const configFiles: string[] = [];
@@ -310,7 +337,15 @@ export function scanProject(rootDir: string): ProjectMap {
     if (existsSync(join(rootDir, cfgName))) configFiles.push(cfgName);
   }
   // Also check for common config files
-  for (const cfgName of ['tsconfig.json', '.gitignore', '.env.example', 'Makefile', '.clang-tidy', '.clang-format', '.clangd']) {
+  for (const cfgName of [
+    'tsconfig.json',
+    '.gitignore',
+    '.env.example',
+    'Makefile',
+    '.clang-tidy',
+    '.clang-format',
+    '.clangd',
+  ]) {
     if (existsSync(join(rootDir, cfgName)) && !configFiles.includes(cfgName)) {
       configFiles.push(cfgName);
     }
@@ -343,7 +378,8 @@ export function scanProject(rootDir: string): ProjectMap {
       const base = f.split('/').pop() ?? f;
       if (base.startsWith('.')) return false;
       if (CONFIG_FILES[base]) return false;
-      if (/^(package|tsconfig|Cargo|go|pyproject|setup|Makefile|CMakeLists)/i.test(base)) return false;
+      if (/^(package|tsconfig|Cargo|go|pyproject|setup|Makefile|CMakeLists)/i.test(base))
+        return false;
       if (/\.(md|txt|json|ya?ml|toml|lock)$/i.test(base)) return false;
       return true;
     });
@@ -373,10 +409,14 @@ export function scanProject(rootDir: string): ProjectMap {
     detectedAt: new Date().toISOString(),
     modules,
     configFiles,
-    buildTool: projectType === 'node' ? 'tsc'
-      : projectType === 'cpp' && existsSync(join(rootDir, 'CMakeLists.txt')) ? 'cmake'
-      : projectType === 'cpp' && existsSync(join(rootDir, 'Makefile')) ? 'make'
-      : null,
+    buildTool:
+      projectType === 'node'
+        ? 'tsc'
+        : projectType === 'cpp' && existsSync(join(rootDir, 'CMakeLists.txt'))
+          ? 'cmake'
+          : projectType === 'cpp' && existsSync(join(rootDir, 'Makefile'))
+            ? 'make'
+            : null,
     testCommand,
     lintCommand,
     ignorePatterns: Array.from(IGNORE_DIRS),

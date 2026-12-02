@@ -22,9 +22,10 @@
 //
 // 展开规则是纯计算 + 读文件系统，判定确定（C3）。
 
+import type { Dirent } from 'node:fs';
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join, isAbsolute, relative, sep } from 'node:path';
-import type { AcceptanceOutcome, GateAcceptanceConfig } from './types.js';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import type { AcceptanceOutcome } from './types.js';
 
 /** 默认的验收命令模板 —— 用项目自己的测试运行器跑本片验收目标 */
 export const DEFAULT_ACCEPTANCE_COMMAND = 'node --test {acceptance}';
@@ -89,7 +90,7 @@ export function collectTestFiles(dir: string, root: string): string[] {
   const found: string[] = [];
 
   const walk = (current: string, inTestDir: boolean): void => {
-    let entries;
+    let entries: Dirent[];
     try {
       entries = readdirSync(current, { withFileTypes: true });
     } catch {
@@ -157,7 +158,10 @@ export function resolveAcceptance(
         ? collectTestFiles(compiledAbs, gateRoot)
         : [];
     if (compiledFiles.length > 0) {
-      return { target: { path: compiledRel, source: 'compiled', files: compiledFiles }, reason: null };
+      return {
+        target: { path: compiledRel, source: 'compiled', files: compiledFiles },
+        reason: null,
+      };
     }
     const sourceFiles = collectTestFiles(sourceAbs, gateRoot);
     if (sourceFiles.length > 0) {
@@ -174,7 +178,10 @@ export function resolveAcceptance(
     if (normalized.endsWith('.ts')) {
       const compiledFile = compiledRel.replace(/\.ts$/, '.js');
       if (existsSync(join(gateRoot, compiledFile))) {
-        return { target: { path: compiledFile, source: 'compiled', files: [compiledFile] }, reason: null };
+        return {
+          target: { path: compiledFile, source: 'compiled', files: [compiledFile] },
+          reason: null,
+        };
       }
     }
     return { target: { path: normalized, source: 'source', files: [normalized] }, reason: null };

@@ -1,9 +1,9 @@
 // Artifact store — file-based persistence in .zelto/artifacts/
 
-import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { ArtifactData, ArtifactType } from './types.js';
 
 export class ArtifactStore {
@@ -98,9 +98,7 @@ export class ArtifactStore {
     for (const file of files) {
       if (!file.endsWith('.json')) continue;
       try {
-        const data = JSON.parse(
-          await readFile(join(this.baseDir, file), 'utf-8'),
-        ) as ArtifactData;
+        const data = JSON.parse(await readFile(join(this.baseDir, file), 'utf-8')) as ArtifactData;
         if (!sliceId || data.sliceId === sliceId) {
           artifacts.push(data);
         }
@@ -156,6 +154,6 @@ export class ArtifactStore {
       tar: 'application/x-tar',
       gz: 'application/gzip',
     };
-    return ext ? mimeMap[ext] ?? 'application/octet-stream' : 'application/octet-stream';
+    return ext ? (mimeMap[ext] ?? 'application/octet-stream') : 'application/octet-stream';
   }
 }

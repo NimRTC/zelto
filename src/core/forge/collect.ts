@@ -14,8 +14,8 @@
 // C3: 只读文件与 git、纯计算；不调模型、不触网。
 // C2: 只用 Node 内置。
 
-import type { SignReviewFacts } from '../sign-review/types.js';
 import type { EventEnvelope } from '../events/stream.js';
+import type { SignReviewFacts } from '../sign-review/types.js';
 import type { SliceData } from '../slice/store.js';
 
 /** PR 追溯链需要的全部事实 */
@@ -56,9 +56,11 @@ export interface ForgeTraceFacts {
  * 「最新」而不是「唯一」：一个切片可能被批了又被撤销（ADR-021），
  * 又被重新批过。追溯块要引的是**当前有效的那次**批准。
  */
-export function findLatestApproval(
-  events: EventEnvelope[],
-): { signId: string | null; approvedBy: string | null; approvedAt: string | null } {
+export function findLatestApproval(events: EventEnvelope[]): {
+  signId: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+} {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
     if (e.type !== 'sign.approved') continue;

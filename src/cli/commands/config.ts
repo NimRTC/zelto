@@ -3,8 +3,9 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { WriteReceipt } from '../../core/io/atomic-write.js';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
-import { register, ZELTO_DIR, loadConfig } from './shared.js';
+import { loadConfig, register, ZELTO_DIR } from './shared.js';
 
 register('config', async (args) => {
   const subcmd = args[0];
@@ -101,7 +102,7 @@ real value — use it only when a script needs the actual credential.
 
     let found = false;
     let inSection = parts.length > 1 ? parts[0] : null;
-    let inSubSection = parts.length > 2 ? parts[1] : null;
+    const inSubSection = parts.length > 2 ? parts[1] : null;
 
     const newLines = lines.map((line) => {
       const trimmed = line.trim();
@@ -121,7 +122,7 @@ real value — use it only when a script needs the actual credential.
           if (inSubSection && trimmed.startsWith(`${inSubSection}:`)) {
             return line;
           }
-          if (!inSubSection || trimmed.startsWith('  ') && !trimmed.startsWith('-')) {
+          if (!inSubSection || (trimmed.startsWith('  ') && !trimmed.startsWith('-'))) {
             found = true;
             return `${indent}${yamlKey}: ${formattedValue}`;
           }
@@ -168,7 +169,7 @@ real value — use it only when a script needs the actual credential.
 
     // ADR-082：写完必须**读回验证**，而且「内容没变」就是失败 ——
     // 报告「✅ 已设置」但文件没变，就是 D-31 那类静默失败。
-    let receipt;
+    let receipt: WriteReceipt;
     try {
       receipt = await atomicWriteText(configPath, updatedContent);
     } catch (err) {
@@ -180,7 +181,7 @@ real value — use it only when a script needs the actual credential.
     if (!receipt.changed) {
       console.error(
         `Config key "${key}" already has that value — nothing was changed. ` +
-        `Nothing was written.`,
+          `Nothing was written.`,
       );
       return 1;
     }

@@ -5,11 +5,7 @@
 // C3: 纯计算，不调模型、不触网
 // C2: core/ 内，零第三方依赖，不 import adapters/
 
-export {
-  evaluateConformance,
-  extractMentionedPaths,
-  extractRequirements,
-} from './conformance.js';
+export { collectChangedFiles, readFileContents } from './collect.js';
 export type {
   ChangedFile,
   ConformanceReport,
@@ -18,5 +14,8 @@ export type {
   ScopeCreep,
   SpecRequirement,
 } from './conformance.js';
-
-export { collectChangedFiles, readFileContents } from './collect.js';
+export {
+  evaluateConformance,
+  extractMentionedPaths,
+  extractRequirements,
+} from './conformance.js';

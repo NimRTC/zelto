@@ -27,9 +27,9 @@
 //
 // 失败一律 fail closed：判定不了就拒绝写。
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 
 // ADR-149 决策二：`src/hook/` 对 `src/core/events` 有一条**显式许可的窄依赖**
 // —— 只借「上链 + 发号 + 加锁」这一个模块。
@@ -106,16 +106,16 @@ export interface PreToolPayload {
 
 // ── 路径处理 ────────────────────────────────────────────────────────────────
 
-import { isProtectedPath, matchPath, toPosix } from './protected.js';
-import { isZeltoManagedSpecPath } from './managed-spec.js';
-import { canonicalContainment, createAncestorRealpathCache, isCheckablePath } from './paths.js';
 import {
-  normalizePayload,
-  renderDecision,
-  READ_ONLY_TOOLS,
   type HarnessName,
   type NormalizedPayload,
+  normalizePayload,
+  READ_ONLY_TOOLS,
+  renderDecision,
 } from './harness.js';
+import { isZeltoManagedSpecPath } from './managed-spec.js';
+import { canonicalContainment, createAncestorRealpathCache, isCheckablePath } from './paths.js';
+import { isProtectedPath, matchPath, toPosix } from './protected.js';
 
 export { isProtectedPath, matchPath } from './protected.js';
 
@@ -136,8 +136,19 @@ export function relativizeTarget(target: string, worktreeRoot: string): string |
 
 /** 直接作用于路径的命令：第一个非选项参数就是写入目标。 */
 const PATH_TARGET_COMMANDS = new Set([
-  'touch', 'rm', 'rmdir', 'mkdir', 'truncate', 'shred', 'tee', 'install',
-  'chmod', 'chown', 'chgrp', 'ln', 'dd',
+  'touch',
+  'rm',
+  'rmdir',
+  'mkdir',
+  'truncate',
+  'shred',
+  'tee',
+  'install',
+  'chmod',
+  'chown',
+  'chgrp',
+  'ln',
+  'dd',
 ]);
 
 /** 目标 + 来源都是写入目标的命令（mv 会把源搬走）。 */
@@ -338,7 +349,6 @@ export function extractBashWriteTargets(command: string): string[] {
         const dashDash = args.indexOf('--');
         if (dashDash >= 0) targets.push(...args.slice(dashDash + 1));
       }
-      continue;
     }
   }
 
@@ -394,7 +404,12 @@ export function evaluateRules(
   rules: NonNullable<PreToolContext['rules']>,
   path: string,
   operation: string,
-): { action: 'allow' | 'deny' | 'ask'; ruleId: string | null; basis: string; guidance: string | null } {
+): {
+  action: 'allow' | 'deny' | 'ask';
+  ruleId: string | null;
+  basis: string;
+  guidance: string | null;
+} {
   const sorted = [...rules].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   let finalAction: 'allow' | 'deny' | 'ask' | null = null;
   let matched: (typeof sorted)[number] | null = null;
@@ -404,7 +419,12 @@ export function evaluateRules(
     if (rule.match.operation && rule.match.operation !== operation) continue;
 
     if (rule.action === 'deny') {
-      return { action: 'deny', ruleId: rule.id, basis: rule.basis, guidance: rule.guidance ?? null };
+      return {
+        action: 'deny',
+        ruleId: rule.id,
+        basis: rule.basis,
+        guidance: rule.guidance ?? null,
+      };
     }
     if (finalAction === null) {
       finalAction = rule.action;
@@ -413,7 +433,12 @@ export function evaluateRules(
   }
 
   if (finalAction && matched) {
-    return { action: finalAction, ruleId: matched.id, basis: matched.basis, guidance: matched.guidance ?? null };
+    return {
+      action: finalAction,
+      ruleId: matched.id,
+      basis: matched.basis,
+      guidance: matched.guidance ?? null,
+    };
   }
 
   // 兜底：default deny —— 例外是 zelto 托管的规格文件（ADR-054）。
@@ -882,11 +907,17 @@ export function parsePolicyRules(content: string): NonNullable<PreToolContext['r
       continue;
     }
     if (trimmed.startsWith('path:')) {
-      current.match = { ...(current.match as object), path: stripSurroundingQuotes(trimmed.slice(5).trim()) };
+      current.match = {
+        ...(current.match as object),
+        path: stripSurroundingQuotes(trimmed.slice(5).trim()),
+      };
       continue;
     }
     if (trimmed.startsWith('operation:')) {
-      current.match = { ...(current.match as object), operation: stripSurroundingQuotes(trimmed.slice(10).trim()) };
+      current.match = {
+        ...(current.match as object),
+        operation: stripSurroundingQuotes(trimmed.slice(10).trim()),
+      };
       continue;
     }
     if (trimmed.startsWith('action:')) {
@@ -959,9 +990,12 @@ function loadTaskRunId(projectRoot: string, sliceId: string | null): string | nu
   let latest: { runId: string; at: string } | null = null;
   for (const f of files) {
     try {
-      const parsed = JSON.parse(
-        readFileSync(join(projectRoot, '.zelto', 'tasks', f), 'utf-8'),
-      ) as { sliceId?: unknown; runId?: unknown; status?: unknown; writtenAt?: unknown };
+      const parsed = JSON.parse(readFileSync(join(projectRoot, '.zelto', 'tasks', f), 'utf-8')) as {
+        sliceId?: unknown;
+        runId?: unknown;
+        status?: unknown;
+        writtenAt?: unknown;
+      };
       if (parsed.sliceId !== sliceId || parsed.status !== 'running') continue;
       if (typeof parsed.runId !== 'string' || parsed.runId.length === 0) continue;
       const at = typeof parsed.writtenAt === 'string' ? parsed.writtenAt : '';
@@ -1033,20 +1067,25 @@ export async function runPreTool(argv: string[]): Promise<HookResponse> {
   //      任务状态可能已指向别的一轮，不许伪装成本轮；
   //   3. 都没有 → null（如实留空，不按时间补）。
   const runRef = args.runId ?? (ctx.taskRunId ? `derived:${ctx.taskRunId}` : null);
-  appendDecisionEvent(ctx.projectRoot, eventSlice, {
-    decision: verdict.decision,
-    ruleId: verdict.ruleId,
-    basis: verdict.basis,
-    reason: verdict.reason,
-    path: verdict.path,
-    targets: verdict.targets,
-    tool: normalized.raw_tool_name ?? normalized.tool_name ?? 'unknown',
-    policyVersion: ctx.policyVersion,
-    // 记录**真实来源**，不硬编码（ADR-083 §6）——
-    // 追溯链要能回答「这次判定是哪个 agent 触发的」。
-    harness: args.harness,
-    sliceId: ctx.sliceId,
-  }, runRef);
+  appendDecisionEvent(
+    ctx.projectRoot,
+    eventSlice,
+    {
+      decision: verdict.decision,
+      ruleId: verdict.ruleId,
+      basis: verdict.basis,
+      reason: verdict.reason,
+      path: verdict.path,
+      targets: verdict.targets,
+      tool: normalized.raw_tool_name ?? normalized.tool_name ?? 'unknown',
+      policyVersion: ctx.policyVersion,
+      // 记录**真实来源**，不硬编码（ADR-083 §6）——
+      // 追溯链要能回答「这次判定是哪个 agent 触发的」。
+      harness: args.harness,
+      sliceId: ctx.sliceId,
+    },
+    runRef,
+  );
 
   return {
     decision: verdict.decision,

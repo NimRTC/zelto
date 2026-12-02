@@ -7,9 +7,12 @@
 // 本文件只做一件事：把 CLI 的全局单例（`store` / `events` / worktree）
 // 装配成 core 版要的 `SignReviewSource`。
 
-import { events, store, existingWorktreePath } from '../commands/shared.js';
-import { collectSignReviewFacts as collectCore, type SignReviewSource } from '../../core/sign-review/collect.js';
+import {
+  collectSignReviewFacts as collectCore,
+  type SignReviewSource,
+} from '../../core/sign-review/collect.js';
 import type { SignReviewFacts } from '../../core/sign-review/types.js';
+import { events, existingWorktreePath, store } from '../commands/shared.js';
 
 /**
  * CLI 侧的依赖装配 —— 全局单例 + 当前工作目录。

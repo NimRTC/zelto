@@ -5,15 +5,15 @@
 
 export {
   buildForgeTraceFacts,
-  findLatestApproval,
   type ForgeTraceFacts,
+  findLatestApproval,
 } from './collect.js';
 
 export {
   buildTraceBlock,
+  type RenderedPr,
   renderPrBody,
   renderPrTitle,
   TRACE_BLOCK_SCHEMA,
-  type RenderedPr,
   type TraceBlock,
 } from './pr-body.js';

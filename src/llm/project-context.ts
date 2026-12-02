@@ -42,7 +42,16 @@ const MAX_TOP_LEVEL_MODULES = 40;
  * 白名单可控、可测。未知目录名顶多漏列（模型仍然能从文件路径推出），
  * 而乱认会把业务目录误当成第三方库。
  */
-const VENDOR_DIR_NAMES = ['third_party', 'thirdparty', 'third-party', 'vendor', 'vendors', 'external', 'extern', 'thirdlibs'];
+const VENDOR_DIR_NAMES = [
+  'third_party',
+  'thirdparty',
+  'third-party',
+  'vendor',
+  'vendors',
+  'external',
+  'extern',
+  'thirdlibs',
+];
 
 /**
  * 摘要字符预算 —— 超过就砍模块（从尾部砍，保留开头跟项目主干模块）。
@@ -188,7 +197,9 @@ export function summarizeProjectStructure(map: ProjectMap): ProjectStructureSumm
   const top = map.modules.slice(0, MAX_TOP_LEVEL_MODULES);
   const { lines, dropped } = budgetModules(top, MAX_SUMMARY_CHARS);
   if (dropped.length > 0) {
-    lines.push(`- …（还有 ${dropped.length} 个顶层模块因预算未展开：${dropped.slice(0, 10).join(', ')}${dropped.length > 10 ? ' …' : ''}）`);
+    lines.push(
+      `- …（还有 ${dropped.length} 个顶层模块因预算未展开：${dropped.slice(0, 10).join(', ')}${dropped.length > 10 ? ' …' : ''}）`,
+    );
   }
   if (lines.length === 0) {
     lines.push('- （项目扫描没有发现源码目录；按需求文档描述即可）');

@@ -38,8 +38,8 @@
 // C3: 纯文件读取 + 纯计算，不调模型、不触网。
 // C2: 只依赖 core/，不 import adapters/。
 
-import { DesignStore } from '../core/design/store.js';
 import { deriveModules } from '../core/design/derive.js';
+import { DesignStore } from '../core/design/store.js';
 import type { DesignDoc, DesignModule } from '../core/design/types.js';
 
 /** 切片规格起草需要的模块上下文 */
@@ -138,10 +138,7 @@ function matchesDependency(moduleName: string, dependencyNames: Set<string>): bo
  * （`ice` 依赖 `sdp`，`sdp` 依赖 `core`）—— 只取一层的话，
  * `core` 不会出现在只读参考里，而它恰恰是最常被参考的那个。
  */
-function collectDependencyClosure(
-  modules: DesignModule[],
-  sliceModuleName: string,
-): Set<string> {
+function collectDependencyClosure(modules: DesignModule[], sliceModuleName: string): Set<string> {
   const byName = new Map<string, DesignModule>();
   for (const m of modules) {
     byName.set(m.name, m);
@@ -265,7 +262,9 @@ export function renderDesignContext(context: DesignContext | null): string {
   }
 
   const lines: string[] = [];
-  lines.push(`以下是本片所属设计（\`${context.designId}\`${context.designTitle ? ` · ${context.designTitle}` : ''}）里的**模块事实**。`);
+  lines.push(
+    `以下是本片所属设计（\`${context.designId}\`${context.designTitle ? ` · ${context.designTitle}` : ''}）里的**模块事实**。`,
+  );
   lines.push('');
 
   const write = context.modules.filter((m) => m.role === 'write');
@@ -305,7 +304,9 @@ export function renderDesignContext(context: DesignContext | null): string {
   lines.push('这些是**人已批准的设计事实**，不是猜测：');
   lines.push('- 「本片要改的模块」里的「归的路径」就是写集该落的位置 —— 不要自己发明目录');
   lines.push('- 「可以参考但不该改的模块」是**只读参考**的天然候选 ——');
-  lines.push('  本片要仿照它、对接它时，把具体路径写进规格「范围」章节的**只读参考**段，标上「只读」前缀');
+  lines.push(
+    '  本片要仿照它、对接它时，把具体路径写进规格「范围」章节的**只读参考**段，标上「只读」前缀',
+  );
   lines.push('- 设计里没有的路径，不要凭空写进「范围」章节');
 
   return lines.join('\n');

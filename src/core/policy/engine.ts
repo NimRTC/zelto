@@ -1,10 +1,10 @@
 // Policy engine — rule matching and decision making
 // Pure function, zero dependencies, deterministic
 
-import { type PolicyConfig, type PolicyDecision, type PolicyRule, type Decision } from './types.js';
 import { createHash } from 'node:crypto';
 import { normalize } from 'node:path';
 import { isZeltoManagedSpecPath } from '../project/managed-paths.js';
+import type { Decision, PolicyConfig, PolicyDecision, PolicyRule } from './types.js';
 
 /**
  * 保护域（C5 / C8）：硬编码，**不可被任何策略规则覆盖**。
@@ -28,12 +28,12 @@ export function matchPath(pattern: string, path: string): boolean {
   // Convert glob-like pattern to regex
   // ** matches zero or more directory levels, * matches within a single segment
   const regexStr = pattern
-    .replace(/\*\*\//g, '<<<DS>>>/')   // **/ → sentinel (keeps trailing / for later)
-    .replace(/\*\*/g, '<<<DSB>>>')     // bare ** → different sentinel
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')  // escape all regex metacharacters
+    .replace(/\*\*\//g, '<<<DS>>>/') // **/ → sentinel (keeps trailing / for later)
+    .replace(/\*\*/g, '<<<DSB>>>') // bare ** → different sentinel
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&') // escape all regex metacharacters
     .replace(/\*/g, '[^/]*')
-    .replace(/<<<DS>>>\//g, '(.+/|)')  // **/ → zero-or-more dirs (with optional /)
-    .replace(/<<<DSB>>>/g, '.*');       // bare ** → any path
+    .replace(/<<<DS>>>\//g, '(.+/|)') // **/ → zero-or-more dirs (with optional /)
+    .replace(/<<<DSB>>>/g, '.*'); // bare ** → any path
   return new RegExp(`^${regexStr}$`).test(path);
 }
 

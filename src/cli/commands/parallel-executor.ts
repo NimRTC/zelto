@@ -13,45 +13,55 @@
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-
+import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
+import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
+import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { Scheduler } from '../../core/sched/engine.js';
 import { makeRunId } from '../../core/sched/run-id.js';
-import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 import type { WorktreeInfo } from '../../core/worktree/index.js';
-import type { ExecutorAdapter } from '../../core/ports/executor.js';
-
-import {
-  ZELTO_DIR,
-  createExecutorAdapter,
-  ensureWorktree,
-  events,
-  loadConfig,
-  loadPolicyConfig,
-  store,
-  worktreeManager,
-  harnessForAdapter,
-  writeGuardForAdapter,
-  resolveAgentCommand,
-  buildSpecIntegrity,
-  zeltoOwnedPaths,
-} from './shared.js';
-import { autoGateAfterRun, checkBudget, handleAgentFailure, resolveWriteSet, settleRunCost, gateCommandsForSlice, gateScopeForSlice, markSliceStalled, revertRunAbortedBeforeStart, createRuntimeBudgetGuard, readBudgetLimit } from './run-support.js';
-import { RuntimeBudgetGuard } from '../../core/budget/index.js';
-import {
-  type RuntimeGuard,
-  enforceWriteSet,
-  installRuntimeGuard,
-  releaseGuards,
-} from './runtime-guard.js';
-import { detectQuestion, suspendSliceForQuestion } from './question.js';
 import { SliceProgressProbe } from './progress-probe.js';
+import { detectQuestion, suspendSliceForQuestion } from './question.js';
 import {
   agentFailedMessage,
   budgetExhaustedMessage,
   printOutcome,
   writeSetOutcomeLines,
 } from './run-messages.js';
+import {
+  autoGateAfterRun,
+  checkBudget,
+  createRuntimeBudgetGuard,
+  gateCommandsForSlice,
+  gateScopeForSlice,
+  handleAgentFailure,
+  markSliceStalled,
+  readBudgetLimit,
+  resolveWriteSet,
+  revertRunAbortedBeforeStart,
+  settleRunCost,
+} from './run-support.js';
+import {
+  enforceWriteSet,
+  installRuntimeGuard,
+  type RuntimeGuard,
+  releaseGuards,
+} from './runtime-guard.js';
+import {
+  buildSpecIntegrity,
+  createExecutorAdapter,
+  ensureWorktree,
+  events,
+  harnessForAdapter,
+  loadConfig,
+  loadPolicyConfig,
+  resolveAgentCommand,
+  store,
+  worktreeManager,
+  writeGuardForAdapter,
+  ZELTO_DIR,
+  zeltoOwnedPaths,
+} from './shared.js';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -67,7 +77,10 @@ export type SliceOutcomeStatus = 'completed' | 'failed' | 'stalled' | 'asked' | 
  *
  * 拿不到就返回空串 —— `detectUsageLimit('')` 返回「不是配额」。
  */
-function safeGetOutput(adapter: ExecutorAdapter | null | undefined, sessionId: string | null): string {
+function safeGetOutput(
+  adapter: ExecutorAdapter | null | undefined,
+  sessionId: string | null,
+): string {
   if (!adapter || !sessionId) return '';
   try {
     return adapter.getOutput(sessionId) ?? '';
@@ -159,14 +172,15 @@ export interface ParallelExecutionResult {
 // 从本文件 import 的写法不用改，判定仍然只有**一份**。
 export { zeltoOwnedPaths };
 
-
 /**
  * 打印批次小结（完成 / 停机 / 提问三类）。
  * 两种调用方（`run --parallel` 与 `version start`）共用同一份小结格式。
  */
 export function printParallelSummary(result: ParallelExecutionResult): void {
   console.log('');
-  console.log(`?? 并行批次结束：${result.completed} 通过，${result.stalled} 停机，${result.asked} 待回答${result.halted > 0 ? `，${result.halted} 已被拉闸` : ''}`);
+  console.log(
+    `?? 并行批次结束：${result.completed} 通过，${result.stalled} 停机，${result.asked} 待回答${result.halted > 0 ? `，${result.halted} 已被拉闸` : ''}`,
+  );
 
   const haltedOutcomes = result.outcomes.filter((o) => o.status === 'halted');
   if (haltedOutcomes.length > 0) {
@@ -296,7 +310,9 @@ export async function waitForExitOrHalt(
       if (progressProbe) {
         try {
           if (progressProbe.poll()) adapter.markProgress?.(sessionId);
-        } catch { /* 探针失败不影响拉闸判定 */ }
+        } catch {
+          /* 探针失败不影响拉闸判定 */
+        }
       }
 
       // ── ZD-007：运行中预算闸门 ─────────────────────────────────────
@@ -509,14 +525,17 @@ export async function executeSlicesParallel(
   // 不建 worktree、不 startRun（那会把切片推到 running）、不起 agent。
   if (options.dryRun) {
     console.log('');
-    console.log(`✅ dry-run：${ids.length} 个切片通过准入与冲突检查，未开工（未建 worktree、未改状态、未起 agent）。`);
+    console.log(
+      `✅ dry-run：${ids.length} 个切片通过准入与冲突检查，未开工（未建 worktree、未改状态、未起 agent）。`,
+    );
     return { ...empty(), ok: true };
   }
 
   const { execSync } = await import('node:child_process');
   const adapterType = options.adapterType;
   const agentName =
-    options.agentName ?? resolveAgentCommand(adapterType ?? loadConfig().agent.adapter, undefined, loadConfig());
+    options.agentName ??
+    resolveAgentCommand(adapterType ?? loadConfig().agent.adapter, undefined, loadConfig());
 
   // 每个切片一份运行时守卫（C9）：写集预约 + PreToolUse 钩子
   const guards = new Map<string, RuntimeGuard>();
@@ -528,10 +547,14 @@ export async function executeSlicesParallel(
   try {
     const status = execSync('git status --porcelain', { encoding: 'utf-8', timeout: 5000 }).trim();
     if (status) {
-      console.warn(`  ??  You have uncommitted changes in the main worktree. They are NOT copied into slice worktrees.`);
+      console.warn(
+        `  ??  You have uncommitted changes in the main worktree. They are NOT copied into slice worktrees.`,
+      );
       console.warn(`       Commit them first if the slices depend on them.`);
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   // ADR-129：每片这一轮的起跑时刻 —— 第 i 片的事件流里 runId 用它算
   const runStartedAts: string[] = new Array(ids.length).fill('');
@@ -581,7 +604,11 @@ export async function executeSlicesParallel(
         baseCommit = wt.baseCommit;
         const wtBundleDir = join(wt.path, ZELTO_DIR);
         if (!existsSync(wtBundleDir)) mkdirSync(wtBundleDir, { recursive: true });
-        writeFileSync(join(wtBundleDir, `${st.id}-bundle.json`), JSON.stringify(bundle, null, 2), 'utf-8');
+        writeFileSync(
+          join(wtBundleDir, `${st.id}-bundle.json`),
+          JSON.stringify(bundle, null, 2),
+          'utf-8',
+        );
       } else {
         console.warn(`  ⚠️  ${st.id}: 不在 git 仓库中，无法隔离 worktree，将在当前目录执行`);
       }
@@ -717,12 +744,24 @@ export async function executeSlicesParallel(
     const done = states.filter((s) => s.status === 'completed' || s.status === 'failed').length;
     lines.push(`  ⏱️  ${elapsed}s elapsed — ${running} running, ${done} done`);
     for (const st of states) {
-      const icon = st.status === 'completed' ? '✅' : st.status === 'failed' ? '❌' : st.status === 'running' ? '🔄' : '⏳';
-      const elapsedStr = st.elapsedSec > 0 ? `${st.elapsedSec}s` : st.status !== 'admitted' ? `${Math.floor((Date.now() - startTime) / 1000)}s` : '—';
+      const icon =
+        st.status === 'completed'
+          ? '✅'
+          : st.status === 'failed'
+            ? '❌'
+            : st.status === 'running'
+              ? '🔄'
+              : '⏳';
+      const elapsedStr =
+        st.elapsedSec > 0
+          ? `${st.elapsedSec}s`
+          : st.status !== 'admitted'
+            ? `${Math.floor((Date.now() - startTime) / 1000)}s`
+            : '—';
       const exitStr = st.exitCode !== null ? ` exit=${st.exitCode}` : '';
       lines.push(`    ${icon} ${st.id.padEnd(22)} ${elapsedStr.padEnd(6)}${exitStr}`);
     }
-    process.stdout.write(`\x1b[${statusLineCount}A` + lines.join('\n') + '\n');
+    process.stdout.write(`\x1b[${statusLineCount}A${lines.join('\n')}\n`);
 
     if (done === states.length && progressTimer) {
       clearInterval(progressTimer);
@@ -764,13 +803,14 @@ export async function executeSlicesParallel(
         //
         // ZD-007：同一处也在听**预算闸门** —— 并行路径同样会烧钱，
         // 而且并行时烧得更快（一批 agent 同时跑）。
-        const budgetGuard = budgetLimitUsd !== null
-          ? createRuntimeBudgetGuard({
-              adapter: adapters[i],
-              sessionId: st.sessionId,
-              limitUsd: budgetLimitUsd,
-            })
-          : null;
+        const budgetGuard =
+          budgetLimitUsd !== null
+            ? createRuntimeBudgetGuard({
+                adapter: adapters[i],
+                sessionId: st.sessionId,
+                limitUsd: budgetLimitUsd,
+              })
+            : null;
         const exitCode = await waitForExitOrHalt(
           adapters[i],
           st.sessionId,
@@ -839,7 +879,10 @@ export async function executeSlicesParallel(
         // 失败 —— 按配置在 CLI 层自动重试
         let stalled = false;
         if (attempt < maxRetries) {
-          await events.append(st.id, 'run.aborted', 'zelto', { sliceId: st.id, exitCode: exitCode.exitCode });
+          await events.append(st.id, 'run.aborted', 'zelto', {
+            sliceId: st.id,
+            exitCode: exitCode.exitCode,
+          });
           const result = await handleAgentFailure(st.id, exitCode.exitCode, {
             maxRetries,
             // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
@@ -867,8 +910,8 @@ export async function executeSlicesParallel(
                   const resumed = await adapters[i].continueSession(
                     previousSessionId,
                     '继续完成这个切片。上一次运行超时被中止了，' +
-                    '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
-                    '补完没做完的部分，不要从头重做已经做完的事。',
+                      '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
+                      '补完没做完的部分，不要从头重做已经做完的事。',
                     { runId: retryRunId },
                   );
                   resumedSessionId = resumed.sessionId;
@@ -876,12 +919,15 @@ export async function executeSlicesParallel(
                   resumedSessionId = null;
                 }
               }
-              const sessionId: string = resumedSessionId
-                ?? (await adapters[i].start({
-                  sliceId: st.id,
-                  prompt: bundlePath,
-                  runId: retryRunId,
-                })).sessionId;
+              const sessionId: string =
+                resumedSessionId ??
+                (
+                  await adapters[i].start({
+                    sliceId: st.id,
+                    prompt: bundlePath,
+                    runId: retryRunId,
+                  })
+                ).sessionId;
               st.sessionId = sessionId;
               st.status = 'running';
               continue; // 重试
@@ -907,14 +953,18 @@ export async function executeSlicesParallel(
           // 也没有退回 frozen：人看不见它卡住了，而它还占着写集，
           // 继续阻塞别的切片（准入只认 frozen / completed）。
           // 走「停机的唯一落点」：退 frozen + 写分类 + 留痕。
-          await markSliceStalled(st.id, classifyStall({
-            type: exitCode.exitCode === null ? 'build_failure' : 'test_failure',
-            message: `Agent exited with code ${exitCode.exitCode ?? 'signal'}`,
-            attempts: 1,
-          }), {
-            exitCode: exitCode.exitCode,
-            reason: `agent failed: ${exitCode.exitCode ?? 'signal'}`,
-          });
+          await markSliceStalled(
+            st.id,
+            classifyStall({
+              type: exitCode.exitCode === null ? 'build_failure' : 'test_failure',
+              message: `Agent exited with code ${exitCode.exitCode ?? 'signal'}`,
+              attempts: 1,
+            }),
+            {
+              exitCode: exitCode.exitCode,
+              reason: `agent failed: ${exitCode.exitCode ?? 'signal'}`,
+            },
+          );
         }
         st.status = 'failed';
         return st;
@@ -928,7 +978,7 @@ export async function executeSlicesParallel(
   if (progressTimer) {
     clearInterval(progressTimer);
   }
-  process.stdout.write(`\x1b[${statusLineCount}A` + ' '.repeat(80) + '\n');
+  process.stdout.write(`\x1b[${statusLineCount}A${' '.repeat(80)}\n`);
 
   // ── Phase 6: 逐片收尾（写集审计 → 门禁 → 签名请求）─────────────────
   console.log('');
@@ -984,7 +1034,9 @@ export async function executeSlicesParallel(
         `⛔  ${st.id}: 预算闸门拦下（$${spent?.spentUsd.toFixed(4) ?? '?'} / ` +
           `上限 $${spent?.limitUsd.toFixed(4) ?? '?'}）—— 现场保留，等人处理`,
       );
-      console.log('   注意：这不是「agent 跑砸了」，是「闸门在运行中拦下的」。产物可能已经写好了 —— 先看现场，别直接重跑。');
+      console.log(
+        '   注意：这不是「agent 跑砸了」，是「闸门在运行中拦下的」。产物可能已经写好了 —— 先看现场，别直接重跑。',
+      );
       if (reverted) {
         console.log(`   状态: → frozen（stall: budget_exhausted）`);
         console.log(`   继续: 调高 budgetLimitUsd 后 zelto resume ${st.id} → zelto run ${st.id}`);
@@ -1034,7 +1086,9 @@ export async function executeSlicesParallel(
         gatePassed: null,
         signRequested: false,
       });
-      printOutcome(agentFailedMessage({ sliceId: st.id, compact: true }, st.exitCode, 1, st.elapsedSec ?? 0));
+      printOutcome(
+        agentFailedMessage({ sliceId: st.id, compact: true }, st.exitCode, 1, st.elapsedSec ?? 0),
+      );
       continue;
     }
 
@@ -1082,9 +1136,10 @@ export async function executeSlicesParallel(
     await store.transit(st.id, 'RUN_FINISH');
     const finishedAffinity = options.affinity?.get(st.id) ?? null;
     // 花费结算（ADR-035）：先记账，再复判预算；超预算则该片不进 gate。
-    const cost = adapter && sessionId
-      ? await settleRunCost(st.id, adapter, sessionId)
-      : { costUsd: null, exhausted: false, spent: 0, limit: Number.POSITIVE_INFINITY };
+    const cost =
+      adapter && sessionId
+        ? await settleRunCost(st.id, adapter, sessionId)
+        : { costUsd: null, exhausted: false, spent: 0, limit: Number.POSITIVE_INFINITY };
     await events.append(st.id, 'run.finished', 'zelto', {
       sliceId: st.id,
       exitCode: 0,
@@ -1097,7 +1152,9 @@ export async function executeSlicesParallel(
 
     if (cost.exhausted) {
       // 超预算：停在 frozen 等人 —— 不进 gate、不发签字请求（ADR-035 §3.5）。
-      printOutcome(budgetExhaustedMessage({ sliceId: st.id, compact: true }, cost.spent, cost.limit));
+      printOutcome(
+        budgetExhaustedMessage({ sliceId: st.id, compact: true }, cost.spent, cost.limit),
+      );
       outcomes.push({
         id: st.id,
         status: 'stalled',
@@ -1147,7 +1204,9 @@ export async function executeSlicesParallel(
     }
   }
   if (keptGuards.length > 0) {
-    console.log(`⏸️  ${keptGuards.join(', ')}: 写集预约保留 —— 处理完用 zelto reservation release <id> 释放`);
+    console.log(
+      `⏸️  ${keptGuards.join(', ')}: 写集预约保留 —— 处理完用 zelto reservation release <id> 释放`,
+    );
   }
 
   const completed = outcomes.filter((o) => o.status === 'completed').length;

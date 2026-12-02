@@ -9,10 +9,10 @@
 //
 // 见 docs/adr-012-parallel-coordination.md §3.2 / §3.3
 
+import { judgeTrace, severityOf } from '../trace/index.js';
 import { detectArtifactConflicts } from './artifact.js';
 import { DependencyGraph } from './depgraph.js';
-import { writeSetsConflict, writeSetsOverlap } from './paths.js';
-import { judgeTrace, severityOf } from '../trace/index.js';
+import { writeSetsConflict } from './paths.js';
 
 /** 问题严重程度 */
 export type BatchSeverity = 'error' | 'warning';
@@ -101,8 +101,11 @@ export function reviewBatch(members: BatchMember[]): BatchReview {
     };
 
     if (!RUNNABLE_STATES.has(m.state)) {
-      add('error', 'state_not_frozen',
-        `切片状态是 "${m.state}"，批量开发要求 "frozen"（已审核冻结）或 "completed"`);
+      add(
+        'error',
+        'state_not_frozen',
+        `切片状态是 "${m.state}"，批量开发要求 "frozen"（已审核冻结）或 "completed"`,
+      );
     }
 
     if (!m.specFrozen) {
@@ -150,10 +153,7 @@ export function reviewBatch(members: BatchMember[]): BatchReview {
  *
  * 阶段内可并行，阶段之间必须串行——后面的切片要看到前面切片的产物。
  */
-export function planBatchPhases(
-  ids: string[],
-  deps: Map<string, string[]>,
-): BatchPhasePlan {
+export function planBatchPhases(ids: string[], deps: Map<string, string[]>): BatchPhasePlan {
   const graph = new DependencyGraph();
   for (const id of ids) {
     graph.addNode(id, deps.get(id) ?? []);
@@ -164,12 +164,14 @@ export function planBatchPhases(
     return {
       phases: [],
       cycle: cycle.cycle,
-      issues: [{
-        sliceId: null,
-        severity: 'error',
-        code: 'dependency_cycle',
-        message: `循环依赖：${cycle.cycle.join(' → ')}`,
-      }],
+      issues: [
+        {
+          sliceId: null,
+          severity: 'error',
+          code: 'dependency_cycle',
+          message: `循环依赖：${cycle.cycle.join(' → ')}`,
+        },
+      ],
     };
   }
 
@@ -210,7 +212,11 @@ export interface AffinityPlan {
   /** sliceId → groupId（无命中为 null） */
   groups: Map<string, string | null>;
   /** 组列表：仅含两人以上的组，成员已按 id 排序 */
-  affinityGroups: Array<{ groupId: string; members: string[]; reason: 'dep' | 'writes-prefix' | 'module' }>;
+  affinityGroups: Array<{
+    groupId: string;
+    members: string[];
+    reason: 'dep' | 'writes-prefix' | 'module';
+  }>;
 }
 
 /**
@@ -532,10 +538,7 @@ export function planExecutionPhases(
  *
  * 跨阶段不做检查——阶段之间本来就允许改同一批文件（那正是依赖的含义）。
  */
-export function evaluateBatchConflicts(
-  members: BatchMember[],
-  phases: string[][],
-): BatchIssue[] {
+export function evaluateBatchConflicts(members: BatchMember[], phases: string[][]): BatchIssue[] {
   const issues: BatchIssue[] = [];
   const byId = new Map(members.map((m) => [m.id, m]));
 

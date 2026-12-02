@@ -17,16 +17,16 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
+import type { Decision } from '../../../core/policy/types.js';
 import { colors } from '../../color.js';
 import { writeOutput } from '../../output.js';
+import type { ArchHandlerResult } from '../handlers/arch.handler.js';
 import {
   addArchGuard,
   editArchGuard,
   listArchGuards,
   removeArchGuard,
 } from '../handlers/arch.handler.js';
-import type { ArchHandlerResult } from '../handlers/arch.handler.js';
-import type { Decision } from '../../../core/policy/types.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -88,8 +88,14 @@ export async function listArchGuardsCommand(options: ArchListOptions): Promise<n
     console.log(`${colors.bold('Arch Guard Rules:')}`);
     for (const g of arch) {
       const status =
-        g.action === 'allow' ? colors.green('✓') : g.action === 'deny' ? colors.red('✗') : colors.yellow('?');
-      console.log(`  ${status} [${colors.cyan(g.kind)}] ${colors.dim(g.action.padEnd(5))} ${colors.dim(g.basis)}`);
+        g.action === 'allow'
+          ? colors.green('✓')
+          : g.action === 'deny'
+            ? colors.red('✗')
+            : colors.yellow('?');
+      console.log(
+        `  ${status} [${colors.cyan(g.kind)}] ${colors.dim(g.action.padEnd(5))} ${colors.dim(g.basis)}`,
+      );
       if (g.guidance) {
         console.log(`    ${colors.dim(g.guidance)}`);
       }
@@ -148,15 +154,13 @@ function reportArchResult(
 ): number {
   if (!result.success) {
     if (json) {
-      writeOutput(
-        { success: false, errors: result.errors },
-        undefined,
-        { json: true },
-      );
+      writeOutput({ success: false, errors: result.errors }, undefined, { json: true });
     } else {
       console.error(`${colors.red('✗')} 操作失败：`);
       for (const err of result.errors) {
-        console.error(`  ${colors.red('✗')} ${err.message}${err.code ? ` [${colors.yellow(err.code)}]` : ''}`);
+        console.error(
+          `  ${colors.red('✗')} ${err.message}${err.code ? ` [${colors.yellow(err.code)}]` : ''}`,
+        );
       }
     }
     return 1;

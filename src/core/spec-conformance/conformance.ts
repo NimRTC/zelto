@@ -229,7 +229,11 @@ function findEvidence(
   // 1) 路径证据
   for (const path of req.paths) {
     for (const touchedPath of touched) {
-      if (touchedPath === path || touchedPath.startsWith(`${path}/`) || path.startsWith(`${touchedPath}/`)) {
+      if (
+        touchedPath === path ||
+        touchedPath.startsWith(`${path}/`) ||
+        path.startsWith(`${touchedPath}/`)
+      ) {
         evidence.push(touchedPath);
       }
     }
@@ -389,7 +393,12 @@ function parseItems(body: string, ordered: boolean): string[] {
         continue;
       }
     }
-    if (current !== null && line.trim() && /^\s{2,}/.test(line) && !/^\s*([-*+]|\d+\.)\s/.test(line)) {
+    if (
+      current !== null &&
+      line.trim() &&
+      /^\s{2,}/.test(line) &&
+      !/^\s*([-*+]|\d+\.)\s/.test(line)
+    ) {
       current = `${current} ${line.trim()}`;
       continue;
     }
@@ -408,8 +417,9 @@ function parseItems(body: string, ordered: boolean): string[] {
 function buildRequirement(text: string): SpecRequirement {
   const backticked: string[] = [];
   const re = /`([^`\n]+)`/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
+  for (;;) {
+    const m = re.exec(text);
+    if (m === null) break;
     const candidate = m[1].trim();
     if (!candidate) continue;
     backticked.push(candidate);
@@ -534,8 +544,9 @@ export function extractMentionedPaths(specText: string): string[] {
   };
 
   const re = /`([^`\n]+)`/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(specText)) !== null) {
+  for (;;) {
+    const m = re.exec(specText);
+    if (m === null) break;
     const candidate = m[1].trim();
     if (!candidate || /\s/.test(candidate)) continue;
     if (looksLikePath(candidate)) add(candidate);
@@ -543,7 +554,9 @@ export function extractMentionedPaths(specText: string): string[] {
 
   // 裸路径（不在反引号里）：带目录分隔符且有已知扩展名
   const bare = /(?:^|[\s（(「【])((?:[\w.-]+\/)+[\w.-]+\.[a-zA-Z]{1,6})/g;
-  while ((m = bare.exec(specText)) !== null) {
+  for (;;) {
+    const m = bare.exec(specText);
+    if (m === null) break;
     add(m[1]);
   }
 

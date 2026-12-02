@@ -202,7 +202,9 @@ export function renderTimeline(data: TraceData): string {
   const reqIcon = getStatusIcon(req.status);
 
   // ── Header ────────────────────────────────────────────────────────────────
-  lines.push(`${reqIcon} Timeline: ${colors.bold(req.id)}  "${req.title}"  ${getStatusColor(req.status)(`(${req.status})`)}`);
+  lines.push(
+    `${reqIcon} Timeline: ${colors.bold(req.id)}  "${req.title}"  ${getStatusColor(req.status)(`(${req.status})`)}`,
+  );
   lines.push('');
 
   if (data.designs.length === 0) {
@@ -219,7 +221,9 @@ export function renderTimeline(data: TraceData): string {
 
     for (const plan of design.plans) {
       const planIcon = getStatusIcon(plan.status);
-      lines.push(`   ${planIcon} ${colors.bold(plan.title)}  ${getStatusColor(plan.status)(`(${plan.status})`)}`);
+      lines.push(
+        `   ${planIcon} ${colors.bold(plan.title)}  ${getStatusColor(plan.status)(`(${plan.status})`)}`,
+      );
       lines.push('');
 
       const segments = buildTimelineSegments({
@@ -250,7 +254,9 @@ export function renderTimeline(data: TraceData): string {
         for (let si = 0; si < seg.slices.length; si++) {
           const slice = seg.slices[si];
           const isLastSlice = si === seg.slices.length - 1;
-          lines.push(renderSliceItem(slice.id, slice.state, slice.title, slice.module, isLastSlice));
+          lines.push(
+            renderSliceItem(slice.id, slice.state, slice.title, slice.module, isLastSlice),
+          );
         }
 
         // Gap between versions (only if not last)

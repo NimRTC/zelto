@@ -6,43 +6,39 @@
 // C3：只读文件与 git，不调模型、不触网。
 
 export {
-  emptyPendingFacts,
-  type PendingFact,
-  type PendingFacts,
-  type PendingItem,
-  type PendingKind,
-} from './types.js';
-
-export {
-  PENDING_KIND_LABEL,
-  PENDING_PRIORITY,
-  PENDING_SECTION_TITLE,
-  groupPending,
-  rankPending,
-  topPending,
-} from './rank.js';
-
-export {
   collectPendingFacts,
   latestSignRequestPerSlice,
   type PendingSource,
 } from './collect.js';
-
 export {
   collectPlanningDrafts,
   type PlanningDraft,
 } from './drafts.js';
-
-export {
-  LONG_RUNNING_MINUTES,
-  collectAutoResolved,
-  collectLongRunning,
-  collectVersionTodos,
-} from './slice-state.js';
-
 export {
   collectMergeCandidates,
   type MergeCandidate,
   type MergeCandidateSource,
   type MergeTarget,
 } from './merge-candidates.js';
+export {
+  groupPending,
+  PENDING_KIND_LABEL,
+  PENDING_PRIORITY,
+  PENDING_SECTION_TITLE,
+  rankPending,
+  topPending,
+} from './rank.js';
+
+export {
+  collectAutoResolved,
+  collectLongRunning,
+  collectVersionTodos,
+  LONG_RUNNING_MINUTES,
+} from './slice-state.js';
+export {
+  emptyPendingFacts,
+  type PendingFact,
+  type PendingFacts,
+  type PendingItem,
+  type PendingKind,
+} from './types.js';

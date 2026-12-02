@@ -51,7 +51,11 @@ export interface RuleData {
  * @param arch - Optional arch guard rules (ADR-027); appended as top-level `arch:` so round-trips preserve it
  * @returns YAML string with trailing newline
  */
-export function serializeRulesToYaml(rules: RuleData[], headerComment?: string, arch?: ArchGuardRule[]): string {
+export function serializeRulesToYaml(
+  rules: RuleData[],
+  headerComment?: string,
+  arch?: ArchGuardRule[],
+): string {
   const lines: string[] = [];
 
   if (headerComment) {

@@ -51,7 +51,7 @@
 // C1: 状态只在文件里（本模块只读文件、只写文件，不持有内存状态）
 // C3: 确定性 —— 纯文件复制与内容比对，不调模型、不触网
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 一个计划副本的保鲜结果。 */

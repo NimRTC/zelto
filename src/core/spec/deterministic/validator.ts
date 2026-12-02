@@ -3,7 +3,6 @@
 
 import { createHash } from 'node:crypto';
 import type { SliceData } from '../../slice/store.js';
-import type { SpecValidationResult, SpecIssue, DeterministicCheck } from '../types.js';
 import { judgeTrace, traceCountsOf } from '../../trace/index.js';
 import {
   REQUIRED_SECTIONS as EXPECTED_SECTIONS,
@@ -11,6 +10,7 @@ import {
   missingRequiredSections,
   sectionByConcept,
 } from '../format.js';
+import type { DeterministicCheck, SpecIssue, SpecValidationResult } from '../types.js';
 
 function checkFrozenHash(slice: SliceData, specContent: string): SpecIssue[] {
   if (!slice.spec.frozenHash) return [];
@@ -19,33 +19,37 @@ function checkFrozenHash(slice: SliceData, specContent: string): SpecIssue[] {
   const actualHash = createHash('sha256').update(specContent, 'utf-8').digest('hex');
 
   if (expectedHash !== actualHash) {
-    return [{
-      severity: 'error',
-      category: 'hash',
-      message: `Spec content hash mismatch: expected ${expectedHash.slice(0, 12)}..., got ${actualHash.slice(0, 12)}...`,
-      suggestion: 'Re-freeze the spec or revert spec changes',
-    }];
+    return [
+      {
+        severity: 'error',
+        category: 'hash',
+        message: `Spec content hash mismatch: expected ${expectedHash.slice(0, 12)}..., got ${actualHash.slice(0, 12)}...`,
+        suggestion: 'Re-freeze the spec or revert spec changes',
+      },
+    ];
   }
 
   return [];
 }
 
-function checkRequiredSections(slice: SliceData, specContent: string): SpecIssue[] {
+function checkRequiredSections(_slice: SliceData, specContent: string): SpecIssue[] {
   const missing = missingRequiredSections(specContent);
 
   if (missing.length > 0) {
-    return [{
-      severity: 'warning',
-      category: 'structure',
-      message: `Missing ${missing.length} required section(s): ${missing.join(', ')}`,
-      suggestion: `Add the missing section(s): ${missing.join(', ')}`,
-    }];
+    return [
+      {
+        severity: 'warning',
+        category: 'structure',
+        message: `Missing ${missing.length} required section(s): ${missing.join(', ')}`,
+        suggestion: `Add the missing section(s): ${missing.join(', ')}`,
+      },
+    ];
   }
 
   return [];
 }
 
-function checkAcceptanceCriteriaNotEmpty(slice: SliceData, specContent: string): SpecIssue[] {
+function checkAcceptanceCriteriaNotEmpty(_slice: SliceData, specContent: string): SpecIssue[] {
   // 「验收标准 / Acceptance Criteria」章节存在但没有内容 = error
   const ac = sectionByConcept('Acceptance Criteria');
   if (!ac) return [];
@@ -57,12 +61,14 @@ function checkAcceptanceCriteriaNotEmpty(slice: SliceData, specContent: string):
   }
 
   if (!content || content === '-' || content.startsWith('<!--')) {
-    return [{
-      severity: 'error',
-      category: 'content',
-      message: 'Acceptance Criteria section is empty',
-      suggestion: 'Define at least one acceptance criterion',
-    }];
+    return [
+      {
+        severity: 'error',
+        category: 'content',
+        message: 'Acceptance Criteria section is empty',
+        suggestion: 'Define at least one acceptance criterion',
+      },
+    ];
   }
 
   return [];
@@ -78,18 +84,21 @@ function checkTraceConsistency(slice: SliceData, _specContent: string): SpecIssu
     severity: 'warning' as const,
     category: 'trace' as const,
     message: v.message,
-    suggestion: 'Add IDs to slice.trace.requirements/contracts/tests or set traceWaiver with a reason',
+    suggestion:
+      'Add IDs to slice.trace.requirements/contracts/tests or set traceWaiver with a reason',
   }));
 }
 
 function checkSpecFileExists(slice: SliceData, _specContent: string): SpecIssue[] {
   if (!slice.spec.path) {
-    return [{
-      severity: 'error',
-      category: 'structure',
-      message: 'Spec path is not set',
-      suggestion: 'Run zelto freeze to set the spec path',
-    }];
+    return [
+      {
+        severity: 'error',
+        category: 'structure',
+        message: 'Spec path is not set',
+        suggestion: 'Run zelto freeze to set the spec path',
+      },
+    ];
   }
 
   return [];

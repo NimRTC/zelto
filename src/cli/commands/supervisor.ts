@@ -47,10 +47,10 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTask, patchTask, saveTask, type TaskInfo } from './task-store.js';
-import { makeRunId } from '../../core/sched/run-id.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
+import { makeRunId } from '../../core/sched/run-id.js';
 import { startSupervisorHeartbeat } from './supervisor-heartbeat.js';
+import { patchTask, type TaskInfo } from './task-store.js';
 
 /** 监督进程日志的目录（相对项目根）。 */
 export const SUPERVISOR_LOG_DIR = join('.zelto', 'supervisor');
@@ -111,9 +111,7 @@ export interface SupervisorArgs {
  * `ok: false` 时**必须**告诉人为什么 —— 否则就是「显示在跑，其实没跑」
  * （D-53 的根因：监督进程参数解析失败、秒退，主进程照样报「已在后台跑」）。
  */
-export type SupervisorLaunch =
-  | { ok: true; pid: number }
-  | { ok: false; reason: string };
+export type SupervisorLaunch = { ok: true; pid: number } | { ok: false; reason: string };
 
 /**
  * 拉起一个**独立**的监督进程。
@@ -158,15 +156,24 @@ export async function spawnSupervisor(args: SupervisorArgs): Promise<SupervisorL
 
   const argv = [
     entry,
-    '--project-root', projectRoot,
-    '--task-id', args.taskId,
-    '--slice-id', args.sliceId,
-    '--session-id', args.sessionId,
-    '--agent-command', args.agentCommand,
-    '--work-dir', resolve(args.workDir),
-    '--timeout-ms', String(args.timeoutMs),
-    '--log-file', logPath,
-    '--run-id', runId,
+    '--project-root',
+    projectRoot,
+    '--task-id',
+    args.taskId,
+    '--slice-id',
+    args.sliceId,
+    '--session-id',
+    args.sessionId,
+    '--agent-command',
+    args.agentCommand,
+    '--work-dir',
+    resolve(args.workDir),
+    '--timeout-ms',
+    String(args.timeoutMs),
+    '--log-file',
+    logPath,
+    '--run-id',
+    runId,
   ];
   if (args.isHotfix) argv.push('--hotfix');
   if (args.adapterType) argv.push('--adapter-type', args.adapterType);
@@ -264,8 +271,7 @@ export function parseSupervisorArgs(argv: string[]): SupervisorArgs | null {
   const agentCommand = get('--agent-command');
   const workDir = get('--work-dir');
   const timeoutMs = get('--timeout-ms');
-  if (!projectRoot || !taskId || !sliceId || sessionId === undefined ||
-      !agentCommand || !workDir) {
+  if (!projectRoot || !taskId || !sliceId || sessionId === undefined || !agentCommand || !workDir) {
     return null;
   }
   return {
@@ -323,7 +329,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
   //
   // 适配器必须住在这个进程里：它负责写会话文件的 `exitCode` 与 `status`。
   // 主进程一退就没人记录了（见文件头的说明）。
-  const { createExecutorAdapter, store, events, harnessForAdapter, writeGuardForAdapter } = await import('./shared.js');
+  const { createExecutorAdapter, store, events, harnessForAdapter, writeGuardForAdapter } =
+    await import('./shared.js');
   // 显式按接口类型持有 —— `start({ runId })` / `continueSession(…, { runId })`
   // 是接口上的可选参数（ADR-130），具体类的推断签名上没有。
   const adapter: ExecutorAdapter = createExecutorAdapter(
@@ -367,12 +374,10 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       // 前台路径（core-slice.ts / parallel-executor.ts）都传了
       // `zeltoOwnedPaths`，只有这里漏了 —— 于是「后台跑就一定会被
       // 自己的规格副本拦下」。
-      managedPaths:
-        slice && worktreePath ? zeltoOwnedPaths(worktreePath, slice) : undefined,
+      managedPaths: slice && worktreePath ? zeltoOwnedPaths(worktreePath, slice) : undefined,
       // ADR-106 §2：规格在写集里 → 不托管，但「冻结需求仍在」是硬约束。
       // 后台路径必须与前台同源 —— 否则后台跑就没有这道校验。
-      specIntegrity:
-        slice && worktreePath ? buildSpecIntegrity(worktreePath, slice) : null,
+      specIntegrity: slice && worktreePath ? buildSpecIntegrity(worktreePath, slice) : null,
       // 装哪种 harness 的钩子（ADR-083）—— adapter 决定跑的是谁。
       harness: harnessForAdapter(args.adapterType),
       // ADR-133：C9 的主判定点。ACP 路线**不装钩子**。
@@ -412,7 +417,9 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
         sessionId,
         lastActivityAt: new Date().toISOString(),
       });
-    } catch { /* 写不回去不影响运行 */ }
+    } catch {
+      /* 写不回去不影响运行 */
+    }
 
     await events.append(args.sliceId, 'run.started', 'zelto', {
       sliceId: args.sliceId,
@@ -602,7 +609,9 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
         reason: `supervisor failed: ${message}`,
         supervisor: true,
       });
-    } catch { /* 连事件都写不上就算了 */ }
+    } catch {
+      /* 连事件都写不上就算了 */
+    }
   } finally {
     // ── 收尾落盘顺序（ADR-129 二）：「先落事实、后释放」───────────────
     //
@@ -703,13 +712,14 @@ async function waitForAgentExit(
         // 监督进程这一层的截止时间也推后 —— 同一个「有进展就别砍」的判据。
         deadline = Date.now() + args.timeoutMs + 60_000;
       }
-    } catch { /* 探针失败不影响等待 */ }
+    } catch {
+      /* 探针失败不影响等待 */
+    }
 
     const rec = readSessionLiveness(args.projectRoot, sessionId);
-    const pids = [
-      rec?.agentPid,
-      rec?.pid,
-    ].filter((p): p is number => typeof p === 'number' && p > 0);
+    const pids = [rec?.agentPid, rec?.pid].filter(
+      (p): p is number => typeof p === 'number' && p > 0,
+    );
 
     let alive = false;
     for (const pid of pids) {
@@ -789,16 +799,11 @@ async function waitForAgentExit(
  * 找不到 pid 时返回 true —— 「不知道」不等于「死了」，
  * 让调用方继续按「还在跑」处理（宁可多等一会儿）。
  */
-async function anyProcessAlive(
-  projectRoot: string,
-  sessionId: string,
-): Promise<boolean> {
+async function anyProcessAlive(projectRoot: string, sessionId: string): Promise<boolean> {
   const { readSessionLiveness } = await import('../../core/activity/index.js');
   const { isProcessAlive, isProcessTreeAlive } = await import('../../core/sched/index.js');
   const rec = readSessionLiveness(projectRoot, sessionId);
-  const pids = [rec?.agentPid, rec?.pid].filter(
-    (p): p is number => typeof p === 'number' && p > 0,
-  );
+  const pids = [rec?.agentPid, rec?.pid].filter((p): p is number => typeof p === 'number' && p > 0);
   if (pids.length === 0) return true;
   for (const pid of pids) {
     if (isProcessAlive(pid)) return true;
@@ -852,8 +857,8 @@ async function resumeAgentSession(
     const { sessionId } = await adapter.continueSession(
       previousSessionId,
       '继续完成这个切片。上一次运行超时被中止了，' +
-      '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
-      '补完没做完的部分，不要从头重做已经做完的事。',
+        '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
+        '补完没做完的部分，不要从头重做已经做完的事。',
       // ADR-130：续跑仍属同一轮 —— 本轮 runId 进 agent 环境
       runId ? { runId } : undefined,
     );

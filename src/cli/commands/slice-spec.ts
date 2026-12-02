@@ -17,13 +17,15 @@
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { SignRequest } from '../../core/gate/sign.js';
+import type { WriteReceipt } from '../../core/io/atomic-write.js';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
-import { getDefaultFormatter } from '../output-formatter.js';
-import { register, events, store, ZELTO_DIR, createLlmFromConfig } from './shared.js';
-import { generateSliceSpec, type SliceSpecInput } from '../../llm/generators/slice-spec.js';
-import type { DesignContext } from '../../llm/design-context.js';
 import { writeAcceptanceSkeleton } from '../../core/spec/skeleton.js';
 import { VersionStore } from '../../core/version/store.js';
+import type { DesignContext } from '../../llm/design-context.js';
+import { generateSliceSpec, type SliceSpecInput } from '../../llm/generators/slice-spec.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { createLlmFromConfig, events, register, store, ZELTO_DIR } from './shared.js';
 
 /** 草稿目录 —— 与正式规格目录分开，人没确认的东西不进 specs/ */
 export const SPEC_DRAFT_DIR = join(ZELTO_DIR, 'drafts', 'specs');
@@ -422,10 +424,7 @@ async function handleConfirm(args: string[]): Promise<number> {
   const force = args.includes('--force');
   const refreeze = args.includes('--refreeze');
   if (isFrozen && !refreeze) {
-    f.error(
-      'FROZEN',
-      `切片 "${id}" 已冻结 —— 改规格请先重新冻结（让整套校验重跑）。`,
-    );
+    f.error('FROZEN', `切片 "${id}" 已冻结 —— 改规格请先重新冻结（让整套校验重跑）。`);
     f.out('');
     f.out(`  1) 重新冻结（会把切片退回 draft 并重走追溯 / 策略 / 写集校验）：`);
     f.out(`     zelto freeze ${id} --refreeze`);
@@ -465,17 +464,17 @@ async function handleConfirm(args: string[]): Promise<number> {
     f.out('');
     f.out('规格里要有可物化的需求条目，任选一种：');
     f.out('  1) 在「## 验收标准」下写编号条目（如 "1. 用户能登录"）→ 自动物化成需求追溯');
-    f.out('  2) 显式声明需求引用：zelto set ' + id + ' --field trace.requirements --value "<需求引用>"');
-    f.out('  3) 写明豁免理由：zelto set ' + id + ' --field traceWaiver --value "<理由>"');
+    f.out(`  2) 显式声明需求引用：zelto set ${id} --field trace.requirements --value "<需求引用>"`);
+    f.out(`  3) 写明豁免理由：zelto set ${id} --field traceWaiver --value "<理由>"`);
     f.out('');
-    f.out('改完草稿后再确认：zelto spec confirm ' + id);
+    f.out(`改完草稿后再确认：zelto spec confirm ${id}`);
     return 1;
   }
 
   mkdirSync(dirname(specPath), { recursive: true });
   // ADR-082：原子写入 + 写完读回验证。
   // **内容没变 = 失败** —— 报告「规格已确认」但文件没变，就是 D-31 那类静默失败。
-  let receipt;
+  let receipt: WriteReceipt;
   try {
     receipt = await atomicWriteText(specPath, draft);
   } catch (err) {
@@ -488,7 +487,7 @@ async function handleConfirm(args: string[]): Promise<number> {
     f.error(
       'NO_CHANGE',
       `正式规格 ${specPath} 的内容与草稿完全一致 —— 没有任何改动，未写入。` +
-      `若规格本就已正确，请直接冻结；否则请修改草稿后重试。`,
+        `若规格本就已正确，请直接冻结；否则请修改草稿后重试。`,
     );
     return 1;
   }
@@ -635,11 +634,11 @@ async function handleRevise(args: string[]): Promise<number> {
 
   const commentIdx = args.indexOf('--comment');
   const comment = commentIdx >= 0 ? args[commentIdx + 1] : null;
-  if (!comment || !comment.trim() || comment.startsWith('--')) {
+  if (!comment?.trim() || comment.startsWith('--')) {
     f.error('MISSING_COMMENT', '退回上游必须带意见（--comment）。');
     f.out('');
     f.out('  没有意见，agent 拿到的信息与上一轮完全等价 —— 重跑必然白跑。');
-    f.out('  用法：zelto spec revise ' + id + ' --comment "方向哪里不对"');
+    f.out(`  用法：zelto spec revise ${id} --comment "方向哪里不对"`);
     return 1;
   }
 
@@ -650,17 +649,14 @@ async function handleRevise(args: string[]): Promise<number> {
   // 别的状态各有各的出路（frozen → freeze --refreeze；draft → 直接改），
   // 混在这里只会让人以为「退回」能做所有事。
   if (slice.state !== 'completed') {
-    f.error(
-      'BAD_STATE',
-      `切片 "${id}" 处于 ${slice.state} —— 只有 completed 的切片能被退回上游。`,
-    );
+    f.error('BAD_STATE', `切片 "${id}" 处于 ${slice.state} —— 只有 completed 的切片能被退回上游。`);
     f.out('');
     if (slice.state === 'frozen') {
-      f.out('  已冻结但未完成：改规格请用 zelto freeze ' + id + ' --refreeze');
+      f.out(`  已冻结但未完成：改规格请用 zelto freeze ${id} --refreeze`);
     } else if (slice.state === 'draft') {
-      f.out('  还没冻结：直接改规格草稿（zelto spec draft ' + id + '）');
+      f.out(`  还没冻结：直接改规格草稿（zelto spec draft ${id}）`);
     } else {
-      f.out('  还没完成：先让它跑完（zelto run ' + id + '）');
+      f.out(`  还没完成：先让它跑完（zelto run ${id}）`);
     }
     return 1;
   }
@@ -690,7 +686,7 @@ async function handleRevise(args: string[]): Promise<number> {
 
   // `returnRequest()` 在动手之前校验切片状态 —— 状态不对就抛错，
   // 且**一个字都没改**（签字请求没被消耗）。
-  let returned;
+  let returned: SignRequest;
   try {
     returned = await signManager.returnRequest(req.id, 'human', comment);
   } catch (err) {
@@ -703,14 +699,14 @@ async function handleRevise(args: string[]): Promise<number> {
 
   f.out(`zelto spec revise ${id} -- ↩️  Returned upstream (${returned.id})`);
   if (revokedApproval) {
-    f.out(`  ⚠️  此前的批准已作废（${approvedReq!.id}）—— 否则它仍可被合并。`);
+    f.out(`  ⚠️  此前的批准已作废（${approvedReq?.id}）—— 否则它仍可被合并。`);
   }
   f.out('  切片回到 draft：规格可以改了。');
   f.out('  你的意见会带进下一轮 agent 的上下文。');
   f.out('');
   f.out('下一步：');
-  f.out('  1) 改规格：zelto spec draft ' + id + '   （写清楚这次要改成什么样）');
-  f.out('  2) 确认：zelto spec confirm ' + id);
-  f.out('  3) 重新冻结：zelto freeze ' + id);
+  f.out(`  1) 改规格：zelto spec draft ${id}   （写清楚这次要改成什么样）`);
+  f.out(`  2) 确认：zelto spec confirm ${id}`);
+  f.out(`  3) 重新冻结：zelto freeze ${id}`);
   return 0;
 }

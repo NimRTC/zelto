@@ -5,7 +5,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EventStream, EventEnvelope } from '../events/stream.js';
+import type { EventEnvelope, EventStream } from '../events/stream.js';
 
 const DEFAULT_BUDGET_LIMIT = 1.0; // USD
 
@@ -116,7 +116,11 @@ export class BudgetCollector {
       }
     }
 
-    const measurement: CostMeasurement = measured ? 'measured' : unavailable ? 'unavailable' : 'unmeasured';
+    const measurement: CostMeasurement = measured
+      ? 'measured'
+      : unavailable
+        ? 'unavailable'
+        : 'unmeasured';
     return { spent: total, measured, measurement };
   }
 
@@ -159,10 +163,7 @@ export class BudgetCollector {
    * 上限为「不限」时永远不算超支 —— 没有上限就没有闸门。
    */
   async isExhausted(sliceId: string): Promise<boolean> {
-    const [spent, limit] = await Promise.all([
-      this.getSpent(sliceId),
-      this.getLimit(sliceId),
-    ]);
+    const [spent, limit] = await Promise.all([this.getSpent(sliceId), this.getLimit(sliceId)]);
     if (!Number.isFinite(limit)) return false;
     return spent >= limit;
   }

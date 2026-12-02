@@ -1,13 +1,13 @@
 // Contract validation — JSON Schema registry and validation
 
-export { ContractRegistry } from './registry.js';
-export type { ContractSchema, ValidationError, ValidationResult } from './types.js';
+export type { ContractBaseline } from './baseline.js';
+export { ContractBaselineStore } from './baseline.js';
+export type { BreakingDirection, SchemaChange } from './evolution.js';
 export {
-  diffSchemas,
   countBreaking,
+  diffSchemas,
   hasBreaking,
   renderChanges,
 } from './evolution.js';
-export type { BreakingDirection, SchemaChange } from './evolution.js';
-export { ContractBaselineStore } from './baseline.js';
-export type { ContractBaseline } from './baseline.js';
+export { ContractRegistry } from './registry.js';
+export type { ContractSchema, ValidationError, ValidationResult } from './types.js';

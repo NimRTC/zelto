@@ -8,9 +8,9 @@
 // 非 TTY 只打印、不提示（ADR-070 §5.5，沿用 core-slice.ts 不等人做法）。
 
 import { createInterface } from 'node:readline';
+import { SignManager } from '../../core/gate/sign.js';
 import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
 import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js';
-import { SignManager } from '../../core/gate/sign.js';
 import { collectSignReviewFacts } from '../sign-review/collect-facts.js';
 import { renderSignReview } from '../sign-review/render.js';
 import { events, store, ZELTO_DIR } from './shared.js';

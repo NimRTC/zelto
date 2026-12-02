@@ -8,10 +8,15 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { loadPolicyConfig } from '../../commands/shared.js';
+import {
+  checkPolicyAnchor,
+  computePolicyHash,
+  writePolicyLock,
+} from '../../../core/policy/lock.js';
 import { validatePolicyConfig, validatePolicyYaml } from '../../../core/policy/validator.js';
-import { checkPolicyAnchor, computePolicyHash, writePolicyLock } from '../../../core/policy/lock.js';
 import { colors } from '../../color.js';
+import type { LoadedPolicy } from '../../commands/shared.js';
+import { loadPolicyConfig } from '../../commands/shared.js';
 import { writeOutput } from '../../output.js';
 
 // ---------------------------------------------------------------------------
@@ -41,7 +46,10 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
   if (!existsSync(policyPath)) {
     if (options.json) {
       writeOutput(
-        { valid: false, errors: [{ path: policyPath, message: 'Policy file not found', code: 'E_NOT_FOUND' }] },
+        {
+          valid: false,
+          errors: [{ path: policyPath, message: 'Policy file not found', code: 'E_NOT_FOUND' }],
+        },
         undefined,
         { json: true },
       );
@@ -60,7 +68,10 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
     const msg = err instanceof Error ? err.message : String(err);
     if (options.json) {
       writeOutput(
-        { valid: false, errors: [{ path: policyPath, message: `Failed to read: ${msg}`, code: 'E_READ' }] },
+        {
+          valid: false,
+          errors: [{ path: policyPath, message: `Failed to read: ${msg}`, code: 'E_READ' }],
+        },
         undefined,
         { json: true },
       );
@@ -92,21 +103,26 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
       console.log(`${colors.red('✗')} ${colors.bold('Validation: FAILED')}`);
       for (const err of yamlResult.errors) {
         const code = err.code ? ` [${colors.yellow(err.code)}]` : '';
-        console.log(`  ${colors.red('✗')} ${err.path ? `${colors.dim(err.path)}: ` : ''}${err.message}${code}`);
+        console.log(
+          `  ${colors.red('✗')} ${err.path ? `${colors.dim(err.path)}: ` : ''}${err.message}${code}`,
+        );
       }
     }
     return 1;
   }
 
   // Load and validate parsed config
-  let config;
+  let config: LoadedPolicy;
   try {
     config = loadPolicyConfig();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (options.json) {
       writeOutput(
-        { valid: false, errors: [{ path: 'policy', message: `Failed to load: ${msg}`, code: 'E_LOAD' }] },
+        {
+          valid: false,
+          errors: [{ path: 'policy', message: `Failed to load: ${msg}`, code: 'E_LOAD' }],
+        },
         undefined,
         { json: true },
       );
@@ -138,7 +154,9 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
       console.log(`${colors.red('✗')} ${colors.bold('Validation: FAILED')}`);
       for (const err of configResult.errors) {
         const code = err.code ? ` [${colors.yellow(err.code)}]` : '';
-        console.log(`  ${colors.red('✗')} ${err.path ? `${colors.dim(err.path)}: ` : ''}${err.message}${code}`);
+        console.log(
+          `  ${colors.red('✗')} ${err.path ? `${colors.dim(err.path)}: ` : ''}${err.message}${code}`,
+        );
       }
     }
     return 1;
@@ -202,7 +220,13 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
         },
         // 锚点状态随输出一起给：不藏，但也不改变 valid（valid 只说策略本身）
         anchor: {
-          status: anchorReanchored ? 'reanchored' : anchor.mismatch ? 'mismatch' : anchor.hasLock ? 'matched' : 'unanchored',
+          status: anchorReanchored
+            ? 'reanchored'
+            : anchor.mismatch
+              ? 'mismatch'
+              : anchor.hasLock
+                ? 'matched'
+                : 'unanchored',
           locked: anchor.locked,
           current: anchor.current,
           mismatch: anchor.mismatch,
@@ -216,11 +240,15 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
     );
   } else {
     console.log(`${colors.green('✓')} ${colors.bold('Validation: PASSED')}`);
-    console.log(`  ${colors.dim(`Rules: ${config.rules.length}, Protected paths: ${config.protected.length}`)}`);
+    console.log(
+      `  ${colors.dim(`Rules: ${config.rules.length}, Protected paths: ${config.protected.length}`)}`,
+    );
     console.log(`  ${colors.dim(`Source: ${policyPath}`)}`);
     // 废弃段：不致命，但人该知道（ADR-040 §3.3）
     for (const w of yamlResult.warnings ?? []) {
-      console.log(`${colors.yellow('⚠')} ${colors.bold('弃用段')} ${w.path ? `${colors.dim(w.path)}: ` : ''}${w.message}`);
+      console.log(
+        `${colors.yellow('⚠')} ${colors.bold('弃用段')} ${w.path ? `${colors.dim(w.path)}: ` : ''}${w.message}`,
+      );
     }
     if (anchorReanchored) {
       console.log('');
@@ -228,7 +256,9 @@ export async function validatePolicy(options: ValidateOptions): Promise<number> 
       console.log(`  ${colors.dim('策略文件变了、锚点没跟上 —— 已按当前 policy.yaml 重锚。')}`);
     } else if (anchorWarning) {
       console.log('');
-      console.log(`${colors.yellow('⚠')} ${colors.bold('锚点失配')} ${colors.dim('（不影响 validate 的退出码 —— 判锚点用 zelto policy lock）')}`);
+      console.log(
+        `${colors.yellow('⚠')} ${colors.bold('锚点失配')} ${colors.dim('（不影响 validate 的退出码 —— 判锚点用 zelto policy lock）')}`,
+      );
       console.log(`  ${colors.dim(anchorWarning)}`);
     }
   }

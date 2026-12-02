@@ -3,7 +3,7 @@
 // C3: deterministic, no model calls, no network
 // C6: core/ only — no adapters/ imports
 
-import type { SpecOverlay, SpecOverlayType, EffectiveSpec, SpecDocument } from './types.js';
+import type { EffectiveSpec, SpecDocument, SpecOverlay } from './types.js';
 
 /**
  * Set a value at a JSON path inside an object (mutates in place).
@@ -71,10 +71,7 @@ function deepMerge(target: unknown, source: unknown): unknown {
 /**
  * Apply overlays to a path's current value.
  */
-function applyOverlayValue(
-  currentValue: unknown,
-  overlay: SpecOverlay,
-): unknown {
+function applyOverlayValue(currentValue: unknown, overlay: SpecOverlay): unknown {
   switch (overlay.type as unknown as string) {
     case 'replace':
       return overlay.value;
@@ -118,10 +115,7 @@ function sortOverlaysByTimestamp(overlays: SpecOverlay[]): SpecOverlay[] {
  * @param overlays - Ordered list of overlays to apply
  * @returns The effective spec with metadata
  */
-export function getEffectiveSpec(
-  spec: SpecDocument,
-  overlays: SpecOverlay[],
-): EffectiveSpec {
+export function getEffectiveSpec(spec: SpecDocument, overlays: SpecOverlay[]): EffectiveSpec {
   // Deep clone the base spec to avoid mutation
   const content: Record<string, unknown> = JSON.parse(JSON.stringify(spec));
 
@@ -148,8 +142,8 @@ export function getEffectiveSpec(
   }
 
   return {
-    specId: (spec as Record<string, unknown>).id as string ?? '',
-    specPath: (spec as Record<string, unknown>).path as string ?? '',
+    specId: ((spec as Record<string, unknown>).id as string) ?? '',
+    specPath: ((spec as Record<string, unknown>).path as string) ?? '',
     content,
     appliedOverlays,
     timestamp: new Date().toISOString(),

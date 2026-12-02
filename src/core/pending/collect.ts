@@ -13,16 +13,12 @@
 //
 // C3：只读文件与 git，不调模型、不触网。
 
-import type { SliceData } from '../slice/store.js';
 import type { SignRequest } from '../gate/sign.js';
-import { branchExists, type BranchIndex } from '../git/facts.js';
-import { collectMergeCandidates, type MergeCandidateSource } from './merge-candidates.js';
+import { type BranchIndex, branchExists } from '../git/facts.js';
+import type { SliceData } from '../slice/store.js';
 import { collectPlanningDrafts } from './drafts.js';
-import {
-  collectAutoResolved,
-  collectLongRunning,
-  collectVersionTodos,
-} from './slice-state.js';
+import { collectMergeCandidates, type MergeCandidateSource } from './merge-candidates.js';
+import { collectAutoResolved, collectLongRunning, collectVersionTodos } from './slice-state.js';
 import { emptyPendingFacts, type PendingFact, type PendingFacts } from './types.js';
 
 /** 收集所需的依赖（注入 —— core/ 不认识全局单例）。 */
@@ -90,6 +86,10 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       title: d.title,
       prepare: '看完再确认',
       action: `zelto ${d.kind} show ${d.id}`,
+      // `then` 是**领域字段**（「做完第一步，接着做这一步」），不是 Promise 的
+      // thenable —— 这条记录会被当 Promise 用吗？不会：它是纯数据，
+      // 全程同步读取，不进任何 `await`/`.then()` 链。
+      // biome-ignore lint/suspicious/noThenProperty: 领域字段「紧接着的第二步」，非 thenable
       then: `zelto ${d.kind} confirm ${d.id}`,
       reason: `${d.kind} 草稿还没确认 —— 上游没确认，下游跑了也白跑`,
       // ADR-147：种类随事实一起给 —— 驾驶舱据此调处置端点，

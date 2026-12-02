@@ -25,18 +25,18 @@
 // C3：只读文件与 git，不调模型、不触网。
 
 import { SignManager, type SignRequest } from '../../core/gate/sign.js';
-import { store, events, ZELTO_DIR, worktreeManager } from './shared.js';
 import { listLocalBranches, listMergedIntoHead } from './merge-executor.js';
 import { collectMergeCandidates } from './merge-runner.js';
+import { events, store, worktreeManager, ZELTO_DIR } from './shared.js';
 
 /** 一个已完成切片眼下处在交付链的哪一环 */
 export type DeliveryStatus =
-  | 'merged'          // 已合入主干
-  | 'awaiting-merge'  // 已签字，等着合
-  | 'awaiting-sign'   // 门禁过了，等人签字
-  | 'unsigned'        // 门禁过了，但签字请求没发起过（或被撤销）
-  | 'no-branch'       // 没有分支也没有有效签字 —— 基线 / 历史切片
-  | 'abandoned';      // 签字被拒 —— 切片作废（ADR-021）
+  | 'merged' // 已合入主干
+  | 'awaiting-merge' // 已签字，等着合
+  | 'awaiting-sign' // 门禁过了，等人签字
+  | 'unsigned' // 门禁过了，但签字请求没发起过（或被撤销）
+  | 'no-branch' // 没有分支也没有有效签字 —— 基线 / 历史切片
+  | 'abandoned'; // 签字被拒 —— 切片作废（ADR-021）
 
 export interface CompletedSliceInfo {
   id: string;
@@ -187,12 +187,18 @@ export async function collectCompletedSummary(): Promise<CompletedSummary> {
 /** 交付状态的人话标签 */
 export function deliveryLabel(status: DeliveryStatus): string {
   switch (status) {
-    case 'merged': return '已合入主干';
-    case 'awaiting-merge': return '已签字 · 待合并';
-    case 'awaiting-sign': return '门禁通过 · 待签字';
-    case 'unsigned': return '门禁通过 · 未发起签字';
-    case 'no-branch': return '基线切片 · 无分支';
-    case 'abandoned': return '已作废';
+    case 'merged':
+      return '已合入主干';
+    case 'awaiting-merge':
+      return '已签字 · 待合并';
+    case 'awaiting-sign':
+      return '门禁通过 · 待签字';
+    case 'unsigned':
+      return '门禁通过 · 未发起签字';
+    case 'no-branch':
+      return '基线切片 · 无分支';
+    case 'abandoned':
+      return '已作废';
   }
 }
 

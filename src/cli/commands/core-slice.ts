@@ -1,9 +1,9 @@
 // Core slice lifecycle commands: slices, create, check, clarify, abandon, freeze, run, admit
 
-import { createInterface } from 'node:readline';
-import { writeFileSync, existsSync, readdirSync, statSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 /**
  * Extract the value of a named flag from args, stopping at the next flag.
@@ -41,88 +41,95 @@ function extractFlagValues(args: string[], flag: string): string[] {
   }
   return values;
 }
-import { ClarifyEngine, type LlmQuestionGenerator } from '../../core/clarify/engine.js';
-import { Scheduler } from '../../core/sched/engine.js';
-import type { SliceData } from '../../core/slice/store.js';
-import { checkSliceId } from '../../core/slice/store.js';
-import { GateExecutor } from '../../core/gate/executor.js';
-import { SignManager } from '../../core/gate/sign.js';
-import type { GateConfig } from '../../core/gate/types.js';
-import { detectSliceType } from '../../core/gate/types.js';
-import { classifyStall, isAutoResolvable } from '../../core/stall/classifier.js';
+
 import {
-  classifyLiveness,
-  classifyLivenessAsync,
   formatIdle,
   lastActivityOf,
-  readSessionLiveness,
-  readSliceLivenessRecord,
-  readSliceLivenessRecords,
-  decideRecovery,
-  readRecoveries,
-  recordRecovery,
-  recordEscalation,
   MAX_AUTO_RECOVERIES,
+  readRecoveries,
+  readSessionLiveness,
+  readSliceLivenessRecords,
 } from '../../core/activity/index.js';
-import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
-import { maybeRecoverDeadTask, taskLivenessOf } from './task-watchdog.js';
+import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
+import { budgetInterceptionMessage } from '../../core/budget/runtime-guard.js';
+import { ClarifyEngine, type LlmQuestionGenerator } from '../../core/clarify/engine.js';
+import { detectSliceType } from '../../core/gate/types.js';
+import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
+// ADR-086：冻结编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
+import { computeBoundaryHash, freezeSlice } from '../../core/lifecycle/freeze.js';
+import type { ExecutorAdapter } from '../../core/ports/executor.js';
+import { Scheduler } from '../../core/sched/engine.js';
 import {
   decideRunWatchdog,
-  findRunConclusion,
+  isProcessAlive,
   makeRunId,
-  type RunConclusion,
   type RunWatchdogAction,
 } from '../../core/sched/index.js';
-import { type WorktreeInfo } from '../../core/worktree/index.js';
-import { parseScopePaths, parseAcceptanceCriteria, parseMentionedPaths } from '../../core/spec/scope.js';
-import { parseReferencedPaths } from '../../core/spec/reference.js';
-import { evaluateWriteSet, evaluateWriteSetCoverage } from '../../core/spec/write-set.js';
-import { judgeTrace, traceCountsOf, blockingViolations, advisoryViolations } from '../../core/trace/index.js';
+import { checkSliceId } from '../../core/slice/store.js';
 import { validateDeterministic } from '../../core/spec/deterministic/validator.js';
+import { parseAcceptanceCriteria, parseScopePaths } from '../../core/spec/scope.js';
 import { analyzeSemantic } from '../../core/spec/semantic/analyzer.js';
-import { materializeRequirements, evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
-// ADR-086：冻结编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
-import { freezeSlice, computeBoundaryHash } from '../../core/lifecycle/freeze.js';
-import { register } from './shared.js';
-import type { ExecutorAdapter } from '../../core/ports/executor.js';
-import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
-import { RuntimeBudgetGuard } from '../../core/budget/index.js';
-import { budgetInterceptionMessage } from '../../core/budget/runtime-guard.js';
-import { store, events, ZELTO_DIR, loadPolicyConfig, hashSpecFile, loadConfig, createLlmFromConfig, createExecutorAdapter, harnessForAdapter, writeGuardForAdapter, resolveAgentCommand, resolveAcpCommand, validateAdapterName, worktreeManager, ensureWorktree, removeWorktree, optionValue, optionValueStrict, buildSpecIntegrity } from './shared.js';
-import { executeSlicesByPhase, printParallelSummary, zeltoOwnedPaths } from './parallel-executor.js';
-import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
+import { evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
+import { evaluateWriteSet } from '../../core/spec/write-set.js';
+import { classifyStall } from '../../core/stall/classifier.js';
+import { advisoryViolations, judgeTrace, traceCountsOf } from '../../core/trace/index.js';
+import type { WorktreeInfo } from '../../core/worktree/index.js';
 import { generateClarifyQuestions } from '../../llm/generators/clarify.js';
-import { detectQuestion, suspendSliceForQuestion } from './question.js';
-import {
-  agentFailedMessage,
-  budgetExhaustedMessage,
-  printOutcome,
-  writeSetOutcomeLines,
-} from './run-messages.js';
-import { resolveWriteSet, checkBudget, autoGateAfterRun, handleAgentFailure, detectDefaultWrites, settleRunCost, gateCommandsForSlice, gateScopeForSlice, markSliceStalled, precheckWriteSetAgainstPolicy, revertRunAbortedBeforeStart, createRuntimeBudgetGuard, readBudgetLimit } from './run-support.js';
-import {
-  type RuntimeGuard,
-  enforceWriteSet,
-  installRuntimeGuard,
-  releaseGuards,
-} from './runtime-guard.js';
-import {
-  spawnSupervisor,
-  supervisorEntryPath,
-  supervisorLogPath,
-} from './supervisor.js';
-import { finishRun } from './run-finish.js';
-import { SliceProgressProbe } from './progress-probe.js';
-import { collectSliceProgress } from './progress-collect.js';
-import { loadTask, mergeSessionLiveness, patchTask, saveTask, tasksDir, type TaskInfo } from './task-store.js';
+import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
 // ADR-124 修法二：重复 agent 守卫要读**两个目录**的全部 running 记录，
 // 并在放行前把「没有 pid 可查」的残留记录收尾。
+import { judgeDuplicateAgent } from './orphan-records.js';
 import {
-  closeRunningRecord,
-  judgeDuplicateAgent,
-  readRunningRecordFiles,
-  type RunningRecordFile,
-} from './orphan-records.js';
+  executeSlicesByPhase,
+  printParallelSummary,
+  zeltoOwnedPaths,
+} from './parallel-executor.js';
+import { collectSliceProgress } from './progress-collect.js';
+import { SliceProgressProbe } from './progress-probe.js';
+import { detectQuestion, suspendSliceForQuestion } from './question.js';
+import { finishRun } from './run-finish.js';
+import { agentFailedMessage, budgetExhaustedMessage, printOutcome } from './run-messages.js';
+import {
+  autoGateAfterRun,
+  checkBudget,
+  createRuntimeBudgetGuard,
+  detectDefaultWrites,
+  gateCommandsForSlice,
+  gateScopeForSlice,
+  handleAgentFailure,
+  markSliceStalled,
+  precheckWriteSetAgainstPolicy,
+  readBudgetLimit,
+  resolveWriteSet,
+  revertRunAbortedBeforeStart,
+  settleRunCost,
+} from './run-support.js';
+import { installRuntimeGuard, type RuntimeGuard } from './runtime-guard.js';
+import {
+  buildSpecIntegrity,
+  createExecutorAdapter,
+  createLlmFromConfig,
+  ensureWorktree,
+  events,
+  harnessForAdapter,
+  hashSpecFile,
+  loadConfig,
+  loadPolicyConfig,
+  optionValue,
+  optionValueStrict,
+  register,
+  removeWorktree,
+  resolveAcpCommand,
+  resolveAgentCommand,
+  store,
+  validateAdapterName,
+  worktreeManager,
+  writeGuardForAdapter,
+  ZELTO_DIR,
+} from './shared.js';
+import { spawnSupervisor, supervisorEntryPath, supervisorLogPath } from './supervisor.js';
+import { loadTask, patchTask, saveTask, type TaskInfo, tasksDir } from './task-store.js';
+import { maybeRecoverDeadTask, taskLivenessOf } from './task-watchdog.js';
 
 // 供其它命令复用（ai-pipeline.ts / question.ts）
 export { autoGateAfterRun, handleAgentFailure } from './run-support.js';
@@ -159,7 +166,7 @@ async function resumeForRetry(
   adapter: ExecutorAdapter,
   previousSessionId: string,
   sliceId: string,
-  bundlePath: string,
+  _bundlePath: string,
   runId?: string,
 ): Promise<string | null> {
   if (!adapter.metadata.capabilities.resume) return null;
@@ -169,8 +176,8 @@ async function resumeForRetry(
     const { sessionId } = await adapter.continueSession(
       previousSessionId,
       '继续完成这个切片。上一次运行超时被中止了，' +
-      '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
-      '补完没做完的部分，不要从头重做已经做完的事。',
+        '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
+        '补完没做完的部分，不要从头重做已经做完的事。',
       // ADR-130：续跑期间的 `policy.decision` 也要归属到本轮 runId。
       runId ? { runId } : undefined,
     );
@@ -253,7 +260,10 @@ function describeStartupPhaseLabel(phase: string): string | null {
  *
  * 拿不到就返回空串 —— `detectUsageLimit('')` 返回「不是配额」。
  */
-function safeGetOutput(adapter: ExecutorAdapter | null | undefined, sessionId: string | null): string {
+function safeGetOutput(
+  adapter: ExecutorAdapter | null | undefined,
+  sessionId: string | null,
+): string {
   if (!adapter || !sessionId) return '';
   try {
     return adapter.getOutput(sessionId) ?? '';
@@ -307,9 +317,7 @@ const RUN_WATCHDOG_INTERVAL_MS = 5_000;
 function agentProcessAlive(sessionId: string): boolean {
   const rec = readSessionLiveness(process.cwd(), sessionId);
   if (!rec) return false;
-  const pids = [rec.agentPid, rec.pid].filter(
-    (p): p is number => typeof p === 'number' && p > 0,
-  );
+  const pids = [rec.agentPid, rec.pid].filter((p): p is number => typeof p === 'number' && p > 0);
   if (pids.length === 0) return false;
   for (const pid of pids) {
     if (isProcessAlive(pid)) return true;
@@ -352,9 +360,7 @@ function agentProcessAlive(sessionId: string): boolean {
  *
  * 采集失败不阻断处置：附加信息是补充，不是判据。
  */
-async function collectWatchdogProgress(
-  sliceId: string,
-): Promise<Record<string, unknown>> {
+async function collectWatchdogProgress(sliceId: string): Promise<Record<string, unknown>> {
   try {
     const manager = worktreeManager();
     const worktree = manager.exists(sliceId) ? manager.pathFor(sliceId) : null;
@@ -449,8 +455,10 @@ export async function waitForExitWithWatchdog(opts: {
   /** ADR-129：这一轮的 runId —— 看门狗收走时原样带回，收尾端据此写结论 */
   runId?: string | null;
 }): Promise<RunWaitResult> {
-  const { sliceId, sessionId, adapter, runStartedAt, maxRetries } = opts;
-  const exitPromise = adapter.waitForExit(sessionId).then((code) => ({ exitCode: code, watchdogReaped: false }));
+  const { sliceId, sessionId, adapter, runStartedAt } = opts;
+  const exitPromise = adapter
+    .waitForExit(sessionId)
+    .then((code) => ({ exitCode: code, watchdogReaped: false }));
 
   // 拉闸通道（单片前台路径）—— 见下面 setInterval 里的说明。
   // 作用域：单片运行没有批次键，用切片 id 当自己的作用域；
@@ -472,7 +480,9 @@ export async function waitForExitWithWatchdog(opts: {
       // 进展探针先行 —— 它只读文件大小，不会因失败阻断看门狗。
       try {
         if (progress.poll()) adapter.markProgress?.(sessionId);
-      } catch { /* 探针失败不影响看门狗判定 */ }
+      } catch {
+        /* 探针失败不影响看门狗判定 */
+      }
 
       // ── 拉闸（halt）—— 单片前台路径也要听 ──────────────────────────
       //
@@ -572,12 +582,18 @@ export async function waitForExitWithWatchdog(opts: {
       const internal = sessionId;
       let transitioned: Awaited<ReturnType<typeof markSliceStalled>> | null = null;
       try {
-        transitioned = await markSliceStalled(sliceId, classifyStall({
-          type: 'build_failure',
-          message: action.reason,
-          attempts: 1,
-        }), { exitCode: null, reason: `live-process watchdog: ${action.reason}` });
-      } catch { /* 状态被别处改过：事件照样留 */ }
+        transitioned = await markSliceStalled(
+          sliceId,
+          classifyStall({
+            type: 'build_failure',
+            message: action.reason,
+            attempts: 1,
+          }),
+          { exitCode: null, reason: `live-process watchdog: ${action.reason}` },
+        );
+      } catch {
+        /* 状态被别处改过：事件照样留 */
+      }
 
       await events.append(sliceId, 'run.aborted', 'watchdog', {
         sliceId,
@@ -599,11 +615,14 @@ export async function waitForExitWithWatchdog(opts: {
       // watchdogRecorded 后不再补记。
       try {
         await store.recordRun(sliceId, { ok: false, exitCode: null, phase: 'watchdog' });
-      } catch { /* 记账失败不阻断处置 */ }
+      } catch {
+        /* 记账失败不阻断处置 */
+      }
 
-      const stateNote = transitioned?.reverted ? '（已退回 frozen，修好环境后直接重跑）' : '';      console.error(`\n  🐕 活进程看门狗：${action.reason}${stateNote}`);
+      const stateNote = transitioned?.reverted ? '（已退回 frozen，修好环境后直接重跑）' : '';
+      console.error(`\n  🐕 活进程看门狗：${action.reason}${stateNote}`);
       if (action.action === 'escalate') {
-        console.error('     看门狗自动恢复次数已达上限 —— 请人看现场后 zelto resume ' + sliceId);
+        console.error(`     看门狗自动恢复次数已达上限 —— 请人看现场后 zelto resume ${sliceId}`);
       }
       resolve({ exitCode: null, watchdogReaped: true, runId: opts.runId ?? null });
     }, RUN_WATCHDOG_INTERVAL_MS);
@@ -699,12 +718,16 @@ register('create', async (args) => {
 
   // Show usage for --help
   if (id === '--help' || id === '-h') {
-    console.error('Usage: zelto create <slice-id> [--title <title>] [--writes <path1,path2,...>] [--requirement <ref>]... [--from-spec]');
+    console.error(
+      'Usage: zelto create <slice-id> [--title <title>] [--writes <path1,path2,...>] [--requirement <ref>]... [--from-spec]',
+    );
     console.error('');
     console.error('  --from-spec    Parse spec markdown (specs/slices/<id>.md) to auto-populate');
     console.error('                 writes, requirements, baseline, and acceptance test fields.');
     console.error('                 Also detects v0- prefix as baseline slice.');
-    console.error('  --requirement  Declare a requirement reference (repeatable). Required unless the');
+    console.error(
+      '  --requirement  Declare a requirement reference (repeatable). Required unless the',
+    );
     console.error('                 spec has acceptance criteria — the freeze gate refuses slices');
     console.error('                 with no traceable origin (ADR-032).');
     return 0;
@@ -738,7 +761,13 @@ register('create', async (args) => {
       args.push('--title', titleInput);
     }
     if (writesInput) {
-      args.push('--writes', ...writesInput.split(',').map((w) => w.trim()).filter(Boolean));
+      args.push(
+        '--writes',
+        ...writesInput
+          .split(',')
+          .map((w) => w.trim())
+          .filter(Boolean),
+      );
     }
   }
 
@@ -752,7 +781,12 @@ register('create', async (args) => {
   const title = extractFlagValue(args, '--title') ?? id;
 
   const writesRaw = extractFlagValue(args, '--writes');
-  const writes = writesRaw ? writesRaw.split(',').map((w: string) => w.trim()).filter(Boolean) : [];
+  const writes = writesRaw
+    ? writesRaw
+        .split(',')
+        .map((w: string) => w.trim())
+        .filter(Boolean)
+    : [];
 
   const isJson = args.includes('--json');
   const fromSpec = args.includes('--from-spec');
@@ -794,10 +828,16 @@ register('create', async (args) => {
   await events.append(id, 'spec.drafted', 'cli', { sliceId: id, title, specPath: slice.spec.path });
 
   if (isJson) {
-    console.log(JSON.stringify({
-      success: true, id, title, state: slice.state,
-      writes, spec: slice.spec.path,
-    }));
+    console.log(
+      JSON.stringify({
+        success: true,
+        id,
+        title,
+        state: slice.state,
+        writes,
+        spec: slice.spec.path,
+      }),
+    );
     return 0;
   }
 
@@ -807,7 +847,9 @@ register('create', async (args) => {
   console.log(`  State:  ${slice.state}`);
   console.log(`  Writes: ${writes.length > 0 ? writes.join(', ') : '(none)'}`);
   console.log(`  Spec:   ${slice.spec.path}`);
-  console.log(`  Reqs:   ${declaredRequirements.length > 0 ? declaredRequirements.join('; ') : '(none — 没有规格章节可物化，冻结准入会拦住它)'}`);
+  console.log(
+    `  Reqs:   ${declaredRequirements.length > 0 ? declaredRequirements.join('; ') : '(none — 没有规格章节可物化，冻结准入会拦住它)'}`,
+  );
   console.log(`  Next:   zelto check ${id} && zelto freeze ${id}`);
   return 0;
 });
@@ -863,8 +905,11 @@ async function createSliceFromSpec(
   const isBaseline = id.startsWith('v0-');
 
   // Auto-detect traceWaiver for non-TypeScript projects
-  const hasTypeScriptFiles = writes.some((w) => w.endsWith('.ts') || w.endsWith('.tsx') || w.includes('.ts'));
-  const traceWaiver = isBaseline && !hasTypeScriptFiles ? '基线切片 — 不修改代码，无需契约追踪' : null;
+  const hasTypeScriptFiles = writes.some(
+    (w) => w.endsWith('.ts') || w.endsWith('.tsx') || w.includes('.ts'),
+  );
+  const traceWaiver =
+    isBaseline && !hasTypeScriptFiles ? '基线切片 — 不修改代码，无需契约追踪' : null;
 
   // 自动探测验收目标（ADR-049）：两种形态都真实存在过 ——
   //   - 目录：`tests/acceptance/<id>/acceptance.test.cjs`（zelto 骨架的形态）
@@ -899,16 +944,28 @@ async function createSliceFromSpec(
     slice.acceptance.dir = acceptanceTestPath;
   }
   await store.write(slice);
-  await events.append(id, 'spec.drafted', 'cli', { sliceId: id, title: parsedTitle, specPath, fromSpec: true });
+  await events.append(id, 'spec.drafted', 'cli', {
+    sliceId: id,
+    title: parsedTitle,
+    specPath,
+    fromSpec: true,
+  });
 
   if (isJson) {
-    console.log(JSON.stringify({
-      success: true, id, title: parsedTitle, state: slice.state,
-      writes: finalWrites, spec: slice.spec.path,
-      baseline: isBaseline, traceWaiver,
-      requirements: requirements.length,
-      acceptanceTest: acceptanceTestPath ?? null,
-    }));
+    console.log(
+      JSON.stringify({
+        success: true,
+        id,
+        title: parsedTitle,
+        state: slice.state,
+        writes: finalWrites,
+        spec: slice.spec.path,
+        baseline: isBaseline,
+        traceWaiver,
+        requirements: requirements.length,
+        acceptanceTest: acceptanceTestPath ?? null,
+      }),
+    );
     return 0;
   }
 
@@ -917,8 +974,12 @@ async function createSliceFromSpec(
   console.log(`  Title:    ${parsedTitle}`);
   console.log(`  State:    ${slice.state}`);
   console.log(`  Baseline: ${isBaseline ? '✅ (v0- prefix detected)' : 'no'}`);
-  console.log(`  Writes:   ${finalWrites.length > 0 ? finalWrites.join(', ') : '(none — add with --writes)'}`);
-  console.log(`  Reqs:     ${finalRequirements.length} ${declaredRequirements.length > 0 ? 'declared' : 'parsed from spec'}`);
+  console.log(
+    `  Writes:   ${finalWrites.length > 0 ? finalWrites.join(', ') : '(none — add with --writes)'}`,
+  );
+  console.log(
+    `  Reqs:     ${finalRequirements.length} ${declaredRequirements.length > 0 ? 'declared' : 'parsed from spec'}`,
+  );
   if (acceptanceTestPath) console.log(`  Accept:   ✅ ${acceptanceTestPath}`);
   if (traceWaiver) console.log(`  Waiver:   ${traceWaiver}`);
   console.log(`  Spec:     ${slice.spec.path}`);
@@ -943,10 +1004,15 @@ register('check', async (args) => {
     // For completed/abandoned slices, just show state without warnings
     if (slice.state === 'completed' || slice.state === 'abandoned') {
       if (isJson) {
-        console.log(JSON.stringify({
-          sliceId: id, state: slice.state, passed: true,
-          issues: [], message: `Slice is ${slice.state} — no checks needed`,
-        }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            state: slice.state,
+            passed: true,
+            issues: [],
+            message: `Slice is ${slice.state} — no checks needed`,
+          }),
+        );
       } else {
         console.log(`zelto check ${id} — ✅ Slice is ${slice.state}, no checks needed.`);
         console.log(`  Use --retry with gate to re-run, or "zelto slice ${id}" for details.`);
@@ -972,9 +1038,13 @@ register('check', async (args) => {
     }
     const freezeGate = evaluateFreezeTrace(slice, specContent);
 
-    console.log(`  Traces:  ${freezeGate.requirements.length} reqs, ${slice.trace.contracts.length} contracts${waiverNote}, ${slice.trace.tests.length} tests`);
+    console.log(
+      `  Traces:  ${freezeGate.requirements.length} reqs, ${slice.trace.contracts.length} contracts${waiverNote}, ${slice.trace.tests.length} tests`,
+    );
     if (freezeGate.requirements.length > slice.trace.requirements.length) {
-      console.log(`          (${freezeGate.requirements.length} reqs materialized from spec — written on freeze)`);
+      console.log(
+        `          (${freezeGate.requirements.length} reqs materialized from spec — written on freeze)`,
+      );
     }
 
     const issues: string[] = [];
@@ -1062,7 +1132,9 @@ register('check', async (args) => {
       if (currentHash && currentHash !== slice.spec.frozenHash) {
         issues.push('Spec file has changed since freeze (hash mismatch)');
         await events.append(id, 'slice.drift_detected', 'cli', {
-          sliceId: id, expectedHash: slice.spec.frozenHash, actualHash: currentHash,
+          sliceId: id,
+          expectedHash: slice.spec.frozenHash,
+          actualHash: currentHash,
           reason: 'Spec file hash mismatch after freeze',
         });
       } else if (!currentHash) {
@@ -1073,14 +1145,23 @@ register('check', async (args) => {
     }
 
     await events.append(id, 'spec.checked', 'cli', {
-      sliceId: id, issues: issues.length, passed: issues.length === 0, details: issues,
+      sliceId: id,
+      issues: issues.length,
+      passed: issues.length === 0,
+      details: issues,
     });
 
     if (isJson) {
-      console.log(JSON.stringify({
-        sliceId: id, state: slice.state, passed: issues.length === 0,
-        issues, traces: slice.trace, advisories,
-      }));
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          state: slice.state,
+          passed: issues.length === 0,
+          issues,
+          traces: slice.trace,
+          advisories,
+        }),
+      );
       return issues.length === 0 ? 0 : 1;
     }
 
@@ -1109,7 +1190,6 @@ register('check', async (args) => {
     }
     return 1;
   }
-  return 0;
 });
 
 // ─── clarify ─────────────────────────────────────────────────────────────────
@@ -1127,7 +1207,9 @@ register('clarify', async (args) => {
   try {
     const slice = await store.read(id);
     if (slice.state !== 'draft' && slice.state !== 'clarifying') {
-      console.error(`Slice "${id}" is in state "${slice.state}". Only draft/clarifying slices can be clarified.`);
+      console.error(
+        `Slice "${id}" is in state "${slice.state}". Only draft/clarifying slices can be clarified.`,
+      );
       return 1;
     }
 
@@ -1135,16 +1217,20 @@ register('clarify', async (args) => {
     const llm = createLlmFromConfig('clarify', 'cli');
     const llmGenerator: LlmQuestionGenerator | null = llm
       ? async (s, round) => {
-          const questions = await generateClarifyQuestions(llm, {
-            id: s.id,
-            title: s.title,
-            writes: s.writes,
-            requirements: s.trace.requirements,
-            contracts: s.trace.contracts,
-            tests: s.trace.tests,
-            acceptanceDir: s.acceptance.dir,
-            oracleSrc: s.acceptance.oracleSrc,
-          }, round);
+          const questions = await generateClarifyQuestions(
+            llm,
+            {
+              id: s.id,
+              title: s.title,
+              writes: s.writes,
+              requirements: s.trace.requirements,
+              contracts: s.trace.contracts,
+              tests: s.trace.tests,
+              acceptanceDir: s.acceptance.dir,
+              oracleSrc: s.acceptance.oracleSrc,
+            },
+            round,
+          );
           if (questions.length === 0) return null;
           return questions.map((q) => ({
             ...q,
@@ -1159,7 +1245,10 @@ register('clarify', async (args) => {
       if (!isDryRun) {
         await store.transit(id, 'CLARIFY_START');
         await events.append(id, 'slice.state.changed', 'cli', {
-          sliceId: id, from: 'draft', to: 'clarifying', event: 'CLARIFY_START',
+          sliceId: id,
+          from: 'draft',
+          to: 'clarifying',
+          event: 'CLARIFY_START',
         });
         console.log(`zelto clarify ${id} — entering clarification...`);
       } else {
@@ -1174,9 +1263,7 @@ register('clarify', async (args) => {
     // 必须单调递增。之前这里读的是 `runs.length` —— 那是「跑过几次」，
     // 和澄清轮次根本不是一回事，于是轮次永远停在第 1 轮，
     // 人澄清了三轮，zelto 还在问第一轮的问题。
-    const round = isDryRun
-      ? (current.clarifyRounds ?? 0) + 1
-      : await store.nextClarifyRound(id);
+    const round = isDryRun ? (current.clarifyRounds ?? 0) + 1 : await store.nextClarifyRound(id);
     // 记住新轮次：下面的 `store.write(current)` 会把整份快照写回去，
     // 不带上这个值就等于把刚记上的轮次抹掉。
     current.clarifyRounds = round;
@@ -1204,7 +1291,9 @@ register('clarify', async (args) => {
         const answer = { questionId: q.id, answer: q.default, answeredBy: 'zelto' };
         engine.applyAnswers(current, [answer]);
         await events.append(id, 'clarify.answer', 'zelto', {
-          questionId: q.id, answer: q.default, selfAnswered: true,
+          questionId: q.id,
+          answer: q.default,
+          selfAnswered: true,
         });
       }
 
@@ -1213,7 +1302,10 @@ register('clarify', async (args) => {
 
       await store.transit(id, 'CLARIFY_CONVERGED');
       await events.append(id, 'slice.state.changed', 'cli', {
-        sliceId: id, from: 'clarifying', to: 'draft', event: 'CLARIFY_CONVERGED',
+        sliceId: id,
+        from: 'clarifying',
+        to: 'draft',
+        event: 'CLARIFY_CONVERGED',
       });
       const afterConverge = await store.read(id);
 
@@ -1224,7 +1316,10 @@ register('clarify', async (args) => {
       await store.write(afterConverge);
       await store.transit(id, 'FREEZE');
       await events.append(id, 'spec.frozen', 'zelto', {
-        sliceId: id, frozenHash: afterConverge.spec.frozenHash, boundaryHash: afterConverge.spec.boundaryHash, frozenAt: afterConverge.spec.frozenAt,
+        sliceId: id,
+        frozenHash: afterConverge.spec.frozenHash,
+        boundaryHash: afterConverge.spec.boundaryHash,
+        frozenAt: afterConverge.spec.frozenAt,
       });
 
       console.log(`  ✅ Slice frozen at ${afterConverge.spec.frozenAt}`);
@@ -1236,7 +1331,7 @@ register('clarify', async (args) => {
     const result = await engine.generateQuestions(current, round);
 
     if (result.converged) {
-        console.log('  ✅ No open questions — slice is already complete.');
+      console.log('  ✅ No open questions — slice is already complete.');
       return 0;
     }
 
@@ -1270,7 +1365,8 @@ register('clarify', async (args) => {
 
     for (const a of answers) {
       await events.append(id, 'clarify.answer', a.answeredBy, {
-        questionId: a.questionId, answer: a.answer,
+        questionId: a.questionId,
+        answer: a.answer,
       });
     }
 
@@ -1286,10 +1382,13 @@ register('clarify', async (args) => {
     await store.write(afterConverge);
     await store.transit(id, 'FREEZE');
     await events.append(id, 'spec.frozen', 'human', {
-      sliceId: id, frozenHash: afterConverge.spec.frozenHash, boundaryHash: afterConverge.spec.boundaryHash, frozenAt: afterConverge.spec.frozenAt,
+      sliceId: id,
+      frozenHash: afterConverge.spec.frozenHash,
+      boundaryHash: afterConverge.spec.boundaryHash,
+      frozenAt: afterConverge.spec.frozenAt,
     });
 
-      console.log(`  ✅ Slice frozen at ${afterConverge.spec.frozenAt}`);
+    console.log(`  ✅ Slice frozen at ${afterConverge.spec.frozenAt}`);
     console.log(`  Next: zelto run ${id} --dry-run`);
     return 0;
   } catch (err) {
@@ -1319,7 +1418,10 @@ register('abandon', async (args) => {
     await store.transit(id, 'ABANDON');
 
     await events.append(id, 'slice.state.changed', 'cli', {
-      sliceId: id, from: prevState, to: 'abandoned', event: 'ABANDON',
+      sliceId: id,
+      from: prevState,
+      to: 'abandoned',
+      event: 'ABANDON',
     });
 
     // Remove the isolated worktree (if any) — failures are reported, not swallowed
@@ -1331,8 +1433,12 @@ register('abandon', async (args) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`  ??  Worktree removal failed: ${msg}`);
         // ZD-016：补救命令必须**真的能删掉目录**（详见 merge-runner.ts 里的说明）。
-        console.error(`     If git still tracks it:  git worktree remove --force ${worktreeManager().pathFor(id)}`);
-        console.error(`     Or delete the directory:  rmdir /s /q "${worktreeManager().pathFor(id)}"`);
+        console.error(
+          `     If git still tracks it:  git worktree remove --force ${worktreeManager().pathFor(id)}`,
+        );
+        console.error(
+          `     Or delete the directory:  rmdir /s /q "${worktreeManager().pathFor(id)}"`,
+        );
       }
     }
 
@@ -1394,12 +1500,15 @@ register('freeze', async (args) => {
 
     if (!outcome.ok) {
       if (isJson) {
-        console.log(JSON.stringify({
-          sliceId: id, success: false,
-          error: outcome.reason,
-          issues: outcome.details,
-          advisories: outcome.advisories,
-        }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            success: false,
+            error: outcome.reason,
+            issues: outcome.details,
+            advisories: outcome.advisories,
+          }),
+        );
       } else {
         console.error(`zelto freeze ${id} — ❌ ${outcome.reason}`);
         for (const d of outcome.details) console.error(`  - ${d}`);
@@ -1410,16 +1519,28 @@ register('freeze', async (args) => {
         for (const a of outcome.advisories) console.error(`  ⚠ ${a}`);
         // 逐类阻断给出**可操作的修法** —— 只说「不行」等于把人赶走。
         if (outcome.reason.includes('\u7b56\u7565')) {
-          console.error('  \u51bb\u7ed3\u4e00\u4e2a\u6ce8\u5b9a\u8dd1\u4e0d\u8d77\u6765\u7684\u57fa\u7ebf\u6ca1\u6709\u610f\u4e49 \u2014\u2014 \u540e\u9762\u6bcf\u4e00\u6761\u4e8b\u4ef6\u90fd\u4f1a\u6307\u5411\u5b83\u3002');
+          console.error(
+            '  \u51bb\u7ed3\u4e00\u4e2a\u6ce8\u5b9a\u8dd1\u4e0d\u8d77\u6765\u7684\u57fa\u7ebf\u6ca1\u6709\u610f\u4e49 \u2014\u2014 \u540e\u9762\u6bcf\u4e00\u6761\u4e8b\u4ef6\u90fd\u4f1a\u6307\u5411\u5b83\u3002',
+          );
           console.error('  \u4fee\u6cd5\u4e8c\u9009\u4e00\uff1a');
-          console.error('    - \u628a\u8be5\u8def\u5f84\u52a0\u8fdb policy.yaml \u7684 allow \u89c4\u5219\uff08\u4e4b\u540e\u8dd1 zelto policy lock --update \u66f4\u65b0\u951a\u70b9\uff09');
-          console.error(`    - \u6216\u6539\u5199\u96c6\uff1a zelto set ${id} --field writes --value "<\u8def\u5f84>"`);
-        // ZD-033：「规格与写集不一致」的两条出路已由编排层写进 advisories
-        // （core 与 CLI 共用同一份判定），这里不再另抄一份 —— 三份说法不一致，人更懵。
+          console.error(
+            '    - \u628a\u8be5\u8def\u5f84\u52a0\u8fdb policy.yaml \u7684 allow \u89c4\u5219\uff08\u4e4b\u540e\u8dd1 zelto policy lock --update \u66f4\u65b0\u951a\u70b9\uff09',
+          );
+          console.error(
+            `    - \u6216\u6539\u5199\u96c6\uff1a zelto set ${id} --field writes --value "<\u8def\u5f84>"`,
+          );
+          // ZD-033：「规格与写集不一致」的两条出路已由编排层写进 advisories
+          // （core 与 CLI 共用同一份判定），这里不再另抄一份 —— 三份说法不一致，人更懵。
         } else if (outcome.reason.includes('\u8ffd\u6eaf')) {
-          console.error('  \u5728\u89c4\u683c\u91cc\u5199\u300c## \u9a8c\u6536\u6807\u51c6\u300d\uff08\u7f16\u53f7\u6761\u76ee\uff09\u2192 zelto \u4f1a\u81ea\u52a8\u7269\u5316\u6210\u9700\u6c42\u8ffd\u6eaf');
-          console.error('  \u6216\u663e\u5f0f\u58f0\u660e\u9700\u6c42\u8ffd\u6eaf\uff1a zelto set <id> --field trace.requirements --value "<\u9700\u6c42\u5f15\u7528>"');
-          console.error('  \u6216\u5199\u660e\u8c41\u514d\u7406\u7531\uff1a zelto set <id> --field traceWaiver --value "<\u7406\u7531>"');
+          console.error(
+            '  \u5728\u89c4\u683c\u91cc\u5199\u300c## \u9a8c\u6536\u6807\u51c6\u300d\uff08\u7f16\u53f7\u6761\u76ee\uff09\u2192 zelto \u4f1a\u81ea\u52a8\u7269\u5316\u6210\u9700\u6c42\u8ffd\u6eaf',
+          );
+          console.error(
+            '  \u6216\u663e\u5f0f\u58f0\u660e\u9700\u6c42\u8ffd\u6eaf\uff1a zelto set <id> --field trace.requirements --value "<\u9700\u6c42\u5f15\u7528>"',
+          );
+          console.error(
+            '  \u6216\u5199\u660e\u8c41\u514d\u7406\u7531\uff1a zelto set <id> --field traceWaiver --value "<\u7406\u7531>"',
+          );
         }
       }
       return 1;
@@ -1430,10 +1551,15 @@ register('freeze', async (args) => {
       frozenAt?: string;
     };
     if (isJson) {
-      console.log(JSON.stringify({
-        sliceId: id, success: true, state: 'frozen',
-        frozenHash: facts.frozenHash, frozenAt: facts.frozenAt,
-      }));
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          success: true,
+          state: 'frozen',
+          frozenHash: facts.frozenHash,
+          frozenAt: facts.frozenAt,
+        }),
+      );
     } else {
       console.log(`zelto freeze ${id} — \u2705 Slice frozen at ${facts.frozenAt}`);
     }
@@ -1484,11 +1610,13 @@ register('run', async (args) => {
   // 所以必须显式确认（ADR-015 §3.1）：--hotfix 必须配 --yes。
   if (isHotfix && !args.includes('--yes') && !args.includes('-y')) {
     if (isJson) {
-      console.log(JSON.stringify({
-        sliceId: id,
-        error: 'hotfix requires --yes',
-        message: 'zelto run <slice-id> --hotfix --yes',
-      }));
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          error: 'hotfix requires --yes',
+          message: 'zelto run <slice-id> --hotfix --yes',
+        }),
+      );
     } else {
       console.error('zelto run --hotfix 会跳过门禁②（验收测试），并把切片直接置为已签字。');
       console.error('        这等于放弃「签字前必须过门禁」这条约束，所以必须显式确认：');
@@ -1500,7 +1628,7 @@ register('run', async (args) => {
   // 运行时守卫（C9）：预约 + 钩子。离开这个命令时必须释放 ——
   // 除非是 detach 模式，那时由后台监视器接管。
   let guard: RuntimeGuard | null = null;
-  let guardTransferred = false;
+  const guardTransferred = false;
 
   try {
     const scheduler = new Scheduler(store, events, loadPolicyConfig());
@@ -1526,13 +1654,15 @@ register('run', async (args) => {
       for (const a of verdict.advisories) console.warn(`  ⚠️  ${a}`);
       if (!verdict.ok) {
         if (isJson) {
-          console.log(JSON.stringify({
-            sliceId: id,
-            decision: 'blocked',
-            reason: '写集与策略互相矛盾 —— 这片注定跑不起来',
-            blockedBy: ['write-set-policy'],
-            details: verdict.details,
-          }));
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              decision: 'blocked',
+              reason: '写集与策略互相矛盾 —— 这片注定跑不起来',
+              blockedBy: ['write-set-policy'],
+              details: verdict.details,
+            }),
+          );
         } else {
           console.error(`zelto run ${id} — ❌ 写集与策略互相矛盾，拒绝开跑`);
           for (const d of verdict.details) console.error(`  - ${d}`);
@@ -1541,9 +1671,13 @@ register('run', async (args) => {
           console.error('  反复重试只会烧 token 直到超时。');
           console.error('');
           console.error('  修法二选一：');
-          console.error(`    - 把该路径加进 policy.yaml 的 allow 规则： zelto policy add <rule-id> --path "<路径>" --operation write --action allow --basis "<依据>"`);
+          console.error(
+            `    - 把该路径加进 policy.yaml 的 allow 规则： zelto policy add <rule-id> --path "<路径>" --operation write --action allow --basis "<依据>"`,
+          );
           console.error(`    - 或改写集： zelto set ${id} --field writes --value "<路径>"`);
-          console.error(`  改完跑 zelto policy lock --update 更新锚点，再 zelto check ${id} 确认。`);
+          console.error(
+            `  改完跑 zelto policy lock --update 更新锚点，再 zelto check ${id} 确认。`,
+          );
         }
         return 1;
       }
@@ -1552,7 +1686,14 @@ register('run', async (args) => {
     const result = await scheduler.admit(id);
     if (result.decision !== 'admitted') {
       if (isJson) {
-        console.log(JSON.stringify({ sliceId: id, decision: 'blocked', reason: result.reason, blockedBy: result.blockedBy }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            decision: 'blocked',
+            reason: result.reason,
+            blockedBy: result.blockedBy,
+          }),
+        );
       } else {
         console.error(`zelto run ${id} — ❌ Cannot run: ${result.reason}`);
         if (result.blockedBy.length > 0) {
@@ -1572,7 +1713,7 @@ register('run', async (args) => {
       );
     }
     if (resolved.writes.length === 0) {
-        console.warn('  ⚠️  No write-set detected — agent will have no files to modify');
+      console.warn('  ⚠️  No write-set detected — agent will have no files to modify');
     }
 
     // Re-read so the constraint bundle carries the resolved write-set
@@ -1597,11 +1738,17 @@ register('run', async (args) => {
         gateScopeForSlice(slice) ?? undefined,
       );
       if (isJson) {
-        console.log(JSON.stringify({
-          sliceId: id, decision: 'admitted', dryRun: true,
-          spec: bundle.specPath, frozenHash: bundle.frozenHash,
-          writes: bundle.writes, policyRules: bundle.policyRules.length,
-        }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            decision: 'admitted',
+            dryRun: true,
+            spec: bundle.specPath,
+            frozenHash: bundle.frozenHash,
+            writes: bundle.writes,
+            policyRules: bundle.policyRules.length,
+          }),
+        );
       } else {
         console.log(`zelto run ${id} — ✅ Would admit (dry-run)`);
         console.log(`  Spec:          ${bundle.specPath}`);
@@ -1641,10 +1788,14 @@ register('run', async (args) => {
           `处理完现场后先解除暂停：zelto halt --clear` +
           (halted.scope === 'all' ? '' : ` --scope ${halted.scope}`);
         if (isJson) {
-          console.log(JSON.stringify({
-            sliceId: id, decision: 'blocked', reason: msg,
-            halt: { scope: halted.scope, reason: halted.reason, requestedAt: halted.requestedAt },
-          }));
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              decision: 'blocked',
+              reason: msg,
+              halt: { scope: halted.scope, reason: halted.reason, requestedAt: halted.requestedAt },
+            }),
+          );
         } else {
           console.error(`zelto run ${id} — ❌ ${msg}`);
         }
@@ -1737,10 +1888,14 @@ register('run', async (args) => {
     console.log(`  Protected:     ${bundle.protectedPaths.join(', ')}`);
     console.log(`  Policy rules:  ${bundle.policyRules.length}`);
     if (gateFeedback.length > 0) {
-      console.log(`  Last failure:  ${gateFeedback.length} item(s) — passing the evidence to the agent`);
+      console.log(
+        `  Last failure:  ${gateFeedback.length} item(s) — passing the evidence to the agent`,
+      );
     }
     if (humanFeedback.length > 0) {
-      console.log(`  Human notes:   ${humanFeedback.length} item(s) — passing the reviewer's notes to the agent`);
+      console.log(
+        `  Human notes:   ${humanFeedback.length} item(s) — passing the reviewer's notes to the agent`,
+      );
     }
 
     const bundlePath = join(ZELTO_DIR, `${id}-bundle.json`);
@@ -1758,7 +1913,11 @@ register('run', async (args) => {
         // Mirror the bundle into the worktree so the agent sees it under its own cwd
         const wtBundleDir = join(worktree.path, ZELTO_DIR);
         if (!existsSync(wtBundleDir)) mkdirSync(wtBundleDir, { recursive: true });
-        writeFileSync(join(wtBundleDir, `${id}-bundle.json`), JSON.stringify(bundle, null, 2), 'utf-8');
+        writeFileSync(
+          join(wtBundleDir, `${id}-bundle.json`),
+          JSON.stringify(bundle, null, 2),
+          'utf-8',
+        );
 
         // submodule 没同步上 —— 必须**说出来**。
         //
@@ -1812,9 +1971,7 @@ register('run', async (args) => {
     // 去对比，ACP 场景下会得出「你用的是命令行传的 --agent」这种误导性提示 ——
     // 而实际上用户什么都没传。
     const agentCmd =
-      (adapterType ?? cfg.agent.adapter) === 'acp'
-        ? resolveAcpCommand(cfg)
-        : cfg.agent.command;
+      (adapterType ?? cfg.agent.adapter) === 'acp' ? resolveAcpCommand(cfg) : cfg.agent.command;
 
     // D-2：`--agent` 没给值时回退到配置里的默认 agent，
     // 而不是把 undefined 当成「用户指定的值」传下去。
@@ -1853,7 +2010,7 @@ register('run', async (args) => {
     }
 
     // Show progress spinner during execution
-    let startTime = Date.now();
+    const startTime = Date.now();
     let progressTimer: ReturnType<typeof setInterval> | null = null;
 
     const sliceData = await store.read(id);
@@ -1982,7 +2139,12 @@ register('run', async (args) => {
     guard = activeGuard;
     console.log(`  Reservation:   ${bundle.writes.join(', ') || '(空)'}`);
 
-    let adapter: ExecutorAdapter = createExecutorAdapter(adapterType, agentName, agentTimeout, workDir);
+    let adapter: ExecutorAdapter = createExecutorAdapter(
+      adapterType,
+      agentName,
+      agentTimeout,
+      workDir,
+    );
 
     // 活进程看门狗（ADR-074）：记下本轮起跑时刻 —— 它把「本轮的现场」
     // 与「上一代被收走的尸体」分开（见 waitForExitWithWatchdog）
@@ -1999,7 +2161,10 @@ register('run', async (args) => {
     let { sessionId } = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
 
     await events.append(id, 'run.started', 'zelto', {
-      sliceId: id, agent: agentName, bundlePath, writes: bundle.writes,
+      sliceId: id,
+      agent: agentName,
+      bundlePath,
+      writes: bundle.writes,
       worktree: worktree?.relativePath ?? null,
       // ADR-129 一：这一轮的 identity —— 收尾端必须精确写回同一个值
       runId,
@@ -2038,9 +2203,10 @@ register('run', async (args) => {
     // 上限从配置读（`budgetLimitUsd`，0 = 不限）。拿不到运行中用量的适配器
     // → 这里拿不到闸门 → 退回老口径（起跑前查一次 + 跑完复判）。
     const budgetLimitUsd = await readBudgetLimit();
-    const budgetGuard = budgetLimitUsd !== null
-      ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
-      : null;
+    const budgetGuard =
+      budgetLimitUsd !== null
+        ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
+        : null;
 
     while (attempt <= maxRetries) {
       // 活进程看门狗（ADR-074）：CLI 先死、agent 变孤儿、会话文件换壳……
@@ -2062,7 +2228,7 @@ register('run', async (args) => {
         clearInterval(progressTimer);
         progressTimer = null;
       }
-      process.stdout.write('\r' + ' '.repeat(50) + '\r');
+      process.stdout.write(`\r${' '.repeat(50)}\r`);
 
       // 看门狗已经写好了停机（退 frozen + 分类 + run.aborted + 记账）——
       // 再走一遍 handleAgentFailure 只会写第二份分类、迁第二次状态。
@@ -2131,7 +2297,9 @@ register('run', async (args) => {
         });
         console.error(`\n⏸️  已拉闸：${reason}`);
         console.error(`   状态: ${rollback.from} → ${rollback.to}（stall: human_halt）`);
-        console.error('   现场保留。处理完：zelto halt --clear → zelto resume ' + id + ' → zelto run ' + id);
+        console.error(
+          `   现场保留。处理完：zelto halt --clear → zelto resume ${id} → zelto run ${id}`,
+        );
         break;
       }
 
@@ -2145,7 +2313,9 @@ register('run', async (args) => {
           phase: 'foreground',
           attempt: attempt + 1,
         });
-      } catch { /* 记账失败不阻断 —— 现场比账本重要 */ }
+      } catch {
+        /* 记账失败不阻断 —— 现场比账本重要 */
+      }
 
       if (exitCode === 0) {
         finalExitCode = 0;
@@ -2175,7 +2345,7 @@ register('run', async (args) => {
           agentOutput: safeGetOutput(adapter, sessionId),
         });
         if (result.action === 'retry') {
-          attempt = result.retryCount ?? attempt + 1;          // Re-create adapter and re-start agent for retry
+          attempt = result.retryCount ?? attempt + 1; // Re-create adapter and re-start agent for retry
           adapter = createExecutorAdapter(adapterType, agentName, agentTimeout, workDir);
           // 超时重试要**接着上一次跑**，不是从头再来（ADR-055）。
           //
@@ -2256,7 +2426,7 @@ register('run', async (args) => {
     if (budgetExceededThisRun) {
       console.error('');
       console.error('   状态: → frozen（stall: budget_exhausted）');
-      console.error('   继续: 调高 budgetLimitUsd 后 zelto resume ' + id + ' → zelto run ' + id);
+      console.error(`   继续: 调高 budgetLimitUsd 后 zelto resume ${id} → zelto run ${id}`);
       return 1;
     }
 
@@ -2270,7 +2440,7 @@ register('run', async (args) => {
       adapter,
       isHotfix,
       alreadyRecorded: true, // 上面已经记过账
-      alreadyStalled,       // 重试预算耗尽时 handleAgentFailure 已经停过一次
+      alreadyStalled, // 重试预算耗尽时 handleAgentFailure 已经停过一次
       // ADR-129：这一轮的 identity，收尾原样写回（与起跑端 **同一个** 值）
       runId,
     });
@@ -2309,7 +2479,9 @@ async function runParallel(args: string[]): Promise<number> {
   const ids = args.filter((a) => !a.startsWith('--') && a !== '--parallel');
 
   if (ids.length < 2) {
-    console.error('Usage: zelto run --parallel <slice-id-1> <slice-id-2> [...slice-id-N] [--agent <name>]');
+    console.error(
+      'Usage: zelto run --parallel <slice-id-1> <slice-id-2> [...slice-id-N] [--agent <name>]',
+    );
     return 1;
   }
 
@@ -2383,7 +2555,14 @@ register('admit', async (args) => {
     const result = await scheduler.admit(id);
     if (result.decision !== 'admitted') {
       if (isJson) {
-        console.log(JSON.stringify({ sliceId: id, decision: 'blocked', reason: result.reason, blockedBy: result.blockedBy }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            decision: 'blocked',
+            reason: result.reason,
+            blockedBy: result.blockedBy,
+          }),
+        );
       } else {
         console.log(`❌ Blocked: ${result.reason}`);
         if (result.blockedBy.length > 0) {
@@ -2394,7 +2573,9 @@ register('admit', async (args) => {
     }
 
     if (isJson) {
-      console.log(JSON.stringify({ sliceId: id, decision: 'admitted', reason: null, blockedBy: [] }));
+      console.log(
+        JSON.stringify({ sliceId: id, decision: 'admitted', reason: null, blockedBy: [] }),
+      );
     } else {
       console.log(`✅ Admitted: ${id}`);
     }
@@ -2415,7 +2596,9 @@ register('admit', async (args) => {
 register('start', async (args) => {
   const [id] = args;
   if (!id || id.startsWith('--')) {
-    console.error('Usage: zelto start <slice-id> [--title <title>] [--writes <path1,path2,...>] [--requirement <ref>]... [--agent <name>] [--adapter <type>] [--yes]');
+    console.error(
+      'Usage: zelto start <slice-id> [--title <title>] [--writes <path1,path2,...>] [--requirement <ref>]... [--agent <name>] [--adapter <type>] [--yes]',
+    );
     return 1;
   }
 
@@ -2444,14 +2627,19 @@ register('start', async (args) => {
   const title = extractFlagValue(args, '--title') ?? id;
 
   const writesRaw = extractFlagValue(args, '--writes');
-  const customWrites = writesRaw ? writesRaw.split(',').map((w: string) => w.trim()).filter(Boolean) : null;
+  const customWrites = writesRaw
+    ? writesRaw
+        .split(',')
+        .map((w: string) => w.trim())
+        .filter(Boolean)
+    : null;
 
   // 需求追溯引用（人批准的出处）：start 常常没有规格可解析，
   // 这时人必须显式声明，否则冻结准入会拦住（ADR-032 §3.1）。
   const declaredRequirements = extractFlagValues(args, '--requirement');
 
   // Step 1: Create if not exists
-  let isNew = false;
+  let _isNew = false;
   if (!(await store.exists(id))) {
     const writes = customWrites ?? detectDefaultWrites();
     const slice = store.create(id, title, {
@@ -2459,12 +2647,16 @@ register('start', async (args) => {
       trace: { requirements: declaredRequirements, contracts: [], tests: [] },
     });
     await store.write(slice);
-    await events.append(id, 'spec.drafted', 'cli', { sliceId: id, title, specPath: slice.spec.path });
+    await events.append(id, 'spec.drafted', 'cli', {
+      sliceId: id,
+      title,
+      specPath: slice.spec.path,
+    });
     console.log(`  ✅ Created: ${id}`);
     if (writes.length > 0) {
       console.log(`  Write-set: ${writes.join(', ')}`);
     }
-    isNew = true;
+    _isNew = true;
   } else {
     console.log(`  ??  Already exists: ${id}`);
   }
@@ -2511,7 +2703,9 @@ register('start', async (args) => {
         for (const v of gate.blocking) console.error(`     - ${v.message}`);
         console.error(`     在规格「${specPath}」里写「## 验收标准」（编号条目）→ 冻结准入会认它`);
         console.error(`     或显式声明需求追溯： zelto start ${id} --requirement "<需求引用>"`);
-        console.error(`     或事后补声明： zelto set ${id} --field trace.requirements --value "<需求引用>"`);
+        console.error(
+          `     或事后补声明： zelto set ${id} --field trace.requirements --value "<需求引用>"`,
+        );
         return 1;
       }
 
@@ -2523,7 +2717,10 @@ register('start', async (args) => {
       await store.write(current);
       await store.transit(id, 'FREEZE');
       await events.append(id, 'spec.frozen', 'cli', {
-        sliceId: id, frozenHash: current.spec.frozenHash, boundaryHash: current.spec.boundaryHash, frozenAt: current.spec.frozenAt,
+        sliceId: id,
+        frozenHash: current.spec.frozenHash,
+        boundaryHash: current.spec.boundaryHash,
+        frozenAt: current.spec.frozenAt,
       });
       console.log(`  ✅ Frozen: ${id}`);
     } else {
@@ -2564,7 +2761,9 @@ register('start', async (args) => {
     if (startVerdict.decision === 'blocked') {
       console.error(`  ❌ ${startVerdict.reason}`);
       // 守卫拒绝时 agent 一个都没起 —— 退回 frozen（D-64/D-65 同款）。
-      await revertRunAbortedBeforeStart(id, { reason: `重复 agent 守卫拒绝：${startVerdict.reason}` });
+      await revertRunAbortedBeforeStart(id, {
+        reason: `重复 agent 守卫拒绝：${startVerdict.reason}`,
+      });
       return 1;
     }
     const startStaleNoPid = startVerdict.staleNoPid;
@@ -2606,9 +2805,7 @@ register('start', async (args) => {
       // D-27：同上 —— 带上配置里的命令，错误信息要指向能用的那条。
       // ADR-133：ACP 的配置命令来自 `agent.acp.command`，不是 `agent.command`。
       const configuredCommand =
-        (adapterType ?? cfg.agent.adapter) === 'acp'
-          ? resolveAcpCommand(cfg)
-          : cfg.agent.command;
+        (adapterType ?? cfg.agent.adapter) === 'acp' ? resolveAcpCommand(cfg) : cfg.agent.command;
       const agentError = await checkAgentAvailable(agentName, configuredCommand);
       if (agentError) {
         console.error(`  ❌ ${agentError}`);
@@ -2619,7 +2816,11 @@ register('start', async (args) => {
     }
 
     const sliceForTimeout = await store.read(id);
-    let adapter: ExecutorAdapter = createExecutorAdapter(adapterType, agentName, sliceForTimeout.agentTimeout);
+    let adapter: ExecutorAdapter = createExecutorAdapter(
+      adapterType,
+      agentName,
+      sliceForTimeout.agentTimeout,
+    );
     // 活进程看门狗（ADR-074）的「本轮起跑时刻」—— **必须在 start 之前**取。
     //
     // 世代过滤靠它切分「本轮的记录」与「上一代的尸体」：只有
@@ -2637,7 +2838,10 @@ register('start', async (args) => {
     let { sessionId } = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
 
     await events.append(id, 'run.started', 'zelto', {
-      sliceId: id, agent: agentName, bundlePath, writes: bundle.writes,
+      sliceId: id,
+      agent: agentName,
+      bundlePath,
+      writes: bundle.writes,
       // ADR-129 一：这一轮的 identity（与前台 run 同一口径）
       runId,
       // ADR-124 修法二：放行起跑的证据（见 `zelto run` 路径的同名字段）。
@@ -2651,7 +2855,7 @@ register('start', async (args) => {
     });
 
     // Show progress
-    let startTime = Date.now();
+    const startTime = Date.now();
     // ADR-129：这一轮的 identity 由 runStartedAt 派生（makeRunId），
     // 起跑端 / 收尾端各自用**同一个** (runStartedAt, attempt) 重算，值必相同。
     let progressTimer = setInterval(() => {
@@ -2670,9 +2874,10 @@ register('start', async (args) => {
 
     // ZD-007：运行中预算闸门（与单片前台路径同一口径）。
     const budgetLimitUsd = await readBudgetLimit();
-    const budgetGuard = budgetLimitUsd !== null
-      ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
-      : null;
+    const budgetGuard =
+      budgetLimitUsd !== null
+        ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
+        : null;
 
     while (attempt <= maxRetries) {
       // 活进程看门狗（ADR-074）—— 与单片路径同一个等法
@@ -2689,7 +2894,7 @@ register('start', async (args) => {
       const exitCode = waited.exitCode;
 
       clearInterval(progressTimer);
-      process.stdout.write('\r' + ' '.repeat(50) + '\r');
+      process.stdout.write(`\r${' '.repeat(50)}\r`);
 
       // 看门狗已写好停机与记账 —— 不再走 handleAgentFailure / 不再记账
       if (waited.watchdogReaped) {
@@ -2739,7 +2944,9 @@ register('start', async (args) => {
           phase: 'foreground',
           attempt: attempt + 1,
         });
-      } catch { /* 记账失败不阻断 */ }
+      } catch {
+        /* 记账失败不阻断 */
+      }
 
       if (exitCode === 0) {
         finalExitCode = 0;
@@ -2812,7 +3019,7 @@ register('start', async (args) => {
     if (budgetExceededThisRun) {
       // 同上（ZD-007）：预算闸门拦下的，现场交回给人，**不进门禁**。
       console.error('   状态: → frozen（stall: budget_exhausted）');
-      console.error('   继续: 调高 budgetLimitUsd 后 zelto resume ' + id + ' → zelto run ' + id);
+      console.error(`   继续: 调高 budgetLimitUsd 后 zelto resume ${id} → zelto run ${id}`);
       return 1;
     }
 
@@ -2896,7 +3103,10 @@ async function syncTaskHeartbeat(task: TaskInfo): Promise<TaskInfo> {
     const sess = readSessionLiveness(process.cwd(), task.sessionId);
     if (!sess) return task;
     let dirty = false;
-    if (task.pid === undefined && typeof sess.pid === 'number') { task.pid = sess.pid; dirty = true; }
+    if (task.pid === undefined && typeof sess.pid === 'number') {
+      task.pid = sess.pid;
+      dirty = true;
+    }
     const taskLast = lastActivityOf(task);
     const sessLast = lastActivityOf(sess);
     if (sessLast !== null && (taskLast === null || sessLast > taskLast)) {
@@ -2905,7 +3115,9 @@ async function syncTaskHeartbeat(task: TaskInfo): Promise<TaskInfo> {
       dirty = true;
     }
     if (dirty && task.status === 'running') await saveTask(task);
-  } catch { /* 同步失败不阻断展示 */ }
+  } catch {
+    /* 同步失败不阻断展示 */
+  }
   return task;
 }
 
@@ -2926,7 +3138,7 @@ function taskLiveBadge(task: TaskInfo): string {
 
 // ─── task: list background tasks ──────────────────────────────────────────
 
-register('tasks', async (args) => {
+register('tasks', async (_args) => {
   const { readdirSync, existsSync } = await import('node:fs');
   const dir = tasksDir();
   if (!existsSync(dir)) {
@@ -2950,11 +3162,32 @@ register('tasks', async (args) => {
       task = (await loadTask(task.taskId)) ?? task;
     }
     const live = task.status === 'running' ? ` · ${taskLiveBadge(task)}` : '';
-    const rec = task.status !== 'running' ? '' : (() => { try { const r = readRecoveries(process.cwd(), task.sliceId); return r.count > 0 ? ` · 自愈${r.count}次${r.escalated ? '(已上报)' : ''}` : ''; } catch { return ''; } })();
+    const rec =
+      task.status !== 'running'
+        ? ''
+        : (() => {
+            try {
+              const r = readRecoveries(process.cwd(), task.sliceId);
+              return r.count > 0 ? ` · 自愈${r.count}次${r.escalated ? '(已上报)' : ''}` : '';
+            } catch {
+              return '';
+            }
+          })();
     const liveState = task.status === 'running' ? taskLivenessOf(task).state : null;
-    const icon = task.status === 'completed' ? '✅' : task.status === 'running' ? (liveState === 'dead' ? '💀' : liveState === 'stale' ? '⚠️' : '🔄') : '❌';
+    const icon =
+      task.status === 'completed'
+        ? '✅'
+        : task.status === 'running'
+          ? liveState === 'dead'
+            ? '💀'
+            : liveState === 'stale'
+              ? '⚠️'
+              : '🔄'
+          : '❌';
     const elapsed = task.elapsedSec ? `${task.elapsedSec}s` : '—';
-    console.log(`  ${icon} ${task.taskId.padEnd(30)} ${task.status.padEnd(10)} ${elapsed}${live}${rec}`);
+    console.log(
+      `  ${icon} ${task.taskId.padEnd(30)} ${task.status.padEnd(10)} ${elapsed}${live}${rec}`,
+    );
   }
   return 0;
 });
@@ -2983,7 +3216,9 @@ register('task-status', async (args) => {
         console.log(`Running tasks (${running.length}):`);
         for (const task of running) {
           const elapsed = Math.floor((Date.now() - new Date(task.startedAt).getTime()) / 1000);
-          console.log(`  🔄 ${task.taskId} — ${task.sliceId} (${elapsed}s) · ${taskLiveBadge(task)}`);
+          console.log(
+            `  🔄 ${task.taskId} — ${task.sliceId} (${elapsed}s) · ${taskLiveBadge(task)}`,
+          );
         }
         return 0;
       }
@@ -3004,18 +3239,34 @@ register('task-status', async (args) => {
       const acted = await maybeRecoverDeadTask(task);
       task = (await loadTask(task.taskId)) ?? task;
       if (acted.acted) {
-        console.log(`  🤖 看门狗处置：${acted.action === 'recover' ? `自动恢复（running→failed，切片可重跑）` : `已上报（假死超${MAX_AUTO_RECOVERIES}次，请人看现场）`}`);
+        console.log(
+          `  🤖 看门狗处置：${acted.action === 'recover' ? `自动恢复（running→failed，切片可重跑）` : `已上报（假死超${MAX_AUTO_RECOVERIES}次，请人看现场）`}`,
+        );
       }
     }
     const live = taskLivenessOf(task);
-    const icon = task.status === 'completed' ? '✅' : task.status === 'running' ? (live.state === 'dead' ? '💀' : live.state === 'stale' ? '⚠️' : '🔄') : '❌';
+    const icon =
+      task.status === 'completed'
+        ? '✅'
+        : task.status === 'running'
+          ? live.state === 'dead'
+            ? '💀'
+            : live.state === 'stale'
+              ? '⚠️'
+              : '🔄'
+          : '❌';
     console.log(`  ${icon} ${task.taskId}`);
     console.log(`    Slice:    ${task.sliceId}`);
     console.log(`    Status:   ${task.status} · 活性 ${live.state}（${live.reason}）`);
     try {
       const r = readRecoveries(process.cwd(), task.sliceId);
-      if (r.count > 0) console.log(`    看门狗：  已自愈 ${r.count} 次${r.escalated ? '（已上报）' : ''}${r.lastReason ? `，上次：${r.lastReason}` : ''}`);
-    } catch { /* 不阻断展示 */ }
+      if (r.count > 0)
+        console.log(
+          `    看门狗：  已自愈 ${r.count} 次${r.escalated ? '（已上报）' : ''}${r.lastReason ? `，上次：${r.lastReason}` : ''}`,
+        );
+    } catch {
+      /* 不阻断展示 */
+    }
     console.log(`    Agent:    ${task.agentName}`);
     console.log(`    Session:  ${task.sessionId}`);
     if (task.elapsedSec) console.log(`    Elapsed:  ${task.elapsedSec}s`);
@@ -3036,7 +3287,7 @@ register('task-status', async (args) => {
 
 register('wait', async (args) => {
   const [taskId] = args;
-  if (!taskId || !taskId.startsWith('task-')) {
+  if (!taskId?.startsWith('task-')) {
     console.error('Usage: zelto wait <task-id>');
     console.error('  Get task ID from "zelto run --detach" or "zelto tasks"');
     return 1;
@@ -3068,7 +3319,9 @@ register('wait', async (args) => {
       task = (await loadTask(taskId)) ?? task;
       if (task.status !== 'running') {
         if (acted.acted && acted.action === 'escalate') {
-          console.log(`\n💀 Task ${taskId}: 进程已死且自愈超${MAX_AUTO_RECOVERIES}次 —— 已上报，请人看现场`);
+          console.log(
+            `\n💀 Task ${taskId}: 进程已死且自愈超${MAX_AUTO_RECOVERIES}次 —— 已上报，请人看现场`,
+          );
         } else if (acted.acted) {
           console.log(`\n🤖 Task ${taskId}: 看门狗自动恢复（进程已死，切片已可重跑）`);
         }
@@ -3076,16 +3329,18 @@ register('wait', async (args) => {
       }
       const live = taskLivenessOf(task);
       if (live.state === 'stale') {
-        process.stdout.write(`\r  ⚠️  Waiting... ${Math.floor((Date.now() - startTime) / 1000)}s · ${formatIdle(live.idleMs ?? 0)}没动静（可疑）  `);
+        process.stdout.write(
+          `\r  ⚠️  Waiting... ${Math.floor((Date.now() - startTime) / 1000)}s · ${formatIdle(live.idleMs ?? 0)}没动静（可疑）  `,
+        );
         continue;
       }
     }
-    if (!task || task.status !== 'running') break;
+    if (task?.status !== 'running') break;
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     process.stdout.write(`\r  🔄  Waiting... ${elapsed}s`);
   }
 
-  process.stdout.write('\r' + ' '.repeat(30) + '\r');
+  process.stdout.write(`\r${' '.repeat(30)}\r`);
   if (!task) {
     console.error(`Task lost: ${taskId}`);
     return 1;

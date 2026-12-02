@@ -1,1 +1,6 @@
-export { MetricsCollector, type MetricDefinition, type MetricSnapshot, type MetricsReport } from './collector.js';
+export {
+  type MetricDefinition,
+  type MetricSnapshot,
+  MetricsCollector,
+  type MetricsReport,
+} from './collector.js';

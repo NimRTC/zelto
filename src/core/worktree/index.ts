@@ -4,24 +4,24 @@
 // C3: 判定确定性，不调模型、不触网
 
 export {
-  WorktreeManager,
-  WorktreeError,
-  WORKTREE_BASE_DIR,
-  VERSION_WORKTREE_BASE_DIR,
-  type WorktreeInfo,
-  type WorktreeKind,
-  type CreateWorktreeOptions,
-} from './manager.js';
-export {
-  type LockfileState,
-  type PackageManager,
   type DependencyPlan,
   type DependencyResult,
   type DependencyStrategy,
-  type PrepareDependenciesOptions,
-  readLockfileState,
+  type LockfileState,
   lockfilesMatch,
+  type PackageManager,
+  type PrepareDependenciesOptions,
   planVersionDependencies,
   prepareVersionDependencies,
+  readLockfileState,
   removeVersionNodeModules,
 } from './dependencies.js';
+export {
+  type CreateWorktreeOptions,
+  VERSION_WORKTREE_BASE_DIR,
+  WORKTREE_BASE_DIR,
+  WorktreeError,
+  type WorktreeInfo,
+  type WorktreeKind,
+  WorktreeManager,
+} from './manager.js';

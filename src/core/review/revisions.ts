@@ -6,7 +6,7 @@
 // C1: 状态只在文件里——快照是文件，不在内存里攒着
 // C4: 快照是 append-only 的——只增不改，删了就是删了证据
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DraftKind } from './types.js';
 

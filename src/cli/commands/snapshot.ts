@@ -14,14 +14,12 @@
  * C2: core/ does not depend on any SDK
  */
 
-import { register, store, events } from './shared.js';
-import { ZELTO_DIR, SLICES_DIR } from './shared.js';
-import { AuditTrail } from '../../core/audit/trail.js';
+import { execSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { colors } from '../color.js';
 import { writeOutput } from '../output.js';
-import { mkdirSync, existsSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { execSync } from 'node:child_process';
+import { events, register, store, ZELTO_DIR } from './shared.js';
 
 const SNAPSHOTS_DIR = join(ZELTO_DIR, 'events', 'snapshots');
 
@@ -101,7 +99,9 @@ ${'Options:'}
     } else {
       console.log(`${colors.bold('Snapshots:')}`);
       for (const s of snapshots) {
-        console.log(`  ${colors.cyan(s.id)}  ${s.capturedAt.slice(0, 19)}  ${colors.dim(s.branch)}@${colors.dim(s.commit)}  (${s.sliceCount} slices)`);
+        console.log(
+          `  ${colors.cyan(s.id)}  ${s.capturedAt.slice(0, 19)}  ${colors.dim(s.branch)}@${colors.dim(s.commit)}  (${s.sliceCount} slices)`,
+        );
       }
     }
     return 0;
@@ -129,14 +129,25 @@ ${'Options:'}
     } else {
       console.log(`${colors.bold('Snapshot:')} ${colors.cyan(data.id)}`);
       console.log(`  ${colors.dim('Captured:')} ${data.capturedAt.slice(0, 19)}`);
-      console.log(`  ${colors.dim('Git:')} ${data.git.branch}@${data.git.commit.substring(0, 12)}${data.git.dirty ? ' (dirty)' : ''}`);
+      console.log(
+        `  ${colors.dim('Git:')} ${data.git.branch}@${data.git.commit.substring(0, 12)}${data.git.dirty ? ' (dirty)' : ''}`,
+      );
       console.log(`  ${colors.dim('Slices:')} ${data.slices.length}`);
       console.log(`  ${colors.dim('Policy:')} ${data.policyHash ?? 'N/A'}`);
       console.log('');
       console.log(`  ${colors.bold('Slices:')}`);
       for (const s of data.slices) {
-        const stateIcon = s.state === 'completed' ? colors.green('✓') : s.state === 'frozen' ? colors.cyan('❄') : s.state === 'running' ? colors.yellow('▶') : colors.dim('○');
-        console.log(`    ${stateIcon} ${colors.cyan(s.id)} ${colors.dim(s.state)} (${s.eventCount} events)`);
+        const stateIcon =
+          s.state === 'completed'
+            ? colors.green('✓')
+            : s.state === 'frozen'
+              ? colors.cyan('❄')
+              : s.state === 'running'
+                ? colors.yellow('▶')
+                : colors.dim('○');
+        console.log(
+          `    ${stateIcon} ${colors.cyan(s.id)} ${colors.dim(s.state)} (${s.eventCount} events)`,
+        );
       }
       if (data.plans.length > 0) {
         console.log('');
@@ -144,7 +155,14 @@ ${'Options:'}
         for (const p of data.plans) {
           console.log(`    ${colors.cyan(p.id)} ${colors.dim(p.status)}`);
           for (const v of p.versions) {
-            const vIcon = v.status === 'delivered' ? '🚀' : v.status === 'integrated' ? '✅' : v.status === 'in_progress' ? '🔄' : '⏳';
+            const vIcon =
+              v.status === 'delivered'
+                ? '🚀'
+                : v.status === 'integrated'
+                  ? '✅'
+                  : v.status === 'in_progress'
+                    ? '🔄'
+                    : '⏳';
             console.log(`      ${vIcon} ${v.version}: ${v.status}`);
           }
         }
@@ -161,7 +179,9 @@ ${'Options:'}
   if (isJson) {
     writeOutput(data, undefined, { json: true });
   } else {
-    console.log(`${colors.green('✓')} ${colors.bold('Snapshot captured:')} ${colors.cyan(data.id)}`);
+    console.log(
+      `${colors.green('✓')} ${colors.bold('Snapshot captured:')} ${colors.cyan(data.id)}`,
+    );
     console.log(`  ${colors.dim('Slices:')} ${data.slices.length}`);
     console.log(`  ${colors.dim('Git:')} ${data.git.branch}@${data.git.commit.substring(0, 8)}`);
     console.log(`  ${colors.dim('Saved to:')} .zelto/events/snapshots/${data.id}.json`);

@@ -119,7 +119,10 @@ function compareLowerBound(
 ): void {
   if (oldValue === null && newValue !== null) {
     out.push({
-      kind: `${kindBase}_added`, path, direction: 'writer', breaking: true,
+      kind: `${kindBase}_added`,
+      path,
+      direction: 'writer',
+      breaking: true,
       message: `新增${label} ${newValue} —— 旧数据可能不满足`,
     });
     return;
@@ -127,12 +130,18 @@ function compareLowerBound(
   if (oldValue === null || newValue === null) return;
   if (newValue > oldValue) {
     out.push({
-      kind: `${kindBase}_raised`, path, direction: 'writer', breaking: true,
+      kind: `${kindBase}_raised`,
+      path,
+      direction: 'writer',
+      breaking: true,
       message: `${label}抬高 ${oldValue} → ${newValue} —— 旧数据不再满足`,
     });
   } else if (newValue < oldValue) {
     out.push({
-      kind: `${kindBase}_lowered`, path, direction: 'reader', breaking: true,
+      kind: `${kindBase}_lowered`,
+      path,
+      direction: 'reader',
+      breaking: true,
       message: `${label}放宽 ${oldValue} → ${newValue} —— 新数据旧程序可能不认`,
     });
   }
@@ -153,7 +162,10 @@ function compareUpperBound(
 ): void {
   if (oldValue === null && newValue !== null) {
     out.push({
-      kind: `${kindBase}_added`, path, direction: 'writer', breaking: true,
+      kind: `${kindBase}_added`,
+      path,
+      direction: 'writer',
+      breaking: true,
       message: `新增${label} ${newValue} —— 旧数据可能不满足`,
     });
     return;
@@ -161,12 +173,18 @@ function compareUpperBound(
   if (oldValue === null || newValue === null) return;
   if (newValue < oldValue) {
     out.push({
-      kind: `${kindBase}_lowered`, path, direction: 'writer', breaking: true,
+      kind: `${kindBase}_lowered`,
+      path,
+      direction: 'writer',
+      breaking: true,
       message: `${label}收紧 ${oldValue} → ${newValue} —— 旧数据不再满足`,
     });
   } else if (newValue > oldValue) {
     out.push({
-      kind: `${kindBase}_raised`, path, direction: 'reader', breaking: true,
+      kind: `${kindBase}_raised`,
+      path,
+      direction: 'reader',
+      breaking: true,
       message: `${label}放宽 ${oldValue} → ${newValue} —— 新数据旧程序可能不认`,
     });
   }
@@ -180,35 +198,75 @@ function compareUpperBound(
  */
 function compareBounds(oldS: Schema, newS: Schema, path: string, out: SchemaChange[]): void {
   // 数值下界：minimum / minLength 同理
-  compareLowerBound(num(oldS.minimum), num(newS.minimum), `${path}.minimum`, 'minimum', '下界', out);
-  compareLowerBound(num(oldS.minLength), num(newS.minLength), `${path}.minLength`, 'min_length', '最小长度', out);
+  compareLowerBound(
+    num(oldS.minimum),
+    num(newS.minimum),
+    `${path}.minimum`,
+    'minimum',
+    '下界',
+    out,
+  );
+  compareLowerBound(
+    num(oldS.minLength),
+    num(newS.minLength),
+    `${path}.minLength`,
+    'min_length',
+    '最小长度',
+    out,
+  );
 
   // 数值上界：maximum / maxLength 同理
-  compareUpperBound(num(oldS.maximum), num(newS.maximum), `${path}.maximum`, 'maximum', '上界', out);
-  compareUpperBound(num(oldS.maxLength), num(newS.maxLength), `${path}.maxLength`, 'max_length', '最大长度', out);
+  compareUpperBound(
+    num(oldS.maximum),
+    num(newS.maximum),
+    `${path}.maximum`,
+    'maximum',
+    '上界',
+    out,
+  );
+  compareUpperBound(
+    num(oldS.maxLength),
+    num(newS.maxLength),
+    `${path}.maxLength`,
+    'max_length',
+    '最大长度',
+    out,
+  );
 
   // 下界移除 = 放宽 = reader 破坏；上界移除同理
   if (num(oldS.minimum) !== null && num(newS.minimum) === null) {
     out.push({
-      kind: 'minimum_removed', path: `${path}.minimum`, direction: 'reader', breaking: true,
+      kind: 'minimum_removed',
+      path: `${path}.minimum`,
+      direction: 'reader',
+      breaking: true,
       message: '移除下界 —— 新数据可能超出旧程序预期',
     });
   }
   if (num(oldS.maximum) !== null && num(newS.maximum) === null) {
     out.push({
-      kind: 'maximum_removed', path: `${path}.maximum`, direction: 'reader', breaking: true,
+      kind: 'maximum_removed',
+      path: `${path}.maximum`,
+      direction: 'reader',
+      breaking: true,
       message: '移除上界 —— 新数据可能超出旧程序预期',
     });
   }
   if (num(oldS.minLength) !== null && num(newS.minLength) === null) {
     out.push({
-      kind: 'min_length_removed', path: `${path}.minLength`, direction: 'reader', breaking: true,
+      kind: 'min_length_removed',
+      path: `${path}.minLength`,
+      direction: 'reader',
+      breaking: true,
       message: '移除最小长度 —— 新数据可能超出旧程序预期',
     });
   }
   if (num(oldS.maxLength) !== null && num(newS.maxLength) === null) {
     out.push({
-      kind: 'max_length_removed', path: `${path}.maxLength`, direction: 'reader', breaking: true,
+      kind: 'max_length_removed',
+      path: `${path}.maxLength`,
+      direction: 'reader',
+      breaking: true,
       message: '移除最大长度 —— 新数据可能超出旧程序预期',
     });
   }
@@ -218,17 +276,26 @@ function compareBounds(oldS: Schema, newS: Schema, path: string, out: SchemaChan
   const newPattern = typeof newS.pattern === 'string' ? newS.pattern : null;
   if (oldPattern === null && newPattern !== null) {
     out.push({
-      kind: 'pattern_added', path: `${path}.pattern`, direction: 'writer', breaking: true,
+      kind: 'pattern_added',
+      path: `${path}.pattern`,
+      direction: 'writer',
+      breaking: true,
       message: `新增 pattern（${newPattern}）—— 旧数据可能不满足`,
     });
   } else if (oldPattern !== null && newPattern === null) {
     out.push({
-      kind: 'pattern_removed', path: `${path}.pattern`, direction: 'reader', breaking: true,
+      kind: 'pattern_removed',
+      path: `${path}.pattern`,
+      direction: 'reader',
+      breaking: true,
       message: '移除 pattern —— 新数据可能超出旧程序预期',
     });
   } else if (oldPattern !== null && newPattern !== null && oldPattern !== newPattern) {
     out.push({
-      kind: 'pattern_changed', path: `${path}.pattern`, direction: 'writer', breaking: true,
+      kind: 'pattern_changed',
+      path: `${path}.pattern`,
+      direction: 'writer',
+      breaking: true,
       message: `pattern 改变（${oldPattern} → ${newPattern}）—— 无法确定新旧兼容`,
     });
   }
@@ -252,7 +319,10 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
 
   if (!baseline) {
     out.push({
-      kind: 'schema_added', path: '$', direction: null, breaking: false,
+      kind: 'schema_added',
+      path: '$',
+      direction: null,
+      breaking: false,
       message: '新增契约（此前没有基线）',
     });
     return out;
@@ -267,7 +337,10 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
   for (const field of newReq) {
     if (!oldReq.includes(field)) {
       out.push({
-        kind: 'required_added', path: `$.required.${field}`, direction: 'writer', breaking: true,
+        kind: 'required_added',
+        path: `$.required.${field}`,
+        direction: 'writer',
+        breaking: true,
         message: `新增必填字段「${field}」—— 旧数据缺这个字段，不再满足契约`,
       });
     }
@@ -275,7 +348,10 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
   for (const field of oldReq) {
     if (!newReq.includes(field)) {
       out.push({
-        kind: 'required_removed', path: `$.required.${field}`, direction: 'reader', breaking: true,
+        kind: 'required_removed',
+        path: `$.required.${field}`,
+        direction: 'reader',
+        breaking: true,
         message: `必填字段「${field}」被取消必填 —— 旧程序仍要求它存在`,
       });
     }
@@ -307,14 +383,18 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
       const oldClosed = isClosed(baseline);
       if (nowRequired) {
         out.push({
-          kind: 'required_property_added', path: `$.properties.${name}`,
-          direction: 'writer', breaking: true,
+          kind: 'required_property_added',
+          path: `$.properties.${name}`,
+          direction: 'writer',
+          breaking: true,
           message: `新增必填字段「${name}」—— 旧数据缺这个字段`,
         });
       } else if (oldClosed) {
         out.push({
-          kind: 'property_added', path: `$.properties.${name}`,
-          direction: 'reader', breaking: true,
+          kind: 'property_added',
+          path: `$.properties.${name}`,
+          direction: 'reader',
+          breaking: true,
           message: `新增可选字段「${name}」—— 旧契约禁止额外字段，旧程序读不懂新数据`,
         });
       }
@@ -332,17 +412,26 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
     const removed = oldTypes.filter((t) => !newTypes.includes(t));
     if (removed.length > 0 && added.length === 0) {
       out.push({
-        kind: 'type_narrowed', path: `${path}.type`, direction: 'writer', breaking: true,
+        kind: 'type_narrowed',
+        path: `${path}.type`,
+        direction: 'writer',
+        breaking: true,
         message: `type 收窄（${oldTypes.join('|')} → ${newTypes.join('|')}）—— 旧数据可能不再是这个类型`,
       });
     } else if (added.length > 0 && removed.length === 0) {
       out.push({
-        kind: 'type_widened', path: `${path}.type`, direction: 'reader', breaking: true,
+        kind: 'type_widened',
+        path: `${path}.type`,
+        direction: 'reader',
+        breaking: true,
         message: `type 放宽（${oldTypes.join('|')} → ${newTypes.join('|')}）—— 新数据旧程序可能不认`,
       });
     } else if (added.length > 0 && removed.length > 0) {
       out.push({
-        kind: 'type_changed', path: `${path}.type`, direction: 'writer', breaking: true,
+        kind: 'type_changed',
+        path: `${path}.type`,
+        direction: 'writer',
+        breaking: true,
         message: `type 改变（${oldTypes.join('|')} → ${newTypes.join('|')}）—— 兼容性无法确定`,
       });
     }
@@ -354,24 +443,36 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
   if (oldEnum.length > 0 && newEnum.length > 0) {
     for (const v of oldEnum.filter((v) => !newEnum.includes(v))) {
       out.push({
-        kind: 'enum_value_removed', path: `${path}.enum`, direction: 'writer', breaking: true,
+        kind: 'enum_value_removed',
+        path: `${path}.enum`,
+        direction: 'writer',
+        breaking: true,
         message: `enum 删除取值 ${v} —— 旧数据可能是这个值`,
       });
     }
     for (const v of newEnum.filter((v) => !oldEnum.includes(v))) {
       out.push({
-        kind: 'enum_value_added', path: `${path}.enum`, direction: 'reader', breaking: true,
+        kind: 'enum_value_added',
+        path: `${path}.enum`,
+        direction: 'reader',
+        breaking: true,
         message: `enum 新增取值 ${v} —— 旧程序不认识它`,
       });
     }
   } else if (oldEnum.length === 0 && newEnum.length > 0) {
     out.push({
-      kind: 'enum_added', path: `${path}.enum`, direction: 'writer', breaking: true,
+      kind: 'enum_added',
+      path: `${path}.enum`,
+      direction: 'writer',
+      breaking: true,
       message: '新增 enum 约束 —— 旧数据的取值不再都被接受',
     });
   } else if (oldEnum.length > 0 && newEnum.length === 0) {
     out.push({
-      kind: 'enum_removed', path: `${path}.enum`, direction: 'reader', breaking: true,
+      kind: 'enum_removed',
+      path: `${path}.enum`,
+      direction: 'reader',
+      breaking: true,
       message: '移除 enum 约束 —— 新数据的取值可能超出旧程序预期',
     });
   }
@@ -381,14 +482,18 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
   const newClosed = isClosed(current);
   if (!oldClosed && newClosed) {
     out.push({
-      kind: 'additional_properties_closed', path: `${path}.additionalProperties`,
-      direction: 'writer', breaking: true,
+      kind: 'additional_properties_closed',
+      path: `${path}.additionalProperties`,
+      direction: 'writer',
+      breaking: true,
       message: 'additionalProperties 收紧为 false —— 旧数据里的额外字段不再合法',
     });
   } else if (oldClosed && !newClosed) {
     out.push({
-      kind: 'additional_properties_opened', path: `${path}.additionalProperties`,
-      direction: 'reader', breaking: true,
+      kind: 'additional_properties_opened',
+      path: `${path}.additionalProperties`,
+      direction: 'reader',
+      breaking: true,
       message: 'additionalProperties 放宽 —— 新数据可能带旧程序不认的额外字段',
     });
   }
@@ -406,12 +511,18 @@ function diffAt(baseline: Schema | null, current: Schema, path: string): SchemaC
       out.push(...diffAt(oldItems as Schema, newItems as Schema, `${path}.items`));
     } else if (!oldItems && newItems) {
       out.push({
-        kind: 'items_added', path: `${path}.items`, direction: 'writer', breaking: true,
+        kind: 'items_added',
+        path: `${path}.items`,
+        direction: 'writer',
+        breaking: true,
         message: '新增 items 约束 —— 旧数据的数组元素可能不满足',
       });
     } else if (oldItems && !newItems) {
       out.push({
-        kind: 'items_removed', path: `${path}.items`, direction: 'reader', breaking: true,
+        kind: 'items_removed',
+        path: `${path}.items`,
+        direction: 'reader',
+        breaking: true,
         message: '删除 items 约束 —— 新数据的数组元素可能超出旧程序预期',
       });
     }
@@ -438,7 +549,8 @@ export function renderChanges(changes: SchemaChange[]): string {
   const lines: string[] = [];
   for (const c of changes) {
     const mark = c.breaking ? '✗' : '·';
-    const dir = c.direction === 'writer' ? '写入方破坏' : c.direction === 'reader' ? '读取方破坏' : '非破坏';
+    const dir =
+      c.direction === 'writer' ? '写入方破坏' : c.direction === 'reader' ? '读取方破坏' : '非破坏';
     lines.push(`  ${mark} ${c.path}  [${dir}]  ${c.message}`);
   }
   return lines.join('\n');

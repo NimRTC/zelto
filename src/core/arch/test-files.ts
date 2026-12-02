@@ -94,7 +94,10 @@ export function isTestFile(path: string): boolean {
  * 单独暴露是为了让调用点把「哪些被排除」讲清楚 ——
  * 报告里要能说出「本项目有多少测试文件被排除出依赖图」。
  */
-export function partitionTestFiles(paths: string[]): { testFiles: string[]; productionFiles: string[] } {
+export function partitionTestFiles(paths: string[]): {
+  testFiles: string[];
+  productionFiles: string[];
+} {
   const testFiles: string[] = [];
   const productionFiles: string[] = [];
   for (const path of paths) {

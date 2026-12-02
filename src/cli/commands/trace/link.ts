@@ -2,10 +2,10 @@
 // Stores links as append-only JSONL in .zelto/events/trace-links/
 // C4: every action is an append-only event
 
-import { mkdir, appendFile, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { ZELTO_DIR } from '../shared.js';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -60,7 +60,7 @@ export class LinkStore {
       createdAt: new Date().toISOString(),
     };
 
-    await appendFile(this.linksFile, JSON.stringify(link) + '\n', 'utf-8');
+    await appendFile(this.linksFile, `${JSON.stringify(link)}\n`, 'utf-8');
     return link;
   }
 
@@ -71,7 +71,7 @@ export class LinkStore {
     await this.ensureDir();
 
     const record = { linkId, reason, createdAt: new Date().toISOString() };
-    await appendFile(this.removalsFile, JSON.stringify(record) + '\n', 'utf-8');
+    await appendFile(this.removalsFile, `${JSON.stringify(record)}\n`, 'utf-8');
   }
 
   /**

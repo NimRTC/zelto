@@ -2,9 +2,9 @@
 // Usage: zelto slice-status [slice-id] [--json]
 //   or:  zelto ss [slice-id] [--json]
 
-import { register, store, events } from './shared.js';
-import { getDefaultFormatter } from '../output-formatter.js';
 import { colors } from '../color.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { events, register, store } from './shared.js';
 
 register('slice-status', async (args) => {
   const f = getDefaultFormatter();
@@ -77,7 +77,10 @@ function statePriority(state: string): number {
 
 // ─── Show All Slices ──────────────────────────────────────────────────────────
 
-async function showAllSlicesStatus(isJson: boolean, f: ReturnType<typeof getDefaultFormatter>): Promise<number> {
+async function showAllSlicesStatus(
+  isJson: boolean,
+  f: ReturnType<typeof getDefaultFormatter>,
+): Promise<number> {
   const ids = await store.list();
 
   if (isJson) {
@@ -112,7 +115,15 @@ async function showAllSlicesStatus(isJson: boolean, f: ReturnType<typeof getDefa
   }
 
   // Read all slices
-  const allSlices: Array<{ id: string; title: string; state: string; age: string; evtCount: number; drift: boolean; stalled: boolean }> = [];
+  const allSlices: Array<{
+    id: string;
+    title: string;
+    state: string;
+    age: string;
+    evtCount: number;
+    drift: boolean;
+    stalled: boolean;
+  }> = [];
   for (const id of ids) {
     try {
       const s = await store.read(id);
@@ -134,7 +145,9 @@ async function showAllSlicesStatus(isJson: boolean, f: ReturnType<typeof getDefa
   // Sort by state priority
   allSlices.sort((a, b) => statePriority(a.state) - statePriority(b.state));
 
-  const activeCount = allSlices.filter((s) => s.state !== 'completed' && s.state !== 'abandoned').length;
+  const activeCount = allSlices.filter(
+    (s) => s.state !== 'completed' && s.state !== 'abandoned',
+  ).length;
   const stalledCount = allSlices.filter((s) => s.stalled).length;
   const driftCount = allSlices.filter((s) => s.drift).length;
 
@@ -167,7 +180,11 @@ async function showAllSlicesStatus(isJson: boolean, f: ReturnType<typeof getDefa
 
 // ─── Show Single Slice Status ─────────────────────────────────────────────────
 
-async function showSingleSliceStatus(id: string, isJson: boolean, f: ReturnType<typeof getDefaultFormatter>): Promise<number> {
+async function showSingleSliceStatus(
+  id: string,
+  isJson: boolean,
+  f: ReturnType<typeof getDefaultFormatter>,
+): Promise<number> {
   try {
     const s = await store.read(id);
     const evts = await events.read(id);
@@ -182,9 +199,10 @@ async function showSingleSliceStatus(id: string, isJson: boolean, f: ReturnType<
     const runEvents = evts.filter((e) => e.type.startsWith('run.'));
     const signEvents = evts.filter((e) => e.type.startsWith('sign.'));
 
-    const gatePassRate = gateResults.length > 0
-      ? `${Math.round((gatePasses.length / gateResults.length) * 100)}%`
-      : 'N/A';
+    const gatePassRate =
+      gateResults.length > 0
+        ? `${Math.round((gatePasses.length / gateResults.length) * 100)}%`
+        : 'N/A';
 
     if (isJson) {
       f.data({
@@ -235,7 +253,9 @@ async function showSingleSliceStatus(id: string, isJson: boolean, f: ReturnType<
     f.out('');
     f.out(`  ${colors.dim('Metrics:')}`);
     f.out(`    State changes:  ${stateChanges.length}`);
-    f.out(`    Gate runs:      ${gateResults.length} (${gatePasses.length} passed, ${gateFails.length} failed, ${gatePassRate} pass rate)`);
+    f.out(
+      `    Gate runs:      ${gateResults.length} (${gatePasses.length} passed, ${gateFails.length} failed, ${gatePassRate} pass rate)`,
+    );
     f.out(`    Stalls:         ${stalls.length}`);
     f.out(`    Run events:     ${runEvents.length}`);
     f.out(`    Sign events:    ${signEvents.length}`);
@@ -251,7 +271,9 @@ async function showSingleSliceStatus(id: string, isJson: boolean, f: ReturnType<
       f.out('');
       f.out(`  ${colors.dim('Recent runs:')}`);
       for (const run of s.runs.slice(-3)) {
-        f.out(`    - ${run.at.slice(0, 19).replace('T', ' ')}  ${run.ok ? '✔ ok' : '✘ failed'}${run.exitCode !== null ? ` (exit ${run.exitCode})` : ''}`);
+        f.out(
+          `    - ${run.at.slice(0, 19).replace('T', ' ')}  ${run.ok ? '✔ ok' : '✘ failed'}${run.exitCode !== null ? ` (exit ${run.exitCode})` : ''}`,
+        );
       }
       if (s.runs.length > 3) f.out(`    ... (${s.runs.length - 3} more)`);
     }

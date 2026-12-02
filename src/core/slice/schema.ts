@@ -40,7 +40,8 @@ export function fillV2Defaults(data: SliceData): SliceDataV2 {
   if (d.status === undefined || d.status === null) d.status = V2_FIELD_DEFAULTS.status;
   if (d.milestone === undefined || d.milestone === null) d.milestone = V2_FIELD_DEFAULTS.milestone;
   if (!Array.isArray(d.tags)) d.tags = [...V2_FIELD_DEFAULTS.tags];
-  if (d.supersededBy === undefined || d.supersededBy === null) d.supersededBy = V2_FIELD_DEFAULTS.supersededBy;
+  if (d.supersededBy === undefined || d.supersededBy === null)
+    d.supersededBy = V2_FIELD_DEFAULTS.supersededBy;
   return d;
 }
 
@@ -69,13 +70,19 @@ export function validateV2Fields(data: SliceDataV2): V2ValidationError[] {
   // stage validation
   const validStages = ['draft', 'active', 'frozen', 'retired'];
   if (!validStages.includes(data.stage)) {
-    errors.push({ field: 'stage', message: `Invalid stage "${data.stage}". Must be one of: ${validStages.join(', ')}` });
+    errors.push({
+      field: 'stage',
+      message: `Invalid stage "${data.stage}". Must be one of: ${validStages.join(', ')}`,
+    });
   }
 
   // status validation
   const validStatuses = ['spec', 'accept', 'impl', 'done'];
   if (!validStatuses.includes(data.status)) {
-    errors.push({ field: 'status', message: `Invalid status "${data.status}". Must be one of: ${validStatuses.join(', ')}` });
+    errors.push({
+      field: 'status',
+      message: `Invalid status "${data.status}". Must be one of: ${validStatuses.join(', ')}`,
+    });
   }
 
   // tags validation
@@ -86,7 +93,10 @@ export function validateV2Fields(data: SliceDataV2): V2ValidationError[] {
       if (typeof tag !== 'string') {
         errors.push({ field: 'tags', message: 'Each tag must be a string' });
       } else if (tag.length > 32) {
-        errors.push({ field: 'tags', message: `Tag "${tag}" exceeds 32 characters (length: ${tag.length})` });
+        errors.push({
+          field: 'tags',
+          message: `Tag "${tag}" exceeds 32 characters (length: ${tag.length})`,
+        });
       }
     }
   }

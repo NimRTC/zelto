@@ -8,8 +8,8 @@
 // agent 运行期间，hook 读这份预约来判定某次写入是否越界（ADR-014 §3）。
 // 没有预约就没有写集约束，因此预约缺失时一律拒绝（fail closed）。
 
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** 预约目录（相对项目根） */
@@ -60,7 +60,7 @@ export class ReservationStore {
     if (existing && !options.replace && !existing.releasedAt) {
       throw new Error(
         `切片 "${sliceId}" 已有生效中的写集预约（pid ${existing.pid}）。` +
-        `若确认是上一次运行遗留的，先执行 zelto reservation release ${sliceId}。`,
+          `若确认是上一次运行遗留的，先执行 zelto reservation release ${sliceId}。`,
       );
     }
 
@@ -148,9 +148,7 @@ export function isProcessAlive(pid: number): boolean {
  * 清理僵尸预约：预约的持有进程已经不在了，就把释放时间补上。
  * 返回被清理的切片 id 列表。
  */
-export async function reapStaleReservations(
-  store: ReservationStore,
-): Promise<string[]> {
+export async function reapStaleReservations(store: ReservationStore): Promise<string[]> {
   const reaped: string[] = [];
   for (const reservation of await store.active()) {
     if (reservation.pid === process.pid) continue;

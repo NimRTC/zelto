@@ -10,13 +10,16 @@
 // 见 docs/adr-018-no-auto-merge-on-sign.md
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { SignManager } from '../../core/gate/sign.js';
-import { branchExists, isMergedIntoHead, isMergedIntoRef, verifyArtifactsInRef, type MergeSliceInfo } from './merge-executor.js';
 import { collectMergeCandidates as collectMergeCandidatesCore } from '../../core/pending/merge-candidates.js';
-import { resolveSliceOwnership } from '../../core/version/branch.js';
-import { store, events, ZELTO_DIR, worktreeManager, removeWorktree } from './shared.js';
+import {
+  branchExists,
+  isMergedIntoHead,
+  isMergedIntoRef,
+  type MergeSliceInfo,
+} from './merge-executor.js';
+import { events, removeWorktree, store, worktreeManager, ZELTO_DIR } from './shared.js';
 
 /**
  * 暂存一组路径。返回是否至少暂存了一个路径。
@@ -29,7 +32,11 @@ export async function stagePaths(addPaths: string[], cwd: string): Promise<boole
     try {
       // D-69：同样不用 execSync。路径里带空格 / 特殊字符时，
       // shell 字符串会被拆成多个参数，add 的就不是那个路径了。
-      execFileSync('git', ['add', '--', p], { cwd, timeout: 15000, stdio: ['pipe', 'pipe', 'pipe'] });
+      execFileSync('git', ['add', '--', p], {
+        cwd,
+        timeout: 15000,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
       staged = true;
     } catch {
       // 路径可能不存在 —— 跳过
@@ -86,7 +93,11 @@ export async function commitWorktreeChanges(sliceId: string, worktreePath: strin
   console.log(`  Staging: committing changes in worktree (${manager.relativePathFor(sliceId)})...`);
   const staged = await stagePaths(addPaths, worktreePath);
   if (!staged) {
-    execFileSync('git', ['add', '-A'], { cwd: worktreePath, timeout: 15000, stdio: ['pipe', 'pipe', 'pipe'] });
+    execFileSync('git', ['add', '-A'], {
+      cwd: worktreePath,
+      timeout: 15000,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
   }
 
   try {
@@ -210,19 +221,24 @@ export function worktreeHasChanges(sliceId: string): boolean {
  * @param target 合并目标（ADR-056 §3.3）。缺省 = 主仓 HEAD —— 改造前的行为。
  *   传版本分支时，「已合入」按那个分支判，不按 main 判。
  */
-export async function collectMergeCandidates(
-  target?: { branch: string | null; dir: string },
-): Promise<MergeSliceInfo[]> {
+export async function collectMergeCandidates(target?: {
+  branch: string | null;
+  dir: string;
+}): Promise<MergeSliceInfo[]> {
   const manager = worktreeManager();
-  const candidates = await collectMergeCandidatesCore({
-    store,
-    events,
-    repoRoot: process.cwd(),
-    worktreePath: (sliceId: string) => (manager.exists(sliceId) ? manager.pathFor(sliceId) : null),
-    branchFor: (sliceId: string) => manager.branchFor(sliceId),
-    versionsDir: join(ZELTO_DIR, 'versions'),
-    zeltoDir: ZELTO_DIR,
-  }, target);
+  const candidates = await collectMergeCandidatesCore(
+    {
+      store,
+      events,
+      repoRoot: process.cwd(),
+      worktreePath: (sliceId: string) =>
+        manager.exists(sliceId) ? manager.pathFor(sliceId) : null,
+      branchFor: (sliceId: string) => manager.branchFor(sliceId),
+      versionsDir: join(ZELTO_DIR, 'versions'),
+      zeltoDir: ZELTO_DIR,
+    },
+    target,
+  );
 
   // core 的候选形状与 CLI 的 MergeSliceInfo 同构 —— 但 `noop` 在 core 里
   // 是必填布尔，CLI 侧是可选字段。显式转换，别让两个形状漂移。
@@ -278,7 +294,9 @@ export async function cleanupMergedSlices(
       //
       // 给两条：一条是 git 侧（登记可能还在），一条是直接删目录
       // （目录才是真正占地方的东西）。
-      console.log(`     If git still tracks it:  git worktree remove --force ${manager.pathFor(id)}`);
+      console.log(
+        `     If git still tracks it:  git worktree remove --force ${manager.pathFor(id)}`,
+      );
       console.log(`     Or delete the directory:  rmdir /s /q "${manager.pathFor(id)}"`);
     }
 
@@ -367,11 +385,14 @@ export async function pushCurrentBranch(): Promise<void> {
     }
 
     const currentBranch = execSync('git rev-parse --abbrev-ref HEAD', {
-      encoding: 'utf-8', timeout: 5000,
+      encoding: 'utf-8',
+      timeout: 5000,
     }).trim();
 
     execFileSync('git', ['push', 'origin', currentBranch], {
-      cwd: process.cwd(), timeout: 30000, stdio: 'pipe',
+      cwd: process.cwd(),
+      timeout: 30000,
+      stdio: 'pipe',
     });
     console.log(`  ✅ Pushed "${currentBranch}" → origin/${currentBranch}`);
   } catch (pushErr) {

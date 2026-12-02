@@ -18,10 +18,15 @@
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { getDefaultFormatter } from '../output-formatter.js';
-import { register, ZELTO_DIR, events } from './shared.js';
-import { ContractRegistry, ContractBaselineStore, diffSchemas, renderChanges } from '../../core/contracts/index.js';
 import type { SchemaChange } from '../../core/contracts/index.js';
+import {
+  ContractBaselineStore,
+  ContractRegistry,
+  diffSchemas,
+  renderChanges,
+} from '../../core/contracts/index.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { events, register, ZELTO_DIR } from './shared.js';
 
 /** 契约目录（相对当前工作目录） */
 const CONTRACTS_DIR = join('contracts', 'schemas');

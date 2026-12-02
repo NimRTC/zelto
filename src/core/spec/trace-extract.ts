@@ -11,9 +11,9 @@
 // 注意边界：本模块只**读取**规格正文、只产出候选引用，不写文件、不改规格。
 // 谁把它物化进切片、什么时候物化，由调用方决定（ADR-032 §3.3）。
 
-import { extractSection, sectionByConcept } from './format.js';
-import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js';
 import type { TraceViolation } from '../trace/index.js';
+import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js';
+import { extractSection, sectionByConcept } from './format.js';
 
 /** 一条从规格里提取出来的追溯引用 */
 export interface ExtractedRequirement {
@@ -59,7 +59,12 @@ function numberedItems(body: string): string[] {
       continue;
     }
     // 续行：缩进、非空、且不是新的列表项 → 接上一条
-    if (current !== null && line.trim() && /^\s{2,}/.test(line) && !/^\s*([-*+]|\d+\.)\s/.test(line)) {
+    if (
+      current !== null &&
+      line.trim() &&
+      /^\s{2,}/.test(line) &&
+      !/^\s*([-*+]|\d+\.)\s/.test(line)
+    ) {
       current = `${current} ${line.trim()}`;
       continue;
     }
@@ -98,7 +103,12 @@ function bulletItems(body: string): string[] {
       current = m[1].trim();
       continue;
     }
-    if (current !== null && line.trim() && /^\s{2,}/.test(line) && !/^\s*([-*+]|\d+\.)\s/.test(line)) {
+    if (
+      current !== null &&
+      line.trim() &&
+      /^\s{2,}/.test(line) &&
+      !/^\s*([-*+]|\d+\.)\s/.test(line)
+    ) {
       current = `${current} ${line.trim()}`;
       continue;
     }

@@ -460,8 +460,6 @@ export function extractAcpChangedPaths(toolCall: AcpToolCall | undefined): AcpCh
           }
         }
       } else if (b.type === 'content' || b.type === 'terminal') {
-        // 展示块，不含路径
-        continue;
       } else {
         // 非 diff / content / terminal 的块 —— 读不明白 → 整体 unknown
         return 'unknown';

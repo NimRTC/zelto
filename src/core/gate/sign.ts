@@ -1,8 +1,8 @@
 // Sign manager — sign request lifecycle
 // See docs/zelto-技术架构.md §7.1
 
-import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EventStream, EventType } from '../events/stream.js';
 import type { SliceStore } from '../slice/store.js';
@@ -70,7 +70,11 @@ export class SignManager {
     return req;
   }
 
-  async approve(id: string, decidedBy: string = 'human', comment: string | null = null): Promise<SignRequest> {
+  async approve(
+    id: string,
+    decidedBy: string = 'human',
+    comment: string | null = null,
+  ): Promise<SignRequest> {
     const req = await this.get(id);
     if (req.status !== 'pending') {
       throw new Error(`Sign request ${id} is already ${req.status}`);
@@ -130,7 +134,11 @@ export class SignManager {
     return req;
   }
 
-  async reject(id: string, decidedBy: string = 'human', comment: string | null = null): Promise<SignRequest> {
+  async reject(
+    id: string,
+    decidedBy: string = 'human',
+    comment: string | null = null,
+  ): Promise<SignRequest> {
     const req = await this.get(id);
     if (req.status !== 'pending') {
       throw new Error(`Sign request ${id} is already ${req.status}`);
@@ -189,7 +197,11 @@ export class SignManager {
    * 撤销后切片仍是 completed：门禁过了，只是「批准」这条记录作废了，
    * 需要重新发起签名请求才能再合入主干。
    */
-  async revoke(id: string, decidedBy: string = 'human', comment: string | null = null): Promise<SignRequest> {
+  async revoke(
+    id: string,
+    decidedBy: string = 'human',
+    comment: string | null = null,
+  ): Promise<SignRequest> {
     const req = await this.get(id);
     if (req.status !== 'approved') {
       throw new Error(`Sign request ${id} is ${req.status}, only "approved" can be revoked`);
@@ -262,7 +274,7 @@ export class SignManager {
         `Sign request ${id} is ${req.status}, only "pending" or "approved" can be revised`,
       );
     }
-    if (!comment || !comment.trim()) {
+    if (!comment?.trim()) {
       throw new Error(
         `Sign request ${id} cannot be revised without a comment — ` +
           `the agent needs to know what to change`,
@@ -358,7 +370,7 @@ export class SignManager {
         `Sign request ${id} is ${req.status}, only "pending" or "approved" can be returned`,
       );
     }
-    if (!comment || !comment.trim()) {
+    if (!comment?.trim()) {
       throw new Error(
         `Sign request ${id} cannot be returned without a comment — ` +
           `the agent needs to know what to change`,

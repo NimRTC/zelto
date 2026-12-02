@@ -15,7 +15,7 @@
 // C1: 状态只在文件里（.zelto/sessions/<sessionId>.json）
 // C2: 只用 Node 内置模块
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 会话文件所在目录（相对项目根）。 */

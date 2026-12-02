@@ -17,11 +17,11 @@
 //   - @anthropic-ai/claude-agent-sdk installed
 
 import { startup } from '@anthropic-ai/claude-agent-sdk';
-import { type ExecutorAdapter, type AdapterMeta, type AdapterUsage } from '../../core/ports/executor.js';
-import type { EventEnvelope, EventType } from '../../core/events/index.js';
 // ADR-149 决策一：信封构造走共享上链原语，保证字段序与 hash 算法
 // 与 core 那份逐字一致（两份实现漂移 = 算不出同一个 hash）。
 import { buildChainedEnvelope, type ChainEnvelope } from '../../core/events/chain.js';
+import type { EventEnvelope, EventType } from '../../core/events/index.js';
+import type { AdapterMeta, AdapterUsage, ExecutorAdapter } from '../../core/ports/executor.js';
 import { parseClaudeUsage } from '../usage-parse.js';
 
 /**
@@ -125,10 +125,7 @@ interface SdkSessionState {
 /**
  * Minimal event type mapping from SDK messages to zelto event types.
  */
-function inferEventType(
-  msgType: string,
-  _payload: Record<string, unknown>,
-): EventType {
+function inferEventType(msgType: string, _payload: Record<string, unknown>): EventType {
   switch (msgType) {
     case 'text':
       return 'llm.called';
@@ -301,7 +298,7 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
           return;
         }
         const elapsed = Date.now() - startedAtMs;
-        this.onProgress!(sessionId, elapsed, 'running');
+        this.onProgress?.(sessionId, elapsed, 'running');
       }, 5000);
       // ADR-125：心跳不许拖住进程退出 —— 它只负责落盘活性证据。
       (progressInterval as unknown as { unref?: () => void }).unref?.();
@@ -311,7 +308,10 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
     // Start consuming the generator in the background
     const done = this.consumeGenerator(sessionId, spec, gen, retryCount).catch((err) => {
       // If the session was intentionally stopped, ignore the error
-      if ((err as Error).message?.includes('abort') || (err as Error).message?.includes('AbortError')) {
+      if (
+        (err as Error).message?.includes('abort') ||
+        (err as Error).message?.includes('AbortError')
+      ) {
         return;
       }
       console.error(`[sdk-adapter] Session ${sessionId} error:`, err);
@@ -417,10 +417,7 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
         // Capture text output for progress callbacks
         const text = (msg.text as string) ?? (msg.content as string) ?? '';
         if (msgType === 'text' && text) {
-          this.sessionText.set(
-            sessionId,
-            (this.sessionText.get(sessionId) ?? '') + text,
-          );
+          this.sessionText.set(sessionId, (this.sessionText.get(sessionId) ?? '') + text);
           if (this.onOutput) {
             this.onOutput(sessionId, text);
           }
@@ -441,7 +438,10 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
         // Retry on unexpected errors
         const newRetry = retryCount + 1;
         if (this.onOutput) {
-          this.onOutput(sessionId, `\n[zelto: retrying (attempt ${newRetry}/${this.maxRetries})]\n`);
+          this.onOutput(
+            sessionId,
+            `\n[zelto: retrying (attempt ${newRetry}/${this.maxRetries})]\n`,
+          );
         }
         try {
           const { sessionId: newId } = await this.startWithRetry(spec, newRetry);
@@ -550,7 +550,12 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
       exitCode: null,
     });
 
-    const done = this.consumeGenerator(newSessionId, { sliceId: _sessionId, prompt: combinedPrompt }, gen, 0).catch(() => {});
+    const done = this.consumeGenerator(
+      newSessionId,
+      { sliceId: _sessionId, prompt: combinedPrompt },
+      gen,
+      0,
+    ).catch(() => {});
     this.trackDrain(newSessionId, done);
 
     return { sessionId: newSessionId };
@@ -603,7 +608,12 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
       exitCode: null,
     });
 
-    const done = this.consumeGenerator(newSessionId, { sliceId: sessionId, prompt: combinedPrompt }, gen, 0).catch(() => {});
+    const done = this.consumeGenerator(
+      newSessionId,
+      { sliceId: sessionId, prompt: combinedPrompt },
+      gen,
+      0,
+    ).catch(() => {});
     this.trackDrain(newSessionId, done);
 
     return { sessionId: newSessionId };

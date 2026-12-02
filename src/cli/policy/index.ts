@@ -6,23 +6,23 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { register, optionValueStrict } from '../commands/shared.js';
 import { isValidAction } from '../../core/policy/validator.js';
-import { listPolicyRules } from './commands/list.command.js';
-import { checkPolicy } from './commands/check.command.js';
-import { validatePolicy } from './commands/validate.command.js';
+import { optionValueStrict, register } from '../commands/shared.js';
 import { addPolicyRule } from './commands/add.command.js';
-import { removePolicyRule } from './commands/remove.command.js';
-import { editPolicyRule } from './commands/edit.command.js';
-import { showPolicyRuleCommand } from './commands/show.command.js';
-import { lockPolicy } from './commands/lock.command.js';
 import {
+  ARCH_KINDS,
   addArchGuardCommand,
   editArchGuardCommand,
   listArchGuardsCommand,
   removeArchGuardCommand,
-  ARCH_KINDS,
 } from './commands/arch.command.js';
+import { checkPolicy } from './commands/check.command.js';
+import { editPolicyRule } from './commands/edit.command.js';
+import { listPolicyRules } from './commands/list.command.js';
+import { lockPolicy } from './commands/lock.command.js';
+import { removePolicyRule } from './commands/remove.command.js';
+import { showPolicyRuleCommand } from './commands/show.command.js';
+import { validatePolicy } from './commands/validate.command.js';
 
 // ─── Subcommand dispatch ─────────────────────────────────────────────────────
 
@@ -118,7 +118,9 @@ ${'Options:'}
     const ruleId = rest.find((a) => !a.startsWith('--'));
     if (!ruleId) {
       console.error('Error: <rule-id> is required for "policy add".');
-      console.error('Usage: zelto policy add <rule-id> --path <path> [--operation <op>] --action <action> --basis <basis>');
+      console.error(
+        'Usage: zelto policy add <rule-id> --path <path> [--operation <op>] --action <action> --basis <basis>',
+      );
       return 1;
     }
     const pathIndex = rest.indexOf('--path');
@@ -130,7 +132,10 @@ ${'Options:'}
     const opIndex = rest.indexOf('--operation');
     const operation = opIndex !== -1 && rest[opIndex + 1] ? rest[opIndex + 1] : undefined;
     const actionIndex = rest.indexOf('--action');
-    const action = actionIndex !== -1 && rest[actionIndex + 1] ? rest[actionIndex + 1] as 'allow' | 'deny' | 'ask' : undefined;
+    const action =
+      actionIndex !== -1 && rest[actionIndex + 1]
+        ? (rest[actionIndex + 1] as 'allow' | 'deny' | 'ask')
+        : undefined;
     if (!action) {
       console.error('Error: --action is required for "policy add".');
       return 1;
@@ -142,11 +147,15 @@ ${'Options:'}
       return 1;
     }
     const guidanceIndex = rest.indexOf('--guidance');
-    const guidance = guidanceIndex !== -1 && rest[guidanceIndex + 1] ? rest[guidanceIndex + 1] : undefined;
+    const guidance =
+      guidanceIndex !== -1 && rest[guidanceIndex + 1] ? rest[guidanceIndex + 1] : undefined;
     const descIndex = rest.indexOf('--description');
     const description = descIndex !== -1 && rest[descIndex + 1] ? rest[descIndex + 1] : undefined;
     const priorityIndex = rest.indexOf('--priority');
-    const priority = priorityIndex !== -1 && rest[priorityIndex + 1] ? Number.parseInt(rest[priorityIndex + 1], 10) : undefined;
+    const priority =
+      priorityIndex !== -1 && rest[priorityIndex + 1]
+        ? Number.parseInt(rest[priorityIndex + 1], 10)
+        : undefined;
     const isJson = rest.includes('--json');
     return addPolicyRule({
       ruleId,
@@ -178,7 +187,9 @@ ${'Options:'}
     const ruleId = rest.find((a) => !a.startsWith('--'));
     if (!ruleId) {
       console.error('Error: <rule-id> is required for "policy edit".');
-      console.error('Usage: zelto policy edit <rule-id> [--path <path>] [--operation <op>] [--action <action>] [--basis <basis>] [options]');
+      console.error(
+        'Usage: zelto policy edit <rule-id> [--path <path>] [--operation <op>] [--action <action>] [--basis <basis>] [options]',
+      );
       return 1;
     }
     const pathIndex = rest.indexOf('--path');
@@ -186,18 +197,31 @@ ${'Options:'}
     const opIndex = rest.indexOf('--operation');
     const operation = opIndex !== -1 && rest[opIndex + 1] ? rest[opIndex + 1] : undefined;
     const actionIndex = rest.indexOf('--action');
-    const action = actionIndex !== -1 && rest[actionIndex + 1] ? rest[actionIndex + 1] as 'allow' | 'deny' | 'ask' : undefined;
+    const action =
+      actionIndex !== -1 && rest[actionIndex + 1]
+        ? (rest[actionIndex + 1] as 'allow' | 'deny' | 'ask')
+        : undefined;
     const basisIndex = rest.indexOf('--basis');
     const basis = basisIndex !== -1 && rest[basisIndex + 1] ? rest[basisIndex + 1] : undefined;
     const guidanceIndex = rest.indexOf('--guidance');
-    const guidance = guidanceIndex !== -1 && rest[guidanceIndex + 1] ? rest[guidanceIndex + 1] : undefined;
+    const guidance =
+      guidanceIndex !== -1 && rest[guidanceIndex + 1] ? rest[guidanceIndex + 1] : undefined;
     const descIndex = rest.indexOf('--description');
     const description = descIndex !== -1 && rest[descIndex + 1] ? rest[descIndex + 1] : undefined;
     const priorityIndex = rest.indexOf('--priority');
-    const priority = priorityIndex !== -1 && rest[priorityIndex + 1] ? Number.parseInt(rest[priorityIndex + 1], 10) : undefined;
+    const priority =
+      priorityIndex !== -1 && rest[priorityIndex + 1]
+        ? Number.parseInt(rest[priorityIndex + 1], 10)
+        : undefined;
     const isJson = rest.includes('--json');
     return editPolicyRule({
-      ruleId, path, operation, action, basis, guidance, description,
+      ruleId,
+      path,
+      operation,
+      action,
+      basis,
+      guidance,
+      description,
       priority: priority !== undefined && !Number.isNaN(priority) ? priority : undefined,
       json: isJson,
     });
@@ -273,7 +297,9 @@ ${'Kinds:'}
     const action = optionValueStrict(rest, '--action');
     if (!action) {
       console.error('Error: --action is required for "policy arch add".');
-      console.error('Usage: zelto policy arch add <kind> --action <allow|deny|ask> --basis <basis>');
+      console.error(
+        'Usage: zelto policy arch add <kind> --action <allow|deny|ask> --basis <basis>',
+      );
       return 1;
     }
     if (!isValidAction(action)) {
@@ -300,7 +326,9 @@ ${'Kinds:'}
     const kind = positional[0];
     if (!kind) {
       console.error('Error: <kind> is required for "policy arch edit".');
-      console.error('Usage: zelto policy arch edit <kind> [--action <action>] [--basis <basis>] [--guidance <text>]');
+      console.error(
+        'Usage: zelto policy arch edit <kind> [--action <action>] [--basis <basis>] [--guidance <text>]',
+      );
       return 1;
     }
     const action = optionValueStrict(rest, '--action');

@@ -1,15 +1,14 @@
 // Main coordinator for the trace command (v3 — supports graph and timeline rendering)
 // Parses args, fetches trace data, renders output in text, JSON, graph, or timeline format.
 
+import { colors } from '../../color.js';
+import { register, SLICES_DIR, store, ZELTO_DIR } from '../shared.js';
 import { parseTraceArgs, printTraceHelp } from './args.js';
 import { fetchTraceData } from './data.js';
-import { renderJsonTrace } from './json_render.js';
 import { renderDesignDepGraph } from './graph_render.js';
-import { renderTimelineTrace } from './timeline_render.js';
+import { renderJsonTrace } from './json_render.js';
 import type { TraceData } from './model.js';
-import { register } from '../shared.js';
-import { ZELTO_DIR, SLICES_DIR, store } from '../shared.js';
-import { colors } from '../../color.js';
+import { renderTimelineTrace } from './timeline_render.js';
 
 // ─── State color map for text output ────────────────────────────────────────
 
@@ -120,18 +119,20 @@ export async function traceCommand(args: string[]): Promise<number> {
       break;
     case 'graph':
       // Map TraceData designs to the format expected by renderDesignDepGraph
-      console.log(renderDesignDepGraph(
-        data.designs.map((d) => ({
-          id: d.id,
-          title: d.title,
-          status: d.status,
-          modules: d.modules.map((m) => ({
-            name: m.name,
-            description: m.description,
-            dependencies: [] as string[],
+      console.log(
+        renderDesignDepGraph(
+          data.designs.map((d) => ({
+            id: d.id,
+            title: d.title,
+            status: d.status,
+            modules: d.modules.map((m) => ({
+              name: m.name,
+              description: m.description,
+              dependencies: [] as string[],
+            })),
           })),
-        })),
-      ));
+        ),
+      );
       break;
     case 'timeline':
       console.log(renderTimelineTrace(data));

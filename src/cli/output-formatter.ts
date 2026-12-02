@@ -7,8 +7,8 @@
  * C6: This lives in cli/ and depends on core/ schemas for validation.
  */
 
-import { validateWithSchema, SchemaValidationError } from './validate-schema.js';
 import { colors } from './color.js';
+import { SchemaValidationError, validateWithSchema } from './validate-schema.js';
 
 // ─── Output Format Enum ──────────────────────────────────────────────────────
 
@@ -53,7 +53,8 @@ export async function initFormatter(): Promise<void> {
   if (_yamlStringify) return;
   try {
     const yaml = await import('js-yaml');
-    _yamlStringify = (data: unknown) => yaml.dump(data, { indent: 2, noRefs: true, sortKeys: false });
+    _yamlStringify = (data: unknown) =>
+      yaml.dump(data, { indent: 2, noRefs: true, sortKeys: false });
   } catch {
     // Fallback: use JSON as YAML approximation
     _yamlStringify = (data: unknown) => JSON.stringify(data, null, 2);
@@ -184,9 +185,7 @@ export class OutputFormatter {
     const fmt = this.resolveFormat();
 
     if (fmt === OutputFormat.Terminal) {
-      const extraStr = extra && Object.keys(extra).length > 0
-        ? ` ${JSON.stringify(extra)}`
-        : '';
+      const extraStr = extra && Object.keys(extra).length > 0 ? ` ${JSON.stringify(extra)}` : '';
       process.stderr.write(`${colors.red(`✘ Error: ${message}`)}${extraStr}\n`);
       return;
     }
@@ -237,9 +236,7 @@ export class OutputFormatter {
     const fmt = this.resolveFormat();
 
     if (fmt === OutputFormat.Terminal) {
-      const extraStr = extra && Object.keys(extra).length > 0
-        ? ` ${JSON.stringify(extra)}`
-        : '';
+      const extraStr = extra && Object.keys(extra).length > 0 ? ` ${JSON.stringify(extra)}` : '';
       process.stdout.write(`${colors.yellow(`⚠ ${message}`)}${extraStr}\n`);
       return;
     }
@@ -292,7 +289,9 @@ export class OutputFormatter {
             const parts = keys.map((k) => `${colors.dim(k)}: ${formatValue(obj[k])}`);
             process.stdout.write(`  ${i + 1}. ${parts.join(', ')}\n`);
           } else {
-            process.stdout.write(`  ${i + 1}. ${keys.map((k) => `${k}: ${formatValue(obj[k])}`).join(' | ')}\n`);
+            process.stdout.write(
+              `  ${i + 1}. ${keys.map((k) => `${k}: ${formatValue(obj[k])}`).join(' | ')}\n`,
+            );
           }
         } else {
           process.stdout.write(`  ${i + 1}. ${formatValue(item)}\n`);

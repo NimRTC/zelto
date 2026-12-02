@@ -1,0 +1,11 @@
+style: 全仓 biome 格式化 + CLI/核心模块的重构整理
+
+换用真 @biomejs/biome@2.5.15 之后的第一轮全仓整理：
+- import 排序、换行宽度、缩进、引号等机械格式化
+- 一批 while ((m = re.exec(x)) !== null) → for(;;) 的保守改写
+- CLI 命令与 core 模块的辅助函数整理、类型收紧
+
+其中夹杂的少量行为变化（可选链兜底、参数命名、模块拆分）
+均已通过全量构建与测试验证。
+
+Refs-Slice: chore/biome-format

@@ -82,9 +82,7 @@ function isDirectory(path: string): boolean {
  * @param repoRoot 仓库根（`zelto web` 的 cwd）
  */
 export function discoverCockpitRoots(repoRoot: string): CockpitRoot[] {
-  const roots: CockpitRoot[] = [
-    { scope: 'root', label: null, dir: repoRoot },
-  ];
+  const roots: CockpitRoot[] = [{ scope: 'root', label: null, dir: repoRoot }];
 
   const base = join(repoRoot, VERSION_WORKTREES_REL);
   let entries: string[];
@@ -117,6 +115,9 @@ export function discoverCockpitRoots(repoRoot: string): CockpitRoot[] {
  * 给调用方做分支用：`scope === 'root'` 时 store 直接挂在 `repoRoot/.zelto` 下，
  * 与改造前的行为**逐字一致**。
  */
-export function isRootScope(scope: CockpitScope | undefined, label: string | null | undefined): boolean {
+export function isRootScope(
+  scope: CockpitScope | undefined,
+  label: string | null | undefined,
+): boolean {
   return scope === undefined || scope === 'root' || !label;
 }

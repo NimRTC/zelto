@@ -184,9 +184,7 @@ const READ_ONLY_TOOL_ALIASES: Record<string, string> = {
 };
 
 /** 只读工具的归一化名集合（写目标提取时跳过）。 */
-export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(
-  Object.values(READ_ONLY_TOOL_ALIASES),
-);
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(Object.values(READ_ONLY_TOOL_ALIASES));
 
 /** Cursor / Codex 的命令字段名（Claude Code 用 `command`）。 */
 function pickCommand(input: Record<string, unknown>): string | undefined {
@@ -195,7 +193,7 @@ function pickCommand(input: Record<string, unknown>): string | undefined {
     if (typeof v === 'string') return v;
   }
   // Cursor 的 terminal 有时把命令放在数组里
-  const arr = input['command'];
+  const arr = input.command;
   if (Array.isArray(arr)) {
     const joined = arr.filter((x): x is string => typeof x === 'string').join(' ');
     if (joined) return joined;
@@ -230,7 +228,7 @@ function pickPath(input: Record<string, unknown>): string | undefined {
  * 退回找路径字段是保守的：可能多拦（agent 重试一次），
  * 不会漏拦（越界写入落盘）。
  */
-export function normalizePayload(harness: HarnessName, raw: unknown): NormalizedPayload {
+export function normalizePayload(_harness: HarnessName, raw: unknown): NormalizedPayload {
   const empty: NormalizedPayload = { tool_name: '', tool_input: {} };
   if (!raw || typeof raw !== 'object') return empty;
 
@@ -238,12 +236,12 @@ export function normalizePayload(harness: HarnessName, raw: unknown): Normalized
 
   // Codex 的事件名是 `event`，其它是 `tool_name`；工具名位置也有差异。
   const rawToolName =
-    (typeof obj['tool_name'] === 'string' && obj['tool_name']) ||
-    (typeof obj['toolName'] === 'string' && obj['toolName']) ||
-    (typeof obj['tool'] === 'string' && obj['tool']) ||
+    (typeof obj.tool_name === 'string' && obj.tool_name) ||
+    (typeof obj.toolName === 'string' && obj.toolName) ||
+    (typeof obj.tool === 'string' && obj.tool) ||
     '';
 
-  const rawInput = (obj['tool_input'] ?? obj['toolInput'] ?? obj['input'] ?? obj['parameters']);
+  const rawInput = obj.tool_input ?? obj.toolInput ?? obj.input ?? obj.parameters;
   const input: Record<string, unknown> =
     rawInput && typeof rawInput === 'object' ? (rawInput as Record<string, unknown>) : {};
 
@@ -260,7 +258,7 @@ export function normalizePayload(harness: HarnessName, raw: unknown): Normalized
   if (filePath) toolInput.file_path = filePath;
   if (command) toolInput.command = command;
   // notebook 路径单独留一份（NotebookEdit 语义）
-  const nb = input['notebook_path'] ?? input['notebookPath'];
+  const nb = input.notebook_path ?? input.notebookPath;
   if (typeof nb === 'string' && nb) toolInput.notebook_path = nb;
 
   const out: NormalizedPayload = {
@@ -299,8 +297,6 @@ export function renderDecision(harness: HarnessName, decision: NormalizedDecisio
         user_message: decision.reason,
         agent_message: decision.reason,
       };
-    case 'codex':
-    case 'claude-code':
     default:
       return {
         hookSpecificOutput: {

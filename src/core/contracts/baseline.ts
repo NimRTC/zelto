@@ -54,7 +54,7 @@ export class ContractBaselineStore {
       const content = await readFile(this.filePath, 'utf-8');
       // Windows 编辑器可能带 BOM —— 去掉再解析
       const parsed = JSON.parse(content.replace(/^\uFEFF/, '')) as ContractBaseline;
-      if (!parsed || parsed.format !== 1 || typeof parsed.contracts !== 'object') return null;
+      if (parsed?.format !== 1 || typeof parsed.contracts !== 'object') return null;
       return parsed;
     } catch {
       // 读坏了的基线按「没有基线」处理 —— 但不静默覆盖它，

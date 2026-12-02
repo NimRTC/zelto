@@ -1,11 +1,11 @@
 // DesignStore — file-based persistence for design documents
 // Stored as JSON in .zelto/design/<id>.json
 
-import { readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteText } from '../io/atomic-write.js';
 import { deriveModules } from './derive.js';
-import type { DesignDoc, DesignStatus, DesignSummary } from './types.js';
+import type { DesignDoc, DesignSummary } from './types.js';
 
 export class DesignStore {
   private readonly dir: string;

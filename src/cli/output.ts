@@ -1,7 +1,14 @@
 // CLI output module — structured formatting for commands
 // Builds on color.ts to provide table, list, result, and JSON-mode output.
 
-import { colors, formatSection, formatKeyValue, formatError, formatSuccess, formatWarning } from './color.js';
+import {
+  colors,
+  formatError,
+  formatKeyValue,
+  formatSection,
+  formatSuccess,
+  formatWarning,
+} from './color.js';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -29,11 +36,7 @@ export function isJsonMode(): boolean {
  * Write output in either JSON or human-readable format.
  * In JSON mode, data is serialized; in text mode, the textFn is called.
  */
-export function writeOutput(
-  data: unknown,
-  textFn?: () => string,
-  opts?: OutputOptions,
-): void {
+export function writeOutput(data: unknown, textFn?: () => string, opts?: OutputOptions): void {
   const json = opts?.json ?? _jsonMode;
   if (json) {
     console.log(JSON.stringify(data, null, opts?.indent ?? 2));
@@ -131,13 +134,14 @@ export function formatList(items: ListItem[], indent = 2): string {
     .map((item) => {
       const parts: string[] = [`${pad}• ${item.label}`];
       if (item.state) {
-        const stateFn = item.state === 'ok' || item.state === 'completed' || item.state === 'done'
-          ? colors.green
-          : item.state === 'error' || item.state === 'fail'
-            ? colors.red
-            : item.state === 'warn' || item.state === 'pending'
-              ? colors.yellow
-              : colors.dim;
+        const stateFn =
+          item.state === 'ok' || item.state === 'completed' || item.state === 'done'
+            ? colors.green
+            : item.state === 'error' || item.state === 'fail'
+              ? colors.red
+              : item.state === 'warn' || item.state === 'pending'
+                ? colors.yellow
+                : colors.dim;
         parts.push(` ${stateFn(`[${item.state}]`)}`);
       }
       if (item.value) {
@@ -202,7 +206,11 @@ export function printResult(result: ResultOutput, opts?: OutputOptions): void {
 /**
  * Print a titled section with a list of key-value pairs.
  */
-export function printSection(title: string, kvps: Record<string, string>, opts?: OutputOptions): void {
+export function printSection(
+  title: string,
+  kvps: Record<string, string>,
+  opts?: OutputOptions,
+): void {
   const json = opts?.json ?? _jsonMode;
   if (json) {
     console.log(JSON.stringify({ [title]: kvps }, null, 2));
@@ -218,7 +226,7 @@ export function printSection(title: string, kvps: Record<string, string>, opts?:
 // ─── Progress / Spinner ─────────────────────────────────────────────────────
 
 let _spinnerTimer: ReturnType<typeof setInterval> | null = null;
-let _spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+const _spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 let _spinnerIdx = 0;
 let _spinnerMessage = '';
 
@@ -270,7 +278,10 @@ export function printUsage(usage: string): void {
 /**
  * Print a command group section in help output.
  */
-export function printCommandGroup(title: string, commands: Array<{ cmd: string; desc: string }>): void {
+export function printCommandGroup(
+  title: string,
+  commands: Array<{ cmd: string; desc: string }>,
+): void {
   console.log(`\n${colors.bold(title)}`);
   const maxCmdLen = Math.max(...commands.map((c) => c.cmd.length));
   for (const { cmd, desc } of commands) {
@@ -290,4 +301,4 @@ export function fail(message: string, exitCode = 1): number {
 
 // ─── Re-export common formatters from color.ts for convenience ─────────────
 
-export { colors, formatSection, formatKeyValue, formatError, formatSuccess, formatWarning };
+export { colors, formatError, formatKeyValue, formatSection, formatSuccess, formatWarning };

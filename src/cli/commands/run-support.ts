@@ -9,24 +9,24 @@
 import { readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-
+import { checkSliceGateGuard, describeGuardKinds } from '../../core/arch/guard-wiring.js';
 import { BudgetCollector } from '../../core/budget/collector.js';
 import { RuntimeBudgetGuard } from '../../core/budget/runtime-guard.js';
 import { GateExecutor } from '../../core/gate/executor.js';
+import { resolveScope } from '../../core/gate/scope.js';
 import { SignManager } from '../../core/gate/sign.js';
 import type { GateConfig } from '../../core/gate/types.js';
 import { detectSliceType } from '../../core/gate/types.js';
-import type { GateCommandSummary, GateScopeSummary } from '../../core/sched/types.js';
-import { resolveScope } from '../../core/gate/scope.js';
 import { pathMatches } from '../../core/pathspec/index.js';
+import type { AdapterUsage, ExecutorAdapter } from '../../core/ports/executor.js';
+import type { GateCommandSummary, GateScopeSummary } from '../../core/sched/types.js';
+import type { SliceData } from '../../core/slice/store.js';
+import { parseScopePaths } from '../../core/spec/scope.js';
 import { classifyStall, isAutoResolvable, type StallClass } from '../../core/stall/classifier.js';
 // ADR-142：配额识别（纯函数，在 core/stall/ 下 —— C3 判定层）
 import { detectUsageLimit } from '../../core/stall/usage-limit.js';
-import { parseScopePaths } from '../../core/spec/scope.js';
-import type { ExecutorAdapter } from '../../core/ports/executor.js';
-import { store, events, ZELTO_DIR, loadConfig, worktreeManager } from './shared.js';
-import { checkSliceGateGuard, describeGuardKinds } from '../../core/arch/guard-wiring.js';
 import { budgetExhaustedMessage, printOutcome } from './run-messages.js';
+import { events, loadConfig, store, worktreeManager, ZELTO_DIR } from './shared.js';
 
 /**
  * 求本片实际会跑的门禁命令（ADR-045）。
@@ -57,7 +57,10 @@ export function resolveGateCommands(sliceType: string): GateCommandSummary[] {
  * 本片**专属**的门禁命令优先（ADR-051）—— `slice.spec.gateCommands` 是
  * 人写的「这片怎么算验过了」，比项目级命令更具体。
  */
-export function gateCommandsForSlice(slice: { writes: string[]; spec?: { gateCommands?: Array<{ name: string; run: string; timeoutSec?: number }> } }): GateCommandSummary[] {
+export function gateCommandsForSlice(slice: {
+  writes: string[];
+  spec?: { gateCommands?: Array<{ name: string; run: string; timeoutSec?: number }> };
+}): GateCommandSummary[] {
   const specific = slice.spec?.gateCommands;
   if (specific && specific.length > 0) {
     // 原样传下去 —— 裁剪字段就是丢配置（命令级 timeoutSec 会丢）。
@@ -95,7 +98,20 @@ export function gateScopeForSlice(slice: { writes: string[] }): GateScopeSummary
  * Scans the project root for typical source directory names.
  */
 export function detectDefaultWrites(): string[] {
-  const candidates = ['src', 'lib', 'app', 'tools', 'scripts', 'tests', 'docs', 'include', 'assets', 'public', 'components', 'pages'];
+  const candidates = [
+    'src',
+    'lib',
+    'app',
+    'tools',
+    'scripts',
+    'tests',
+    'docs',
+    'include',
+    'assets',
+    'public',
+    'components',
+    'pages',
+  ];
   const found: string[] = [];
   try {
     const entries = readdirSync(process.cwd());
@@ -105,14 +121,24 @@ export function detectDefaultWrites(): string[] {
           if (statSync(join(process.cwd(), entry)).isDirectory()) {
             found.push(`${entry}/**`);
           }
-        } catch { /* skip */ }
+        } catch {
+          /* skip */
+        }
       }
       // Also detect root-level config files
-      if (entry === 'CMakeLists.txt' || entry === 'Makefile' || entry === 'package.json' || entry === 'Cargo.toml' || entry === 'go.mod') {
+      if (
+        entry === 'CMakeLists.txt' ||
+        entry === 'Makefile' ||
+        entry === 'package.json' ||
+        entry === 'Cargo.toml' ||
+        entry === 'go.mod'
+      ) {
         if (!found.includes(entry)) found.push(entry);
       }
     }
-  } catch { /* cannot read cwd */ }
+  } catch {
+    /* cannot read cwd */
+  }
   return found;
 }
 
@@ -278,7 +304,7 @@ export async function recordAdapterUsage(
 ): Promise<number | null> {
   if (typeof adapter.getUsage !== 'function') return null;
 
-  let usage;
+  let usage: AdapterUsage | null;
   try {
     usage = adapter.getUsage(sessionId);
   } catch {
@@ -354,7 +380,10 @@ export async function settleRunCost(
     // 停机事件只在这里写一次 —— 判定与写事件绑在一起，
     // 免得「判定」和「留痕」两处实现漂移。
     await events.append(sliceId, 'stall.classified', 'zelto', {
-      sliceId, class: 'budget_exhausted', spent, limit,
+      sliceId,
+      class: 'budget_exhausted',
+      spent,
+      limit,
     });
   }
 
@@ -375,12 +404,15 @@ export async function checkBudget(id: string): Promise<boolean> {
       // 只是发生时机不同，不该让人以为是两种错误。
       printOutcome(budgetExhaustedMessage({ sliceId: id }, spent, limit));
       await events.append(id, 'stall.classified', 'zelto', {
-        sliceId: id, class: 'budget_exhausted', spent, limit,
+        sliceId: id,
+        class: 'budget_exhausted',
+        spent,
+        limit,
       });
       return false;
     }
     return true;
-  } catch (err) {
+  } catch (_err) {
     // Budget check failure is non-fatal — proceed without enforcement
     return true;
   }
@@ -406,7 +438,9 @@ export async function autoGateAfterRun(id: string): Promise<void> {
     // 否则「agent 验过的东西」与「门禁验的东西」口径不一致（ADR-045）。
     ...(config.gate.scope ? { scope: config.gate.scope } : {}),
     timeoutSec: config.gate.timeoutSec,
-    ...(config.gate.submoduleCheck !== undefined ? { submoduleCheck: config.gate.submoduleCheck } : {}),
+    ...(config.gate.submoduleCheck !== undefined
+      ? { submoduleCheck: config.gate.submoduleCheck }
+      : {}),
     retry: { max: config.gate.retry.max, budgetStepUsd: 0.05 },
   };
 
@@ -421,13 +455,17 @@ export async function autoGateAfterRun(id: string): Promise<void> {
     const slice = await store.read(id);
     const sliceGuard = await checkSliceGateGuard(slice.writes, { scanRoot: gateRoot });
     if (sliceGuard?.verdict.blocked) {
-      console.log(`  Arch:     ❌ 架构护栏拦截：${describeGuardKinds(sliceGuard.verdict, 'blocked')}`);
+      console.log(
+        `  Arch:     ❌ 架构护栏拦截：${describeGuardKinds(sliceGuard.verdict, 'blocked')}`,
+      );
       console.log(`  Design:   ${sliceGuard.designId}`);
       console.log('  修好偏离或改 policy.yaml 的 arch 段后重跑门禁。');
       return;
     }
     if (sliceGuard?.verdict.needsConfirm) {
-      console.log(`  Arch:     ⚠️  待确认（不拦）：${describeGuardKinds(sliceGuard.verdict, 'pending')}`);
+      console.log(
+        `  Arch:     ⚠️  待确认（不拦）：${describeGuardKinds(sliceGuard.verdict, 'pending')}`,
+      );
     }
   } catch {
     // 读不到切片或扫不到图就不拦 —— 门禁自己的命令会给出结论
@@ -451,7 +489,9 @@ export async function autoGateAfterRun(id: string): Promise<void> {
   }
   for (const r of report.results) {
     const icon = r.passed ? '✅' : '❌';
-    console.log(`    ${icon} ${r.command} (${r.durationMs.toFixed(0)}ms, exit ${r.exitCode ?? 'signal'})`);
+    console.log(
+      `    ${icon} ${r.command} (${r.durationMs.toFixed(0)}ms, exit ${r.exitCode ?? 'signal'})`,
+    );
     if (!r.passed) {
       // ZD-027：先给结构化失败用例清单，再退回裸 stderr。
       const failures = r.failures ?? [];
@@ -472,7 +512,10 @@ export async function autoGateAfterRun(id: string): Promise<void> {
           console.log(`         … 另有 ${failures.length - 8} 个（见 gate.result 事件）`);
         }
       } else if (r.stderr) {
-        const stderrLines = r.stderr.split('\n').filter((l) => l.trim()).slice(0, 5);
+        const stderrLines = r.stderr
+          .split('\n')
+          .filter((l) => l.trim())
+          .slice(0, 5);
         for (const line of stderrLines) {
           console.log(`       ${line.slice(0, 200)}`);
         }
@@ -484,7 +527,10 @@ export async function autoGateAfterRun(id: string): Promise<void> {
     console.log(`  Gate: ✅ Passed (${report.totalDurationMs.toFixed(0)}ms)`);
     await store.transit(id, 'GATE_PASS');
     await events.append(id, 'slice.state.changed', 'zelto', {
-      sliceId: id, from: 'frozen', to: 'completed', event: 'GATE_PASS',
+      sliceId: id,
+      from: 'frozen',
+      to: 'completed',
+      event: 'GATE_PASS',
     });
 
     const signManager = new SignManager(ZELTO_DIR, events, store);
@@ -552,8 +598,12 @@ export async function markSliceStalled(
     await store.write(slice);
 
     await events.append(id, 'stall.classified', actor, {
-      sliceId: id, class: stallClass, exitCode, runAborted: true,
-      stateFrom: rollback.from, stateTo: rollback.to,
+      sliceId: id,
+      class: stallClass,
+      exitCode,
+      runAborted: true,
+      stateFrom: rollback.from,
+      stateTo: rollback.to,
       // ADR-142：配额重置时间（只有 usage_limit 才有）。
       // 取不到 → null（**不编**）。
       ...(stallClass === 'usage_limit'
@@ -629,9 +679,13 @@ export async function handleAgentFailure(
         await store.write(slice);
 
         await events.append(id, 'stall.classified', 'zelto', {
-          sliceId: id, class: stallClass, exitCode,
-          runAborted: true, autoRetry: true,
-          retryCount: currentRetries + 1, maxRetries,
+          sliceId: id,
+          class: stallClass,
+          exitCode,
+          runAborted: true,
+          autoRetry: true,
+          retryCount: currentRetries + 1,
+          maxRetries,
         });
 
         console.log(`  🔄 Auto-retrying (${currentRetries + 1}/${maxRetries})...`);
@@ -730,7 +784,7 @@ export async function rollbackStalledSlice(
 ): Promise<{ reverted: boolean; from: string | null; to: string | null }> {
   const actor = options?.actor ?? 'zelto';
 
-  let slice;
+  let slice: SliceData;
   try {
     slice = await store.read(id);
   } catch {
@@ -747,7 +801,10 @@ export async function rollbackStalledSlice(
   try {
     await store.transit(id, 'RUN_FINISH', actor);
     await events.append(id, 'slice.state.changed', actor, {
-      sliceId: id, from, to: 'frozen', event: 'RUN_FINISH',
+      sliceId: id,
+      from,
+      to: 'frozen',
+      event: 'RUN_FINISH',
     });
     return { reverted: true, from, to: 'frozen' };
   } catch {

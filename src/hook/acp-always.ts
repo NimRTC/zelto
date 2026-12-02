@@ -27,7 +27,7 @@
 // 白名单**缺省关闭**是关键：默认行为与现在完全一致（永不放开），
 // 打开是**用户的显式动作**。
 
-import { pathInWriteSet, relativizeTarget, type PreToolContext } from './pretool.js';
+import { type PreToolContext, pathInWriteSet, relativizeTarget } from './pretool.js';
 
 /**
  * 授权判定的结果。
@@ -39,7 +39,11 @@ import { pathInWriteSet, relativizeTarget, type PreToolContext } from './pretool
  */
 export type AlwaysGrantDecision =
   | { eligible: true; path: string }
-  | { eligible: false; reason: 'no-path' | 'not-in-write-set' | 'not-in-allowlist'; path: string | null };
+  | {
+      eligible: false;
+      reason: 'no-path' | 'not-in-write-set' | 'not-in-allowlist';
+      path: string | null;
+    };
 
 /**
  * 路径是否落在用户配置的白名单里。

@@ -9,7 +9,7 @@
 // C6: core/ 内，只用 Node 内置
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** 一份暂停请求 */
@@ -111,10 +111,7 @@ export class HaltStore {
       requestedBy,
       reason,
       requestedAt: new Date(now).toISOString(),
-      expiresAt:
-        effectiveTtl > 0
-          ? new Date(now + effectiveTtl).toISOString()
-          : null,
+      expiresAt: effectiveTtl > 0 ? new Date(now + effectiveTtl).toISOString() : null,
     };
     await writeFile(this.path(scope), JSON.stringify(req, null, 2), 'utf-8');
     return req;
@@ -197,10 +194,7 @@ export class HaltStore {
    * 没有请求 → null（不拦）。
    * 有请求但已过期 → null（不拦，但请求仍在磁盘上，随时可被人 `--clear`）。
    */
-  async isBlockingNewWork(
-    scope: string,
-    now: number = Date.now(),
-  ): Promise<HaltRequest | null> {
+  async isBlockingNewWork(scope: string, now: number = Date.now()): Promise<HaltRequest | null> {
     const req = await this.isHalted(scope);
     if (!req) return null;
     return this.isExpired(req, now) ? null : req;

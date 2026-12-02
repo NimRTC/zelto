@@ -32,19 +32,19 @@
 // C2: 只用 Node 内置模块
 // C4: 每个动作写 append-only 事件（由 CLI 层负责）
 
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { type ExecutorAdapter, type AdapterMeta, type AdapterUsage } from '../../core/ports/executor.js';
 import type { EventEnvelope } from '../../core/events/index.js';
-import { killProcessTreeGracefully } from '../process-tree.js';
+import type { AdapterMeta, AdapterUsage, ExecutorAdapter } from '../../core/ports/executor.js';
 import {
-  loadSession,
-  saveSession,
-  type PersistentSessionData,
-} from '../session-store.js';
-import { readProcessTable, findDescendants, findPidsByCmdline } from '../../core/sched/process-table.js';
+  findDescendants,
+  findPidsByCmdline,
+  readProcessTable,
+} from '../../core/sched/process-table.js';
+import { killProcessTreeGracefully } from '../process-tree.js';
+import { loadSession, type PersistentSessionData, saveSession } from '../session-store.js';
 
 /** 睡一会儿（毫秒）—— 只用于「等 agent 进程起来」这种轮询。 */
 function sleep(ms: number): Promise<void> {
@@ -648,7 +648,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
       for (let attempt = 0; attempt < 8; attempt++) {
         await sleep(1000);
         const data = this.sessionData.get(sessionId);
-        if (!data || data.status !== 'running') return;
+        if (data?.status !== 'running') return;
 
         const pids = await findPidsByCmdline(`--resume ${state.agentSessionId}`);
         if (pids.length > 0) {
@@ -691,7 +691,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
       }
     }
     const data = this.sessionData.get(sessionId);
-    if (!data || data.status !== 'running') return;
+    if (data?.status !== 'running') return;
     data.agentPid = deepest.pid;
     try {
       saveSession(data);
@@ -1004,7 +1004,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
         }
 
         if (code !== null && code !== 0 && session.retryCount < this.maxRetries) {
-          if (!data || !data.prompt) {
+          if (!data?.prompt) {
             resolve(code);
             return;
           }

@@ -1,25 +1,31 @@
-export { type SliceState, type SliceEvent, SLICE_TRANSITIONS, transitionSlice } from './state.js';
 export {
-  type SliceKind,
-  type SliceKindInput,
   classifySliceKind,
   classifySliceKindAsync,
-  isBaselineSlice,
   hasNoEvents,
+  isBaselineSlice,
+  type SliceKind,
+  type SliceKindInput,
 } from './baseline-kind.js';
-export { SliceStore, type SliceData, type SliceSpec, type SliceAcceptance, type SliceTrace } from './store.js';
 export {
-  type SliceStage,
-  type SliceStatus,
-  type SliceMeta,
-  isV2Slice,
-  getV2Defaults,
-} from './types.js';
-export {
-  type SliceDataV2,
-  type V2ValidationError,
   fillV2Defaults,
   readWithV2Defaults,
-  validateV2Fields,
+  type SliceDataV2,
   V2_FIELD_DEFAULTS,
+  type V2ValidationError,
+  validateV2Fields,
 } from './schema.js';
+export { SLICE_TRANSITIONS, type SliceEvent, type SliceState, transitionSlice } from './state.js';
+export {
+  type SliceAcceptance,
+  type SliceData,
+  type SliceSpec,
+  SliceStore,
+  type SliceTrace,
+} from './store.js';
+export {
+  getV2Defaults,
+  isV2Slice,
+  type SliceMeta,
+  type SliceStage,
+  type SliceStatus,
+} from './types.js';

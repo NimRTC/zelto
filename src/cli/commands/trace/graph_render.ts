@@ -80,9 +80,7 @@ export function buildDepGraph(modules: ModuleDep[]): DepGraph {
   }
 
   // Sort nodes alphabetically for deterministic output
-  const nodes = Array.from(nodeMap.values()).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
+  const nodes = Array.from(nodeMap.values()).sort((a, b) => a.name.localeCompare(b.name));
 
   // Sort each node's dependency/dependent arrays
   for (const node of nodes) {
@@ -205,18 +203,10 @@ export function renderAsciiTree(graph: DepGraph): string {
 
     // Dependents sub-entry
     const childPrefix =
-      node.dependencies.length > 0
-        ? isLast
-          ? T_SPACE
-          : T_PIPE
-        : isLast
-          ? T_SPACE
-          : T_PIPE;
+      node.dependencies.length > 0 ? (isLast ? T_SPACE : T_PIPE) : isLast ? T_SPACE : T_PIPE;
     if (node.dependents.length > 0) {
       const depByLabel = node.dependents.join(', ');
-      lines.push(
-        `${childPrefix}${T_LAST}depended by: ${depByLabel}`,
-      );
+      lines.push(`${childPrefix}${T_LAST}depended by: ${depByLabel}`);
     } else if (node.dependencies.length > 0) {
       // We already showed "depends on", show "(no dependents)" to keep alignment
       lines.push(`${childPrefix}${T_LAST}${colors.dim('(no dependents)')}`);
@@ -282,9 +272,7 @@ export function renderDesignDepGraph(
     // Show cycle warning if present
     const cycle = detectCycle(graph);
     if (cycle.length > 0) {
-      parts.push(
-        `  ${colors.yellow('⚠  Cycle detected:')} ${colors.red(cycle.join(' → '))}`,
-      );
+      parts.push(`  ${colors.yellow('⚠  Cycle detected:')} ${colors.red(cycle.join(' → '))}`);
     }
   }
 
@@ -312,7 +300,7 @@ export function topologicalSort(graph: DepGraph): string[] {
     for (const dep of node.dependencies) {
       if (graph.nodes.some((n) => n.name === dep)) {
         if (!adjacency.has(dep)) adjacency.set(dep, []);
-        adjacency.get(dep)!.push(node.name);
+        adjacency.get(dep)?.push(node.name);
         inDegree.set(node.name, (inDegree.get(node.name) ?? 0) + 1);
       }
     }
@@ -367,9 +355,7 @@ export function renderGraphTrace(data: TraceData): string {
   const parts: string[] = [];
 
   const req = data.requirement;
-  parts.push(
-    `${colors.bold('📋 Trace:')} ${req.id}  "${req.title}"  (${req.status})`,
-  );
+  parts.push(`${colors.bold('📋 Trace:')} ${req.id}  "${req.title}"  (${req.status})`);
   parts.push('');
 
   if (data.designs.length === 0) {

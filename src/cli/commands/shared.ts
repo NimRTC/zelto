@@ -3,34 +3,35 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { LlmAdapter } from '../../core/ports/llm.js';
-import type { ExecutorAdapter, WriteGuardKind } from '../../core/ports/executor.js';
-import { DeepSeekAdapter } from '../../adapters/llm/index.js';
-import { EventEmittingLlmAdapter, type PricingTable } from '../../adapters/llm/event-emitting-adapter.js';
+import { AcpAdapter, DEFAULT_ACP_COMMAND } from '../../adapters/acp/index.js';
 import { ClaudeAgentAdapter } from '../../adapters/claude-agent/index.js';
 import { ClaudeAgentSdkAdapter } from '../../adapters/claude-agent-sdk/index.js';
 import { CursorAgentAdapter, DEFAULT_CURSOR_COMMAND } from '../../adapters/cursor-agent/index.js';
-import { AcpAdapter, DEFAULT_ACP_COMMAND } from '../../adapters/acp/index.js';
+import {
+  EventEmittingLlmAdapter,
+  type PricingTable,
+} from '../../adapters/llm/event-emitting-adapter.js';
+import { DeepSeekAdapter } from '../../adapters/llm/index.js';
 import { EventStream } from '../../core/events/stream.js';
-import type { PolicyConfig, PolicyRule } from '../../core/policy/types.js';
-import { parsePolicyYaml, stripSurroundingQuotes } from '../../core/policy/yaml.js';
-import type { GateAcceptanceConfig } from '../../core/gate/types.js';
-import { parseBlockScalarHeader, readBlockScalar } from '../../core/config/blocks.js';
-import { SliceStore, checkSliceId } from '../../core/slice/store.js';
 // ADR-086：规格哈希的**唯一实源**在 core —— CLI 与 Web 调同一份。
 // 两份实现哪怕只差一个 `sha256:` 前缀，就会表现为「刚冻结完就报 hash mismatch」。
 import { hashSpecFile as hashSpecFileCore } from '../../core/lifecycle/freeze.js';
-import { extractRequirementReferences } from '../../core/spec/trace-extract.js';
+import { pathInWriteSet } from '../../core/pathspec/index.js';
+import type { PolicyConfig } from '../../core/policy/types.js';
+import { parsePolicyYaml, stripSurroundingQuotes } from '../../core/policy/yaml.js';
+import type { ExecutorAdapter, WriteGuardKind } from '../../core/ports/executor.js';
+import type { LlmAdapter } from '../../core/ports/llm.js';
 import type { SpecIntegrity } from '../../core/sched/audit.js';
 import { listFilesUnder } from '../../core/sched/audit.js';
-import { pathInWriteSet } from '../../core/pathspec/index.js';
-import { WorktreeManager, type WorktreeInfo } from '../../core/worktree/index.js';
+import { checkSliceId, SliceStore } from '../../core/slice/store.js';
+import { extractRequirementReferences } from '../../core/spec/trace-extract.js';
 import {
+  checkVersionLabel,
   resolveSliceOwnership,
   UnresolvedOwnershipError,
   versionBranchTip,
-  checkVersionLabel,
 } from '../../core/version/branch.js';
+import { type WorktreeInfo, WorktreeManager } from '../../core/worktree/index.js';
 import { buildDeterministicSliceSpec } from '../../llm/generators/slice-spec.js';
 
 // 策略解析的唯一实现在 core/policy/yaml.ts（ADR-014 §4）。
@@ -267,7 +268,12 @@ export function buildSpecIntegrity(
  */
 export function zeltoOwnedPaths(
   worktreePath: string | null,
-  slice: { id: string; spec: { path: string }; acceptance: { dir: string | null }; writes: string[] },
+  slice: {
+    id: string;
+    spec: { path: string };
+    acceptance: { dir: string | null };
+    writes: string[];
+  },
 ): string[] {
   if (!worktreePath) return [];
 
@@ -333,11 +339,7 @@ export function zeltoOwnedPaths(
  * @param name 选项名（如 `--agent`）
  * @param fallback 选项缺失时的回退值
  */
-export function optionValue(
-  args: string[],
-  name: string,
-  fallback: string,
-): string {
+export function optionValue(args: string[], name: string, fallback: string): string {
   const idx = args.indexOf(name);
   if (idx < 0) return fallback;
   const value = args[idx + 1];
@@ -353,10 +355,7 @@ export function optionValue(
  * 人多半是想传名字，只是打漏了；这时静默回退到默认 agent 会让人以为
  * 自己指定生效了。
  */
-export function optionValueStrict(
-  args: string[],
-  name: string,
-): string | undefined {
+export function optionValueStrict(args: string[], name: string): string | undefined {
   const idx = args.indexOf(name);
   if (idx < 0) return undefined;
   const value = args[idx + 1];
@@ -507,7 +506,10 @@ export function inVersionContext(): boolean {
  * Remove a slice's worktree and write a `worktree.removed` event (C4).
  * Never swallows errors — the caller decides how to report them.
  */
-export async function removeWorktree(sliceId: string, options: { force?: boolean } = {}): Promise<void> {
+export async function removeWorktree(
+  sliceId: string,
+  options: { force?: boolean } = {},
+): Promise<void> {
   const manager = worktreeManager();
   await manager.remove(sliceId, options);
   await events.append(sliceId, 'worktree.removed', 'zelto', {
@@ -757,11 +759,11 @@ export async function ensureWorktree(
     });
     throw new Error(
       `worktree 里的规格副本与主仓真源不一致 —— 拒绝起跑。\n` +
-      `  ${specSync.reason}\n` +
-      `  主仓：${slice.spec.path}\n` +
-      `  worktree：${info.relativePath}/${slice.spec.path}\n` +
-      `  修法：删掉 worktree 目录（zelto 会在下次起跑时重建并同步），` +
-      `或确认二进制是最新构建。`,
+        `  ${specSync.reason}\n` +
+        `  主仓：${slice.spec.path}\n` +
+        `  worktree：${info.relativePath}/${slice.spec.path}\n` +
+        `  修法：删掉 worktree 目录（zelto 会在下次起跑时重建并同步），` +
+        `或确认二进制是最新构建。`,
     );
   }
 
@@ -821,10 +823,7 @@ export function verifyWorktreeSpecSync(
 
 // ─── LLM Helper ──────────────────────────────────────────────────────────────
 
-export function createLlmFromConfig(
-  sliceId?: string,
-  actor?: string,
-): LlmAdapter | null {
+export function createLlmFromConfig(sliceId?: string, actor?: string): LlmAdapter | null {
   const cfg = loadConfig();
   if (!cfg.llm?.apiKey) return null;
   const adapter: LlmAdapter = new DeepSeekAdapter({
@@ -964,9 +963,7 @@ export function resolveAgentCommand(
  *
  * 优先级：`agent.acp.command` > 默认值。
  */
-export function resolveAcpCommand(cfg: {
-  agent: { acp?: { command?: string } };
-}): string {
+export function resolveAcpCommand(cfg: { agent: { acp?: { command?: string } } }): string {
   const configured = cfg.agent.acp?.command;
   if (configured && configured.trim()) return configured.trim();
   return DEFAULT_ACP_COMMAND;
@@ -1209,9 +1206,7 @@ export function createExecutorAdapter(
       // ① `maxBudgetUsd` 是 SDK 的**事前**约束（比事后查更硬：它让 SDK 自己停）；
       // ② `pricePerKToken` 让适配器能把运行中的 token 折成金额，
       //    于是 zelto 的运行中闸门才拦得住（没有单价 = 拦不了）。
-      ...(cfg.budgetLimitUsd && cfg.budgetLimitUsd > 0
-        ? { maxBudgetUsd: cfg.budgetLimitUsd }
-        : {}),
+      ...(cfg.budgetLimitUsd && cfg.budgetLimitUsd > 0 ? { maxBudgetUsd: cfg.budgetLimitUsd } : {}),
       ...(pricePerKToken ? { pricePerKToken } : {}),
     });
   }

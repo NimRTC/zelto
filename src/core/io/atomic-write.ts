@@ -80,7 +80,10 @@ export async function atomicWriteText(path: string, content: string): Promise<Wr
   await mkdir(dirname(absolute), { recursive: true });
 
   // 同目录临时文件 —— 保证 `rename` 在同一文件系统内（跨盘会失败）
-  const tempPath = join(dirname(absolute), `.${basename(absolute)}.zelto-${process.pid}-${Date.now()}.tmp`);
+  const tempPath = join(
+    dirname(absolute),
+    `.${basename(absolute)}.zelto-${process.pid}-${Date.now()}.tmp`,
+  );
 
   try {
     await writeFile(tempPath, content, 'utf-8');

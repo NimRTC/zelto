@@ -32,11 +32,11 @@
 // 3. **可复现** —— 基点一旦钉死就不再重算（ADR-056 D1-A 的性质）。
 
 import { execFileSync } from 'node:child_process';
-import { register, events, ZELTO_DIR, worktreeManager, validateVersionLabelArg } from './shared.js';
+import { branchOfVersion } from '../../core/version/branch.js';
 import { VersionStore } from '../../core/version/store.js';
 import type { VersionPlan } from '../../core/version/types.js';
-import { branchOfVersion } from '../../core/version/branch.js';
-import { getDefaultFormatter } from '../output-formatter.js';
+import type { getDefaultFormatter } from '../output-formatter.js';
+import { events, validateVersionLabelArg, worktreeManager, ZELTO_DIR } from './shared.js';
 
 interface GitResult {
   ok: boolean;
@@ -82,7 +82,10 @@ export async function handleVersionAdopt(
 ): Promise<number> {
   const versionLabel = args[1];
   if (!versionLabel || versionLabel.startsWith('--')) {
-    f.error('USAGE', 'Usage: zelto version adopt <version-label> [--plan <plan-id>] [--dry-run] [--json]');
+    f.error(
+      'USAGE',
+      'Usage: zelto version adopt <version-label> [--plan <plan-id>] [--dry-run] [--json]',
+    );
     return 1;
   }
   if (!validateVersionLabelArg(versionLabel, f)) return 1;
@@ -188,18 +191,26 @@ export async function handleVersionAdopt(
   });
 
   f.out('');
-  f.out(`✅ 版本 ${versionLabel} 已补建版本分支 "${versionBranch}"（基点 ${baseCommit.slice(0, 8)}）`);
+  f.out(
+    `✅ 版本 ${versionLabel} 已补建版本分支 "${versionBranch}"（基点 ${baseCommit.slice(0, 8)}）`,
+  );
   f.out(`   接下来：zelto version deliver ${versionLabel}   # 验收（跑在版本工作目录）`);
   f.out(`           zelto version ship ${versionLabel}     # 合入主干 + 打 tag`);
 
   if (asJson) {
-    console.log(JSON.stringify({
-      version: versionLabel,
-      branch: versionBranch,
-      baseCommit,
-      adopted: true,
-      planId: targetPlan.id,
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          version: versionLabel,
+          branch: versionBranch,
+          baseCommit,
+          adopted: true,
+          planId: targetPlan.id,
+        },
+        null,
+        2,
+      ),
+    );
   }
 
   return 0;
@@ -214,8 +225,8 @@ export async function handleVersionAdopt(
 async function adoptWorktree(
   versionLabel: string,
   versionBranch: string,
-  targetPlan: VersionPlan,
-  version: VersionPlan['versions'][number],
+  _targetPlan: VersionPlan,
+  _version: VersionPlan['versions'][number],
   f: ReturnType<typeof getDefaultFormatter>,
   repoRoot: string,
 ): Promise<number> {

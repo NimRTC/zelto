@@ -2,14 +2,20 @@
 // See docs/zelto-技术架构.md §8
 // See docs/adr-012-parallel-coordination.md
 
-import type { PolicyRule } from '../policy/types.js';
 import type { GateFeedback } from '../gate/feedback.js';
+import type { PolicyRule } from '../policy/types.js';
 import type { HumanFeedback } from '../review/human-feedback.js';
+
 export type { GateFeedback } from '../gate/feedback.js';
 export type { HumanFeedback } from '../review/human-feedback.js';
-export type { DepGraphNode, CycleInfo } from './depgraph.js';
-export type { ArtifactMapping, ArtifactConflict, ArtifactCategory, ConflictSeverity } from './artifact.js';
-export type { MergeStrategy, MergePhase, MergeConflict, MergePlan } from './merge.js';
+export type {
+  ArtifactCategory,
+  ArtifactConflict,
+  ArtifactMapping,
+  ConflictSeverity,
+} from './artifact.js';
+export type { CycleInfo, DepGraphNode } from './depgraph.js';
+export type { MergeConflict, MergePhase, MergePlan, MergeStrategy } from './merge.js';
 
 export type SchedDecision = 'admitted' | 'blocked' | 'queued';
 

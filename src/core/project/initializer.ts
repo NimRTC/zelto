@@ -1,18 +1,16 @@
 // Project initializer — creates .zelto directory, policy, and config
 // for an existing project being brought under zelto governance.
 
+import { execFileSync, execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { execSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
-  POLICY_LOCK_PATH,
   computePolicyHash,
+  POLICY_LOCK_PATH,
   readPolicyLock,
   writePolicyLock,
 } from '../policy/lock.js';
-import type { ProjectMap, ProjectInitOptions, ProjectInitDeps } from './types.js';
-import { detectRootBuildFiles } from './scanner.js';
 import {
   extractLegacyAnchor,
   isLegacyConfigContent,
@@ -20,6 +18,8 @@ import {
   legacyConfigIsRebuildable,
   legacyPolicyIsRebuildable,
 } from './legacy-migration.js';
+import { detectRootBuildFiles } from './scanner.js';
+import type { ProjectInitDeps, ProjectInitOptions, ProjectMap } from './types.js';
 
 /**
  * 自动生成文件的标记。
@@ -118,7 +118,10 @@ function isGeneratedFile(path: string): boolean {
  */
 function toolExists(name: string): boolean {
   try {
-    execSync(`${process.platform === 'win32' ? 'where' : 'which'} ${name}`, { stdio: 'ignore', timeout: 5000 });
+    execFileSync(process.platform === 'win32' ? 'where' : 'which', [name], {
+      stdio: 'ignore',
+      timeout: 5000,
+    });
     return true;
   } catch {
     return false;
@@ -142,9 +145,14 @@ function detectCppTestCommand(): string {
     if (toolExists('nmake')) generators.push('nmake');
     // MSBuild detection via vswhere
     try {
-      execSync('where msbuild 2>nul || where MSBuild.exe 2>nul', { stdio: 'ignore', timeout: 5000 });
+      execSync('where msbuild 2>nul || where MSBuild.exe 2>nul', {
+        stdio: 'ignore',
+        timeout: 5000,
+      });
       generators.push('MSBuild');
-    } catch { /* msbuild not found */ }
+    } catch {
+      /* msbuild not found */
+    }
   }
 
   if (generators.length === 0) {
@@ -153,15 +161,19 @@ function detectCppTestCommand(): string {
 
   // Prefer ninja > make > nmake > MSBuild
   const preferredGen = generators[0];
-  const genFlag = preferredGen === 'ninja' ? '-GNinja'
-    : preferredGen === 'make' ? ''
-    : preferredGen === 'nmake' ? '-GNMake Makefiles'
-    : preferredGen === 'MSBuild' ? '-G "Visual Studio 17 2022"'
-    : '';
+  const genFlag =
+    preferredGen === 'ninja'
+      ? '-GNinja'
+      : preferredGen === 'make'
+        ? ''
+        : preferredGen === 'nmake'
+          ? '-GNMake Makefiles'
+          : preferredGen === 'MSBuild'
+            ? '-G "Visual Studio 17 2022"'
+            : '';
 
-  const buildCmd = preferredGen === 'ninja' ? 'ninja'
-    : preferredGen === 'MSBuild' ? 'msbuild'
-    : preferredGen;
+  const buildCmd =
+    preferredGen === 'ninja' ? 'ninja' : preferredGen === 'MSBuild' ? 'msbuild' : preferredGen;
 
   return `mkdir -p build && cd build && cmake .. ${genFlag} && ${buildCmd} && ctest`;
 }
@@ -235,7 +247,14 @@ export async function initializeProject(
   projectMap: ProjectMap,
   options: ProjectInitOptions = { autoDetect: true, policyTemplate: 'default' },
   deps: ProjectInitDeps = {},
-): Promise<{ zeltoDir: string; created: string[]; updated: string[]; skipped: string[]; migrated: PolicyMigration[]; anchor: PolicyAnchorOutcome }> {
+): Promise<{
+  zeltoDir: string;
+  created: string[];
+  updated: string[];
+  skipped: string[];
+  migrated: PolicyMigration[];
+  anchor: PolicyAnchorOutcome;
+}> {
   const rootDir = projectMap.rootDir;
   const created: string[] = [];
   const updated: string[] = [];
@@ -292,7 +311,9 @@ export async function initializeProject(
           });
         }
       } else {
-        skipped.push('.zelto/config.yaml（老版本 zelto 生成，门禁命令是自定义的，未改动 —— 请人工核对）');
+        skipped.push(
+          '.zelto/config.yaml（老版本 zelto 生成，门禁命令是自定义的，未改动 —— 请人工核对）',
+        );
       }
     } else {
       // 人手写的 → 不动，但要让人知道「门禁命令可能与项目不符」
@@ -391,7 +412,9 @@ export async function initializeProject(
   if (anchor.status === 'anchored') {
     created.push(POLICY_LOCK_PATH);
   } else if (anchor.status === 'mismatch') {
-    skipped.push(`${POLICY_LOCK_PATH}（策略已被改动，锚点未更新 —— 确认改动是有意的再跑 zelto policy lock --update）`);
+    skipped.push(
+      `${POLICY_LOCK_PATH}（策略已被改动，锚点未更新 —— 确认改动是有意的再跑 zelto policy lock --update）`,
+    );
   }
 
   // 4. Save project map
@@ -435,144 +458,144 @@ export async function initializeProject(
 function buildConfigYaml(projectMap: ProjectMap, options: ProjectInitOptions): string {
   const defaultTestCmd = projectMap.projectType === 'cpp' ? detectCppTestCommand() : 'pnpm test';
   const defaultLintCmd = projectMap.projectType === 'cpp' ? '' : 'pnpm lint';
-  const testCmd = options.autoDetect && projectMap.testCommand
-    ? projectMap.testCommand
-    : defaultTestCmd;
-  const lintCmd = options.autoDetect && projectMap.lintCommand
-    ? projectMap.lintCommand
-    : defaultLintCmd;
+  const testCmd =
+    options.autoDetect && projectMap.testCommand ? projectMap.testCommand : defaultTestCmd;
+  const lintCmd =
+    options.autoDetect && projectMap.lintCommand ? projectMap.lintCommand : defaultLintCmd;
 
-  return withMarker([
-    '# zelto project configuration',
-    `# Auto-generated for "${projectMap.projectName}"`,
-    GENERATED_MARKER_PREFIX,
-    '',
-    'gate:',
-    '  commands:',
-    `    - name: test`,
-    `      run: ${testCmd}`,
-    `    - name: lint`,
-    `      run: ${lintCmd}`,
-    '  timeoutSec: 120',
-    '  retry:',
-    '    max: 2',
-    '',
-    '# 门禁命令的阶段（ZD-009）。默认不配 —— 不配就按上面的顺序跑，行为不变。',
-    '#',
-    '# 用途：C++ 项目「配一次、用很多次」。`cmake --build build` 假设 build/ 已存在，',
-    '# 而配置步骤常常没人做 —— 于是门禁失败，且失败原因与被验的代码无关',
-    '#（人第一反应是「agent 写坏了」，实际是环境没准备好）。',
-    '#',
-    '# 写了 phase 之后，门禁按 configure → build → test 的顺序跑',
-    '#（同一阶段内保持配置里的先后顺序）。',
-    '#',
-    '# 示例（取消注释后按项目实际情况改）：',
-    '#   commands:',
-    '#     - name: configure',
-    '#       run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64',
-    '#       phase: configure',
-    '#     - name: build',
-    '#       run: cmake --build build --config Debug',
-    '#       phase: build',
-    '#     - name: test',
-    '#       run: ctest --test-dir build -C Debug --output-on-failure',
-    '#       phase: test',
-    '',
-    '',
-    '# 门禁作用域（ADR-097，默认关闭）。配了之后，门禁②只跑「与本片写集相关」的用例。',
-    '#',
-    '# 为什么：一片只改了 ice 与 sdp 两个模块，门禁却要跑全部 2387 个用例 ——',
-    '# 90% 的墙钟花在与本次改动无关的模块上；而且「门禁过了 = 整个项目都好了」',
-    '# 这个错觉，会让人和 agent 都高估交付质量。',
-    '#',
-    '# 怎么用：',
-    '#   1. 先在 CMakeLists.txt 里给用例打标签（给 add_test 加 LABELS 属性），',
-    '#      例如 set_tests_properties(Ice.CandidateBuild PROPERTIES LABELS ice)；',
-    '#   2. 在下面写规则：写集路径模式 → 作用域标签；',
-    '#   3. 门禁自动用 ctest --show-only=json-v1 枚举用例，筛出带这些标签的，',
-    '#      再用 --tests-from-file 只跑它们。',
-    '#',
-    '# 安全底线：匹配不到任何用例时**自动退回全量**，绝不跑 0 个用例就报通过',
-    '#（ctest 在没匹配到时退出码是 0 —— 那就是假绿门禁）。',
-    '#',
-    '# 收窄时门禁输出会写明「收窄（标签：…）—— 跑了 N / M 个用例」，',
-    '# 签字前请看清 N 是多少。',
-    '#',
-    '# 不想收窄时：`zelto gate <id> --full` 强制跑全量。',
-    '#',
-    '# scope:',
-    '#   rules:',
-    '#     - match: "src/modules/ice/**"',
-    '#       labels: ["ice"]',
-    '#     - match: "src/modules/sdp/**"',
-    '#       labels: ["sdp"]',
-    '#   fallback: full',
-    '# 切片级验收（ADR-033，默认关闭）。打开后门禁②会额外跑本片自己的验收目标，',
-    '# 跑不起来就判失败（fail closed）。{acceptance} 会替换成验收目标里的具体测试文件。',
-    '# acceptance:',
-    '#   command: "node --test {acceptance}"',
-    '#   required: true',
-    'agent:',
-    '  command: "npx @anthropic-ai/claude-code"',
-    '',
-    '# 执行器凭证外部化（ADR-090）。默认什么都不用配 —— 用 agent 自己的登录态。',
-    '# 需要换端点 / 用 API key 时才打开下面这段（示例，取消注释后改）：',
-    '#',
-    '# 用 Cursor（cursor-agent）时：',
-    '#   adapter: cursor-agent',
-    '#   env:',
-    '#     CURSOR_API_KEY: "..."          # 或走下面的 apiKeyEnv 从环境变量读',
-    '#   cursor:',
-    '#     endpoint: "https://your-gateway.example.com"',
-    '#     apiKeyEnv: "MY_CURSOR_KEY"     # 存变量名，不存密钥本身',
-    '#',
-    '# 密钥不要直接写进本文件 —— 它要进版本库。',
-    '# 预算上限（美元），每片一个。0 = 不限。',
-    '#',
-    '# 这道闸门现在有**三道**（ZD-007）：',
-    '#   ① 起跑前查一次 —— 超了就根本不开跑；',
-    '#   ② 运行中定期查 —— 超了**当场叫停 agent**（不等它烧完）；',
-    '#   ③ 跑完记账时复判 —— 超了不进 gate。',
-    '#',
-    '# 第 ② 道需要「运行中能报出累计花费」，且都需要 llm.pricing 配了单价来把',
-    '# token 折成金额：',
-    '#   - claude-agent-sdk 适配器：原生支持；',
-    '#   - shell 适配器（claude-agent）：默认的 --output-format json 在最后才吐整段',
-    '#     JSON，中途拿不到。想让它也能拦截，在 agent 段加 `streamJson: true`',
-    '#     （改用 --output-format stream-json，运行中逐条报用量）。',
-    '#',
-    '# 「测不到」不等于「没花钱」—— 所以拿不到用量时**不判定超支**，让 agent 继续跑。',
-    'budgetLimitUsd: 1.0',
-    '',
-    '# 「拉闸」请求的默认有效期（秒）。默认 30 分钟。0 = 永不过期。',
-    '#',
-    '# 为什么要有：踩下刹车之后没人松，刹车就一直咬着 —— 一份陈旧的全局暂停请求',
-    '# 会挡住后面所有切片（ZD-023）。默认 30 分钟是「接管通常是分钟级」的假设；',
-    '# 如果你的接管要更久，调大它（或用 `zelto halt --ttl <秒>` 单次指定）。',
-    '#',
-    '# 注意：过期只影响「拦不拦新工作」，不影响「停不停在跑的活」——',
-    '# 人喊停是为了让现在跑的停下来。',
-    '# haltTtlSec: 1800',
-    '',
-    '# 生成物清单（ADR-095）。默认不配 —— 不配就不做任何准备。',
-    '#',
-    '# 用途：有些项目的构建依赖「生成的」文件（证书、protobuf、代码生成…），',
-    '# 而那些文件在 .gitignore 里 —— git 建 worktree 时不会带过去。',
-    '# 于是门禁②的 build 阶段必然失败，而报错是「找不到头文件」，',
-    '# 跟真正的原因（文件没生成）毫无关系。',
-    '#',
-    '# 在这里声明「怎么生成」，zelto 会在建好 worktree 之后跑一遍。',
-    '# 跑的是命令而不是拷贝 —— 重新生成保证产物与当前代码一致，',
-    '# 拷贝可能带来过期的产物。',
-    '#',
-    '# 示例（取消注释后按项目实际情况改）：',
-    '# worktree:',
-    '#   prepare:',
-    '#     commands:',
-    '#       - run: python scripts/build_dtls_cert.py',
-    '#         timeoutSec: 60',
-    '',
-  ].join('\n'));
+  return withMarker(
+    [
+      '# zelto project configuration',
+      `# Auto-generated for "${projectMap.projectName}"`,
+      GENERATED_MARKER_PREFIX,
+      '',
+      'gate:',
+      '  commands:',
+      `    - name: test`,
+      `      run: ${testCmd}`,
+      `    - name: lint`,
+      `      run: ${lintCmd}`,
+      '  timeoutSec: 120',
+      '  retry:',
+      '    max: 2',
+      '',
+      '# 门禁命令的阶段（ZD-009）。默认不配 —— 不配就按上面的顺序跑，行为不变。',
+      '#',
+      '# 用途：C++ 项目「配一次、用很多次」。`cmake --build build` 假设 build/ 已存在，',
+      '# 而配置步骤常常没人做 —— 于是门禁失败，且失败原因与被验的代码无关',
+      '#（人第一反应是「agent 写坏了」，实际是环境没准备好）。',
+      '#',
+      '# 写了 phase 之后，门禁按 configure → build → test 的顺序跑',
+      '#（同一阶段内保持配置里的先后顺序）。',
+      '#',
+      '# 示例（取消注释后按项目实际情况改）：',
+      '#   commands:',
+      '#     - name: configure',
+      '#       run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64',
+      '#       phase: configure',
+      '#     - name: build',
+      '#       run: cmake --build build --config Debug',
+      '#       phase: build',
+      '#     - name: test',
+      '#       run: ctest --test-dir build -C Debug --output-on-failure',
+      '#       phase: test',
+      '',
+      '',
+      '# 门禁作用域（ADR-097，默认关闭）。配了之后，门禁②只跑「与本片写集相关」的用例。',
+      '#',
+      '# 为什么：一片只改了 ice 与 sdp 两个模块，门禁却要跑全部 2387 个用例 ——',
+      '# 90% 的墙钟花在与本次改动无关的模块上；而且「门禁过了 = 整个项目都好了」',
+      '# 这个错觉，会让人和 agent 都高估交付质量。',
+      '#',
+      '# 怎么用：',
+      '#   1. 先在 CMakeLists.txt 里给用例打标签（给 add_test 加 LABELS 属性），',
+      '#      例如 set_tests_properties(Ice.CandidateBuild PROPERTIES LABELS ice)；',
+      '#   2. 在下面写规则：写集路径模式 → 作用域标签；',
+      '#   3. 门禁自动用 ctest --show-only=json-v1 枚举用例，筛出带这些标签的，',
+      '#      再用 --tests-from-file 只跑它们。',
+      '#',
+      '# 安全底线：匹配不到任何用例时**自动退回全量**，绝不跑 0 个用例就报通过',
+      '#（ctest 在没匹配到时退出码是 0 —— 那就是假绿门禁）。',
+      '#',
+      '# 收窄时门禁输出会写明「收窄（标签：…）—— 跑了 N / M 个用例」，',
+      '# 签字前请看清 N 是多少。',
+      '#',
+      '# 不想收窄时：`zelto gate <id> --full` 强制跑全量。',
+      '#',
+      '# scope:',
+      '#   rules:',
+      '#     - match: "src/modules/ice/**"',
+      '#       labels: ["ice"]',
+      '#     - match: "src/modules/sdp/**"',
+      '#       labels: ["sdp"]',
+      '#   fallback: full',
+      '# 切片级验收（ADR-033，默认关闭）。打开后门禁②会额外跑本片自己的验收目标，',
+      '# 跑不起来就判失败（fail closed）。{acceptance} 会替换成验收目标里的具体测试文件。',
+      '# acceptance:',
+      '#   command: "node --test {acceptance}"',
+      '#   required: true',
+      'agent:',
+      '  command: "npx @anthropic-ai/claude-code"',
+      '',
+      '# 执行器凭证外部化（ADR-090）。默认什么都不用配 —— 用 agent 自己的登录态。',
+      '# 需要换端点 / 用 API key 时才打开下面这段（示例，取消注释后改）：',
+      '#',
+      '# 用 Cursor（cursor-agent）时：',
+      '#   adapter: cursor-agent',
+      '#   env:',
+      '#     CURSOR_API_KEY: "..."          # 或走下面的 apiKeyEnv 从环境变量读',
+      '#   cursor:',
+      '#     endpoint: "https://your-gateway.example.com"',
+      '#     apiKeyEnv: "MY_CURSOR_KEY"     # 存变量名，不存密钥本身',
+      '#',
+      '# 密钥不要直接写进本文件 —— 它要进版本库。',
+      '# 预算上限（美元），每片一个。0 = 不限。',
+      '#',
+      '# 这道闸门现在有**三道**（ZD-007）：',
+      '#   ① 起跑前查一次 —— 超了就根本不开跑；',
+      '#   ② 运行中定期查 —— 超了**当场叫停 agent**（不等它烧完）；',
+      '#   ③ 跑完记账时复判 —— 超了不进 gate。',
+      '#',
+      '# 第 ② 道需要「运行中能报出累计花费」，且都需要 llm.pricing 配了单价来把',
+      '# token 折成金额：',
+      '#   - claude-agent-sdk 适配器：原生支持；',
+      '#   - shell 适配器（claude-agent）：默认的 --output-format json 在最后才吐整段',
+      '#     JSON，中途拿不到。想让它也能拦截，在 agent 段加 `streamJson: true`',
+      '#     （改用 --output-format stream-json，运行中逐条报用量）。',
+      '#',
+      '# 「测不到」不等于「没花钱」—— 所以拿不到用量时**不判定超支**，让 agent 继续跑。',
+      'budgetLimitUsd: 1.0',
+      '',
+      '# 「拉闸」请求的默认有效期（秒）。默认 30 分钟。0 = 永不过期。',
+      '#',
+      '# 为什么要有：踩下刹车之后没人松，刹车就一直咬着 —— 一份陈旧的全局暂停请求',
+      '# 会挡住后面所有切片（ZD-023）。默认 30 分钟是「接管通常是分钟级」的假设；',
+      '# 如果你的接管要更久，调大它（或用 `zelto halt --ttl <秒>` 单次指定）。',
+      '#',
+      '# 注意：过期只影响「拦不拦新工作」，不影响「停不停在跑的活」——',
+      '# 人喊停是为了让现在跑的停下来。',
+      '# haltTtlSec: 1800',
+      '',
+      '# 生成物清单（ADR-095）。默认不配 —— 不配就不做任何准备。',
+      '#',
+      '# 用途：有些项目的构建依赖「生成的」文件（证书、protobuf、代码生成…），',
+      '# 而那些文件在 .gitignore 里 —— git 建 worktree 时不会带过去。',
+      '# 于是门禁②的 build 阶段必然失败，而报错是「找不到头文件」，',
+      '# 跟真正的原因（文件没生成）毫无关系。',
+      '#',
+      '# 在这里声明「怎么生成」，zelto 会在建好 worktree 之后跑一遍。',
+      '# 跑的是命令而不是拷贝 —— 重新生成保证产物与当前代码一致，',
+      '# 拷贝可能带来过期的产物。',
+      '#',
+      '# 示例（取消注释后按项目实际情况改）：',
+      '# worktree:',
+      '#   prepare:',
+      '#     commands:',
+      '#       - run: python scripts/build_dtls_cert.py',
+      '#         timeoutSec: 60',
+      '',
+    ].join('\n'),
+  );
 }
 
 /**
@@ -591,16 +614,18 @@ function buildPolicyYaml(projectMap: ProjectMap): string {
   }
 
   // Build write rules from source patterns
-  const writeRules = Array.from(srcPatterns).map((pattern, i) => [
-    `  - id: allow-write-${i}`,
-    `    match:`,
-    `      path: "${pattern}"`,
-    `      operation: "write"`,
-    `    action: allow`,
-    `    basis: "policy.yaml#allow-write-${i}"`,
-    `    reason: "Source directory — agents may write"`,
-    '',
-  ].join('\n'));
+  const writeRules = Array.from(srcPatterns).map((pattern, i) =>
+    [
+      `  - id: allow-write-${i}`,
+      `    match:`,
+      `      path: "${pattern}"`,
+      `      operation: "write"`,
+      `    action: allow`,
+      `    basis: "policy.yaml#allow-write-${i}"`,
+      `    reason: "Source directory — agents may write"`,
+      '',
+    ].join('\n'),
+  );
 
   // 根级构建清单 —— 单独一组规则。
   //
@@ -615,61 +640,65 @@ function buildPolicyYaml(projectMap: ProjectMap): string {
   // 这一层是外层粗边界：真正的精确边界是每个切片的写集预约（人批准的），
   // 以及运行后的 git 审计。门禁命令本身存在 `.zelto/config.yaml`（保护域）。
   const rootBuildFiles = detectRootBuildFiles(projectMap.rootDir, projectMap.projectType);
-  const rootBuildRules = rootBuildFiles.map((file, i) => [
-    `  - id: allow-write-root-${i}`,
-    `    match:`,
-    `      path: "${file}"`,
-    `      operation: "write"`,
-    `    action: allow`,
-    `    basis: "policy.yaml#allow-write-root-${i}"`,
-    `    reason: "Root build manifest — agents may register new modules here"`,
-    '',
-  ].join('\n'));
+  const rootBuildRules = rootBuildFiles.map((file, i) =>
+    [
+      `  - id: allow-write-root-${i}`,
+      `    match:`,
+      `      path: "${file}"`,
+      `      operation: "write"`,
+      `    action: allow`,
+      `    basis: "policy.yaml#allow-write-root-${i}"`,
+      `    reason: "Root build manifest — agents may register new modules here"`,
+      '',
+    ].join('\n'),
+  );
 
-  return withMarker([
-    '# zelto policy rules',
-    `# Auto-generated for "${projectMap.projectName}"`,
-    GENERATED_MARKER_PREFIX,
-    '',
-    'rules:',
-    '',
-    ...writeRules,
-    ...rootBuildRules,
-    '  - id: allow-read-all',
-    '    match:',
-    '      path: "**"',
-    '      operation: "read"',
-    '    action: allow',
-    '    basis: "policy.yaml#allow-read-all"',
-    '    priority: 0',
-    '    reason: "All files are readable"',
-    '',
-    '  - id: protect-policy',
-    '    match:',
-    '      path: "policy/**"',
-    '    action: deny',
-    '    basis: "policy.yaml#protect-policy"',
-    '    reason: "Policy directory is the truth source"',
-    '',
-    '  - id: protect-zelto',
-    '    match:',
-    '      path: ".zelto/**"',
-    '    action: deny',
-    '    basis: "policy.yaml#protect-zelto"',
-    '    reason: "zelto state is managed by zelto itself"',
-    '',
-    '  - id: protect-agents',
-    '    match:',
-    '      path: "AGENTS.md"',
-    '    action: deny',
-    '    basis: "policy.yaml#protect-agents"',
-    '    reason: "Project instructions are read-only"',
-    '',
-    '# 策略哈希锚点不在这里 —— 它独立存放在 policy/lock.json（C5）。',
-    '# 锚点写在策略文件里是自证：改策略的人顺手把哈希也改掉，事后就看不出',
-    '# 「当时按什么标准拦的」被换过。改策略不改锚点 = 可检出的失配。',
-    '',
-  ].join('\n'));
+  return withMarker(
+    [
+      '# zelto policy rules',
+      `# Auto-generated for "${projectMap.projectName}"`,
+      GENERATED_MARKER_PREFIX,
+      '',
+      'rules:',
+      '',
+      ...writeRules,
+      ...rootBuildRules,
+      '  - id: allow-read-all',
+      '    match:',
+      '      path: "**"',
+      '      operation: "read"',
+      '    action: allow',
+      '    basis: "policy.yaml#allow-read-all"',
+      '    priority: 0',
+      '    reason: "All files are readable"',
+      '',
+      '  - id: protect-policy',
+      '    match:',
+      '      path: "policy/**"',
+      '    action: deny',
+      '    basis: "policy.yaml#protect-policy"',
+      '    reason: "Policy directory is the truth source"',
+      '',
+      '  - id: protect-zelto',
+      '    match:',
+      '      path: ".zelto/**"',
+      '    action: deny',
+      '    basis: "policy.yaml#protect-zelto"',
+      '    reason: "zelto state is managed by zelto itself"',
+      '',
+      '  - id: protect-agents',
+      '    match:',
+      '      path: "AGENTS.md"',
+      '    action: deny',
+      '    basis: "policy.yaml#protect-agents"',
+      '    reason: "Project instructions are read-only"',
+      '',
+      '# 策略哈希锚点不在这里 —— 它独立存放在 policy/lock.json（C5）。',
+      '# 锚点写在策略文件里是自证：改策略的人顺手把哈希也改掉，事后就看不出',
+      '# 「当时按什么标准拦的」被换过。改策略不改锚点 = 可检出的失配。',
+      '',
+    ].join('\n'),
+  );
 }
 
 /** zelto 运行时产物必须忽略的路径 */
@@ -721,9 +750,7 @@ export function ensureGitignore(rootDir: string): string[] {
   const missing = GITIGNORE_ENTRIES.filter((e) => !present.has(e));
   if (missing.length === 0) return created;
 
-  const header = existing.length === 0
-    ? '# zelto 运行时产物（不入库）\n'
-    : '';
+  const header = existing.length === 0 ? '# zelto 运行时产物（不入库）\n' : '';
   const addition = `${header}${missing.join('\n')}\n`;
 
   try {

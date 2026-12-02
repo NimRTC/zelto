@@ -15,8 +15,8 @@
 // Web 传自己的实例。core/ 不 import cli/（依赖方向单向向下）。
 
 import { execFileSync } from 'node:child_process';
-import { parseTestRunnerStats } from '../gate/acceptance.js';
 import type { EventEnvelope } from '../events/stream.js';
+import { parseTestRunnerStats } from '../gate/acceptance.js';
 import type { SliceData } from '../slice/store.js';
 import { collectDiffFacts as collectCoreDiffFacts } from './diff.js';
 import type { ArtifactEvidence, GateScopeFacts, ScopeSource, SignReviewFacts } from './types.js';
@@ -289,7 +289,8 @@ function sumBudget(budgetEvents: EventEnvelope[]): number {
  */
 function collectStallFacts(stallEvents: EventEnvelope[]): SignReviewFacts['stall'] {
   const latest = stallEvents.length > 0 ? stallEvents[stallEvents.length - 1] : null;
-  const stallClass = latest && typeof latest.payload.class === 'string' ? latest.payload.class : null;
+  const stallClass =
+    latest && typeof latest.payload.class === 'string' ? latest.payload.class : null;
   return { stalled: stallClass !== null, stallClass };
 }
 
@@ -381,9 +382,7 @@ function collectArtifactFacts(writes: string[], repoRoot: string): ArtifactEvide
   const snapshot = collectTrunkSnapshot(repoRoot);
   const status = judgeArtifactEvidence(writes, snapshot);
   if (status === 'in-trunk') {
-    const present = writes
-      .map((w) => judgeWrite(w, snapshot))
-      .find((v) => v.concrete && v.present);
+    const present = writes.map((w) => judgeWrite(w, snapshot)).find((v) => v.concrete && v.present);
     return { status, path: present?.path ?? null, hash: null, note: null };
   }
   if (status === 'not-in-trunk') {
@@ -437,7 +436,7 @@ function collectTrunkSnapshot(repoRoot: string): TrunkSnapshot {
       if (!f) continue;
       files.add(f);
       const parts = f.split('/');
-      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/') + '/');
+      for (let i = 1; i < parts.length; i++) dirs.add(`${parts.slice(0, i).join('/')}/`);
     }
   } catch {
     // 不是 git 仓库 / 没有 HEAD —— 快照是空的。

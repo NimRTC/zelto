@@ -5,13 +5,13 @@
 //
 // 全部是读文件 + 跑 git —— 不调模型、不触网（C3）。
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { extractAcceptanceCriteria } from '../spec/trace-extract.js';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { buildAcceptanceCommand, resolveAcceptance } from '../gate/acceptance.js';
 import { parsePorcelainStatus } from '../sched/audit.js';
-import { countTodoCases, parseCaseResults, type CaseResult } from './report.js';
+import { extractAcceptanceCriteria } from '../spec/trace-extract.js';
+import { type CaseResult, countTodoCases, parseCaseResults } from './report.js';
 
 /**
  * 读规格里的验收标准条数。

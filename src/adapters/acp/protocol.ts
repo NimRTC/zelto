@@ -12,7 +12,7 @@
 // C2: 本文件在 `src/adapters/`，允许用第三方包；`core/` 不受影响
 
 import { Readable, Writable } from 'node:stream';
-import { PROTOCOL_VERSION, ndJsonStream, type Stream } from '@agentclientprotocol/sdk';
+import { ndJsonStream, PROTOCOL_VERSION, type Stream } from '@agentclientprotocol/sdk';
 
 /** ACP 协议版本 —— SDK 里的稳定版常量。 */
 export { PROTOCOL_VERSION };
@@ -127,8 +127,5 @@ export function createAcpStream(
   // 而不是一个被 cast 掩盖的静默不兼容。
   const writable = Writable.toWeb(stdin as unknown as Writable);
   const readable = Readable.toWeb(stdout as unknown as Readable);
-  return ndJsonStream(
-    writable,
-    readable as unknown as Parameters<typeof ndJsonStream>[1],
-  );
+  return ndJsonStream(writable, readable as unknown as Parameters<typeof ndJsonStream>[1]);
 }

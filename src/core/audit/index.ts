@@ -1,1 +1,1 @@
-export { AuditTrail, type AuditEntry, type AuditReport } from './trail.js';
+export { type AuditEntry, type AuditReport, AuditTrail } from './trail.js';

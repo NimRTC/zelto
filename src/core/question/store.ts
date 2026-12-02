@@ -3,8 +3,8 @@
 // C1: state lives in files only (`.zelto/questions/<id>.json`).
 // C2/C6: Node built-ins only; no adapter imports.
 
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { severityForType } from './protocol.js';
 import type { ParsedQuestion, QuestionRecord, QuestionStatus } from './types.js';

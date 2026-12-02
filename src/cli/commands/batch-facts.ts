@@ -10,16 +10,16 @@
 
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-
-import type { BatchMember } from '../../core/sched/batch.js';
-import { pathsOverlap } from '../../core/pathspec/index.js';
-import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
-import { parsePrerequisites, parseScopePaths } from '../../core/spec/scope.js';
 import { BudgetCollector } from '../../core/budget/collector.js';
-import { DesignStore } from '../../core/design/store.js';
 import { deriveModules } from '../../core/design/derive.js';
-import { events, hashSpecFile, store, ZELTO_DIR } from './shared.js';
+import { DesignStore } from '../../core/design/store.js';
+import { pathsOverlap } from '../../core/pathspec/index.js';
+import type { BatchMember } from '../../core/sched/batch.js';
+import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
+import type { SliceData } from '../../core/slice/store.js';
+import { parsePrerequisites, parseScopePaths } from '../../core/spec/scope.js';
 import { resolveWriteSet } from './run-support.js';
+import { events, hashSpecFile, store, ZELTO_DIR } from './shared.js';
 
 /**
  * 从切片文件里读出审核需要的事实。
@@ -28,7 +28,7 @@ import { resolveWriteSet } from './run-support.js';
  * 不应该知道切片文件的字段布局。
  */
 export async function readSliceFacts(id: string): Promise<BatchMember | { missing: true }> {
-  let slice;
+  let slice: SliceData;
   try {
     slice = await store.read(id);
   } catch {
@@ -67,9 +67,7 @@ export async function readSliceFacts(id: string): Promise<BatchMember | { missin
   }
 
   // 验收测试目录
-  const acceptancePresent = slice.acceptance.dir
-    ? existsSync(slice.acceptance.dir)
-    : false;
+  const acceptancePresent = slice.acceptance.dir ? existsSync(slice.acceptance.dir) : false;
 
   return {
     id: slice.id,
@@ -165,7 +163,10 @@ export async function readModuleMap(ids: string[]): Promise<Map<string, string[]
  *   1. 规格的「前置 / Prerequisites」章节（真源）
  *   2. `--depends-on <id>=<dep>`（临时覆盖）
  */
-export async function readDependencies(ids: string[], cliArgs: string[] = []): Promise<Map<string, string[]>> {
+export async function readDependencies(
+  ids: string[],
+  cliArgs: string[] = [],
+): Promise<Map<string, string[]>> {
   const deps = new Map<string, string[]>();
 
   for (const id of ids) {

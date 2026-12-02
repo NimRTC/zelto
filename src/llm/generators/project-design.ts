@@ -1,8 +1,8 @@
 // Project design generator — calls LLM to reverse-engineer design from project map
 
-import type { LlmAdapter } from '../../core/ports/llm.js';
 import { parseDesignModules } from '../../core/design/parse.js';
 import type { DesignDoc } from '../../core/design/types.js';
+import type { LlmAdapter } from '../../core/ports/llm.js';
 import type { ProjectMap, ProjectModule } from '../../core/project/types.js';
 import { PROJECT_DESIGN_PROMPT } from '../prompts/project-design.js';
 
@@ -12,12 +12,20 @@ import { PROJECT_DESIGN_PROMPT } from '../prompts/project-design.js';
  */
 function truncateProjectMap(projectMap: ProjectMap, maxFilesPerModule = 5): ProjectMap {
   const truncateModule = (mod: ProjectModule): ProjectModule => {
-    const files = mod.files.length > maxFilesPerModule
-      ? [...mod.files.slice(0, maxFilesPerModule), `… and ${mod.files.length - maxFilesPerModule} more files`]
-      : mod.files;
-    const testFiles = mod.testFiles.length > maxFilesPerModule
-      ? [...mod.testFiles.slice(0, maxFilesPerModule), `… and ${mod.testFiles.length - maxFilesPerModule} more test files`]
-      : mod.testFiles;
+    const files =
+      mod.files.length > maxFilesPerModule
+        ? [
+            ...mod.files.slice(0, maxFilesPerModule),
+            `… and ${mod.files.length - maxFilesPerModule} more files`,
+          ]
+        : mod.files;
+    const testFiles =
+      mod.testFiles.length > maxFilesPerModule
+        ? [
+            ...mod.testFiles.slice(0, maxFilesPerModule),
+            `… and ${mod.testFiles.length - maxFilesPerModule} more test files`,
+          ]
+        : mod.testFiles;
     return {
       ...mod,
       files,

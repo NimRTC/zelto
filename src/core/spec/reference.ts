@@ -51,11 +51,28 @@ const REFERENCE_SECTION = /参考|引用|参照|reference|refer/i;
  */
 const REFERENCE_PHRASES = [
   // 中文
-  '对应', '参见', '详见', '依据', '摘自', '出自', '来源于', '需求出自',
-  '格式见', '定义见', '遵循', '参照', '出自于',
+  '对应',
+  '参见',
+  '详见',
+  '依据',
+  '摘自',
+  '出自',
+  '来源于',
+  '需求出自',
+  '格式见',
+  '定义见',
+  '遵循',
+  '参照',
+  '出自于',
   // 英文
-  'see ', 'refer to', 'reference', 'per ', 'according to', 'as defined in',
-  'described in', 'based on',
+  'see ',
+  'refer to',
+  'reference',
+  'per ',
+  'according to',
+  'as defined in',
+  'described in',
+  'based on',
 ];
 
 /**
@@ -67,11 +84,28 @@ const REFERENCE_PHRASES = [
  */
 const READONLY_PHRASES = [
   // 中文
-  '不改动', '不修改', '不要改', '不得改', '不许改', '保持原样', '保持不变',
-  '原样保留', '只读', '不改', '复制自', '派生自',
+  '不改动',
+  '不修改',
+  '不要改',
+  '不得改',
+  '不许改',
+  '保持原样',
+  '保持不变',
+  '原样保留',
+  '只读',
+  '不改',
+  '复制自',
+  '派生自',
   // 英文
-  'do not modify', "don't modify", 'do not change', "don't change",
-  'read-only', 'readonly', 'leave unchanged', 'copy from', 'forked from',
+  'do not modify',
+  "don't modify",
+  'do not change',
+  "don't change",
+  'read-only',
+  'readonly',
+  'leave unchanged',
+  'copy from',
+  'forked from',
   // 「fork X 出 Y」—— X 是**被复制**的源，不是被改的
   'fork',
 ];
@@ -111,7 +145,8 @@ function looksLikeCommand(candidate: string): boolean {
 }
 // 路径段允许非 ASCII 字母 —— 中文目录名（`docs/其它.md`）是真实存在的，
 // 只认 ASCII 会让含中文的路径既不被识别为「提到」也不被识别为「引用」。
-const INLINE_PATH = /(?<![/:\\\w.])([\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)*\.[A-Za-z0-9]{1,6})(?![A-Za-z0-9_.-])/gu;
+const INLINE_PATH =
+  /(?<![/:\\\w.])([\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)*\.[A-Za-z0-9]{1,6})(?![A-Za-z0-9_.-])/gu;
 
 /**
  * 一个候选是不是「文档类路径」。
@@ -169,7 +204,7 @@ function asAnyPath(candidate: string): string | null {
 
 /** 候选的通用清洗：去 glob / URL / 绝对路径 / 尾部标点。 */
 function cleanCandidate(candidate: string): string | null {
-  let cleaned = candidate
+  const cleaned = candidate
     .replace(/[.,;:，。；：)\]】」』]+$/, '')
     .replace(/[（(【「『].*$/, '')
     .trim();
@@ -254,7 +289,8 @@ const SCOPE_BOUNDARY = /[。！？]/;
  *   （多认 = 漏豁免 = 报出来让人补一句「只读」，代价是几分钟；
  *   少认 = 漏报 = agent 撞守卫，代价是几小时）。
  */
-const SCOPE_RESET = /但要改|但需改|但需要改|要修改|需要修改|需要改|要改|将要改|改为|修改为|但|但是|然而|不过|而是|但要|\bbut\b|\bhowever\b|\binstead\b/i;
+const SCOPE_RESET =
+  /但要改|但需改|但需要改|要修改|需要修改|需要改|要改|将要改|改为|修改为|但|但是|然而|不过|而是|但要|\bbut\b|\bhowever\b|\binstead\b/i;
 
 /**
  * 一行里的某个位置之前，**同一个列表条目内**有没有只读标记。
@@ -308,8 +344,9 @@ function hasReadonlyScopeInItem(line: string, index: number): boolean {
 function lastResetIndex(text: string): number {
   let last = -1;
   const re = new RegExp(SCOPE_RESET.source, 'gi');
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
+  for (;;) {
+    const m = re.exec(text);
+    if (m === null) break;
     last = m.index;
   }
   return last;
@@ -324,8 +361,9 @@ function lastResetIndex(text: string): number {
 function findItemStart(textBefore: string): number {
   const listItem = /(?:^|\s)(?:[-*+]\s+|\d+[.)]\s+)/g;
   let last = -1;
-  let m: RegExpExecArray | null;
-  while ((m = listItem.exec(textBefore)) !== null) {
+  for (;;) {
+    const m = listItem.exec(textBefore);
+    if (m === null) break;
     last = m.index;
   }
   return last === -1 ? 0 : last + 1;
@@ -434,8 +472,9 @@ function candidatesWithIndex(line: string): { candidate: string; index: number }
   const seen = new Set<string>();
 
   BACKTICKED.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = BACKTICKED.exec(line)) !== null) {
+  for (;;) {
+    const m = BACKTICKED.exec(line);
+    if (m === null) break;
     const candidate = m[1].trim();
     // 命令行 / 短语不是路径（ZD-006）
     if (looksLikeCommand(candidate)) continue;
@@ -445,7 +484,9 @@ function candidatesWithIndex(line: string): { candidate: string; index: number }
   }
 
   INLINE_PATH.lastIndex = 0;
-  while ((m = INLINE_PATH.exec(line)) !== null) {
+  for (;;) {
+    const m = INLINE_PATH.exec(line);
+    if (m === null) break;
     const candidate = m[1];
     if (seen.has(candidate)) continue;
     seen.add(candidate);

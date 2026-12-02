@@ -2,41 +2,64 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Scheduler } from '../../core/sched/engine.js';
+import {
+  classifyLivenessAsync,
+  lastOutputLine,
+  readEventProgress,
+  readRecoveries,
+  readSessionLiveness,
+  readSliceLivenessRecord,
+} from '../../core/activity/index.js';
+import { AuditTrail } from '../../core/audit/trail.js';
 // ADR-086：续跑编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
 import { resumeSlice } from '../../core/lifecycle/resume.js';
-import { isSliceStalled, findDeadSlices, findOrphanShells, reapDeadSlices } from '../../core/stall/index.js';
+import { MetricsCollector } from '../../core/metrics/collector.js';
+import { PENDING_SECTION_TITLE } from '../../core/pending/index.js';
+import { Scheduler } from '../../core/sched/engine.js';
+import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
+import type { SliceData } from '../../core/slice/store.js';
+import {
+  findDeadSlices,
+  findOrphanShells,
+  isSliceStalled,
+  reapDeadSlices,
+} from '../../core/stall/index.js';
+import { colors, formatSection, formatWarning } from '../color.js';
+import { writeOutput } from '../output.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { VERSION } from '../version.js';
+import {
+  COMMAND_CATALOG,
+  type CommandInfo,
+  ESSENTIAL_GROUPS,
+  groupCommandIndex,
+  paramListOf,
+  usageOf,
+} from './catalog.js';
+import {
+  collectCompletedSummary,
+  DELIVERY_ORDER,
+  deliveryLabel,
+  deliverySummaryLine,
+} from './completed-slices.js';
 // ADR-124 修法三：`stall --reap` 收尾的是**两个目录**里全部 running 记录
 // （会话 + 任务）—— 守卫读的是同一份记录来源，两处不许分叉。
 import { closeRunningRecord, readRunningRecordFiles } from './orphan-records.js';
 import {
-  classifyLivenessAsync,
-  readSessionLiveness,
-  readSliceLivenessRecord,
-  readRecoveries,
-  lastOutputLine,
-  readEventProgress,
-} from '../../core/activity/index.js';
-import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
-import type { SliceData } from '../../core/slice/store.js';
-import { AuditTrail } from '../../core/audit/trail.js';
-import { MetricsCollector } from '../../core/metrics/collector.js';
-import { register } from './shared.js';
-import { store, events, ZELTO_DIR, SLICES_DIR, EVENTS_DIR, loadPolicyConfig, loadConfig } from './shared.js';
-import { collectPlanningDrafts, draftConfirmCommand, draftShowCommand } from './planning-drafts.js';
-import { collectGroupedPending, collectRankedPending, type PendingItem } from './pending-actions.js';
-import { PENDING_SECTION_TITLE } from '../../core/pending/index.js';
+  collectGroupedPending,
+  collectRankedPending,
+  type PendingItem,
+} from './pending-actions.js';
+import { collectPlanningDrafts } from './planning-drafts.js';
 import {
-  collectCompletedSummary,
-  deliveryLabel,
-  deliverySummaryLine,
-  DELIVERY_ORDER,
-} from './completed-slices.js';
-import { commandsByGroup, findCommand, usageOf, groupCommandIndex, paramListOf, ESSENTIAL_GROUPS, COMMAND_CATALOG, COMMAND_GROUPS, type CommandInfo } from './catalog.js';
-import { colors, formatSection, formatKeyValue, formatWarning } from '../color.js';
-import { getDefaultFormatter } from '../output-formatter.js';
-import { VERSION } from '../version.js';
-import { writeOutput } from '../output.js';
+  EVENTS_DIR,
+  events,
+  loadConfig,
+  loadPolicyConfig,
+  register,
+  store,
+  ZELTO_DIR,
+} from './shared.js';
 
 // ─── next ────────────────────────────────────────────────────────────────────
 
@@ -109,7 +132,9 @@ register('suggest', async () => {
       try {
         const s = await store.read(id);
         stateCounts[s.state] = (stateCounts[s.state] ?? 0) + 1;
-      } catch { /* skip */ }
+      } catch {
+        /* skip */
+      }
     }
 
     console.log(formatSection('Project Overview'));
@@ -168,7 +193,9 @@ register('suggest', async () => {
 
   if (!suggested) {
     console.log(`  ${colors.green('All slices are up to date!')}`);
-    console.log(`  ${colors.dim('Next: run')} ${colors.cyan('zelto next')} ${colors.dim('or check pipeline status:')} ${colors.cyan('zelto pipeline status')}`);
+    console.log(
+      `  ${colors.dim('Next: run')} ${colors.cyan('zelto next')} ${colors.dim('or check pipeline status:')} ${colors.cyan('zelto pipeline status')}`,
+    );
   }
 
   // Check for project-level items
@@ -190,7 +217,9 @@ register('init', async (args) => {
 
   if (existsSync(ZELTO_DIR) && !doForce) {
     console.log(`zelto init — ⚠️  .zelto/ already exists.`);
-    console.log(`  Use --force to reinitialize (will re-scan project and regenerate config/policy).`);
+    console.log(
+      `  Use --force to reinitialize (will re-scan project and regenerate config/policy).`,
+    );
     return 0;
   }
 
@@ -211,7 +240,11 @@ register('init', async (args) => {
   }
 
   // Initialize governance (config.yaml + policy.yaml)
-  const result = await initializeProject(projectMap, { autoDetect: true, policyTemplate: 'default' }, { events });
+  const result = await initializeProject(
+    projectMap,
+    { autoDetect: true, policyTemplate: 'default' },
+    { events },
+  );
   created += result.created.length;
 
   if (created === 0) {
@@ -249,7 +282,9 @@ register('init', async (args) => {
   if (createdBaselines.length > 0) {
     console.log(`  ✅ 基线切片 ${createdBaselines.length} 片 —— 现有代码已登记为追溯链的起点`);
     for (const plan of createdBaselines) {
-      console.log(`     · ${plan.id} — ${plan.moduleName === '.' ? '项目根目录' : plan.moduleName}`);
+      console.log(
+        `     · ${plan.id} — ${plan.moduleName === '.' ? '项目根目录' : plan.moduleName}`,
+      );
     }
   }
 
@@ -268,7 +303,9 @@ register('init', async (args) => {
       const specPath = slice.spec.path;
       const specDir = specPath.substring(0, specPath.lastIndexOf('/'));
       if (!existsSync(specDir)) mkdirSync(specDir, { recursive: true });
-      writeFileSync(specPath, `# Example: Hello World
+      writeFileSync(
+        specPath,
+        `# Example: Hello World
 
 ## Purpose
 An example slice to demonstrate zelto's workflow.
@@ -283,7 +320,9 @@ An example slice to demonstrate zelto's workflow.
 
 ## Notes
 This is an example. Replace with your actual slice.
-`, 'utf-8');
+`,
+        'utf-8',
+      );
       console.log(`  ✅ Example spec written: ${specPath}`);
     } else {
       console.log(`  ℹ️  Example slice already exists`);
@@ -298,10 +337,11 @@ This is an example. Replace with your actual slice.
       console.log(`\n  Installing git hooks (${scope.reason})...`);
       const { execSync } = await import('node:child_process');
       try {
-        execSync(
-          `node "${join(process.cwd(), 'dist', 'cli', 'index.js')}" hook --install`,
-          { cwd: process.cwd(), timeout: 15000, stdio: 'pipe' },
-        );
+        execSync(`node "${join(process.cwd(), 'dist', 'cli', 'index.js')}" hook --install`, {
+          cwd: process.cwd(),
+          timeout: 15000,
+          stdio: 'pipe',
+        });
       } catch {
         // Hook install may fail if dist/ not built yet — non-fatal
         console.log(`  ℹ️  Auto-install hooks skipped. Run "zelto hook --install" manually.`);
@@ -324,7 +364,9 @@ register('summary', async () => {
   let pkg: Record<string, unknown> = {};
   try {
     pkg = JSON.parse(readFileSync('package.json', 'utf-8'));
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   const name = (pkg.name as string) ?? 'zelto';
   const version = (pkg.version as string) ?? '?';
@@ -341,7 +383,9 @@ register('summary', async () => {
     const { execSync } = await import('node:child_process');
     const status = execSync('git status --porcelain', { encoding: 'utf-8', timeout: 3000 });
     gitDirty = status.trim().length > 0;
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   const coreModules: string[] = [];
   if (existsSync('src/core')) {
@@ -393,7 +437,9 @@ register('summary', async () => {
     try {
       const s = await store.read(id);
       sliceStates[s.state] = (sliceStates[s.state] ?? 0) + 1;
-    } catch { /* skip */ }
+    } catch {
+      /* skip */
+    }
   }
 
   f.out(`  Slices:     ${sliceList.length}`);
@@ -420,12 +466,24 @@ register('summary', async () => {
       let cycleCount = 0;
       let totalStalls = 0;
       for (const m of report.metrics) {
-        if (m.name === 'rework_rate') { totalRework += m.value; reworkCount++; }
-        else if (m.name === 'cycle_time') { totalCycle += m.value; cycleCount++; }
-        else if (m.name === 'stall_counts') { totalStalls += m.value; }
+        if (m.name === 'rework_rate') {
+          totalRework += m.value;
+          reworkCount++;
+        } else if (m.name === 'cycle_time') {
+          totalCycle += m.value;
+          cycleCount++;
+        } else if (m.name === 'stall_counts') {
+          totalStalls += m.value;
+        }
       }
-      reworkLine = reworkCount > 0 ? `    Rework rate:  ${(totalRework / reworkCount).toFixed(2)} avg` : '    Rework rate:  (no data)';
-      cycleLine = cycleCount > 0 ? `    Avg cycle:    ${(totalCycle / cycleCount).toFixed(0)}s` : '    Avg cycle:    (no data)';
+      reworkLine =
+        reworkCount > 0
+          ? `    Rework rate:  ${(totalRework / reworkCount).toFixed(2)} avg`
+          : '    Rework rate:  (no data)';
+      cycleLine =
+        cycleCount > 0
+          ? `    Avg cycle:    ${(totalCycle / cycleCount).toFixed(0)}s`
+          : '    Avg cycle:    (no data)';
       stallLine = `    Total stalls: ${totalStalls}`;
 
       const audit = new AuditTrail(events);
@@ -437,7 +495,9 @@ register('summary', async () => {
             const last = auditReport.entries[auditReport.entries.length - 1];
             sliceSummaries.push(`${id}: ${last.eventType}`);
           }
-        } catch { /* skip */ }
+        } catch {
+          /* skip */
+        }
       }
       f.out(``);
       f.out(`  Audit & Metrics:`);
@@ -479,7 +539,9 @@ register('events', async (args) => {
     const sliceExists = await store.exists(id);
     if (!sliceExists) {
       if (isJson) {
-        writeOutput({ sliceId: id, error: `Slice "${id}" not found`, events: [] }, undefined, { json: true });
+        writeOutput({ sliceId: id, error: `Slice "${id}" not found`, events: [] }, undefined, {
+          json: true,
+        });
       } else {
         f.out(`Slice "${id}" not found.`);
       }
@@ -528,7 +590,7 @@ register('events', async (args) => {
       }
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const _msg = err instanceof Error ? err.message : String(err);
     if (isJson) {
       writeOutput({ sliceId: id, error: String(err), events: [] }, undefined, { json: true });
     } else {
@@ -575,9 +637,7 @@ export function renderL1Overview(
   opts: { all?: boolean } = {},
 ): string {
   const showAll = opts.all === true;
-  const groups = showAll
-    ? groupCommandIndex(catalog).groups
-    : [...ESSENTIAL_GROUPS];
+  const groups = showAll ? groupCommandIndex(catalog).groups : [...ESSENTIAL_GROUPS];
   const lines: string[] = [];
   lines.push('');
   lines.push(colors.bold('zelto — AI Programming Cockpit'));
@@ -608,7 +668,11 @@ export function renderL1Overview(
   if (!showAll) {
     lines.push(colors.dim('Run "zelto help --all" for all groups and parameters.'));
   }
-  lines.push(colors.dim('Run "zelto help <command>" for command help, "zelto help <command> <param>" for parameter help.'));
+  lines.push(
+    colors.dim(
+      'Run "zelto help <command>" for command help, "zelto help <command> <param>" for parameter help.',
+    ),
+  );
   lines.push(colors.dim('Use ".." to go up, "top" to return to overview.'));
   lines.push('');
   lines.push(colors.cyan('示例:'));
@@ -739,7 +803,12 @@ export function resolveHelpPath(
       return { level: 'L3', group: a, command: b, param: c };
     }
     if (isCmd(a)) {
-      return { level: 'L2', command: a, group: idx.byCommand[a].group, error: `未知定位路径: ${segments.join('/')}` };
+      return {
+        level: 'L2',
+        command: a,
+        group: idx.byCommand[a].group,
+        error: `未知定位路径: ${segments.join('/')}`,
+      };
     }
     return { level: 'L1', error: `未知定位路径: ${segments.join('/')}` };
   }
@@ -815,7 +884,9 @@ register('help', async (args) => {
   // 注：历史行为未知命令退出 1；v3 规格要求退出 0（提示而非失败），此处按规格走。
   const hint = resolved.error ?? `未知定位路径: ${segments.join('/')}`;
   console.log(`${hint}`);
-  console.log('用法: zelto help [--all] [<command> [<param>]]，或 zelto help <group>/<command>/<param>；.. 返回上层，top 回顶层。');
+  console.log(
+    '用法: zelto help [--all] [<command> [<param>]]，或 zelto help <group>/<command>/<param>；.. 返回上层，top 回顶层。',
+  );
   return 0;
 });
 // ─── completion ──────────────────────────────────────────────────────────────
@@ -859,7 +930,11 @@ register('reservation', async (args) => {
  * 这条命令只把状态掰回「可跑」，不动停机分类，也不碰预约 ——
  * 停机这件事本身仍然成立，人还是得逐片 `zelto resume` 走正式流程。
  */
-async function reapDeadSlicesCommand(options: { isJson: boolean; dryRun: boolean; only?: string }): Promise<number> {
+async function reapDeadSlicesCommand(options: {
+  isJson: boolean;
+  dryRun: boolean;
+  only?: string;
+}): Promise<number> {
   const allIds = options.only ? [options.only] : await store.list();
   const slices: SliceData[] = [];
   for (const sid of allIds) {
@@ -904,7 +979,9 @@ async function reapDeadSlicesCommand(options: { isJson: boolean; dryRun: boolean
   if (dead.length > 0) {
     console.log(`死切片（卡在 running，agent 已停机）：${dead.length} 个`);
     for (const d of dead) {
-      console.log(`  ${d.sliceId.padEnd(20)} ${d.stallClass.padEnd(25)} ${d.lastRunAt ?? '(无运行记录)'}`);
+      console.log(
+        `  ${d.sliceId.padEnd(20)} ${d.stallClass.padEnd(25)} ${d.lastRunAt ?? '(无运行记录)'}`,
+      );
     }
   }
   if (orphans.length > 0) {
@@ -912,7 +989,11 @@ async function reapDeadSlicesCommand(options: { isJson: boolean; dryRun: boolean
     console.log(`空壳切片（卡在 running，无停机分类，但现场无人在管）：${orphans.length} 个`);
     for (const o of orphans) {
       const badge = o.liveness.state === 'dead' ? '💀 dead' : '⚠️ stale';
-      const wd = o.escalated ? '（已上报）' : o.recoveries > 0 ? `（自愈过 ${o.recoveries} 次）` : '';
+      const wd = o.escalated
+        ? '（已上报）'
+        : o.recoveries > 0
+          ? `（自愈过 ${o.recoveries} 次）`
+          : '';
       console.log(`  ${o.sliceId.padEnd(20)} ${badge.padEnd(10)} ${o.liveness.reason}${wd}`);
     }
   }
@@ -934,9 +1015,10 @@ async function reapDeadSlicesCommand(options: { isJson: boolean; dryRun: boolean
   console.log(`↩️  已清理 ${reaped.length} 个死切片（running → frozen）`);
   for (const r of reaped) {
     if (r.reverted) {
-      const note = r.stallClass === 'orphan_shell'
-        ? '（原为空壳，无停机分类）'
-        : `（stall: ${r.stallClass} 保留）`;
+      const note =
+        r.stallClass === 'orphan_shell'
+          ? '（原为空壳，无停机分类）'
+          : `（stall: ${r.stallClass} 保留）`;
       console.log(`  ${r.sliceId}: ${r.from} → ${r.to}${note}`);
     } else {
       console.log(`  ${r.sliceId}: 状态未变（${r.from}），已记录事件`);
@@ -1029,14 +1111,28 @@ register('stall', async (args) => {
         const projectRoot = process.cwd();
         const record = readSliceLivenessRecord(projectRoot, id);
         const live = await classifyLivenessAsync(record, { isProcessAlive, isProcessTreeAlive });
-        const badge = live.state === 'active' ? '🔄 active' : live.state === 'stale' ? '⚠️ stale（可疑）' : live.state === 'dead' ? '💀 dead（进程已死）' : live.state;
+        const badge =
+          live.state === 'active'
+            ? '🔄 active'
+            : live.state === 'stale'
+              ? '⚠️ stale（可疑）'
+              : live.state === 'dead'
+                ? '💀 dead（进程已死）'
+                : live.state;
         console.log(`Liveness: ${badge} · ${live.reason}`);
         if (slice.state === 'running' && live.state === 'dead') {
-          console.log(`看门狗：  这一轮已经没有进程在管 —— 前台运行中会被当场退回 frozen；手动清：zelto stall --reap`);
+          console.log(
+            `看门狗：  这一轮已经没有进程在管 —— 前台运行中会被当场退回 frozen；手动清：zelto stall --reap`,
+          );
         }
         const rec = readRecoveries(projectRoot, id);
-        if (rec.count > 0) console.log(`看门狗：  已自愈 ${rec.count} 次${rec.escalated ? '（已上报，需人看现场）' : ''}${rec.lastReason ? `，上次：${rec.lastReason}` : ''}`);
-      } catch { /* 不阻断展示 */ }
+        if (rec.count > 0)
+          console.log(
+            `看门狗：  已自愈 ${rec.count} 次${rec.escalated ? '（已上报，需人看现场）' : ''}${rec.lastReason ? `，上次：${rec.lastReason}` : ''}`,
+          );
+      } catch {
+        /* 不阻断展示 */
+      }
       if (slice.stall.class) {
         console.log(`Stall class:    ${slice.stall.class}`);
         console.log(`Auto-resolved:  ${slice.stall.autoResolved}`);
@@ -1069,9 +1165,15 @@ register('stall', async (args) => {
       if (!showAutoResolved && isSliceStalled(s)) {
         stalled.push({ id: sid, stallClass: s.stall.class!, autoResolved: s.stall.autoResolved });
       } else if (showAutoResolved && s.stall.autoResolved > 0) {
-        stalled.push({ id: sid, stallClass: s.stall.class ?? '(resolved)', autoResolved: s.stall.autoResolved });
+        stalled.push({
+          id: sid,
+          stallClass: s.stall.class ?? '(resolved)',
+          autoResolved: s.stall.autoResolved,
+        });
       }
-    } catch { /* skip */ }
+    } catch {
+      /* skip */
+    }
   }
 
   if (stalled.length === 0) {
@@ -1079,15 +1181,17 @@ register('stall', async (args) => {
   } else {
     console.log('Stalled slices:');
     for (const s of stalled) {
-      console.log(`  ${s.id.padEnd(20)} ${s.stallClass.padEnd(25)} auto-resolved: ${s.autoResolved}`);
+      console.log(
+        `  ${s.id.padEnd(20)} ${s.stallClass.padEnd(25)} auto-resolved: ${s.autoResolved}`,
+      );
     }
   }
 
   // 死切片 / 空壳单独点出来 —— 它们的状态是 `running`，混在停机列表里看不出
   // 「这个还在卡着、那个只是等着处理」的差别（ADR-053 / D-30）。
-  const loaded = (await Promise.all(
-    (await store.list()).map((sid) => store.read(sid).catch(() => null)),
-  )).filter((s): s is SliceData => s !== null);
+  const loaded = (
+    await Promise.all((await store.list()).map((sid) => store.read(sid).catch(() => null)))
+  ).filter((s): s is SliceData => s !== null);
   const dead = findDeadSlices(loaded);
   const orphans = findOrphanShells(loaded, process.cwd(), isProcessAlive);
 
@@ -1095,7 +1199,9 @@ register('stall', async (args) => {
     console.log('');
     console.log(`死切片（卡在 running，agent 已停机）：${dead.length} 个`);
     for (const d of dead) {
-      console.log(`  ${d.sliceId.padEnd(20)} ${d.stallClass.padEnd(25)} ${d.lastRunAt ?? '(无运行记录)'}`);
+      console.log(
+        `  ${d.sliceId.padEnd(20)} ${d.stallClass.padEnd(25)} ${d.lastRunAt ?? '(无运行记录)'}`,
+      );
     }
     console.log('  清理：zelto stall --reap');
   }
@@ -1133,11 +1239,11 @@ register('resume', async (args) => {
     return 1;
   }
 
-  const scheduler = new Scheduler(store, events, loadPolicyConfig());
+  const _scheduler = new Scheduler(store, events, loadPolicyConfig());
 
   // 重置自动重试预算前，先把当前用量说清楚 —— 人得知道自己在重置什么。
   const before = await store.read(id);
-  const autoResolvedBefore = before.stall.autoResolved;
+  const _autoResolvedBefore = before.stall.autoResolved;
 
   try {
     // ADR-086：续跑编排下沉到 core/lifecycle/resume.ts ——
@@ -1198,9 +1304,15 @@ register('status', async (args) => {
   async function showStatus(): Promise<number> {
     const allIds = await store.list();
     const activeSlices: Array<{
-      id: string; title: string; state: string; runningSince?: string;
-      elapsed?: string; sessionId?: string; exitCode?: number | null;
-      liveness?: string; liveReason?: string;
+      id: string;
+      title: string;
+      state: string;
+      runningSince?: string;
+      elapsed?: string;
+      sessionId?: string;
+      exitCode?: number | null;
+      liveness?: string;
+      liveReason?: string;
     }> = [];
 
     for (const id of allIds) {
@@ -1208,11 +1320,15 @@ register('status', async (args) => {
         const s = await store.read(id);
         if (s.state === 'running') {
           activeSlices.push({
-            id, title: s.title, state: s.state,
+            id,
+            title: s.title,
+            state: s.state,
             runningSince: s.runs.length > 0 ? s.runs[s.runs.length - 1].at : undefined,
           });
         }
-      } catch { /* skip */ }
+      } catch {
+        /* skip */
+      }
     }
 
     // Check session persistence for running sessions —— D-30 被动活性：
@@ -1249,7 +1365,9 @@ register('status', async (args) => {
               });
             }
           }
-        } catch { /* skip unreadable */ }
+        } catch {
+          /* skip unreadable */
+        }
       }
     }
 
@@ -1289,17 +1407,24 @@ register('status', async (args) => {
     f.out(`  ${colors.bold(`Active agent sessions (${activeSlices.length}):`)}`);
     f.out('');
     for (const slice of activeSlices) {
-      const badge = slice.liveness === 'active' ? '🔄 active'
-        : slice.liveness === 'stale' ? '⚠️ stale（可疑）'
-        : slice.liveness === 'dead' ? '💀 dead（进程已死）'
-        : slice.liveness ?? 'running';
+      const badge =
+        slice.liveness === 'active'
+          ? '🔄 active'
+          : slice.liveness === 'stale'
+            ? '⚠️ stale（可疑）'
+            : slice.liveness === 'dead'
+              ? '💀 dead（进程已死）'
+              : (slice.liveness ?? 'running');
       f.out(`  ${colors.cyan(slice.id)}  ${badge}`);
       f.out(`    Title:    ${slice.title}`);
       f.out(`    Status:   ${colors.green('running')} · ${slice.liveReason ?? ''}`);
       try {
         const r = readRecoveries(process.cwd(), slice.id);
-        if (r.count > 0) f.out(`    看门狗：  已自愈 ${r.count} 次${r.escalated ? '（已上报，需人看）' : ''}`);
-      } catch { /* 不阻断展示 */ }
+        if (r.count > 0)
+          f.out(`    看门狗：  已自愈 ${r.count} 次${r.escalated ? '（已上报，需人看）' : ''}`);
+      } catch {
+        /* 不阻断展示 */
+      }
       if (slice.elapsed) {
         f.out(`    Elapsed:  ${slice.elapsed}`);
       }
@@ -1325,9 +1450,7 @@ register('status', async (args) => {
       // 那是运行期间真实存在的进展证据。
       const rec = readSliceLivenessRecord(process.cwd(), slice.id);
       if (rec) {
-        const idle = rec.lastActivityAt
-          ? Date.now() - Date.parse(rec.lastActivityAt)
-          : null;
+        const idle = rec.lastActivityAt ? Date.now() - Date.parse(rec.lastActivityAt) : null;
         if (idle !== null && Number.isFinite(idle)) {
           f.out(`    静默:     ${formatIdleDuration(idle)}没动静`);
         }
@@ -1340,18 +1463,13 @@ register('status', async (args) => {
       } else {
         const eventProgress = readEventProgress(EVENTS_DIR, slice.id);
         if (eventProgress) {
-          const since = Math.max(
-            0,
-            Date.now() - Date.parse(eventProgress.at),
-          );
+          const since = Math.max(0, Date.now() - Date.parse(eventProgress.at));
           f.out(
             `    进展:     ${colors.dim(eventProgress.line.slice(0, 100))}` +
               colors.dim(`（${formatIdleDuration(since)}前）`),
           );
         } else {
-          f.out(
-            `    进展:     ${colors.dim('（暂无输出与事件——agent 可能刚起跑）')}`,
-          );
+          f.out(`    进展:     ${colors.dim('（暂无输出与事件——agent 可能刚起跑）')}`);
         }
       }
 
@@ -1371,7 +1489,9 @@ register('status', async (args) => {
                 }
               }
             }
-          } catch { /* skip */ }
+          } catch {
+            /* skip */
+          }
         }
       }
       f.out('');

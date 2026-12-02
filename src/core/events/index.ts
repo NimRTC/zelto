@@ -1,1 +1,1 @@
-export { EventStream, EVENT_TYPES, type EventEnvelope, type EventType } from './stream.js';
+export { EVENT_TYPES, type EventEnvelope, EventStream, type EventType } from './stream.js';

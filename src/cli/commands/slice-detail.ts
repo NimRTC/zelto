@@ -1,13 +1,13 @@
 // Slice detail command — show single slice details
 // Usage: zelto slice <id> [--json]
 
-import { register, store, events, hashSpecFile, resolveSpecDir } from './shared.js';
-import { getDefaultFormatter } from '../output-formatter.js';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
-import { checkSliceId } from '../../core/slice/store.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import { checkSliceId } from '../../core/slice/store.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { events, hashSpecFile, register, resolveSpecDir, store } from './shared.js';
 
 // ─── slice (detail) ────────────────────────────────────────────────────────
 
@@ -63,7 +63,9 @@ register('slice', async (args) => {
     }
 
     const specHashOk = slice.spec.frozenHash
-      ? (hashSpecFile(slice.spec.path) === slice.spec.frozenHash ? '✅' : '⚠️ changed')
+      ? hashSpecFile(slice.spec.path) === slice.spec.frozenHash
+        ? '✅'
+        : '⚠️ changed'
       : '⬜ not frozen';
     // 边界摘要（ADR-092）：冻结时写的 writes/gateCommands 摘要是否还对得上。
     // null = 未钉边界（老切片），不误报 mismatch。
@@ -73,8 +75,12 @@ register('slice', async (args) => {
     }
 
     const stateIcons: Record<string, string> = {
-      draft: '📝', clarifying: '❓', frozen: '❄️',
-      running: '▶️', completed: '✅', abandoned: '🗑️',
+      draft: '📝',
+      clarifying: '❓',
+      frozen: '❄️',
+      running: '▶️',
+      completed: '✅',
+      abandoned: '🗑️',
     };
 
     f.out(`${stateIcons[slice.state] ?? '📄'} ${slice.id}`);
@@ -109,7 +115,9 @@ register('slice', async (args) => {
     if (slice.runs.length > 0) {
       f.out(`  Runs:      ${slice.runs.length}`);
       for (const run of slice.runs.slice(-3)) {
-        f.out(`    - ${run.at.slice(0, 19).replace('T', ' ')}  ${run.ok ? '✔ ok' : '✘ failed'}${run.exitCode !== null ? ` (exit ${run.exitCode})` : ''}`);
+        f.out(
+          `    - ${run.at.slice(0, 19).replace('T', ' ')}  ${run.ok ? '✔ ok' : '✘ failed'}${run.exitCode !== null ? ` (exit ${run.exitCode})` : ''}`,
+        );
       }
       if (slice.runs.length > 3) f.out(`    ... (${slice.runs.length - 3} more)`);
     }
@@ -149,9 +157,16 @@ function readFieldValue(slice: Awaited<ReturnType<typeof store.read>>, field: st
 }
 
 const SLICE_SETTABLE_FIELDS = new Set([
-  'title', 'traceWaiver', 'writes', 'acceptance.dir',
-  'trace.requirements', 'trace.contracts', 'trace.tests',
-  'baseCommit', 'baseline', 'spec.gateCommands',
+  'title',
+  'traceWaiver',
+  'writes',
+  'acceptance.dir',
+  'trace.requirements',
+  'trace.contracts',
+  'trace.tests',
+  'baseCommit',
+  'baseline',
+  'spec.gateCommands',
 ]);
 
 /**
@@ -182,11 +197,11 @@ function parseArrayField(rawValue: string, field: string): string[] {
     } catch (err) {
       throw new Error(
         `${field} 的值看起来是 JSON 数组，但解析失败：` +
-        `${err instanceof Error ? err.message : String(err)}\n` +
-        `  数组字段收两种格式：JSON 数组（推荐，如 ["src/a/**","src/b/**"]）` +
-        `或逗号分隔（src/a/**,src/b/**）。\n` +
-        `  以 "[" 开头一律按 JSON 解析，解析失败**不会**退回逗号分隔 —— ` +
-        `那样会把「JSON 写错了」变成「写集里多了几个奇怪条目」（同一个病）。`,
+          `${err instanceof Error ? err.message : String(err)}\n` +
+          `  数组字段收两种格式：JSON 数组（推荐，如 ["src/a/**","src/b/**"]）` +
+          `或逗号分隔（src/a/**,src/b/**）。\n` +
+          `  以 "[" 开头一律按 JSON 解析，解析失败**不会**退回逗号分隔 —— ` +
+          `那样会把「JSON 写错了」变成「写集里多了几个奇怪条目」（同一个病）。`,
       );
     }
     if (!Array.isArray(parsed)) {
@@ -204,7 +219,10 @@ function parseArrayField(rawValue: string, field: string): string[] {
   }
 
   // 兜底：逗号分隔（历史格式）
-  return trimmed.split(',').map((v) => v.trim()).filter(Boolean);
+  return trimmed
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean);
 }
 
 register('set', async (args) => {
@@ -225,7 +243,9 @@ register('set', async (args) => {
     // 而 help 里只列字段名的话，下一个人还是会猜 ——
     // 猜错的那一次，zelto 会**静默**把写集写坏（带方括号的垃圾条目，
     // 覆盖不到任何路径，也不报错）。「不说 = 让人猜」在这里是有代价的。
-    f.out('Array fields (writes, trace.requirements, trace.contracts, trace.tests, spec.gateCommands)');
+    f.out(
+      'Array fields (writes, trace.requirements, trace.contracts, trace.tests, spec.gateCommands)',
+    );
     f.out('  accept TWO formats:');
     f.out('    JSON array     --value \'["src/a/**","src/b/**"]\'   (preferred — unambiguous)');
     f.out('    comma-separated --value "src/a/**,src/b/**"            (legacy, still supported)');
@@ -296,7 +316,12 @@ register('set', async (args) => {
     const beforeValue = readFieldValue(slice, field);
 
     // Parse value: comma-separated for array fields, boolean for boolean fields
-    if (field === 'writes' || field === 'trace.requirements' || field === 'trace.contracts' || field === 'trace.tests') {
+    if (
+      field === 'writes' ||
+      field === 'trace.requirements' ||
+      field === 'trace.contracts' ||
+      field === 'trace.tests'
+    ) {
       // ZD-022：数组字段**两种格式都收** —— 逗号分隔 与 JSON 数组。
       //
       // 病灶：只支持逗号分隔时，用户喂 JSON 数组串
@@ -323,8 +348,7 @@ register('set', async (args) => {
             seen.add(v);
             return true;
           });
-      }
-      else if (field === 'trace.requirements') slice.trace.requirements = values;
+      } else if (field === 'trace.requirements') slice.trace.requirements = values;
       else if (field === 'trace.contracts') slice.trace.contracts = values;
       else if (field === 'trace.tests') slice.trace.tests = values;
     } else if (field === 'baseline') {
@@ -370,7 +394,7 @@ register('set', async (args) => {
       } catch (err) {
         throw new Error(
           `门禁命令格式应为 JSON 数组，如 [{"name":"build","run":"cmake --build build"}]：` +
-          `${err instanceof Error ? err.message : String(err)}`,
+            `${err instanceof Error ? err.message : String(err)}`,
         );
       }
       slice.spec.gateCommands = parsed;
@@ -381,10 +405,7 @@ register('set', async (args) => {
     // ADR-082：目标字段没变 = 失败 —— 不能报「✅ Updated」，也不能写成功事件。
     const afterValue = readFieldValue(slice, field);
     if (JSON.stringify(beforeValue) === JSON.stringify(afterValue)) {
-      f.error(
-        'NO_CHANGE',
-        `切片 "${id}" 的 ${field} 已经是这个值 —— 没有任何改动，未写入。`,
-      );
+      f.error('NO_CHANGE', `切片 "${id}" 的 ${field} 已经是这个值 —— 没有任何改动，未写入。`);
       return 1;
     }
 
@@ -400,7 +421,10 @@ register('set', async (args) => {
     }
 
     await events.append(id, 'spec.drafted', 'cli', {
-      sliceId: id, field, fromValue: prevState, action: 'slice.set',
+      sliceId: id,
+      field,
+      fromValue: prevState,
+      action: 'slice.set',
     });
 
     if (boundaryChanged) {
@@ -454,7 +478,10 @@ function generateSpecTemplate(id: string, title: string): string {
 
 // ─── slice create ──────────────────────────────────────────────────────────
 
-async function handleSliceCreate(args: string[], f: ReturnType<typeof getDefaultFormatter>): Promise<number> {
+async function handleSliceCreate(
+  args: string[],
+  f: ReturnType<typeof getDefaultFormatter>,
+): Promise<number> {
   const id = args[0];
   if (!id || id === '--help' || id === '-h') {
     f.error('USAGE', 'Usage: zelto slice create <id> [--title <title>]');
@@ -500,7 +527,10 @@ async function handleSliceCreate(args: string[], f: ReturnType<typeof getDefault
 
 const REQUIRED_SPEC_SECTIONS = ['## 目的', '## 范围', '## 验收标准', '## 风险'];
 
-async function handleSliceValidate(args: string[], f: ReturnType<typeof getDefaultFormatter>): Promise<number> {
+async function handleSliceValidate(
+  args: string[],
+  f: ReturnType<typeof getDefaultFormatter>,
+): Promise<number> {
   const id = args[0];
   if (!id || id === '--help' || id === '-h') {
     f.error('USAGE', 'Usage: zelto slice validate <id>');
@@ -544,7 +574,10 @@ function validateSpecContent(id: string, content: string): string[] {
   const errors: string[] = [];
 
   // Check # Slice: <id> header
-  if (!content.includes(`# Slice: ${id}`) && !content.includes(`# Slice: ${id.replace(/-/g, ' ')}`)) {
+  if (
+    !content.includes(`# Slice: ${id}`) &&
+    !content.includes(`# Slice: ${id.replace(/-/g, ' ')}`)
+  ) {
     errors.push(`Missing or mismatched "# Slice: ${id}" header`);
   }
 
@@ -623,8 +656,10 @@ function parseFrontmatter(content: string): Record<string, string> | null {
     const key = trimmed.slice(0, sepIdx).trim();
     let value = trimmed.slice(sepIdx + 1).trim();
     // Strip surrounding quotes
-    if ((value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'"))) {
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
       value = value.slice(1, -1);
     }
     if (key) result[key] = value;
@@ -638,7 +673,10 @@ function parseFrontmatter(content: string): Record<string, string> | null {
  * Usage: zelto slice version <id>
  * Output: <id> v<version>
  */
-async function handleSliceVersion(args: string[], f: ReturnType<typeof getDefaultFormatter>): Promise<number> {
+async function handleSliceVersion(
+  args: string[],
+  f: ReturnType<typeof getDefaultFormatter>,
+): Promise<number> {
   const [id] = args;
 
   if (!id || id === '--help' || id === '-h') {
@@ -657,7 +695,7 @@ async function handleSliceVersion(args: string[], f: ReturnType<typeof getDefaul
   const content = readFileSync(specPath, 'utf-8');
   const frontmatter = parseFrontmatter(content);
 
-  if (!frontmatter || !frontmatter.version) {
+  if (!frontmatter?.version) {
     f.error('NO_VERSION', `slice ${id} has no version`);
     return 1;
   }

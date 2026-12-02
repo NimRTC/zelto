@@ -140,9 +140,7 @@ export function detectUsageLimit(output: string | null | undefined): UsageLimitS
   const resetAt = resetMatch ? normalizeResetAt(resetMatch[1]) : null;
 
   const retryMatch = RETRY_AFTER_PATTERN.exec(text);
-  const retryAfterSec = retryMatch
-    ? toSeconds(Number(retryMatch[1]), retryMatch[2])
-    : null;
+  const retryAfterSec = retryMatch ? toSeconds(Number(retryMatch[1]), retryMatch[2]) : null;
 
   return {
     isUsageLimit: true,

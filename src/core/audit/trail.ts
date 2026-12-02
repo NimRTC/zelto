@@ -1,7 +1,7 @@
 // Audit trail — generates human-readable audit from event streams
 // C4: every action writes append-only events — audit reads them
 
-import type { EventStream, EventEnvelope, EventType } from '../events/stream.js';
+import type { EventEnvelope, EventStream, EventType } from '../events/stream.js';
 
 export interface AuditEntry {
   seq: number;
@@ -36,22 +36,21 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Baseline registered: ${String(e.payload?.module ?? '?')} (${String(
       e.payload?.fileCount ?? 0,
     )} file(s)) — ${String(e.payload?.reason ?? '现状登记')}`,
-  'slice.drift_detected': (e) =>
-    `Drift detected: ${String(e.payload?.reason ?? 'unknown reason')}`,
+  'slice.drift_detected': (e) => `Drift detected: ${String(e.payload?.reason ?? 'unknown reason')}`,
   'slice.hotfix': (e) =>
     `Hotfix applied (gate skipped, auto-approved) in ${String(e.payload?.elapsed ?? '?')}s: ${String(e.payload?.note ?? '')}`,
   'project.policy_migrated': (e) => {
-    const migrations = Array.isArray(e.payload?.migrations) ? (e.payload.migrations as Array<Record<string, unknown>>) : [];
+    const migrations = Array.isArray(e.payload?.migrations)
+      ? (e.payload.migrations as Array<Record<string, unknown>>)
+      : [];
     const files = migrations.map((m) => String(m.file ?? '?')).join(', ');
     return `Policy migrated (${migrations.length} file(s)): ${files || '?'}`;
   },
   'spec.drafted': () => 'Spec drafted',
   'spec.checked': () => 'Spec checked',
   'spec.frozen': () => 'Spec frozen',
-  'clarify.question': (e) =>
-    `Question asked: ${String(e.payload?.text ?? '')}`,
-  'clarify.answer': (e) =>
-    `Question answered: ${String(e.payload?.answer ?? '')}`,
+  'clarify.question': (e) => `Question asked: ${String(e.payload?.text ?? '')}`,
+  'clarify.answer': (e) => `Question answered: ${String(e.payload?.answer ?? '')}`,
   'run.started': () => 'Run started',
   'run.resumed': () => 'Run resumed',
   'run.stalled': (e) =>
@@ -75,26 +74,21 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Write reservation acquired for ${String(e.payload?.writes ? (e.payload.writes as string[]).join(', ') : '')}`,
   'reservation.released': (e) =>
     `Write reservation released for ${String(e.payload?.writes ? (e.payload.writes as string[]).join(', ') : '')}`,
-  'gate.executed': (e) =>
-    `Gate executed: ${String(e.payload?.commandCount ?? '?')} commands`,
+  'gate.executed': (e) => `Gate executed: ${String(e.payload?.commandCount ?? '?')} commands`,
   'gate.result': (e) =>
     `Gate result: ${String(e.payload?.passed ? 'PASSED' : 'FAILED')} (${String(e.payload?.totalDurationMs ?? '?')}ms)`,
   'gate.retry': (e) =>
     `Gate retry #${String(e.payload?.attempt ?? '?')} for ${String(e.payload?.command ?? '')}`,
-  'stall.classified': (e) =>
-    `Stall classified: ${String(e.payload?.class ?? '')}`,
+  'stall.classified': (e) => `Stall classified: ${String(e.payload?.class ?? '')}`,
   'question.raised': (e) =>
     `Question raised (${String(e.payload?.type ?? '?')}): ${String(e.payload?.question ?? '')}`,
-  'question.answered': (e) =>
-    `Question answered: ${String(e.payload?.answer ?? '')}`,
-  'budget.spent': (e) =>
-    `Budget spent: $${String(e.payload?.amount ?? '0')}`,
+  'question.answered': (e) => `Question answered: ${String(e.payload?.answer ?? '')}`,
+  'budget.spent': (e) => `Budget spent: $${String(e.payload?.amount ?? '0')}`,
   'llm.called': (e) =>
     `LLM called: ${String(e.payload?.model ?? '')} (${String(e.payload?.tokens ?? '?')} tokens)`,
   'queue.enqueued': () => 'Slice enqueued',
   'queue.dequeued': () => 'Slice dequeued',
-  'sign.requested': (e) =>
-    `Sign requested by ${String(e.payload?.requestedBy ?? '')}`,
+  'sign.requested': (e) => `Sign requested by ${String(e.payload?.requestedBy ?? '')}`,
   'sign.approved': () => 'Sign approved',
   'sign.rejected': () => 'Sign rejected',
   'sign.revoked': (e) =>
@@ -114,8 +108,7 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'merge.stale_base': () => 'Merge blocked: stale base',
   'worktree.created': (e) =>
     `Worktree created: ${String(e.payload?.path ?? '')} (branch ${String(e.payload?.branch ?? '')})`,
-  'worktree.removed': (e) =>
-    `Worktree removed: ${String(e.payload?.path ?? '')}`,
+  'worktree.removed': (e) => `Worktree removed: ${String(e.payload?.path ?? '')}`,
   'worktree.base_resolved': (e) =>
     `Worktree base resolved: ${String(e.payload?.source ?? '?')}${
       e.payload?.version ? ` (version ${String(e.payload.version)})` : ''
@@ -130,8 +123,7 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
           ? (e.payload.sliceIds as string[]).join(', ')
           : '',
     )}`,
-  'coord.phase_complete': (e) =>
-    `Phase ${String(e.payload?.phase ?? '?')} complete`,
+  'coord.phase_complete': (e) => `Phase ${String(e.payload?.phase ?? '?')} complete`,
   'coord.cycle_detected': (e) =>
     `Cycle detected: ${String(Array.isArray(e.payload?.cycle) ? (e.payload.cycle as string[]).join(' → ') : '')}`,
   'artifact.conflict_detected': (e) =>
@@ -184,9 +176,9 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
       e.payload?.implemented ?? 0,
     )} implemented, ${String(e.payload?.missing ?? 0)} missing, ${String(e.payload?.unknown ?? 0)} undetermined`,
   'glossary.updated': (e) =>
-    `Glossary updated by human — ${String(e.payload?.action ?? '?')} "${String(e.payload?.term ?? '')}" (${
-      String(e.payload?.totalTerms ?? 0)
-    } term(s))`,
+    `Glossary updated by human — ${String(e.payload?.action ?? '?')} "${String(e.payload?.term ?? '')}" (${String(
+      e.payload?.totalTerms ?? 0,
+    )} term(s))`,
   'glossary.usage_checked': (e) =>
     `Glossary usage checked — ${String(e.payload?.specs ?? 0)} spec(s), ${String(
       e.payload?.unknownTerms ?? 0,
@@ -239,9 +231,9 @@ export class AuditTrail {
       // （本仓降级、或者文件被外部工具追加过）。类型上 evt.type 一定是
       // EventType，但运行时不能假设 —— 读不懂就照实说「读不懂」，
       // 而不是崩掉或假装无事发生。
-      const summarizer = (EVENT_SUMMARIES as Partial<Record<EventType, (e: EventEnvelope) => string>>)[
-        evt.type
-      ];
+      const summarizer = (
+        EVENT_SUMMARIES as Partial<Record<EventType, (e: EventEnvelope) => string>>
+      )[evt.type];
       const summary = summarizer ? summarizer(evt) : `Event: ${evt.type}`;
 
       entries.push({

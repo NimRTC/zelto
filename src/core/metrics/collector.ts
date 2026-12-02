@@ -2,7 +2,7 @@
 // C3: deterministic — no model calls, no network
 // See contracts/schemas/metrics-def.json
 
-import type { EventStream, EventEnvelope } from '../events/stream.js';
+import type { EventEnvelope, EventStream } from '../events/stream.js';
 
 export interface MetricDefinition {
   name: string;

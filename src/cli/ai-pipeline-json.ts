@@ -107,9 +107,11 @@ export function formatAiPipelineJson(
  * Strip --json and --pretty flags from an args array.
  * Returns the filtered args and the flags found.
  */
-export function stripJsonFlags(
-  args: string[],
-): { cleanArgs: string[]; jsonMode: boolean; pretty: boolean } {
+export function stripJsonFlags(args: string[]): {
+  cleanArgs: string[];
+  jsonMode: boolean;
+  pretty: boolean;
+} {
   let jsonMode = false;
   let pretty = false;
   const cleanArgs = args.filter((a) => {

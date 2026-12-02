@@ -6,9 +6,9 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { showPolicyRule } from '../handlers/show.handler.js';
 import { colors } from '../../color.js';
 import { writeOutput } from '../../output.js';
+import { showPolicyRule } from '../handlers/show.handler.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -48,7 +48,8 @@ export async function showPolicyRuleCommand(options: ShowOptions): Promise<numbe
   console.log(`  Match path:      ${rule.match.path ?? '*'}`);
   if (rule.match.operation) console.log(`  Match operation: ${rule.match.operation}`);
   if (rule.match.harness) console.log(`  Match harness:   ${rule.match.harness}`);
-  const actionColor = rule.action === 'allow' ? colors.green : rule.action === 'deny' ? colors.red : colors.yellow;
+  const actionColor =
+    rule.action === 'allow' ? colors.green : rule.action === 'deny' ? colors.red : colors.yellow;
   console.log(`  Action:          ${actionColor(rule.action)}`);
   console.log(`  Basis:           ${colors.dim(rule.basis)}`);
   if (rule.guidance) console.log(`  Guidance:        ${rule.guidance}`);

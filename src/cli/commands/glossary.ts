@@ -16,10 +16,11 @@
 // 状态只在文件里（C1）：词表落在 `.zelto/glossary.json` ——
 // `.zelto/**` 在保护域里（C5），agent 改不了它，词表是人维护的。
 
-import { getDefaultFormatter } from '../output-formatter.js';
+import { checkGlossaryUsage, GlossaryStore } from '../../core/glossary/index.js';
+import type { SliceData } from '../../core/slice/store.js';
 import { colors } from '../color.js';
-import { register, events, store, ZELTO_DIR } from './shared.js';
-import { GlossaryStore, checkGlossaryUsage } from '../../core/glossary/index.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { events, register, store, ZELTO_DIR } from './shared.js';
 
 register('glossary', async (args) => {
   const f = getDefaultFormatter();
@@ -46,7 +47,9 @@ register('glossary', async (args) => {
     }
 
     f.out(`${colors.bold('领域词汇表')} ${colors.dim(store_.path)}`);
-    f.out(`${colors.dim(`版本 ${glossary.version} · 更新于 ${glossary.updatedAt || '未知'} · ${glossary.updatedBy || '未知'}`)}`);
+    f.out(
+      `${colors.dim(`版本 ${glossary.version} · 更新于 ${glossary.updatedAt || '未知'} · ${glossary.updatedBy || '未知'}`)}`,
+    );
     f.out(`${colors.dim('─'.repeat(56))}`);
     if (glossary.terms.length === 0) {
       f.out(`  ${colors.dim('（空）')}`);
@@ -65,7 +68,10 @@ register('glossary', async (args) => {
     // 术语取第一个**非旗标**参数 —— `glossary add --json slice` 也要能用。
     const term = args.slice(1).find((a) => !a.startsWith('--'));
     if (!term) {
-      f.error('USAGE', 'Usage: zelto glossary add <term> --meaning "<意思>" [--alias <a>]... [--controlled]');
+      f.error(
+        'USAGE',
+        'Usage: zelto glossary add <term> --meaning "<意思>" [--alias <a>]... [--controlled]',
+      );
       return 1;
     }
 
@@ -76,10 +82,7 @@ register('glossary', async (args) => {
     }
     const controlled = args.includes('--controlled');
 
-    const glossary = await store_.upsert(
-      { term, meaning, aliases, controlled },
-      'human',
-    );
+    const glossary = await store_.upsert({ term, meaning, aliases, controlled }, 'human');
 
     await events.append('glossary', 'glossary.updated', 'zelto', {
       action: 'add',
@@ -144,7 +147,7 @@ register('glossary', async (args) => {
       // 切片不存在 → 明确报错，不抛异常。
       // `store.read` 抛 ENOENT —— 那是**异常**，不是「没找到」。
       // 直接冒泡出去会变成一段 stack trace，而不是一句人话。
-      let slice;
+      let slice: SliceData;
       try {
         slice = await store.read(sliceId);
       } catch {
@@ -212,7 +215,9 @@ register('glossary', async (args) => {
       }
       if (report.unknownTerms.length > 0) {
         f.out(`    ${colors.yellow('●')} 词表里没有的候选术语：${report.unknownTerms.join('、')}`);
-        f.out(`      ${colors.dim('这些是候选，不是定论 —— 确认后用 zelto glossary add 收进词表')}`);
+        f.out(
+          `      ${colors.dim('这些是候选，不是定论 —— 确认后用 zelto glossary add 收进词表')}`,
+        );
       }
       for (const v of report.controlledViolations) {
         f.out(`    ${colors.yellow('●')} 受控术语 "${v.canonical}" 用了别名 "${v.used}"`);

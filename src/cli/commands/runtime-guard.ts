@@ -15,27 +15,24 @@
 // C4: 取预约、放预约、审计结论都写 append-only 事件
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
+import type { WriteGuardKind } from '../../core/ports/index.js';
 import {
+  auditWorktreeWrites,
+  hashFile,
+  LOCKS_DIR,
+  listChangedPaths,
   type ManagedFile,
+  ReservationStore,
   type SpecIntegrity,
   type WriteAuditResult,
   type WriteReservation,
-  ReservationStore,
-  auditWorktreeWrites,
-  hashFile,
-  listChangedPaths,
-  LOCKS_DIR,
 } from '../../core/sched/index.js';
-import type { WriteGuardKind } from '../../core/ports/index.js';
-import { events } from './shared.js';
-import { handleWriteSetViolation } from './run-support.js';
 import {
-  CLAUDE_SETTINGS_RELATIVE,
-  CURSOR_HOOKS_RELATIVE,
-  type ClaudeHookOptions,
   buildPreToolHookExec,
+  CLAUDE_SETTINGS_RELATIVE,
+  type ClaudeHookOptions,
+  CURSOR_HOOKS_RELATIVE,
   installClaudeCodeHook,
   installCodexHook,
   installCursorHook,
@@ -43,6 +40,8 @@ import {
   removeCodexHook,
   removeCursorHook,
 } from './hook-install.js';
+import { handleWriteSetViolation } from './run-support.js';
+import { events } from './shared.js';
 
 /** zelto 装进 worktree 的 Claude Code 设置文件（相对 worktree 的路径） */
 export const MANAGED_SETTINGS_PATH = CLAUDE_SETTINGS_RELATIVE.replace(/\\/g, '/');
@@ -260,9 +259,7 @@ function managedHookPath(harness: GuardHarness): string {
  * 当前工作目录下的 `.claude/settings.local.json`；但它读到的预约和策略
  * 都在主仓库 —— 命令行里显式给了 `--project-root`。
  */
-export async function installRuntimeGuard(
-  options: RuntimeGuardOptions,
-): Promise<RuntimeGuard> {
+export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise<RuntimeGuard> {
   const projectRoot = resolve(options.projectRoot);
   const hookRoot = options.worktree ? resolve(options.worktree) : projectRoot;
 
@@ -460,10 +457,7 @@ export async function releaseGuards(guards: Map<string, RuntimeGuard>): Promise<
  *
  * 越界写入与托管文件被篡改都要留痕 —— 事后的追溯靠的就是这条事件。
  */
-export async function reportAuditResult(
-  sliceId: string,
-  result: WriteAuditResult,
-): Promise<void> {
+export async function reportAuditResult(sliceId: string, result: WriteAuditResult): Promise<void> {
   if (result.error) {
     await events.append(sliceId, 'policy.violation', 'zelto', {
       sliceId,

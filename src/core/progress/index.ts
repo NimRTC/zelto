@@ -4,18 +4,17 @@
 // 这里是模块出口。
 
 export {
-  parseCaseResults,
-  countTodoCases,
-  buildProgressReport,
-  formatProgressLines,
-  type CaseResult,
-  type CaseStatus,
-  type ProgressReport,
-} from './report.js';
-
-export {
   countAcceptanceCriteria,
   countAcceptanceTodos,
-  runAcceptanceForProgress,
   listChangedFiles,
+  runAcceptanceForProgress,
 } from './collect.js';
+export {
+  buildProgressReport,
+  type CaseResult,
+  type CaseStatus,
+  countTodoCases,
+  formatProgressLines,
+  type ProgressReport,
+  parseCaseResults,
+} from './report.js';

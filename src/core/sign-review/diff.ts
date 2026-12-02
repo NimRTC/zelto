@@ -30,7 +30,14 @@ import { resolve } from 'node:path';
 import { commitExists as gitFactsCommitExists } from '../git/facts.js';
 
 /** 一个文件的改动状态。 */
-export type DiffFileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'untracked' | 'unknown';
+export type DiffFileStatus =
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'untracked'
+  | 'unknown';
 
 /** 一个文件的改动事实。 */
 export interface DiffFile {
@@ -91,7 +98,11 @@ export interface DiffSource {
  *
  * @param cwd 跑 git 的目录（worktree 或仓库根）
  */
-export function resolveDiffBase(sliceId: string, sliceBaseCommit: string | null, cwd: string): {
+export function resolveDiffBase(
+  sliceId: string,
+  sliceBaseCommit: string | null,
+  cwd: string,
+): {
   baseRef: string | null;
   baseNote: string;
 } {
@@ -109,7 +120,11 @@ export function resolveDiffBase(sliceId: string, sliceBaseCommit: string | null,
       };
     }
     // 记的基点查不到 → 继续往下兜底，但**说清楚发生了什么**。
-    return resolveFallbackBase(sliceId, cwd, `切片记的基点 ${shortRef(sliceBaseCommit)} 在当前仓库里不存在`);
+    return resolveFallbackBase(
+      sliceId,
+      cwd,
+      `切片记的基点 ${shortRef(sliceBaseCommit)} 在当前仓库里不存在`,
+    );
   }
 
   return resolveFallbackBase(sliceId, cwd, null);
@@ -122,7 +137,11 @@ export function resolveDiffBase(sliceId: string, sliceBaseCommit: string | null,
  *  1. 规格文件**首次**被提交的 commit（= 冻结点）；
  *  2. `HEAD`（降级，并明说）。
  */
-function resolveFallbackBase(sliceId: string, cwd: string, why: string | null): {
+function resolveFallbackBase(
+  sliceId: string,
+  cwd: string,
+  why: string | null,
+): {
   baseRef: string | null;
   baseNote: string;
 } {
@@ -270,17 +289,13 @@ function collectTracked(
   }
 
   try {
-    const out = execFileSync(
-      'git',
-      ['-c', 'core.quotePath=false', 'diff', target, '--numstat'],
-      {
-        cwd,
-        encoding: 'utf-8',
-        timeout: 20_000,
-        maxBuffer: 16 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
+    const out = execFileSync('git', ['-c', 'core.quotePath=false', 'diff', target, '--numstat'], {
+      cwd,
+      encoding: 'utf-8',
+      timeout: 20_000,
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
     for (const line of out.split('\n')) {
       const t = line.trim();
       if (!t) continue;
@@ -321,7 +336,10 @@ function collectUntracked(cwd: string): DiffFile[] {
         stdio: ['ignore', 'pipe', 'ignore'],
       },
     );
-    paths = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+    paths = raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
   } catch {
     // 读不到 → 空
     return out;

@@ -84,10 +84,7 @@ export function writeSetViolationMessage(
  * 与越界同构的一点：这一轮同样不算数（不进 gate、不发签字请求），
  * 切片退回 frozen、可重跑。
  */
-export function auditFailedMessage(
-  ctx: MessageContext,
-  error: string,
-): string[] {
+export function auditFailedMessage(ctx: MessageContext, error: string): string[] {
   const { sliceId } = ctx;
   const lines: string[] = [];
   if (ctx.compact) {
@@ -128,9 +125,7 @@ export function budgetExhaustedMessage(
       `   切片停在 frozen，等人处理`,
     ];
   }
-  return [
-    `⛔ Slice "${sliceId}" 预算耗尽（${amount}${limitStr}）—— 未进入 gate，等人处理。`,
-  ];
+  return [`⛔ Slice "${sliceId}" 预算耗尽（${amount}${limitStr}）—— 未进入 gate，等人处理。`];
 }
 
 /**

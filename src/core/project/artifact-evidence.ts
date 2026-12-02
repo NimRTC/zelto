@@ -36,7 +36,7 @@
 // C2: core 零第三方依赖（只用 node:child_process）
 // C3: 判定确定性（只读 git，纯计算）
 
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 /** 一个切片在分支上的产物证据。 */
 export interface SliceArtifactEvidence {
@@ -122,7 +122,7 @@ export class ArtifactGitMemo {
     args: string[],
     budgetMs: number = GIT_TIMEOUT_MS,
   ): Promise<{ ok: boolean; stdout: string }> {
-    const key = cwd + '\0' + args.join('\0');
+    const key = `${cwd}\0${args.join('\0')}`;
     const hit = this.seen.get(key);
     if (hit) return hit;
     const p = execAsync(args, cwd, budgetMs);
@@ -222,10 +222,16 @@ const ancestorsContaining = async (
   const run = memo
     ? (args: string[], budgetMs: number) => memo.run(dir, args, budgetMs)
     : (args: string[], budgetMs: number) => execAsync(args, dir, budgetMs);
-  const refs = await run(['for-each-ref', '--format=%(refname:short)', 'refs/heads/version/'], GIT_TIMEOUT_MS);
+  const refs = await run(
+    ['for-each-ref', '--format=%(refname:short)', 'refs/heads/version/'],
+    GIT_TIMEOUT_MS,
+  );
   if (!refs.ok) return null;
   const ancestors: string[] = [];
-  for (const ref of refs.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
+  for (const ref of refs.stdout
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     if (ref === branch) continue;
     const a = await run(['merge-base', '--is-ancestor', ref, branch], GIT_TIMEOUT_MS);
     if (a.ok) ancestors.push(ref);
@@ -297,7 +303,10 @@ export const defaultArtifactProbe: ArtifactEvidenceProbe = {
     );
     if (!refs.ok) return null;
     const ancestors: string[] = [];
-    for (const ref of refs.stdout.split('\n').map((s) => s.trim()).filter(Boolean)) {
+    for (const ref of refs.stdout
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)) {
       if (ref === branch) continue;
       const a = await run(['merge-base', '--is-ancestor', ref, branch], GIT_TIMEOUT_MS);
       if (a.ok) ancestors.push(ref);
@@ -372,7 +381,14 @@ export function annotateArtifactEvidenceSync<T extends { id: string }>(
 ): Array<T & SliceArtifactEvidence> {
   return rows.map((row) => {
     if (found === null) {
-      return { ...row, onBranch: null, commit: null, subject: null, ancestorOnBranch: null, ancestorCommit: null };
+      return {
+        ...row,
+        onBranch: null,
+        commit: null,
+        subject: null,
+        ancestorOnBranch: null,
+        ancestorCommit: null,
+      };
     }
     const hit = found.get(row.id);
     const anc = hit ? undefined : onAncestors?.get(row.id);
@@ -391,6 +407,6 @@ export function annotateArtifactEvidenceSync<T extends { id: string }>(
 export function describeArtifactHit(
   hit: { commit: string | null; subject: string | null } | null,
 ): string {
-  if (!hit || !hit.commit) return '查不到产物提交';
+  if (!hit?.commit) return '查不到产物提交';
   return hit.subject ? `${hit.commit} ${hit.subject}` : hit.commit;
 }

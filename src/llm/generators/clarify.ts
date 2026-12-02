@@ -60,11 +60,7 @@ export async function generateClarifyQuestions(
  * Parse LLM response into structured questions.
  * Handles both raw JSON and markdown-wrapped JSON.
  */
-function parseQuestions(
-  content: string,
-  sliceId: string,
-  round: number,
-): LlmClarifyQuestion[] {
+function parseQuestions(content: string, sliceId: string, round: number): LlmClarifyQuestion[] {
   // Strip markdown code fences if present
   let json = content.trim();
   const jsonMatch = json.match(/```(?:json)?\s*\n?([\s\S]*?)```/);
@@ -95,11 +91,7 @@ function parseQuestions(
   }
 }
 
-function sanitizeEnum<T extends string>(
-  value: unknown,
-  valid: readonly T[],
-  fallback: T,
-): T {
+function sanitizeEnum<T extends string>(value: unknown, valid: readonly T[], fallback: T): T {
   if (typeof value === 'string' && valid.includes(value as T)) {
     return value as T;
   }

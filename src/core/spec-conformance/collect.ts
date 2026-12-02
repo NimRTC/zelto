@@ -88,10 +88,7 @@ function collectUntracked(cwd: string): ChangedFile[] {
  * 退到「只有路径证据」的口径。**不假装文件是空的**：
  * 空内容会让「符号没出现」看起来像真结论，那是假阴性。
  */
-export function readFileContents(
-  cwd: string,
-  paths: string[],
-): Map<string, string> {
+export function readFileContents(cwd: string, paths: string[]): Map<string, string> {
   const contents = new Map<string, string>();
   const root = resolve(cwd);
 

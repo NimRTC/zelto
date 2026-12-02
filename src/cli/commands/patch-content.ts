@@ -11,12 +11,12 @@
  * C6: cli/ depends on shared utilities from shared.ts
  */
 
+import { execSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { execSync } from 'node:child_process';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
-import { register, SLICES_DIR, ZELTO_DIR } from './shared.js';
 import { colors } from '../color.js';
+import { register, SLICES_DIR, ZELTO_DIR } from './shared.js';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -81,7 +81,9 @@ register('patch-content', async (args: string[]) => {
 
   if (nonInteractiveSource && allToSlice) {
     if (nonInteractiveSource !== 'unstaged' && nonInteractiveSource !== 'staged') {
-      console.error(`patch-content: --source 必须是 unstaged 或 staged，收到 "${nonInteractiveSource}"`);
+      console.error(
+        `patch-content: --source 必须是 unstaged 或 staged，收到 "${nonInteractiveSource}"`,
+      );
       return 1;
     }
     // Non-interactive mode: assign all lines to one slice
@@ -129,10 +131,11 @@ export async function runPatchContent(
 
   let diffOutput: string;
   try {
-    diffOutput = execSync(
-      `git diff ${diffArg}`,
-      { encoding: 'utf-8', timeout: 15000, cwd: process.cwd() },
-    ).trim();
+    diffOutput = execSync(`git diff ${diffArg}`, {
+      encoding: 'utf-8',
+      timeout: 15000,
+      cwd: process.cwd(),
+    }).trim();
   } catch {
     console.error('patch-content: git diff 执行失败（不是 git 仓库，或 git 不可用）');
     return null;
@@ -180,10 +183,11 @@ async function runInteractive(): Promise<number> {
   const diffArg = diffSource === 'staged' ? '--cached' : '';
   let diffOutput: string;
   try {
-    diffOutput = execSync(
-      `git diff ${diffArg}`,
-      { encoding: 'utf-8', timeout: 15000, cwd: process.cwd() },
-    ).trim();
+    diffOutput = execSync(`git diff ${diffArg}`, {
+      encoding: 'utf-8',
+      timeout: 15000,
+      cwd: process.cwd(),
+    }).trim();
   } catch {
     log.error('Failed to get git diff. Is this a git repository?');
     return 1;
@@ -221,11 +225,11 @@ async function runInteractive(): Promise<number> {
   log.info('Assigning each diff line to a slice...');
   note(
     `Enter slice ID for each line.\n` +
-    `  ${colors.bold('[Enter]')}      → use default (${colors.cyan(currentSliceId ?? '(none)')})\n` +
-    `  ${colors.bold('!')}            → fast mode: rest goes to current slice\n` +
-    `  ${colors.bold('.')}            → skip this line\n` +
-    `  ${colors.bold('?')}            → show available slice IDs\n` +
-    `  ${colors.bold('q')}            → quit without saving`,
+      `  ${colors.bold('[Enter]')}      → use default (${colors.cyan(currentSliceId ?? '(none)')})\n` +
+      `  ${colors.bold('!')}            → fast mode: rest goes to current slice\n` +
+      `  ${colors.bold('.')}            → skip this line\n` +
+      `  ${colors.bold('?')}            → show available slice IDs\n` +
+      `  ${colors.bold('q')}            → quit without saving`,
     'Instructions',
   );
 
@@ -330,7 +334,7 @@ export async function writePatchFiles(
     if (!sliceGroups.has(line.sliceId)) {
       sliceGroups.set(line.sliceId, []);
     }
-    sliceGroups.get(line.sliceId)!.push(line);
+    sliceGroups.get(line.sliceId)?.push(line);
   }
 
   if (sliceGroups.size === 0) return null;
@@ -353,7 +357,7 @@ export async function writePatchFiles(
   let seq = 1;
   for (const sliceId of orderedSliceIds) {
     const lines = sliceGroups.get(sliceId)!;
-    const patchContent = lines.map((l) => l.content).join('\n') + '\n';
+    const patchContent = `${lines.map((l) => l.content).join('\n')}\n`;
 
     const seqStr = String(seq).padStart(3, '0');
     const filename = `${sliceId}-${seqStr}.patch`;
@@ -381,7 +385,7 @@ export async function writePatchFiles(
       },
     });
     const eventFile = join(eventsDir, `patch-content-${Date.now()}.jsonl`);
-    await atomicWriteText(eventFile, eventEntry + '\n');
+    await atomicWriteText(eventFile, `${eventEntry}\n`);
   } catch {
     // Non-fatal
   }
@@ -474,7 +478,7 @@ function renderDiffLineForPrompt(line: DiffLine): string {
   const maxLen = 80;
   let display = line.content;
   if (display.length > maxLen) {
-    display = display.slice(0, maxLen - 3) + '...';
+    display = `${display.slice(0, maxLen - 3)}...`;
   }
 
   const firstChar = display[0] ?? ' ';
@@ -527,32 +531,38 @@ export function getMostRecentSliceId(sliceIds: string[]): string | null {
     const jsonPath = join(SLICES_DIR, `${id}.json`);
     if (existsSync(jsonPath)) {
       try {
-        const stat = execSync(
-          `git log -1 --format=%ct "${jsonPath}" 2>nul || echo "0"`,
-          { encoding: 'utf-8', timeout: 5000, cwd: process.cwd() },
-        ).trim();
+        const stat = execSync(`git log -1 --format=%ct "${jsonPath}" 2>nul || echo "0"`, {
+          encoding: 'utf-8',
+          timeout: 5000,
+          cwd: process.cwd(),
+        }).trim();
         const time = Number.parseInt(stat, 10);
         if (time > mostRecentTime) {
           mostRecentTime = time;
           mostRecent = id;
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
 
     // Also check spec file
     const specPath = join('specs', 'slices', `${id}.md`);
     if (existsSync(specPath)) {
       try {
-        const stat = execSync(
-          `git log -1 --format=%ct "${specPath}" 2>nul || echo "0"`,
-          { encoding: 'utf-8', timeout: 5000, cwd: process.cwd() },
-        ).trim();
+        const stat = execSync(`git log -1 --format=%ct "${specPath}" 2>nul || echo "0"`, {
+          encoding: 'utf-8',
+          timeout: 5000,
+          cwd: process.cwd(),
+        }).trim();
         const time = Number.parseInt(stat, 10);
         if (time > mostRecentTime) {
           mostRecentTime = time;
           mostRecent = id;
         }
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
   }
 

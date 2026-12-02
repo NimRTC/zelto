@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // zelto-hook — standalone policy decision process
 // Reads hookInput from stdin, writes hookOutput to stdout
 // Protocol: zelto-hook/1 (see contracts/schemas/hook-io.json)
@@ -6,13 +7,12 @@
 // Can be compiled independently: no dependency on the rest of zelto.
 // Deterministic, zero network, zero model calls.
 
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { resolve, dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { isProtectedPath, matchPath } from './protected.js';
 import { isZeltoManagedSpecPath } from './managed-spec.js';
+import { isProtectedPath, matchPath } from './protected.js';
 
 // ── Inline policy engine (self-contained, no import from core/) ──────────
 
@@ -210,9 +210,10 @@ function main() {
   }
 
   // Determine project root: prefer env var, then cwd, then script-relative
-  const projectRoot = process.env.ZELTO_PROJECT_ROOT
-    ?? process.cwd()
-    ?? resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const projectRoot =
+    process.env.ZELTO_PROJECT_ROOT ??
+    process.cwd() ??
+    resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
   // Read input from stdin
   const chunks: Buffer[] = [];
@@ -261,7 +262,7 @@ function main() {
         matched_rule: result.ruleId,
       };
 
-      process.stdout.write(JSON.stringify(output) + '\n');
+      process.stdout.write(`${JSON.stringify(output)}\n`);
     } catch (err) {
       writeError(`Hook error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -380,12 +381,18 @@ function parsePolicyYaml(content: string): PolicyConfig {
 
     // Handle indented match subfields: `  path: "..."`
     if (trimmed.startsWith('path:')) {
-      currentRule.match = { ...currentRule.match, path: stripSurroundingQuotes(trimmed.slice(5).trim()) };
+      currentRule.match = {
+        ...currentRule.match,
+        path: stripSurroundingQuotes(trimmed.slice(5).trim()),
+      };
       continue;
     }
 
     if (trimmed.startsWith('operation:')) {
-      currentRule.match = { ...currentRule.match, operation: stripSurroundingQuotes(trimmed.slice(10).trim()) };
+      currentRule.match = {
+        ...currentRule.match,
+        operation: stripSurroundingQuotes(trimmed.slice(10).trim()),
+      };
       continue;
     }
 
@@ -430,7 +437,7 @@ function writeError(msg: string): void {
     policy_version: 'unknown',
     matched_rule: null,
   };
-  process.stdout.write(JSON.stringify(output) + '\n');
+  process.stdout.write(`${JSON.stringify(output)}\n`);
 }
 
 main();

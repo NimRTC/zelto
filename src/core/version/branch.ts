@@ -15,7 +15,7 @@
 // 第 4 条是向后兼容的关键：不在任何版本计划里的切片（老项目、手工建的切片）
 // 行为与改造前完全一致。
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Version, VersionPlan } from './types.js';
 
@@ -118,7 +118,7 @@ export function checkVersionLabel(label: string): VersionLabelCheck {
  * 版本自己的分支名（计划里显式写了 `branch` 就用它，否则派生）。
  */
 export function branchOfVersion(version: Version): string {
-  return version.branch && version.branch.trim() ? version.branch.trim() : versionBranchName(version.version);
+  return version.branch?.trim() ? version.branch.trim() : versionBranchName(version.version);
 }
 
 /**
@@ -208,7 +208,7 @@ export class AmbiguousOwnershipError extends Error {
   ) {
     super(
       `切片 "${sliceId}" 同时属于多个版本计划：${plans.join('、')}。` +
-      `请用 --plan <id> 指定是哪个计划。`,
+        `请用 --plan <id> 指定是哪个计划。`,
     );
     this.name = 'AmbiguousOwnershipError';
   }
@@ -265,7 +265,10 @@ export function readVersionFromSpec(specPath: string): string | null {
     const key = trimmed.slice(0, sep).trim();
     if (key !== 'version') continue;
     let value = trimmed.slice(sep + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
       value = value.slice(1, -1);
     }
     if (value) return value;
@@ -339,7 +342,7 @@ export function resolveSliceOwnership(
   },
 ): SliceOwnership {
   // 1. 命令行显式指定
-  const branch = options.targetBranch && options.targetBranch.trim();
+  const branch = options.targetBranch?.trim();
   if (branch === 'main' || branch === 'HEAD') {
     // 显式要求合主干 —— 不管这个切片属于哪个版本，都合主干
     return { kind: 'main', branch: null };

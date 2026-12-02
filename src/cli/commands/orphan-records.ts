@@ -16,11 +16,11 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  SESSIONS_DIR_REL,
-  TASKS_DIR_REL,
   classifyLivenessAsync,
   hasPidOf,
   type LivenessRecord,
+  SESSIONS_DIR_REL,
+  TASKS_DIR_REL,
 } from '../../core/activity/index.js';
 import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
 
@@ -166,9 +166,10 @@ export async function judgeDuplicateAgent(
  */
 export function closeRunningRecord(file: RunningRecordFile, reason: string): boolean {
   try {
-    const current = JSON.parse(
-      readFileSync(file.path, 'utf-8').replace(/^\uFEFF/, ''),
-    ) as Record<string, unknown>;
+    const current = JSON.parse(readFileSync(file.path, 'utf-8').replace(/^\uFEFF/, '')) as Record<
+      string,
+      unknown
+    >;
     current.status = 'failed';
     current.completedAt = new Date().toISOString();
     current.reason = reason;

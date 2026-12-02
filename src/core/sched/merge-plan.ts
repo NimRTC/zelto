@@ -18,8 +18,8 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DependencyGraph } from '../sched/depgraph.js';
-import { MergePlanner } from '../sched/merge.js';
 import type { MergePlan } from '../sched/merge.js';
+import { MergePlanner } from '../sched/merge.js';
 import type { SliceData } from '../slice/store.js';
 import { parsePrerequisites } from '../spec/scope.js';
 

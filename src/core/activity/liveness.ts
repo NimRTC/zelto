@@ -221,9 +221,10 @@ export function classifyLiveness(
       lastActivityAt: new Date(lastActivity!).toISOString(),
       idleMs,
       pid,
-      reason: pid === null
-        ? `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}，且没有 pid 可查）`
-        : `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}）`,
+      reason:
+        pid === null
+          ? `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}，且没有 pid 可查）`
+          : `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}）`,
     };
   }
 
@@ -279,7 +280,9 @@ export async function classifyLivenessAsync(
   }
 
   // 进程本身没了 → 看整棵树。
-  const treeAlive = options.isProcessTreeAlive ? await options.isProcessTreeAlive(pidToCheck) : false;
+  const treeAlive = options.isProcessTreeAlive
+    ? await options.isProcessTreeAlive(pidToCheck)
+    : false;
   if (treeAlive) {
     // 树还活着 → 不能判死。走同步判定，但跳过「pid 不在」那一步：
     // 用一个「活着」的假 pid 绕过去不干净，所以这里直接算活性。
@@ -500,18 +503,12 @@ function summarizeEvent(event: {
  * 读不到 / 坏掉 → 返回 null（调用方按「没有运行记录」处理，
  * 不假装它活着，也不假装它死得很确定）。
  */
-export function readSessionLiveness(
-  projectRoot: string,
-  sessionId: string,
-): LivenessRecord | null {
+export function readSessionLiveness(projectRoot: string, sessionId: string): LivenessRecord | null {
   return readLivenessFile(join(projectRoot, SESSIONS_DIR_REL, `${sessionId}.json`));
 }
 
 /** 读一个后台任务文件的活性记录。 */
-export function readTaskLiveness(
-  projectRoot: string,
-  taskId: string,
-): LivenessRecord | null {
+export function readTaskLiveness(projectRoot: string, taskId: string): LivenessRecord | null {
   return readLivenessFile(join(projectRoot, TASKS_DIR_REL, `${taskId}.json`));
 }
 
@@ -622,7 +619,7 @@ function newestRunningRecord(
   for (const f of files) {
     if (!f.endsWith('.json')) continue;
     const rec = readLivenessFile(join(dir, f));
-    if (!rec || rec.status !== 'running') continue;
+    if (rec?.status !== 'running') continue;
     const sid = rec.sliceId;
     if (sid !== sliceId) continue;
     // 世代过滤（ADR-074）：上一代被收走的运行记录还留在盘上、status 仍是

@@ -26,7 +26,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
-import { PROTECTED_PATTERNS, matchPath } from '../policy/engine.js';
+import { matchPath, PROTECTED_PATTERNS } from '../policy/engine.js';
 
 /** 一次写集判定的结果 */
 export interface WriteSetCheckResult {
@@ -91,7 +91,10 @@ export function writeSetHitsProtectedDomain(pattern: string): boolean {
   const prefix = literalPrefix(normalized);
 
   // 字面前缀命中保护域 → 整条写集都命中
-  if (prefix && PROTECTED_PATTERNS.some((p) => matchPath(p, prefix) || matchPath(p, prefix.replace(/\/$/, '')))) {
+  if (
+    prefix &&
+    PROTECTED_PATTERNS.some((p) => matchPath(p, prefix) || matchPath(p, prefix.replace(/\/$/, '')))
+  ) {
     return true;
   }
 
@@ -239,11 +242,7 @@ function globMatchesSomething(pattern: string, projectRoot: string): boolean {
  *   证据在**规格的行内上下文**里：「`a/b/x.hpp` + `x.cpp`」里的
  *   `x.cpp` 目录是 `a/b/`。那是确定的信息，不是猜。
  */
-function globCoversBasename(
-  pattern: string,
-  base: string,
-  projectRoot: string,
-): boolean {
+function globCoversBasename(pattern: string, base: string, projectRoot: string): boolean {
   if (!base) return false;
   const normalized = toPosix(pattern);
   const prefix = literalPrefix(normalized);
@@ -301,17 +300,23 @@ function globCoversBasename(
  *
  * 代价控制：只扫有限深度、跳过常见的忽略目录、总量封顶。
  */
-function findSameNameElsewhere(
-  pattern: string,
-  projectRoot: string,
-  limit = 5,
-): string[] {
+function findSameNameElsewhere(pattern: string, projectRoot: string, limit = 5): string[] {
   const fileName = pattern.slice(pattern.lastIndexOf('/') + 1);
   if (!fileName || fileName.includes('*') || fileName.includes('?')) return [];
 
   const skipDirs = new Set([
-    'node_modules', '.git', '.zelto', 'dist', 'dist-test', 'build',
-    'target', '__pycache__', 'coverage', '.cache', 'out', '.claude',
+    'node_modules',
+    '.git',
+    '.zelto',
+    'dist',
+    'dist-test',
+    'build',
+    'target',
+    '__pycache__',
+    'coverage',
+    '.cache',
+    'out',
+    '.claude',
   ]);
 
   const found: string[] = [];
@@ -511,7 +516,9 @@ export function writeSetCoversDir(writes: string[], dir: string): boolean {
       if (prefix && (target === prefix || target.startsWith(`${prefix}/`))) return true;
       return globToRegExp(pattern).test(target);
     }
-    return pattern === target || target.startsWith(`${pattern}/`) || pattern.startsWith(`${target}/`);
+    return (
+      pattern === target || target.startsWith(`${pattern}/`) || pattern.startsWith(`${target}/`)
+    );
   });
 }
 

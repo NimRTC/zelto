@@ -53,11 +53,8 @@ export function isZeltoStatePath(path: string): boolean {
   const normalized = path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
   if (normalized === '.zelto') return true;
   if (normalized === TRACKED_STATE_PREFIX.replace(/\/+$/, '')) return true;
-  return (
-    normalized.startsWith(ZELTO_STATE_PREFIX) || normalized.startsWith(TRACKED_STATE_PREFIX)
-  );
+  return normalized.startsWith(ZELTO_STATE_PREFIX) || normalized.startsWith(TRACKED_STATE_PREFIX);
 }
-
 
 /**
  * 这个路径是不是 zelto 管理的规格文件？

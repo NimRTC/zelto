@@ -36,7 +36,7 @@ export function extractAcpText(update: SessionUpdate | undefined): string {
   if (typeof kind !== 'string' || !TEXT_UPDATE_KINDS.has(kind)) return '';
 
   const content = (update as { content?: { type?: string; text?: string } }).content;
-  if (!content || content.type !== 'text') return '';
+  if (content?.type !== 'text') return '';
   return typeof content.text === 'string' ? content.text : '';
 }
 

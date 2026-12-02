@@ -1,22 +1,22 @@
-export { evaluatePolicy, matchPath, isProtectedPath, hashPolicy, checkAnchor } from './engine.js';
+export { checkAnchor, evaluatePolicy, hashPolicy, isProtectedPath, matchPath } from './engine.js';
 export type {
-  PolicyConfig,
-  PolicyRule,
-  PolicyDecision,
-  Decision,
   Anchor,
-  ArchGuardRule,
   ArchDeviationKind,
+  ArchGuardRule,
+  Decision,
+  PolicyConfig,
+  PolicyDecision,
+  PolicyRule,
 } from './types.js';
-export {
-  validateArchGuardRule,
-  validatePolicyConfig,
-  validateRule,
-  validateMatch,
-  validatePolicyYaml,
-  validateRuleResult,
-  isValidGlobPattern,
-  isValidAction,
-  isValidOperation,
-} from './validator.js';
 export type { ValidationError, ValidationResult } from './validator.js';
+export {
+  isValidAction,
+  isValidGlobPattern,
+  isValidOperation,
+  validateArchGuardRule,
+  validateMatch,
+  validatePolicyConfig,
+  validatePolicyYaml,
+  validateRule,
+  validateRuleResult,
+} from './validator.js';

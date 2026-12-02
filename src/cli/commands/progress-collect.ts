@@ -25,8 +25,8 @@ import {
   countAcceptanceCriteria,
   countAcceptanceTodos,
   listChangedFiles,
-  runAcceptanceForProgress,
   type ProgressReport,
+  runAcceptanceForProgress,
 } from '../../core/progress/index.js';
 import { store } from './shared.js';
 
@@ -78,9 +78,9 @@ export async function collectSliceProgress(input: {
 
     const root = worktree ?? process.cwd();
     const specPath = slice.spec?.path
-      ? (worktree
-          ? join(worktree, slice.spec.path)
-          : resolve(process.cwd(), slice.spec.path))
+      ? worktree
+        ? join(worktree, slice.spec.path)
+        : resolve(process.cwd(), slice.spec.path)
       : null;
     const criteriaTotal = countAcceptanceCriteria(specPath);
 

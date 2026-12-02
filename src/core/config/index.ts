@@ -8,6 +8,14 @@
 // 两条都不行，所以它下沉到了 core（ADR-086）。
 
 export {
+  type BlockScalarChomp,
+  type BlockScalarHeader,
+  type BlockScalarStyle,
+  type BlockScalarValue,
+  parseBlockScalarHeader,
+  readBlockScalar,
+} from './blocks.js';
+export {
   expandConfigEnvRefs,
   loadConfig,
   loadConfigAt,
@@ -17,12 +25,3 @@ export {
   ZELTO_DIR_NAME,
   type ZeltoConfig,
 } from './loader.js';
-
-export {
-  parseBlockScalarHeader,
-  readBlockScalar,
-  type BlockScalarChomp,
-  type BlockScalarHeader,
-  type BlockScalarStyle,
-  type BlockScalarValue,
-} from './blocks.js';

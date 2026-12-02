@@ -48,7 +48,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
+import { type NetworkInterfaceInfo, networkInterfaces } from 'node:os';
 
 /** 单个候选地址。 */
 export interface DialableAddress {
@@ -302,10 +302,7 @@ export function listDialableAddresses(): DialableAddress[] {
  * 而 `networkInterfaces()` 的结果**依赖运行机器**（不可测）。
  * 拆开之后，渲染可以喂固定的输入测。
  */
-export function formatDialableAddresses(
-  addrs: DialableAddress[],
-  port: number,
-): string[] {
+export function formatDialableAddresses(addrs: DialableAddress[], port: number): string[] {
   if (addrs.length === 0) return [];
   const lines: string[] = [];
   for (const a of addrs) {

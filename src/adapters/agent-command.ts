@@ -14,10 +14,7 @@
 import { execSync } from 'node:child_process';
 
 /** 描述「agent 命令找不到」，并且**指向正确的那条命令**。 */
-export function describeMissingAgent(
-  agentCommand: string,
-  configuredCommand?: string,
-): string {
+export function describeMissingAgent(agentCommand: string, configuredCommand?: string): string {
   const base = `Agent command "${agentCommand}" not found.`;
 
   // 没有配置里的命令可比（或两者相同）→ 只能让人去装 / 去改配置
@@ -41,12 +38,49 @@ export function describeMissingAgent(
  * 但它们**能跑**。不区分就会把 `echo` 判成「不存在」。
  */
 const WINDOWS_SHELL_BUILTINS = new Set([
-  'assoc', 'break', 'call', 'cd', 'chdir', 'cls', 'color', 'copy',
-  'date', 'del', 'dir', 'echo', 'endlocal', 'erase', 'exit', 'for',
-  'ftype', 'goto', 'if', 'md', 'mkdir', 'mklink', 'move', 'path',
-  'pause', 'popd', 'prompt', 'pushd', 'rd', 'rmdir', 'rem', 'ren',
-  'rename', 'set', 'setlocal', 'shift', 'start', 'time', 'title',
-  'type', 'ver', 'verify', 'vol',
+  'assoc',
+  'break',
+  'call',
+  'cd',
+  'chdir',
+  'cls',
+  'color',
+  'copy',
+  'date',
+  'del',
+  'dir',
+  'echo',
+  'endlocal',
+  'erase',
+  'exit',
+  'for',
+  'ftype',
+  'goto',
+  'if',
+  'md',
+  'mkdir',
+  'mklink',
+  'move',
+  'path',
+  'pause',
+  'popd',
+  'prompt',
+  'pushd',
+  'rd',
+  'rmdir',
+  'rem',
+  'ren',
+  'rename',
+  'set',
+  'setlocal',
+  'shift',
+  'start',
+  'time',
+  'title',
+  'type',
+  'ver',
+  'verify',
+  'vol',
 ]);
 
 /**

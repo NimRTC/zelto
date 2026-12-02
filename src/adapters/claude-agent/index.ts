@@ -10,19 +10,28 @@
 // - Output capture for event logging
 // - Temp file cleanup on exit
 
-import { spawn, execSync, type ChildProcess } from 'node:child_process';
+import { type ChildProcess, execSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { join, dirname } from 'node:path';
 import {
-  readFileSync, writeFileSync, mkdtempSync, rmSync,
-  existsSync, mkdirSync, readdirSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
 } from 'node:fs';
-import { tmpdir, platform } from 'node:os';
-import { type ExecutorAdapter, type AdapterMeta, type AdapterUsage } from '../../core/ports/executor.js';
+import { platform, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { EventEnvelope } from '../../core/events/index.js';
+import type { AdapterMeta, AdapterUsage, ExecutorAdapter } from '../../core/ports/executor.js';
+import {
+  findDescendants,
+  findPidsByCmdline,
+  readProcessTable,
+} from '../../core/sched/process-table.js';
+import { killProcessTreeGracefully } from '../process-tree.js';
 import { extractClaudeJson, extractClaudeResult, parseClaudeUsage } from '../usage-parse.js';
-import { killProcessTree, killProcessTreeGracefully } from '../process-tree.js';
-import { readProcessTable, findDescendants, findPidsByCmdline } from '../../core/sched/process-table.js';
 
 /** 睡一会儿（毫秒）—— 只用于「等 agent 进程起来」这种轮询。 */
 function sleep(ms: number): Promise<void> {
@@ -57,7 +66,7 @@ export interface PersistentSessionData {
   timeoutMs: number | null;
   retryCount: number;
   maxRetries: number;
-  prompt: string;        // original bundle path for retry
+  prompt: string; // original bundle path for retry
   output: string[];
   /**
    * 心跳 —— 最后活动时间（ISO）。
@@ -170,7 +179,8 @@ interface ClaudeAgentAdapterOptions {
 
 const ADAPTER_META: AdapterMeta = {
   version: '2.2.0',
-  description: 'Claude Code CLI adapter — spawns npx claude-code with session persistence, timeout, retry, and same-session resume',
+  description:
+    'Claude Code CLI adapter — spawns npx claude-code with session persistence, timeout, retry, and same-session resume',
   capabilities: {
     resume: true,
     events: false,
@@ -209,13 +219,7 @@ function claudeCodeFlags(extra: string[] = [], streamJson = false): string {
   const outputFlags = streamJson
     ? ['--output-format', 'stream-json', '--verbose']
     : ['--output-format', 'json'];
-  return [
-    '--print',
-    '--permission-mode',
-    'bypassPermissions',
-    ...outputFlags,
-    ...extra,
-  ].join(' ');
+  return ['--print', '--permission-mode', 'bypassPermissions', ...outputFlags, ...extra].join(' ');
 }
 
 /**
@@ -257,7 +261,10 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
    * 是**最终**用量（与中途累加重复，且它自带 `total_cost_usd`，由
    * `getUsage` 单独报），所以不参与累加。
    */
-  private readonly sessionLiveTokens = new Map<string, { input: number; output: number; model?: string }>();
+  private readonly sessionLiveTokens = new Map<
+    string,
+    { input: number; output: number; model?: string }
+  >();
   /** 每个会话尚未成型的 stdout 尾巴（按行切分用，跨 chunk 拼行）。 */
   private readonly ndjsonBuffers = new Map<string, string>();
   /** 已处理到的「stream 模式下已解析的最后一条 result」，用于去重。 */
@@ -437,7 +444,8 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     // Continuing a conversation uses `--resume <agentSessionId>`; a fresh run
     // pins the conversation id with `--session-id <agentSessionId>`.
     const claudeFlags = isClaudeCode
-      ? ' ' + claudeCodeFlags(
+      ? ' ' +
+        claudeCodeFlags(
           opts.resumeAgentSessionId
             ? ['--resume', opts.resumeAgentSessionId]
             : ['--session-id', agentSessionId],
@@ -445,30 +453,26 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
         )
       : '';
 
-    const child = spawn(
-      `${agentCommand}${claudeFlags} < "${tmpFile}"`,
-      [],
-      {
-        cwd: workDir,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        shell: true,
-        // POSIX 上把子进程放进独立进程组（ADR-055）：这样
-        // `killProcessTree` 才能用 `kill(-pid)` 一次干掉
-        // npx / node / agent 整条链，而不是只杀 shell。
-        // Windows 上这个标志会另开一个控制台窗口，所以只在 POSIX 开。
-        detached: platform() !== 'win32',
-        env: {
-          ...spawnEnv,
-          ZELTO_BUNDLE: bundlePath,
-          ZELTO_SLICE_ID: sliceId,
-          ZELTO_PROJECT_ROOT: workDir,
-          ZELTO_SESSION_ID: sessionId,
-          ZELTO_AGENT_SESSION_ID: agentSessionId,
-          // ADR-130：本轮身份交给 agent 的子进程（hook 从这里取）
-          ...(opts.runId ? { ZELTO_RUN_ID: opts.runId } : {}),
-        },
+    const child = spawn(`${agentCommand}${claudeFlags} < "${tmpFile}"`, [], {
+      cwd: workDir,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      shell: true,
+      // POSIX 上把子进程放进独立进程组（ADR-055）：这样
+      // `killProcessTree` 才能用 `kill(-pid)` 一次干掉
+      // npx / node / agent 整条链，而不是只杀 shell。
+      // Windows 上这个标志会另开一个控制台窗口，所以只在 POSIX 开。
+      detached: platform() !== 'win32',
+      env: {
+        ...spawnEnv,
+        ZELTO_BUNDLE: bundlePath,
+        ZELTO_SLICE_ID: sliceId,
+        ZELTO_PROJECT_ROOT: workDir,
+        ZELTO_SESSION_ID: sessionId,
+        ZELTO_AGENT_SESSION_ID: agentSessionId,
+        // ADR-130：本轮身份交给 agent 的子进程（hook 从这里取）
+        ...(opts.runId ? { ZELTO_RUN_ID: opts.runId } : {}),
       },
-    );
+    });
 
     // Capture stdout
     //
@@ -600,7 +604,9 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
           data.lastActivityAt = new Date().toISOString();
           try {
             saveSession(data);
-          } catch { /* 心跳写盘失败不阻断运行 */ }
+          } catch {
+            /* 心跳写盘失败不阻断运行 */
+          }
         }
         if (this.onProgress) {
           const startedAt = Date.parse(sessionData.startedAt);
@@ -625,7 +631,11 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
     // Clean up temp file on exit
     const cleanup = () => {
-      try { rmSync(tmpDir, { force: true, recursive: true }); } catch { /* ignore */ }
+      try {
+        rmSync(tmpDir, { force: true, recursive: true });
+      } catch {
+        /* ignore */
+      }
     };
     child.on('exit', cleanup);
     child.on('error', cleanup);
@@ -681,7 +691,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     for (let attempt = 0; attempt < 8; attempt++) {
       await sleep(1000);
       const data = this.sessionData.get(sessionId);
-      if (!data || data.status !== 'running') return; // 已经结束了，不必再找
+      if (data?.status !== 'running') return; // 已经结束了，不必再找
 
       const pids = await findPidsByCmdline(needle);
       if (pids.length > 0) {
@@ -690,7 +700,9 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
         data.agentPid = real;
         try {
           saveSession(data);
-        } catch { /* 写盘失败不阻断运行 */ }
+        } catch {
+          /* 写盘失败不阻断运行 */
+        }
         return;
       }
     }
@@ -722,11 +734,13 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
       }
     }
     const data = this.sessionData.get(sessionId);
-    if (!data || data.status !== 'running') return;
+    if (data?.status !== 'running') return;
     data.agentPid = deepest.pid;
     try {
       saveSession(data);
-    } catch { /* 写盘失败不阻断运行 */ }
+    } catch {
+      /* 写盘失败不阻断运行 */
+    }
   }
 
   /**
@@ -1038,8 +1052,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
     const price = this.pricePerKToken;
     if (!price) return null;
-    const costUsd =
-      (tokens.input / 1000) * price.input + (tokens.output / 1000) * price.output;
+    const costUsd = (tokens.input / 1000) * price.input + (tokens.output / 1000) * price.output;
     if (!Number.isFinite(costUsd) || costUsd < 0) return null;
 
     const usage: AdapterUsage = { costUsd };
@@ -1098,7 +1111,8 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
     // 形状：{ type:'assistant', message: { usage: { input_tokens, output_tokens } }, ... }
     const inner = isRecord(msg.message) ? msg.message : null;
-    const usage = inner && isRecord(inner.usage) ? inner.usage : isRecord(msg.usage) ? msg.usage : null;
+    const usage =
+      inner && isRecord(inner.usage) ? inner.usage : isRecord(msg.usage) ? msg.usage : null;
     if (!usage) return;
 
     const inputTokens = firstNumber(usage.input_tokens, usage.inputTokens) ?? 0;
@@ -1221,7 +1235,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
         // Check if we should retry
         if (code !== null && code !== 0 && session.retryCount < this.maxRetries) {
-          if (!data || !data.prompt) {
+          if (!data?.prompt) {
             resolve(code);
             return;
           }
@@ -1326,7 +1340,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
       return null;
     } catch {
       // Not on PATH — check whether the shell can resolve it anyway.
-      if (this.isShellResolvable(cmd)) return null;
+      if (ClaudeAgentAdapter.isShellResolvable(cmd)) return null;
       return describeMissingAgent(agentCommand, configuredCommand);
     }
   }
@@ -1342,12 +1356,49 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
   private static isShellResolvable(cmd: string): boolean {
     if (process.platform === 'win32') {
       const builtins = new Set([
-        'assoc', 'break', 'call', 'cd', 'chdir', 'cls', 'color', 'copy',
-        'date', 'del', 'dir', 'echo', 'endlocal', 'erase', 'exit', 'for',
-        'ftype', 'goto', 'if', 'md', 'mkdir', 'mklink', 'move', 'path',
-        'pause', 'popd', 'prompt', 'pushd', 'rd', 'rmdir', 'rem', 'ren',
-        'rename', 'set', 'setlocal', 'shift', 'start', 'time', 'title',
-        'type', 'ver', 'verify', 'vol',
+        'assoc',
+        'break',
+        'call',
+        'cd',
+        'chdir',
+        'cls',
+        'color',
+        'copy',
+        'date',
+        'del',
+        'dir',
+        'echo',
+        'endlocal',
+        'erase',
+        'exit',
+        'for',
+        'ftype',
+        'goto',
+        'if',
+        'md',
+        'mkdir',
+        'mklink',
+        'move',
+        'path',
+        'pause',
+        'popd',
+        'prompt',
+        'pushd',
+        'rd',
+        'rmdir',
+        'rem',
+        'ren',
+        'rename',
+        'set',
+        'setlocal',
+        'shift',
+        'start',
+        'time',
+        'title',
+        'type',
+        'ver',
+        'verify',
+        'vol',
       ]);
       return builtins.has(cmd.toLowerCase());
     }
@@ -1379,10 +1430,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
  *
  * 纯函数（无 IO），便于单测。
  */
-export function describeMissingAgent(
-  agentCommand: string,
-  configuredCommand?: string,
-): string {
+export function describeMissingAgent(agentCommand: string, configuredCommand?: string): string {
   const base = `Agent command "${agentCommand}" not found.`;
 
   // 没有配置里的命令可比（或两者相同）→ 只能让人去装 / 去改配置

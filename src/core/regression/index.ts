@@ -5,9 +5,9 @@
 //   baseline.ts 版本基线的落盘（文件态，C1）
 //   compare.ts 两份基线的差集（纯计算，C3）
 
-export { parseTapResults, mergeTapResults, testKey } from './tap.js';
-export type { TapResults, TestResult, TestStatus } from './tap.js';
-export { RegressionBaselineStore } from './baseline.js';
 export type { RegressionBaseline } from './baseline.js';
-export { compareRegression, hasRegression, renderRegression, emptyReport } from './compare.js';
+export { RegressionBaselineStore } from './baseline.js';
 export type { RegressionReport } from './compare.js';
+export { compareRegression, emptyReport, hasRegression, renderRegression } from './compare.js';
+export type { TapResults, TestResult, TestStatus } from './tap.js';
+export { mergeTapResults, parseTapResults, testKey } from './tap.js';

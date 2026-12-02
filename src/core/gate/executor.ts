@@ -2,48 +2,53 @@
 // See docs/zelto-技术架构.md §6.1
 // C3: deterministic only — no model calls, no network
 
-import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { GateConfig, GateCommand, GateResult, GateReport, GateScopeFacts, SliceType, AcceptanceOutcome } from './types.js';
-import { detectSliceType, orderGateCommands } from './types.js';
-import {
-  extractGateFailures,
-  narrowCtestCommandByFile,
-  resolveCtestManifestPlacement,
-  verifyNarrowedTestsRan,
-  writeCtestManifestFile,
-  GATE_NARROWING_MANIFEST_PREFIX,
-  sanitizeForFilename,
-} from './diagnostics.js';
-import {
-  buildCtestEnumerateCommand,
-  buildScopeManifestContent,
-  matchScopeLabels,
-  resolveScope,
-  scopeManifestFile,
-  selectScopedTestNames,
-  type ScopeConfig,
-  type ScopeMatch,
-} from './scope.js';
-
+import type { EventStream, EventType } from '../events/stream.js';
 // 路径匹配走 core/pathspec 的单一实现（与 sched 准入层、arch 层同源），
 // 不再经 sched —— gate 不依赖调度器。
 import { pathMatches } from '../pathspec/index.js';
+import type { SliceData, SliceStore } from '../slice/store.js';
 import {
-  DEFAULT_ACCEPTANCE_BUILD_DIR,
-  DEFAULT_ACCEPTANCE_COMMAND,
   buildAcceptanceCommand,
   classifyAcceptanceFailure,
+  DEFAULT_ACCEPTANCE_BUILD_DIR,
+  DEFAULT_ACCEPTANCE_COMMAND,
   missingTargetOutcome,
   parseTestRunnerStats,
   resolveAcceptance,
   verifyAcceptanceRanTests,
 } from './acceptance.js';
-import type { SliceData, SliceStore } from '../slice/store.js';
-import type { EventStream, EventType } from '../events/stream.js';
+import {
+  extractGateFailures,
+  GATE_NARROWING_MANIFEST_PREFIX,
+  narrowCtestCommandByFile,
+  resolveCtestManifestPlacement,
+  sanitizeForFilename,
+  verifyNarrowedTestsRan,
+  writeCtestManifestFile,
+} from './diagnostics.js';
+import {
+  buildCtestEnumerateCommand,
+  buildScopeManifestContent,
+  resolveScope,
+  type ScopeMatch,
+  scopeManifestFile,
+  selectScopedTestNames,
+} from './scope.js';
+import type {
+  AcceptanceOutcome,
+  GateCommand,
+  GateConfig,
+  GateReport,
+  GateResult,
+  GateScopeFacts,
+  SliceType,
+} from './types.js';
+import { detectSliceType, orderGateCommands } from './types.js';
 
 /**
  * 把清单文件写到**它该在的地方**，必要时先建出那个目录。
@@ -54,10 +59,7 @@ import type { EventStream, EventType } from '../events/stream.js';
  * 实现放在 `diagnostics.ts` —— 与 `lifecycle/gate.ts` 共用**同一份**，
  * 不两处各写一份（ADR-106 §5 的教训：同一个问题两处判定，必然走偏）。
  */
-async function writeManifestFile(
-  absolutePath: string,
-  content: string,
-): Promise<boolean> {
+async function writeManifestFile(absolutePath: string, content: string): Promise<boolean> {
   return writeCtestManifestFile(absolutePath, content);
 }
 
@@ -191,7 +193,6 @@ function hardenTreeKill(child: ChildProcess, grandchildPidFile?: string): Promis
   });
 }
 
-
 function runCommand(
   cmd: GateCommand,
   timeoutSec: number,
@@ -229,8 +230,12 @@ function runCommand(
     let stdout = '';
     let stderr = '';
 
-    child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
 
     child.on('close', (exitCode) => {
       clearTimeout(timer);
@@ -327,9 +332,8 @@ export class GateExecutor {
     // 本片专属命令优先（ADR-051）：不同模块的测试目标名不同，
     // 项目级命令去构建别的模块的目标，既不验本片产物又白等一次构建。
     const sliceCommands = slice.spec?.gateCommands;
-    const selected = sliceCommands && sliceCommands.length > 0
-      ? sliceCommands
-      : this.selectCommands(sliceType);
+    const selected =
+      sliceCommands && sliceCommands.length > 0 ? sliceCommands : this.selectCommands(sliceType);
     // 按阶段排序（ZD-009）：configure → build → test。
     //
     // 排序是**稳定**的，且没写 `phase` 的命令全落在 `default` 阶段
@@ -361,9 +365,12 @@ export class GateExecutor {
       commandCount: scopedCommands.length,
       // 比较的是 `selected`（排序**前**的数组）—— 排序后 commands 一定是
       // 一个新数组，拿它跟 `this.config.commands` 比永远不相等。
-      profile: sliceCommands && sliceCommands.length > 0
-        ? 'slice-specific'
-        : selected === this.config.commands ? 'default' : sliceType,
+      profile:
+        sliceCommands && sliceCommands.length > 0
+          ? 'slice-specific'
+          : selected === this.config.commands
+            ? 'default'
+            : sliceType,
       // 作用域留痕（ADR-097 决策五）—— 门禁过了到底意味着什么，
       // 人必须看得见。缺了这几条，收窄就成了「悄悄降级的门禁」。
       ...(scope.source === 'config'
@@ -404,7 +411,9 @@ export class GateExecutor {
       await this.appendEvent(sliceId, 'gate.result', actor, {
         sliceId,
         passed: false,
-        results: [{ command: 'submodule-check', passed: false, exitCode: 1, stderr: submoduleIssue }],
+        results: [
+          { command: 'submodule-check', passed: false, exitCode: 1, stderr: submoduleIssue },
+        ],
         retryCount: 0,
         totalDurationMs: 0,
         ...(via ? { via } : {}),
@@ -456,9 +465,7 @@ export class GateExecutor {
       //
       // 删的是**实际落点**（可能在 `--test-dir` 指向的目录里），
       // 不是想当然的工作目录根 —— 2026-11-25 nimrtc 实测踩过这个坑。
-      await Promise.all(
-        scopeManifestPaths.map((p) => rm(p, { force: true }).catch(() => {})),
-      );
+      await Promise.all(scopeManifestPaths.map((p) => rm(p, { force: true }).catch(() => {})));
     }
 
     // ── 切片级验收（ADR-033）────────────────────────────────────────
@@ -485,12 +492,12 @@ export class GateExecutor {
         // ZD-027：stdout 只截**头** 500 字符会丢掉失败用例（它们在中间段）。
         // 失败时改存**尾部**（断言通常在末尾），通过的命令仍存头部（有上下文）。
         // 结构化的失败清单另存 `failures`，比裸 stdout 更精准。
-        stdout: r.stdout
-          ? (r.passed ? r.stdout.slice(0, 500) : r.stdout.slice(-2000))
-          : null,
+        stdout: r.stdout ? (r.passed ? r.stdout.slice(0, 500) : r.stdout.slice(-2000)) : null,
         // 失败用例摘要（只有失败命令才有；通过的命令为 undefined —— 不占事件体积）
         ...(r.failures && r.failures.length > 0 ? { failures: r.failures } : {}),
-        ...(r.reportedFailureCount !== undefined ? { reportedFailureCount: r.reportedFailureCount } : {}),
+        ...(r.reportedFailureCount !== undefined
+          ? { reportedFailureCount: r.reportedFailureCount }
+          : {}),
         ...(r.runner ? { runner: r.runner } : {}),
       })),
       retryCount: totalRetries,
@@ -596,7 +603,11 @@ export class GateExecutor {
       status: result.passed ? 'passed' : 'failed',
       path: target.path,
       command,
-      ...(result.passed ? {} : { reason: result.stderr.slice(0, 2000) || result.stdout.slice(0, 2000) || '验收命令失败' }),
+      ...(result.passed
+        ? {}
+        : {
+            reason: result.stderr.slice(0, 2000) || result.stdout.slice(0, 2000) || '验收命令失败',
+          }),
       exitCode: result.exitCode,
       durationMs: result.durationMs,
       files: target.files,
@@ -642,7 +653,7 @@ export class GateExecutor {
    * Looks up the type in config.profiles, falls back to default commands.
    */
   private selectCommands(sliceType: SliceType): GateCommand[] {
-    if (this.config.profiles && this.config.profiles[sliceType]) {
+    if (this.config.profiles?.[sliceType]) {
       return this.config.profiles[sliceType];
     }
     return this.config.commands;
@@ -880,9 +891,7 @@ export class GateExecutor {
         await this.store.write(slice);
       }
 
-      const retryCmd: GateCommand = narrowing
-        ? { ...cmd, run: narrowing.command }
-        : cmd;
+      const retryCmd: GateCommand = narrowing ? { ...cmd, run: narrowing.command } : cmd;
       result = await runCommand(retryCmd, timeoutSec, this.projectRoot, {
         grandchildPidFile: this.config.grandchildPidFile,
       });
@@ -948,7 +957,7 @@ export class GateExecutor {
     const testNames = extraction.failures.map((f) => f.test).filter((n) => n.length > 0);
     if (testNames.length === 0) return null;
 
-    const manifestFile = GATE_NARROWING_MANIFEST_PREFIX + `${sanitizeForFilename(slice.id)}.txt`;
+    const manifestFile = `${GATE_NARROWING_MANIFEST_PREFIX}${sanitizeForFilename(slice.id)}.txt`;
 
     // 清单的**落点**必须与 ctest 解析相对路径的基准一致 ——
     // `ctest --test-dir build` 是相对 `build/` 解析 `--tests-from-file` 的，
@@ -969,7 +978,12 @@ export class GateExecutor {
       return null;
     }
 
-    return { command: rewritten, testNames, manifestFile: placement.relativeRef, manifestPath: placement.absolutePath };
+    return {
+      command: rewritten,
+      testNames,
+      manifestFile: placement.relativeRef,
+      manifestPath: placement.absolutePath,
+    };
   }
 
   /** 删掉收窄清单文件（跑完就删，不留垃圾）。 */

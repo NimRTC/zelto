@@ -2,8 +2,7 @@
 // v2 extends v1 with stage, status, milestone, tags, superseded-by
 
 import type { SliceState } from './state.js';
-import type { SliceSpec, SliceAcceptance, SliceDrift, SliceTrace, SliceData } from './store.js';
-import type { StallInfo } from '../stall/types.js';
+import type { SliceData, SliceSpec } from './store.js';
 
 // ─── V2-specific types ──────────────────────────────────────────────────────
 
@@ -56,12 +55,20 @@ export function isV2Slice(
 
   // Check that v2 fields exist and have correct types
   const stage = m.stage;
-  if (stage !== undefined && stage !== null && !['draft', 'active', 'frozen', 'retired'].includes(stage as string)) {
+  if (
+    stage !== undefined &&
+    stage !== null &&
+    !['draft', 'active', 'frozen', 'retired'].includes(stage as string)
+  ) {
     return false;
   }
 
   const status = m.status;
-  if (status !== undefined && status !== null && !['spec', 'accept', 'impl', 'done'].includes(status as string)) {
+  if (
+    status !== undefined &&
+    status !== null &&
+    !['spec', 'accept', 'impl', 'done'].includes(status as string)
+  ) {
     return false;
   }
 
@@ -72,7 +79,10 @@ export function isV2Slice(
 /**
  * Get default values for v2 fields.
  */
-export function getV2Defaults(): Pick<SliceMeta, 'stage' | 'status' | 'milestone' | 'tags' | 'supersededBy'> {
+export function getV2Defaults(): Pick<
+  SliceMeta,
+  'stage' | 'status' | 'milestone' | 'tags' | 'supersededBy'
+> {
   return {
     stage: 'draft',
     status: 'spec',

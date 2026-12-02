@@ -31,6 +31,7 @@
 // 本模块只负责「装守卫」这一层；释放由调用方在 `finally` 里做
 // （释放的时机有讲究 —— 见 `question.ts` 里的注释）。
 
+import { installRuntimeGuard, type RuntimeGuard } from './runtime-guard.js';
 import {
   buildSpecIntegrity,
   harnessForAdapter,
@@ -39,7 +40,6 @@ import {
   writeGuardForAdapter,
   zeltoOwnedPaths,
 } from './shared.js';
-import { installRuntimeGuard, type RuntimeGuard } from './runtime-guard.js';
 
 /** 续跑守卫的装法选项。 */
 export interface ResumeGuardOptions {
@@ -66,9 +66,7 @@ export interface ResumeGuardOptions {
  *
  * @throws 拿不到写集预约时抛错 —— 调用方据此**拒绝续跑**（C9 的 fail closed）。
  */
-export async function installResumeGuard(
-  options: ResumeGuardOptions,
-): Promise<RuntimeGuard> {
+export async function installResumeGuard(options: ResumeGuardOptions): Promise<RuntimeGuard> {
   const slice = await store.read(options.sliceId);
 
   // worktree：切片有隔离目录就装在隔离目录里，没有就装在项目根。
@@ -76,11 +74,9 @@ export async function installResumeGuard(
   // 基点取 worktree 的 baseCommit（与 `zelto run` 同口径）——
   // 审计要回答「本片 agent 改了什么」，基点错了会把别的提交算成本片的。
   const manager = worktreeManager();
-  const worktree = manager.exists(options.sliceId)
-    ? manager.pathFor(options.sliceId)
-    : null;
+  const worktree = manager.exists(options.sliceId) ? manager.pathFor(options.sliceId) : null;
   const baseCommit = worktree
-    ? (await manager.list()).find((w) => w.path === worktree)?.baseCommit ?? null
+    ? ((await manager.list()).find((w) => w.path === worktree)?.baseCommit ?? null)
     : null;
 
   return installRuntimeGuard({

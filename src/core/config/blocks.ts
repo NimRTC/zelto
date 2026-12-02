@@ -118,7 +118,7 @@ export function readBlockScalar(
       } else if (breaks > 0) {
         value += '\n'.repeat(breaks) + line;
       } else {
-        value += ' ' + line;
+        value += ` ${line}`;
       }
       breaks = 0;
     }

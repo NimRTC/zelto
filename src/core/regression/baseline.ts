@@ -54,7 +54,7 @@ export class RegressionBaselineStore {
     try {
       const content = await readFile(filePath, 'utf-8');
       const parsed = JSON.parse(content.replace(/^\uFEFF/, '')) as RegressionBaseline;
-      if (!parsed || parsed.format !== 1 || !Array.isArray(parsed.tests)) return null;
+      if (parsed?.format !== 1 || !Array.isArray(parsed.tests)) return null;
       return parsed;
     } catch {
       return null;

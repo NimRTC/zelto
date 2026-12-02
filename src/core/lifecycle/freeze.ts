@@ -22,17 +22,16 @@
 // C3: 判定确定性 —— 只读文件、纯计算 + 文件写，不调模型、不触网。
 // C2: 零第三方依赖、不 import adapters/。
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { hashContent } from '../io/atomic-write.js';
+import { loadPolicy } from '../policy/data-access.js';
+import { parseReferencedPaths } from '../spec/reference.js';
+import { parseMentionedPaths, parseScopePaths } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
 import { evaluateWriteSetCoverage } from '../spec/write-set.js';
-import { parseMentionedPaths } from '../spec/scope.js';
-import { parseReferencedPaths } from '../spec/reference.js';
-import { parseScopePaths } from '../spec/scope.js';
 import { evaluateWriteSetAgainstPolicy } from '../spec/write-set-policy.js';
-import { loadPolicy } from '../policy/data-access.js';
-import { hashContent } from '../io/atomic-write.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
@@ -70,11 +69,15 @@ export async function freezeSlice(
     // 变了要另走流程 —— 那些状态里可能已经有 agent 的产物了。
     const canRefreeze = options.refreeze === true && slice.state === 'frozen';
     if (!canRefreeze) {
-      return fail(`切片 "${sliceId}" 处于 ${slice.state}，不能冻结`, [], [
-        slice.state === 'frozen'
-          ? '规格已改？重新冻结请用 refreeze 选项（zelto freeze <id> --refreeze）'
-          : '',
-      ].filter(Boolean));
+      return fail(
+        `切片 "${sliceId}" 处于 ${slice.state}，不能冻结`,
+        [],
+        [
+          slice.state === 'frozen'
+            ? '规格已改？重新冻结请用 refreeze 选项（zelto freeze <id> --refreeze）'
+            : '',
+        ].filter(Boolean),
+      );
     }
 
     // 重新冻结 = 人确认了新规格。退回 draft 让 FREEZE 转换合法可用。
@@ -96,7 +99,11 @@ export async function freezeSlice(
     slice = refreshed;
 
     await events.append(sliceId, 'slice.state.changed', actor, {
-      sliceId, from: 'frozen', to: 'draft', event: 'REFREEZE', via,
+      sliceId,
+      from: 'frozen',
+      to: 'draft',
+      event: 'REFREEZE',
+      via,
     });
   }
 
@@ -142,11 +149,7 @@ export async function freezeSlice(
       phase: 'freeze',
       via,
     });
-    return fail(
-      '写集与策略互相矛盾，拒绝冻结',
-      policyVerdict.details,
-      policyVerdict.advisories,
-    );
+    return fail('写集与策略互相矛盾，拒绝冻结', policyVerdict.details, policyVerdict.advisories);
   }
 
   // ── 4. D-4：规格提到的文件必须在写集里 ────────────────────────────
@@ -385,9 +388,7 @@ export function computeBoundaryHash(slice: {
   writes: string[];
   spec: { gateCommands?: Array<{ name: string; run: string }> };
 }): string {
-  const writes = Array.from(
-    new Set((slice.writes ?? []).map((w) => w.replace(/\\/g, '/'))),
-  ).sort();
+  const writes = Array.from(new Set((slice.writes ?? []).map((w) => w.replace(/\\/g, '/')))).sort();
   const gate = (slice.spec.gateCommands ?? []).map((c) => `${c.name}\u0000${c.run}`);
   const payload = `${writes.join('\n')}\n--\n${gate.join('\n')}`;
   return hashContent(payload);
@@ -400,8 +401,18 @@ export function computeBoundaryHash(slice: {
  */
 export function detectDefaultWrites(repoRoot: string): string[] {
   const candidates = [
-    'src', 'lib', 'app', 'tools', 'scripts', 'tests', 'docs',
-    'include', 'assets', 'public', 'components', 'pages',
+    'src',
+    'lib',
+    'app',
+    'tools',
+    'scripts',
+    'tests',
+    'docs',
+    'include',
+    'assets',
+    'public',
+    'components',
+    'pages',
   ];
   const found: string[] = [];
   try {
@@ -417,8 +428,11 @@ export function detectDefaultWrites(repoRoot: string): string[] {
         }
       }
       if (
-        entry === 'CMakeLists.txt' || entry === 'Makefile' || entry === 'package.json' ||
-        entry === 'Cargo.toml' || entry === 'go.mod'
+        entry === 'CMakeLists.txt' ||
+        entry === 'Makefile' ||
+        entry === 'package.json' ||
+        entry === 'Cargo.toml' ||
+        entry === 'go.mod'
       ) {
         if (!found.includes(entry)) found.push(entry);
       }

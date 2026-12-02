@@ -13,9 +13,9 @@
 // 那两个动作在 CLI 侧有完整实现，Web 侧再实现一份会分叉判定。
 // 理由见 ADR-072 §4。
 
-import { WebServer, installCockpitCrashGuard, isLoopbackHost } from '../../adapters/web/index.js';
-import { listDialableAddresses, formatDialableAddresses } from './web-dialable.js';
+import { installCockpitCrashGuard, isLoopbackHost, WebServer } from '../../adapters/web/index.js';
 import { register } from './shared.js';
+import { formatDialableAddresses, listDialableAddresses } from './web-dialable.js';
 
 const DEFAULT_PORT = 4321;
 const DEFAULT_HOST = '127.0.0.1';
@@ -52,8 +52,10 @@ const DEFAULT_HOST = '127.0.0.1';
  * 后者是**人明说要的**，端口从一开始就是「随便一个空闲的」，
  * 不存在「以为它在 4321」的误解 —— 因为启动时就把实际端口打出来了。
  */
-function parsePort(raw: string | undefined): { ok: true; port: number } | { ok: false; message: string } {
-  const parsed = Number.parseInt(raw ?? '', 10);
+function parsePort(
+  raw: string | undefined,
+): { ok: true; port: number } | { ok: false; message: string } {
+  const _parsed = Number.parseInt(raw ?? '', 10);
   // `Number.parseInt('4321abc')` → 4321 —— 不认。
   // 必须整个字符串都是数字（0 允许，负数与小数不认）。
   if (raw === undefined || raw === '' || !/^\d+$/.test(raw.trim())) {
@@ -95,7 +97,9 @@ function parsePort(raw: string | undefined): { ok: true; port: number } | { ok: 
  * 人以为驾驶舱开在 `0.0.0.0`（手机能连），实际回退到 `127.0.0.1`（手机连不上），
  * 症状是「明明配了却连不上」，比「起不来」更难查。
  */
-function parseHost(raw: string | undefined): { ok: true; host: string } | { ok: false; message: string } {
+function parseHost(
+  raw: string | undefined,
+): { ok: true; host: string } | { ok: false; message: string } {
   if (raw === undefined || raw.trim() === '') {
     return { ok: false, message: `绑定地址为空：${raw ?? '(未提供)'}` };
   }
@@ -167,7 +171,9 @@ register('web', async (args) => {
     const result = parsePort(args[portIdx + 1]);
     if (!result.ok) {
       console.error(`❌ ${result.message}`);
-      console.error(`   用法：zelto web [--port ${DEFAULT_PORT}] [--host ${DEFAULT_HOST}] [--open]`);
+      console.error(
+        `   用法：zelto web [--port ${DEFAULT_PORT}] [--host ${DEFAULT_HOST}] [--open]`,
+      );
       console.error('   （--port 0 = 让系统分配一个空闲端口）');
       return 1;
     }
@@ -181,7 +187,9 @@ register('web', async (args) => {
     const result = parseHost(args[hostIdx + 1]);
     if (!result.ok) {
       console.error(`❌ ${result.message}`);
-      console.error(`   用法：zelto web [--port ${DEFAULT_PORT}] [--host ${DEFAULT_HOST}] [--open]`);
+      console.error(
+        `   用法：zelto web [--port ${DEFAULT_PORT}] [--host ${DEFAULT_HOST}] [--open]`,
+      );
       console.error('   （默认只绑 127.0.0.1 —— 对外可达必须显式 --host）');
       return 1;
     }

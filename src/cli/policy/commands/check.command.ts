@@ -7,10 +7,10 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { loadPolicyConfig } from '../../commands/shared.js';
 import { evaluatePolicy, matchPath } from '../../../core/policy/engine.js';
 import type { PolicyRule } from '../../../core/policy/types.js';
 import { colors } from '../../color.js';
+import { loadPolicyConfig } from '../../commands/shared.js';
 import { writeOutput } from '../../output.js';
 
 // ---------------------------------------------------------------------------
@@ -107,7 +107,9 @@ export async function checkPolicy(options: CheckOptions): Promise<number> {
       const action = entry.rule.action.padEnd(5);
       const rulePath = entry.rule.match.path ?? '*';
       const ruleOp = entry.rule.match.operation ?? 'any';
-      console.log(`  ${icon} [${colors.cyan(entry.rule.id)}] ${colors.dim(action)} ${rulePath} (${ruleOp})`);
+      console.log(
+        `  ${icon} [${colors.cyan(entry.rule.id)}] ${colors.dim(action)} ${rulePath} (${ruleOp})`,
+      );
       if (entry.matched) {
         console.log(`       ${colors.dim(`→ ${entry.rule.action}`)}`);
       }
@@ -117,7 +119,9 @@ export async function checkPolicy(options: CheckOptions): Promise<number> {
     }
   }
 
-  console.log(`\n  ${colors.bold('Result:')} ${decision.decision === 'allow' ? colors.green(decision.decision) : colors.red(decision.decision)}`);
+  console.log(
+    `\n  ${colors.bold('Result:')} ${decision.decision === 'allow' ? colors.green(decision.decision) : colors.red(decision.decision)}`,
+  );
   if (decision.ruleId) {
     console.log(`  ${colors.dim(`Rule: ${decision.ruleId}`)}`);
   }

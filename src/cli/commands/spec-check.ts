@@ -20,15 +20,15 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getDefaultFormatter } from '../output-formatter.js';
-import { colors } from '../color.js';
-import { register, store, events, existingWorktreePath, ZELTO_DIR } from './shared.js';
+import type { SliceData } from '../../core/slice/store.js';
 import {
   collectChangedFiles,
   evaluateConformance,
   readFileContents,
 } from '../../core/spec-conformance/index.js';
-import type { SliceData } from '../../core/slice/store.js';
+import { colors } from '../color.js';
+import { getDefaultFormatter } from '../output-formatter.js';
+import { events, existingWorktreePath, register, store, ZELTO_DIR } from './shared.js';
 
 /**
  * zelto **自己**放的文件清单 —— 这些不是 agent 的产物。
@@ -42,10 +42,7 @@ import type { SliceData } from '../../core/slice/store.js';
  * 别人的托管文件照样会被报成蔓延 —— 那是同一族假阳性。
  */
 async function collectManagedPaths(slice: SliceData): Promise<string[]> {
-  const paths: string[] = [
-    join(ZELTO_DIR, 'events'),
-    join(ZELTO_DIR, 'slices'),
-  ];
+  const paths: string[] = [join(ZELTO_DIR, 'events'), join(ZELTO_DIR, 'slices')];
 
   // 全部切片的托管文件 —— 不只是当前切片。
   //
@@ -91,7 +88,7 @@ register('spec-check', async (args) => {
     return 1;
   }
 
-  let slice;
+  let slice: SliceData;
   try {
     slice = await store.read(id);
   } catch {
@@ -151,7 +148,9 @@ register('spec-check', async (args) => {
   f.out(`${colors.bold(colors.cyan('规格符合性检查'))} ${colors.dim('（确定性判定，不调模型）')}`);
   f.out(`${colors.dim('切片:')} ${id}`);
   f.out(`${colors.dim('规格:')} ${specPath}`);
-  f.out(`${colors.dim('基准:')} ${baseRef}${worktreePath ? colors.dim(` · worktree ${worktreePath}`) : ''}`);
+  f.out(
+    `${colors.dim('基准:')} ${baseRef}${worktreePath ? colors.dim(` · worktree ${worktreePath}`) : ''}`,
+  );
   f.out(`${colors.dim('─'.repeat(56))}`);
 
   if (changedFiles.length === 0) {
@@ -161,7 +160,9 @@ register('spec-check', async (args) => {
   }
 
   f.out('');
-  f.out(`  ${colors.bold('要求')} ${colors.dim(`共 ${report.totalRequirements} 条 · 已实现 ${report.implemented} · 未实现 ${report.missing} · 判不了 ${report.unknown}`)}`);
+  f.out(
+    `  ${colors.bold('要求')} ${colors.dim(`共 ${report.totalRequirements} 条 · 已实现 ${report.implemented} · 未实现 ${report.missing} · 判不了 ${report.unknown}`)}`,
+  );
 
   if (report.requirements.length > 0) {
     for (const req of report.requirements) {
@@ -185,7 +186,9 @@ register('spec-check', async (args) => {
 
   if (report.scopeCreep.length > 0) {
     f.out('');
-    f.out(`  ${colors.bold(`规格没点名的改动 (${report.scopeCreep.length})`)} ${colors.dim('范围蔓延 —— 报告给人看，不拦人')}`);
+    f.out(
+      `  ${colors.bold(`规格没点名的改动 (${report.scopeCreep.length})`)} ${colors.dim('范围蔓延 —— 报告给人看，不拦人')}`,
+    );
     for (const creep of report.scopeCreep) {
       f.out(`    ${colors.yellow('●')} ${creep.path} ${colors.dim(`(${creep.status})`)}`);
     }
@@ -194,10 +197,7 @@ register('spec-check', async (args) => {
   f.out('');
 
   if (report.missing > 0) {
-    f.error(
-      'SPEC_NONCONFORMANCE',
-      `有 ${report.missing} 条规格要求在改动里找不到实现证据。`,
-    );
+    f.error('SPEC_NONCONFORMANCE', `有 ${report.missing} 条规格要求在改动里找不到实现证据。`);
     f.out('   证据不足不等于没实现 —— 确认后要么补实现，要么改规格。');
     return 1;
   }

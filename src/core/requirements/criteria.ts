@@ -246,8 +246,9 @@ export function extractCriterionIds(text: string): string[] {
   const pattern = /\b([A-Z][0-9]+(?:-[0-9]+)?)\b/g;
   const found: string[] = [];
   const seen = new Set<string>();
-  let m: RegExpExecArray | null;
-  while ((m = pattern.exec(text)) !== null) {
+  for (;;) {
+    const m = pattern.exec(text);
+    if (m === null) break;
     const id = m[1];
     if (seen.has(id)) continue;
     seen.add(id);
@@ -298,7 +299,9 @@ export function renderCriteriaSection(criteria: RequirementCriterion[]): string 
     } else if (c.text) {
       lines.push(`- ${c.id}：${c.text}`);
     } else {
-      lines.push(`- ${c.id}：（在需求文档里找不到该条目的正文 —— 需要人补齐，规格里不要凭空推测这一条要什么）`);
+      lines.push(
+        `- ${c.id}：（在需求文档里找不到该条目的正文 —— 需要人补齐，规格里不要凭空推测这一条要什么）`,
+      );
     }
   }
   return lines.join('\n');

@@ -8,8 +8,8 @@
  * C6: This lives in cli/ and may import from contracts/schemas/.
  */
 
-import { readFileSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // ─── Schema Registry ─────────────────────────────────────────────────────────
@@ -52,7 +52,9 @@ const SCHEMAS_DIR = (() => {
     // From dist/cli/ -> ../../contracts/schemas
     const distPath = join(__dirname, '..', '..', 'contracts', 'schemas');
     if (existsSync(distPath)) return distPath;
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
 
   // Fallback: resolve from source dir
   try {
@@ -60,7 +62,9 @@ const SCHEMAS_DIR = (() => {
     // From src/cli/ -> ../../contracts/schemas (for source)
     const srcPath = join(__dirname, '..', '..', 'contracts', 'schemas');
     if (existsSync(srcPath)) return srcPath;
-  } catch { /* fall through */ }
+  } catch {
+    /* fall through */
+  }
 
   // Fallback: relative to cwd
   return join(process.cwd(), 'contracts', 'schemas');
@@ -121,7 +125,7 @@ function validateValue(
   // Type check
   if (schema.type) {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
-    let actualType = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    const actualType = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
 
     // Map JS types to schema types
     const mappedType = actualType === 'object' && value === null ? 'null' : actualType;
@@ -147,7 +151,11 @@ function validateValue(
 
   // Null check
   if (value === null || value === undefined) {
-    if (schema.type && schema.type !== 'null' && !(Array.isArray(schema.type) && schema.type.includes('null'))) {
+    if (
+      schema.type &&
+      schema.type !== 'null' &&
+      !(Array.isArray(schema.type) && schema.type.includes('null'))
+    ) {
       errors.push(`${path}: expected ${schema.type}, got null/undefined`);
     }
     return;
@@ -241,5 +249,5 @@ export function isValid(schemaName: string, value: unknown): boolean {
   return validateWithSchema(schemaName, value).length === 0;
 }
 
+export type { PropertySchema, SchemaDef };
 export { loadSchema };
-export type { SchemaDef, PropertySchema };

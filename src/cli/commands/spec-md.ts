@@ -1,8 +1,8 @@
 // spec-md command: validate and run checklists from slice spec files
 // C3: deterministic only — no model calls, no network
 
-import { SpecMdExecutor } from '../../core/spec/SpecMdExecutor.js';
 import { resolve } from 'node:path';
+import { SpecMdExecutor } from '../../core/spec/SpecMdExecutor.js';
 import { register } from './shared.js';
 
 function getSliceRoot(): string {

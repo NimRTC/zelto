@@ -18,14 +18,14 @@
 // C1: 状态只落在文件里
 // C4: 每个动作写 append-only 事件
 
-import type { EventStream } from '../events/stream.js';
-import type { SliceData, SliceStore } from '../slice/store.js';
 import {
   classifyLiveness,
+  type LivenessInfo,
   readRecoveries,
   readSliceLivenessRecords,
-  type LivenessInfo,
 } from '../activity/index.js';
+import type { EventStream } from '../events/stream.js';
+import type { SliceData, SliceStore } from '../slice/store.js';
 
 /** 一片死切片的信息 */
 export interface DeadSlice {
@@ -305,11 +305,7 @@ export async function reapDeadSlices(
       if (!orphanOpt) continue;
       // 判据用**同一份**（`classifyOrphanShell`）—— 见那里的说明：
       // 判据分叉的后果是「列表里看得见、清理时却不认」。
-      const live = classifyOrphanShell(
-        orphanOpt.projectRoot,
-        sliceId,
-        orphanOpt.isProcessAlive,
-      );
+      const live = classifyOrphanShell(orphanOpt.projectRoot, sliceId, orphanOpt.isProcessAlive);
       if (live === null) continue;
       if (live.state !== 'stale' && live.state !== 'dead') continue;
       // 清理事件里要写清「为什么认为是空壳」—— 没有分类可写，就把活性判定写上
@@ -338,7 +334,14 @@ export async function reapDeadSlices(
       orphanShell: stallClass === null,
     });
 
-    results.push({ sliceId, title: slice.title, from, to, reverted, stallClass: stallClass ?? 'orphan_shell' });
+    results.push({
+      sliceId,
+      title: slice.title,
+      from,
+      to,
+      reverted,
+      stallClass: stallClass ?? 'orphan_shell',
+    });
   }
 
   return results;

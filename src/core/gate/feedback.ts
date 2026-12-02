@@ -137,7 +137,7 @@ function renderFailureSummary(failed: {
     const name = f.test?.trim() || '(未命名用例)';
     const loc = f.location ? `  ${f.location}` : '';
     lines.push(`  ✗ ${name}${loc}`);
-    if (f.message && f.message.trim()) {
+    if (f.message?.trim()) {
       // 缩进断言消息，多行也能看清归属
       for (const ml of f.message.split('\n')) {
         lines.push(`      ${ml}`);
@@ -183,7 +183,9 @@ export function renderGateFeedback(feedback: GateFeedback[]): string[] {
     '',
   ];
   for (const f of feedback) {
-    lines.push(`### ${f.stage === 'acceptance' ? 'Acceptance test' : 'Gate command'} \`${f.command}\``);
+    lines.push(
+      `### ${f.stage === 'acceptance' ? 'Acceptance test' : 'Gate command'} \`${f.command}\``,
+    );
     lines.push('');
     lines.push('```');
     lines.push(f.reason.slice(0, MAX_OUTPUT_CHARS));

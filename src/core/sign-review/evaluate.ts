@@ -10,7 +10,7 @@
 // 同一份 facts 永远得到同一份结果；可复现、可审计、不修改入参。
 
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
-import type { GateScopeFacts, SignReviewFacts, SignCheck } from './types.js';
+import type { GateScopeFacts, SignCheck, SignReviewFacts } from './types.js';
 
 /** 输出四项签字前确认项（ADR-070 §5.2），顺序固定 */
 export function evaluateSignChecks(facts: SignReviewFacts): SignCheck[] {

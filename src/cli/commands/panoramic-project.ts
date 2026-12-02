@@ -1,24 +1,29 @@
 // Panoramic and project takeover commands: pipeline, trace, impact, report, project
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RequirementStore } from '../../core/requirements/store.js';
-import { DesignStore } from '../../core/design/store.js';
 import { deriveModules } from '../../core/design/derive.js';
 import { PROJECT_REQUIREMENT_ID } from '../../core/design/selection.js';
+import { DesignStore } from '../../core/design/store.js';
 import type { DesignDoc } from '../../core/design/types.js';
+import type { EventEnvelope } from '../../core/events/stream.js';
+import { EventStream } from '../../core/events/stream.js';
+import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import { appendBaselineRegisteredEvent } from '../../core/project/baseline.js';
+import { RequirementStore } from '../../core/requirements/store.js';
+import type { SliceData } from '../../core/slice/store.js';
+import { SliceStore } from '../../core/slice/store.js';
 import { VersionStore } from '../../core/version/store.js';
 import type { VersionPlan } from '../../core/version/types.js';
-import { SliceStore } from '../../core/slice/store.js';
-import type { SliceData } from '../../core/slice/store.js';
-import { EventStream } from '../../core/events/stream.js';
-import type { EventEnvelope } from '../../core/events/stream.js';
-import { register } from './shared.js';
-import { ZELTO_DIR, SLICES_DIR, EVENTS_DIR, createLlmFromConfig } from './shared.js';
-import { events as sharedEvents } from './shared.js';
-import { appendBaselineRegisteredEvent } from '../../core/project/baseline.js';
-import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import {
+  createLlmFromConfig,
+  EVENTS_DIR,
+  register,
+  SLICES_DIR,
+  events as sharedEvents,
+  ZELTO_DIR,
+} from './shared.js';
 
 // ─── pipeline ────────────────────────────────────────────────────────────────
 
@@ -47,13 +52,12 @@ register('pipeline', async (args) => {
   for (const req of reqs) {
     // ADR-146：`discarded` 是终态 —— 图标要能一眼看出「这条被作废了」，
     // 而不是跟「还没确认」共用一个 📝。
-    const statusIcon =
-      req.status === 'discarded' ? '🚫' : req.status === 'confirmed' ? '✅' : '📝';
+    const statusIcon = req.status === 'discarded' ? '🚫' : req.status === 'confirmed' ? '✅' : '📝';
     console.log(`${statusIcon} ${req.id}  (${req.status})  "${req.title}"`);
 
-    const designs = (await Promise.all(
+    const designs = await Promise.all(
       designList.filter((d) => d.requirementId === req.id).map((d) => designStore.read(d.id)),
-    ));
+    );
 
     if (designs.length === 0) {
       console.log('   └── (no design yet)');
@@ -64,11 +68,13 @@ register('pipeline', async (args) => {
       const designIcon =
         design.status === 'discarded' ? '🚫' : design.status === 'confirmed' ? '✅' : '📝';
       console.log(`   │`);
-      console.log(`   └── ${designIcon} ${design.id}  (${design.status})  "${design.title}"  [${deriveModules(design).length} modules]`);
+      console.log(
+        `   └── ${designIcon} ${design.id}  (${design.status})  "${design.title}"  [${deriveModules(design).length} modules]`,
+      );
 
-      const plans = (await Promise.all(
-        planList.map((p) => versionStore.read(p.id)),
-      )).filter((p) => p.designId === design.id);
+      const plans = (await Promise.all(planList.map((p) => versionStore.read(p.id)))).filter(
+        (p) => p.designId === design.id,
+      );
 
       if (plans.length === 0) {
         console.log(`       └── (no plan yet)`);
@@ -77,13 +83,16 @@ register('pipeline', async (args) => {
 
       for (const plan of plans) {
         const planIcon =
-        plan.status === 'discarded' ? '🚫' : plan.status === 'confirmed' ? '✅' : '📝';
+          plan.status === 'discarded' ? '🚫' : plan.status === 'confirmed' ? '✅' : '📝';
         console.log(`       │`);
         console.log(`       └── ${planIcon} ${plan.id}  (${plan.status})  "${plan.title}"`);
 
         for (const v of plan.versions) {
           const vIcons: Record<string, string> = {
-            planned: '⏳', in_progress: '🔄', integrated: '✅', delivered: '🚀',
+            planned: '⏳',
+            in_progress: '🔄',
+            integrated: '✅',
+            delivered: '🚀',
           };
           const vIcon = vIcons[v.status] ?? '⏳';
           console.log(`           │`);
@@ -94,7 +103,9 @@ register('pipeline', async (args) => {
             try {
               const sd = await sliceStore.read(s.id);
               sliceState = sd.state;
-            } catch { /* not created yet */ }
+            } catch {
+              /* not created yet */
+            }
             console.log(`           │   └── ${s.id}  (${sliceState})  ${s.title}`);
           }
         }
@@ -170,9 +181,9 @@ register('impact', async (args) => {
     }
 
     const allPlans = await versionStore.list();
-    const matchingPlans = (await Promise.all(
-      allPlans.map((p) => versionStore.read(p.id)),
-    )).filter((p) => p.designId === design.id);
+    const matchingPlans = (await Promise.all(allPlans.map((p) => versionStore.read(p.id)))).filter(
+      (p) => p.designId === design.id,
+    );
 
     for (const plan of matchingPlans) {
       const planImpact = plan.status === 'confirmed' ? '⚠️' : 'ℹ️';
@@ -193,18 +204,30 @@ register('impact', async (args) => {
             sliceState = sd.state;
             if (sd.state === 'running') inProgressCount++;
             if (sd.state === 'completed' || sd.state === 'frozen') hasActiveWork = true;
-          } catch { /* not created */ }
+          } catch {
+            /* not created */
+          }
 
           const sliceImpact =
-            sliceState === 'completed' ? '⚠️' :
-            sliceState === 'running' ? '🔴' :
-            sliceState === 'frozen' ? '⚠️' :
-            sliceState === 'draft' ? 'ℹ️' : '⬜';
+            sliceState === 'completed'
+              ? '⚠️'
+              : sliceState === 'running'
+                ? '🔴'
+                : sliceState === 'frozen'
+                  ? '⚠️'
+                  : sliceState === 'draft'
+                    ? 'ℹ️'
+                    : '⬜';
           const impactNote =
-            sliceState === 'completed' ? 'already completed — may need rework' :
-            sliceState === 'running' ? 'IN PROGRESS — will be invalidated' :
-            sliceState === 'frozen' ? 'frozen but not yet run — may need re-freeze' :
-            sliceState === 'draft' ? 'not yet started — safe to adjust' : '';
+            sliceState === 'completed'
+              ? 'already completed — may need rework'
+              : sliceState === 'running'
+                ? 'IN PROGRESS — will be invalidated'
+                : sliceState === 'frozen'
+                  ? 'frozen but not yet run — may need re-freeze'
+                  : sliceState === 'draft'
+                    ? 'not yet started — safe to adjust'
+                    : '';
 
           console.log(`         ${sliceImpact} ${s.id}  (${sliceState})  ${s.title}`);
           if (impactNote) console.log(`            ${impactNote}`);
@@ -216,14 +239,17 @@ register('impact', async (args) => {
   console.log('');
   console.log('─── Impact Summary ───');
   console.log(`   Designs/Plans confirmed: ${confirmedCount}`);
-  if (inProgressCount > 0) console.log(`   🔴 Slices in progress: ${inProgressCount}  — WILL BE INVALIDATED`);
+  if (inProgressCount > 0)
+    console.log(`   🔴 Slices in progress: ${inProgressCount}  — WILL BE INVALIDATED`);
   if (hasActiveWork) console.log(`   ⚠️  Completed/frozen work exists — may need rework`);
   console.log('');
 
   if (hasActiveWork || confirmedCount > 0) {
     console.log('Recommendation:');
     console.log(`   If this requirement change is significant:`);
-    console.log(`   1. Create a new version of the requirement (zelto require with supersede info)`);
+    console.log(
+      `   1. Create a new version of the requirement (zelto require with supersede info)`,
+    );
     console.log(`   2. Regenerate the design (zelto design <new-req-id>)`);
     console.log(`   3. Re-plan affected versions (zelto plan <new-design-id>)`);
     console.log(`   4. Re-execute affected slices`);
@@ -266,9 +292,9 @@ register('report', async (args) => {
 
   const reqSummaries = await reqStore.list();
   const designSummaries = await designStore.list();
-  const plans: VersionPlan[] = (await Promise.all(
+  const plans: VersionPlan[] = await Promise.all(
     (await versionStore.list()).map((p) => versionStore.read(p.id)),
-  ));
+  );
   const sliceIds = await sliceStore.list();
   const slices = await Promise.all(
     sliceIds.map((id) => sliceStore.read(id).catch(() => null)),
@@ -294,7 +320,7 @@ register('report', async (args) => {
 
 register('project', async (args) => {
   const subcmd = args[0];
-  const subArgs = args.slice(1);
+  const _subArgs = args.slice(1);
 
   if (!subcmd || subcmd === '--help' || subcmd === '-h') {
     console.log('Usage: zelto project <subcommand> [options]');
@@ -317,7 +343,11 @@ register('project', async (args) => {
     const projectMap = scanProject(process.cwd());
 
     if (!existsSync(ZELTO_DIR)) mkdirSync(ZELTO_DIR, { recursive: true });
-    writeFileSync(join(ZELTO_DIR, 'project-map.json'), JSON.stringify(projectMap, null, 2), 'utf-8');
+    writeFileSync(
+      join(ZELTO_DIR, 'project-map.json'),
+      JSON.stringify(projectMap, null, 2),
+      'utf-8',
+    );
 
     console.log(`\n✅ Project scanned: "${projectMap.projectName}"`);
     console.log(`   Type: ${projectMap.projectType}`);
@@ -398,11 +428,14 @@ register('project', async (args) => {
     // 两条入口产出的基线切片完全一致。
     const { registerBaselineSlices } = await import('../../core/project/baseline.js');
     const sliceStore = new SliceStore(SLICES_DIR);
-    const { created: createdPlans, skipped: skippedPlans } = await registerBaselineSlices(projectMap, {
-      store: sliceStore,
-      events: sharedEvents,
-      specsDir: 'specs/slices',
-    });
+    const { created: createdPlans, skipped: skippedPlans } = await registerBaselineSlices(
+      projectMap,
+      {
+        store: sliceStore,
+        events: sharedEvents,
+        specsDir: 'specs/slices',
+      },
+    );
 
     for (const plan of createdPlans) {
       console.log(
@@ -410,7 +443,9 @@ register('project', async (args) => {
       );
     }
     if (createdPlans.length > 0) {
-      console.log(`\n✅ Created ${createdPlans.length} baseline slice(s) — 现有代码已登记为追溯链的起点。`);
+      console.log(
+        `\n✅ Created ${createdPlans.length} baseline slice(s) — 现有代码已登记为追溯链的起点。`,
+      );
     } else if (skippedPlans.length > 0) {
       console.log(`\n✅ Baseline slices already present (${skippedPlans.length} modules).`);
     }
@@ -551,7 +586,10 @@ register('project', async (args) => {
       { label: 'Project scan', done: hasProjectMap },
       { label: 'Governance init', done: hasPolicy && hasZeltoDir },
       { label: 'Design docs', done: hasDesigns },
-      { label: 'Baseline slices', done: hasSlices && (await new SliceStore(SLICES_DIR).list()).length > 0 },
+      {
+        label: 'Baseline slices',
+        done: hasSlices && (await new SliceStore(SLICES_DIR).list()).length > 0,
+      },
     ];
 
     console.log('📋 Project Governance Status');

@@ -11,8 +11,8 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { type LivenessRecord, lastActivityOf } from '../../core/activity/index.js';
 import { ZELTO_DIR } from './shared.js';
-import { lastActivityOf, type LivenessRecord } from '../../core/activity/index.js';
 
 export interface TaskInfo {
   taskId: string;

@@ -8,9 +8,9 @@
  */
 
 import { evaluatePolicy, matchPath } from '../../../core/policy/engine.js';
+import type { PolicyRule } from '../../../core/policy/types.js';
 import { loadPolicyConfig } from '../../commands/shared.js';
 import type { CheckResultEntry, CheckSummary } from '../output-formatter.js';
-import type { PolicyRule } from '../../../core/policy/types.js';
 
 // ---------------------------------------------------------------------------
 // Types

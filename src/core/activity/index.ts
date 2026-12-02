@@ -1,31 +1,30 @@
 // 活性模块的出口 —— 心跳判定（liveness）+ 看门狗处置（watchdog）
 // C6: core/ 内，不依赖 adapters/
 
+export type { LivenessInfo, LivenessRecord, LivenessState } from './liveness.js';
 export {
-  DEFAULT_HEARTBEAT_INTERVAL_MS,
-  DEFAULT_STALE_THRESHOLD_MS,
   classifyLiveness,
   classifyLivenessAsync,
+  DEFAULT_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_STALE_THRESHOLD_MS,
+  formatIdle,
   hasPidOf,
   lastActivityOf,
   lastOutputLine,
   readEventProgress,
-  formatIdle,
-  SESSIONS_DIR_REL,
-  TASKS_DIR_REL,
   readSessionLiveness,
-  readTaskLiveness,
   readSliceLivenessRecord,
   readSliceLivenessRecords,
+  readTaskLiveness,
+  SESSIONS_DIR_REL,
+  TASKS_DIR_REL,
 } from './liveness.js';
-export type { LivenessState, LivenessInfo, LivenessRecord } from './liveness.js';
-
+export type { RecoveryRecord, StuckSliceInfo, WatchdogDecision } from './watchdog.js';
 export {
+  decideRecovery,
   MAX_AUTO_RECOVERIES,
   RECOVERIES_DIR_REL,
-  decideRecovery,
   readRecoveries,
-  recordRecovery,
   recordEscalation,
+  recordRecovery,
 } from './watchdog.js';
-export type { RecoveryRecord, WatchdogDecision, StuckSliceInfo } from './watchdog.js';

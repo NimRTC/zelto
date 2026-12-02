@@ -21,7 +21,7 @@
 //
 // C3：确定性 —— 只读文件、按固定形态判定，不调模型、不触网。
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 验收目录（相对仓库根） */
@@ -128,7 +128,9 @@ function directoryIsAllSkeletons(dirAbs: string): boolean {
 export function isPureTodoSkeleton(content: string): boolean {
   // 有真断言 → 不是骨架
   // （`test.todo(` 不会被 `test(` 匹配到 —— 中间有 `.todo`）
-  if (/(^|[^.\w])(test|it|describe)\s*(\.\s*(only|skip|todo|each|concurrent)\s*)?\(/.test(content)) {
+  if (
+    /(^|[^.\w])(test|it|describe)\s*(\.\s*(only|skip|todo|each|concurrent)\s*)?\(/.test(content)
+  ) {
     // 逐个用例判定更准：把 `.todo` 变体排除掉
     const hasRealAssertion =
       /(^|[^.\w])(test|it|describe)\s*\(\s*['"`]/.test(content) ||

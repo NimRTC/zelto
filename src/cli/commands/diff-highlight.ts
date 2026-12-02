@@ -27,9 +27,6 @@ const CYAN = '\x1b[36m';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-/** Classification of a single diff line */
-type DiffLineKind = 'header' | 'addition' | 'deletion' | 'hunk' | 'context';
-
 /**
  * Classify a single line of unified diff and apply ANSI color codes.
  * Always emits codes (no TTY guard) since this command is meant for piping.
@@ -90,6 +87,6 @@ register('diff-highlight', async () => {
   }
 
   const output = highlightDiff(input);
-  process.stdout.write(output + '\n');
+  process.stdout.write(`${output}\n`);
   return 0;
 });

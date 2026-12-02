@@ -22,8 +22,8 @@
 //
 // C3：纯文件判定 + 纯计算，不调模型、不触网。
 
-import { parsePolicyYaml } from '../policy/yaml.js';
 import type { PolicyRule } from '../policy/types.js';
+import { parsePolicyYaml } from '../policy/yaml.js';
 
 /** 托管文件的来源判定 */
 export type ManagedSource =

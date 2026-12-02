@@ -70,7 +70,7 @@ const CN_PLACEHOLDER_HINTS = ['待定', '待补', '暂缺', '未定', '后补', 
  * 而命名空间前缀（`ns:TODO`）在规格里不现实。
  */
 function isIdentifierPart(ch: string | undefined): boolean {
-    if (!ch) return false;
+  if (!ch) return false;
   return /[A-Za-z0-9_.\-/]/.test(ch);
 }
 
@@ -84,33 +84,37 @@ function isIdentifierPart(ch: string | undefined): boolean {
  *      `待补`、`待确认` …）—— 这是「留了个坑」的典型形态。
  */
 function lineHasPlaceholderToken(line: string): boolean {
-    for (const word of PLACEHOLDER_WORDS) {
-        // 大小写不敏感地找每一处出现
-        const re = new RegExp(`\\b${word}\\b`, 'gi');
-        let m: RegExpExecArray | null;
-        while ((m = re.exec(line)) !== null) {
-            const before = m.index > 0 ? line[m.index - 1] : undefined;
-            const after = line[m.index + word.length];
-            if (isIdentifierPart(before) || isIdentifierPart(after)) continue;
+  for (const word of PLACEHOLDER_WORDS) {
+    // 大小写不敏感地找每一处出现
+    const re = new RegExp(`\\b${word}\\b`, 'gi');
+    for (;;) {
+      const m = re.exec(line);
+      if (m === null) break;
+      const before = m.index > 0 ? line[m.index - 1] : undefined;
+      const after = line[m.index + word.length];
+      if (isIdentifierPart(before) || isIdentifierPart(after)) continue;
 
-            // 独立出现 → 看它是不是「占位语义」的用法
-            const head = line.slice(0, m.index).replace(/^[\s>*\-#]+/, '').trim();
-            const tail = line.slice(m.index + word.length).trim();
+      // 独立出现 → 看它是不是「占位语义」的用法
+      const head = line
+        .slice(0, m.index)
+        .replace(/^[\s>*\-#]+/, '')
+        .trim();
+      const tail = line.slice(m.index + word.length).trim();
 
-            // 前文已经把它说成「占位」了 —— 「TODO: 待补」「待定：TBD」
-            if (head.endsWith('待定') || head.endsWith('待补') || head.endsWith('待确认')) return true;
+      // 前文已经把它说成「占位」了 —— 「TODO: 待补」「待定：TBD」
+      if (head.endsWith('待定') || head.endsWith('待补') || head.endsWith('待确认')) return true;
 
-            // 后面跟着连接词 → 「TODO: …」「TODO - …」
-            if (/^[:：\-—–(（]/.test(tail)) return true;
+      // 后面跟着连接词 → 「TODO: …」「TODO - …」
+      if (/^[:：\-—–(（]/.test(tail)) return true;
 
-            // 整行就是它（或只有 markdown 装饰 + 它）→ 明确的占位
-            if (head === '' && tail === '') return true;
+      // 整行就是它（或只有 markdown 装饰 + 它）→ 明确的占位
+      if (head === '' && tail === '') return true;
 
-            // 后面跟中文/英文说明文字 → 「TODO 实现细节」
-            if (tail.length > 0 && !/^[\s`*_\]})]/.test(tail)) return true;
-        }
+      // 后面跟中文/英文说明文字 → 「TODO 实现细节」
+      if (tail.length > 0 && !/^[\s`*_\]})]/.test(tail)) return true;
     }
-    return false;
+  }
+  return false;
 }
 
 /**
@@ -170,7 +174,10 @@ function lineHasChinesePlaceholder(line: string): boolean {
     if (/^[\w.-]+\/[\w./-]+\.[A-Za-z0-9]{1,6}/.test(tail)) return true;
 
     // 形态三：整行就是这个词（加 markdown 装饰）—— 「待定」
-    const head = line.slice(0, idx).replace(/^[\s>*\-#]+/, '').trim();
+    const head = line
+      .slice(0, idx)
+      .replace(/^[\s>*\-#]+/, '')
+      .trim();
     if (!head && !tail) return true;
   }
   return false;
@@ -183,22 +190,22 @@ function lineHasChinesePlaceholder(line: string): boolean {
  * @returns 命中的占位符所在行（去重，保持出现顺序）
  */
 export function findPlaceholders(specContent: string): string[] {
-    const hits: string[] = [];
-    const seen = new Set<string>();
+  const hits: string[] = [];
+  const seen = new Set<string>();
 
-    for (const line of specContent.split('\n')) {
-        const isHit =
-            lineHasPlaceholderToken(line) ||
-            lineIsPlaceholderPhrase(line) ||
-            lineHasChinesePlaceholder(line);
-        if (!isHit) continue;
-        const key = line.trim();
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        hits.push(key);
-    }
+  for (const line of specContent.split('\n')) {
+    const isHit =
+      lineHasPlaceholderToken(line) ||
+      lineIsPlaceholderPhrase(line) ||
+      lineHasChinesePlaceholder(line);
+    if (!isHit) continue;
+    const key = line.trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    hits.push(key);
+  }
 
-    return hits;
+  return hits;
 }
 
 /**
@@ -207,5 +214,5 @@ export function findPlaceholders(specContent: string): string[] {
  * @param specContent 规格全文
  */
 export function hasPlaceholder(specContent: string): boolean {
-    return findPlaceholders(specContent).length > 0;
+  return findPlaceholders(specContent).length > 0;
 }

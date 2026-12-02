@@ -5,8 +5,19 @@
 // C3: 全部为本地确定性操作，不调模型、不触网
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, lstatSync, unlinkSync } from 'node:fs';
-import { join, relative, isAbsolute, dirname, resolve, basename } from 'node:path';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+} from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { resolveWithin } from '../io/path-safe.js';
 
 /** worktree 根目录（相对仓库根） */
@@ -318,12 +329,16 @@ export class WorktreeManager {
    */
   private gitDirOf(worktreePath: string): string | null {
     try {
-      const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--absolute-git-dir'], {
-        cwd: worktreePath,
-        encoding: 'utf-8',
-        timeout: 30_000,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }).trim();
+      const out = execFileSync(
+        'git',
+        ['rev-parse', '--path-format=absolute', '--absolute-git-dir'],
+        {
+          cwd: worktreePath,
+          encoding: 'utf-8',
+          timeout: 30_000,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      ).trim();
       return out || null;
     } catch {
       return null;
@@ -555,7 +570,11 @@ export class WorktreeManager {
     if (options.force || this.needsForceForSubmodules(target)) args.push('--force');
     args.push(target);
 
-    this.removeWithRetry(args, target, `移除版本工作目录失败: ${this.versionRelativePathFor(label)}`);
+    this.removeWithRetry(
+      args,
+      target,
+      `移除版本工作目录失败: ${this.versionRelativePathFor(label)}`,
+    );
     this.git(['worktree', 'prune'], '清理 worktree 登记失败');
   }
 
@@ -697,22 +716,22 @@ export class WorktreeManager {
     return info;
   }
 
-/**
- * 把 submodule 初始化进 worktree。
- *
- * 为什么必须有这一步（ADR-044）：`git worktree add` **不会**把 submodule
- * 的内容带过去 —— 那些目录在 worktree 里是空的（gitlink 只记录一个
- * commit 指针，源码树住在 submodule 自己的仓库里）。
- *
- * 后果不是「少个依赖」，而是**门禁必然失败**：配置阶段就报
- * 「找不到 googletest」，而且报错信息指向源码缺失，跟「隔离目录没同步
- * vendor」毫无关系。nimrtc-zelto 的 `v1-exception-handling` 切片上，
- * agent 为此从主仓手工拷了一份 googletest/msquic 进去，白白花掉几十分钟，
- * 还把 vendor 目录改成了「非 submodule 的普通目录」。
- *
- * 只初始化**主仓已经初始化过的** submodule：本地已有的 objects 复用，
- * 不触网。缺的那个跳过（不是每个工程都需要 vendor 全套）。
- */
+  /**
+   * 把 submodule 初始化进 worktree。
+   *
+   * 为什么必须有这一步（ADR-044）：`git worktree add` **不会**把 submodule
+   * 的内容带过去 —— 那些目录在 worktree 里是空的（gitlink 只记录一个
+   * commit 指针，源码树住在 submodule 自己的仓库里）。
+   *
+   * 后果不是「少个依赖」，而是**门禁必然失败**：配置阶段就报
+   * 「找不到 googletest」，而且报错信息指向源码缺失，跟「隔离目录没同步
+   * vendor」毫无关系。nimrtc-zelto 的 `v1-exception-handling` 切片上，
+   * agent 为此从主仓手工拷了一份 googletest/msquic 进去，白白花掉几十分钟，
+   * 还把 vendor 目录改成了「非 submodule 的普通目录」。
+   *
+   * 只初始化**主仓已经初始化过的** submodule：本地已有的 objects 复用，
+   * 不触网。缺的那个跳过（不是每个工程都需要 vendor 全套）。
+   */
   syncSubmodules(worktreePath: string): { initialized: string[]; skipped: string[] } {
     const initialized: string[] = [];
     const skipped: string[] = [];
@@ -723,7 +742,11 @@ export class WorktreeManager {
 
     let submodules: Array<{ name: string; path: string }> = [];
     try {
-      const raw = this.git(['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'], undefined, true);
+      const raw = this.git(
+        ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'],
+        undefined,
+        true,
+      );
       submodules = raw
         .split('\n')
         .map((line) => {
@@ -804,7 +827,8 @@ export class WorktreeManager {
         skipped.push(sub.path);
         this.submoduleFailures.push({
           path: sub.path,
-          reason: 'submodule 工作树存在，但找不到它的 git 目录（.git 指针与 module git 目录都不在）',
+          reason:
+            'submodule 工作树存在，但找不到它的 git 目录（.git 指针与 module git 目录都不在）',
         });
         continue;
       }
@@ -813,7 +837,10 @@ export class WorktreeManager {
     }
 
     // 嵌套 submodule：主仓的 module git 目录做本地克隆源，不联网。
-    this.syncNestedSubmodules(worktreePath, submodules.map((s) => s.path));
+    this.syncNestedSubmodules(
+      worktreePath,
+      submodules.map((s) => s.path),
+    );
 
     return { initialized, skipped };
   }
@@ -912,13 +939,15 @@ export class WorktreeManager {
       try {
         this.gitOffline(
           [
-            '-c', 'protocol.file.allow=always',
+            '-c',
+            'protocol.file.allow=always',
             // 把克隆源指向主仓里已存在的 module git 目录：
             //   - 不触网（用的是本地 objects）
             //   - 不受 `protocol.file.allow` 限制（本地路径克隆默认被禁）
             // 注意配置键用的是 submodule 的 **name**（.gitmodules 的 section 名），
             // 不是 path —— 两者相同时看不出差别，不同时就改错了 submodule。
-            '-c', `submodule.${sub.name}.url=${moduleGitDir}`,
+            '-c',
+            `submodule.${sub.name}.url=${moduleGitDir}`,
             // ── 不用 `--recursive` ───────────────────────────────────
             // `--recursive` 会把**嵌套** submodule 也拉进来。而嵌套层的
             // 克隆源在主仓里没有对应的 module git 目录可指向 ——
@@ -944,7 +973,11 @@ export class WorktreeManager {
             // （`.gitmodules` 里写的公网 URL）—— 违反 C3，且会挂住。
             // 加上它：本地有就用本地的，本地没有就**如实失败**，
             // 由调用方记成 skipped（并给出可执行的修法）。
-            'submodule', 'update', '--init', '--no-fetch', sub.path,
+            'submodule',
+            'update',
+            '--init',
+            '--no-fetch',
+            sub.path,
           ],
           worktreePath,
           this.submoduleTimeoutMs(),
@@ -1061,16 +1094,22 @@ export class WorktreeManager {
               // 放在 `submodule update --init` 之后 git 会直接报 usage 错误
               // （实测：`git submodule update --init -c key=val path` → usage 报错，
               // 什么都没做，还被 try/catch 吞掉 → 静默跳过）。
-              '-c', 'protocol.file.allow=always',
+              '-c',
+              'protocol.file.allow=always',
               // 把克隆源指向主仓里已存在的 module git 目录：
               //   - 不触网（用的是本地 objects）
               //   - 不受 `protocol.file.allow` 限制（本地路径克隆默认被禁）
               //
               // 配置键用的是嵌套层 `.gitmodules` 的 **section 名**
               // （msquic 的是 `submodules/googletest`），不是 path。
-              '-c', `submodule.${sub.name}.url=${moduleGitDir}`,
+              '-c',
+              `submodule.${sub.name}.url=${moduleGitDir}`,
               // `--no-fetch`：嵌套层本地缺 commit 时不许去联网（见 gitOffline 的说明）
-              'submodule', 'update', '--init', '--no-fetch', sub.path,
+              'submodule',
+              'update',
+              '--init',
+              '--no-fetch',
+              sub.path,
             ],
             topDest,
             this.submoduleTimeoutMs(),
@@ -1114,7 +1153,11 @@ export class WorktreeManager {
 
     let submodules: Array<{ name: string; path: string }> = [];
     try {
-      const raw = this.git(['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'], undefined, true);
+      const raw = this.git(
+        ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'],
+        undefined,
+        true,
+      );
       submodules = raw
         .split('\n')
         .map((line) => {
@@ -1159,7 +1202,12 @@ export class WorktreeManager {
       // （主仓工作区可能被人工切过）。
       let target: string | null = null;
       try {
-        const recorded = this.git(['ls-files', '-s', '--', sub.path], undefined, true, worktreePath).trim();
+        const recorded = this.git(
+          ['ls-files', '-s', '--', sub.path],
+          undefined,
+          true,
+          worktreePath,
+        ).trim();
         const match = recorded.match(/^160000 ([0-9a-f]{40})/);
         if (match) target = match[1];
       } catch {
@@ -1198,7 +1246,7 @@ export class WorktreeManager {
         ? wtSub
         : existsSync(join(mainSub, '.git'))
           ? mainSub
-          : this.moduleGitDirFor(sub, join(mainSub, '.git')) ?? mainSub;
+          : (this.moduleGitDirFor(sub, join(mainSub, '.git')) ?? mainSub);
       if (!this.commitAvailable(probePath, target)) {
         throw new WorktreeError(
           missingSubmoduleCommitMessage(sub.path, target, this.repoRoot),
@@ -1614,7 +1662,7 @@ export class WorktreeManager {
       'To find the holder (Windows):',
       '  1. Open Sysinternals "handle.exe" and run:  handle.exe -accepteula "v1-n5-turn-server"',
       '  2. Or list every process cwd by reading PEB (see docs/实战缺陷记录-nimrtc-v14.md §ZD-017 for a ready-to-run script)',
-      '  3. Kill that process, then:  rmdir /s /q "' + target + '"',
+      `  3. Kill that process, then:  rmdir /s /q "${target}"`,
       'Note: MSBuild workers started with /nodeReuse:true are a common culprit — `MSBuild.exe -nodeReuse:false` avoids it.',
     ].join('\n     ');
   }
@@ -1681,10 +1729,7 @@ export class WorktreeManager {
       const run = cmd.run.trim();
       if (!run) continue;
 
-      const timeoutMs = Math.max(
-        1_000,
-        (cmd.timeoutSec ?? DEFAULT_PREPARE_TIMEOUT_SEC) * 1000,
-      );
+      const timeoutMs = Math.max(1_000, (cmd.timeoutSec ?? DEFAULT_PREPARE_TIMEOUT_SEC) * 1000);
 
       try {
         execFileSync(run, [], {
@@ -2003,8 +2048,16 @@ export class WorktreeManager {
     } catch (err) {
       if (soft) throw err;
       const stderr = (err as { stderr?: Buffer | string }).stderr;
-      const detail = stderr ? String(stderr).trim() : (err instanceof Error ? err.message : String(err));
-      throw new WorktreeError(`${errorMessage ?? 'git 命令失败'}: ${detail}`, args.join(' '), detail);
+      const detail = stderr
+        ? String(stderr).trim()
+        : err instanceof Error
+          ? err.message
+          : String(err);
+      throw new WorktreeError(
+        `${errorMessage ?? 'git 命令失败'}: ${detail}`,
+        args.join(' '),
+        detail,
+      );
     }
   }
 

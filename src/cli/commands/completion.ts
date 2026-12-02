@@ -1,8 +1,8 @@
 // Shell completion command — generates bash/zsh/fish completion scripts
 // Usage: zelto completion bash | source /dev/stdin
 
-import { register } from './shared.js';
 import { COMMAND_CATALOG } from './catalog.js';
+import { register } from './shared.js';
 
 // 命令列表来自命令目录（catalog.ts）——和 `zelto help` 同源，不会各写一份。
 const COMMANDS = COMMAND_CATALOG.map((c) => c.name);
@@ -52,32 +52,35 @@ _zelto_completions() {
   local cur=\${COMP_WORDS[COMP_CWORD]}
   local prev=\${COMP_WORDS[COMP_CWORD-1]}
 
-  if [ \$COMP_CWORD -eq 1 ]; then
-    COMPREPLY=($(compgen -W '${COMMANDS.join(' ')}' -- "\$cur"))
+  if [ $COMP_CWORD -eq 1 ]; then
+    COMPREPLY=($(compgen -W '${COMMANDS.join(' ')}' -- "$cur"))
     return 0
   fi
 
   # Subcommand completions
   case \${COMP_WORDS[1]} in
-${Object.entries(SUBCOMMANDS).map(([cmd, subs]) =>
-    `    ${cmd}) COMPREPLY=($(compgen -W '${subs.join(' ')}' -- "\$cur")); return 0 ;;`
-  ).join('\n')}
+${Object.entries(SUBCOMMANDS)
+  .map(
+    ([cmd, subs]) =>
+      `    ${cmd}) COMPREPLY=($(compgen -W '${subs.join(' ')}' -- "$cur")); return 0 ;;`,
+  )
+  .join('\n')}
   esac
 }
 complete -F _zelto_completions zelto
 `);
   } else if (shell === 'zsh') {
-    const cmdDefs = COMMANDS.map(c => `'${c}:zelto command'`).join(' ');
-    const subcmdCases = Object.entries(SUBCOMMANDS).map(([cmd, subs]) =>
-      `      ${cmd}) _arguments '1: :(${subs.join(' ')})' ;;`
-    ).join('\n');
+    const cmdDefs = COMMANDS.map((c) => `'${c}:zelto command'`).join(' ');
+    const subcmdCases = Object.entries(SUBCOMMANDS)
+      .map(([cmd, subs]) => `      ${cmd}) _arguments '1: :(${subs.join(' ')})' ;;`)
+      .join('\n');
     console.log(`# zelto zsh completion
 #compdef zelto
 _zelto() {
   local -a cmds
   cmds=(${cmdDefs})
 
-  if [ \$CURRENT -eq 2 ]; then
+  if [ $CURRENT -eq 2 ]; then
     _describe 'command' cmds
   else
     case \${words[2]} in
@@ -90,10 +93,13 @@ compdef _zelto zelto
 `);
   } else if (shell === 'fish') {
     const fishCmds = COMMANDS.join(' ');
-    const fishSubcmds = Object.entries(SUBCOMMANDS).map(([cmd, subs]) =>
-      `complete -c zelto -n '__fish_use_subcommand' -a '${cmd}' -f
-complete -c zelto -n '__fish_seen_subcommand_from ${cmd}' -f -a '${subs.join(' ')}'`
-    ).join('\n');
+    const fishSubcmds = Object.entries(SUBCOMMANDS)
+      .map(
+        ([cmd, subs]) =>
+          `complete -c zelto -n '__fish_use_subcommand' -a '${cmd}' -f
+complete -c zelto -n '__fish_seen_subcommand_from ${cmd}' -f -a '${subs.join(' ')}'`,
+      )
+      .join('\n');
     console.log(`# zelto fish completion
 complete -c zelto -f -a '${fishCmds}'
 ${fishSubcmds}

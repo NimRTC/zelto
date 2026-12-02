@@ -9,10 +9,10 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { loadPolicyConfig } from '../../commands/shared.js';
-import { validatePolicyConfig as validateCore } from '../../../core/policy/validator.js';
 import type { PolicyRule } from '../../../core/policy/types.js';
-import type { ValidationResult, ValidationError } from '../output-formatter.js';
+import { validatePolicyConfig as validateCore } from '../../../core/policy/validator.js';
+import { loadPolicyConfig } from '../../commands/shared.js';
+import type { ValidationError, ValidationResult } from '../output-formatter.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -209,7 +209,10 @@ function checkConflictingPriorities(rules: PolicyRule[]): ValidationError[] {
       const priB = b.priority ?? 100;
 
       if (priA === priB && a.action !== b.action && a.match.path && b.match.path) {
-        if (isGlobSuperset(a.match.path, b.match.path) || isGlobSuperset(b.match.path, a.match.path)) {
+        if (
+          isGlobSuperset(a.match.path, b.match.path) ||
+          isGlobSuperset(b.match.path, a.match.path)
+        ) {
           errors.push({
             message: `Rules "${a.id}" and "${b.id}" have the same priority (${priA}) but conflicting actions (${a.action} vs ${b.action}) on overlapping paths`,
             code: 'PRIORITY_CONFLICT',

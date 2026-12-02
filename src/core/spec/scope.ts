@@ -73,22 +73,97 @@ export function parseScopePaths(content: string): string[] {
  */
 const KNOWN_EXTENSIONS = [
   // 脚本与模块
-  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts',
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'mts',
+  'cts',
   // 数据与配置
-  'json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'properties',
-  'xml', 'plist', 'lock', 'sum', 'mod',
+  'json',
+  'jsonc',
+  'json5',
+  'yaml',
+  'yml',
+  'toml',
+  'ini',
+  'cfg',
+  'conf',
+  'env',
+  'properties',
+  'xml',
+  'plist',
+  'lock',
+  'sum',
+  'mod',
   // 文档
-  'md', 'mdx', 'txt', 'rst', 'adoc', 'csv', 'tsv',
+  'md',
+  'mdx',
+  'txt',
+  'rst',
+  'adoc',
+  'csv',
+  'tsv',
   // C / C++ / 其它系统语言
-  'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'hxx', 'ipp', 'inl', 'm', 'mm',
+  'c',
+  'h',
+  'cc',
+  'cpp',
+  'cxx',
+  'hpp',
+  'hh',
+  'hxx',
+  'ipp',
+  'inl',
+  'm',
+  'mm',
   // 脚本语言
-  'py', 'pyi', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'swift', 'php', 'pl', 'lua', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'cmd',
+  'py',
+  'pyi',
+  'rb',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'kts',
+  'swift',
+  'php',
+  'pl',
+  'lua',
+  'sh',
+  'bash',
+  'zsh',
+  'ps1',
+  'bat',
+  'cmd',
   // 样式与标记
-  'css', 'scss', 'less', 'html', 'htm', 'vue', 'svelte', 'astro',
+  'css',
+  'scss',
+  'less',
+  'html',
+  'htm',
+  'vue',
+  'svelte',
+  'astro',
   // 构建与配置
-  'cmake', 'gradle', 'gyp', 'gypi', 'mk', 'bazel', 'bzl', 'ninja',
+  'cmake',
+  'gradle',
+  'gyp',
+  'gypi',
+  'mk',
+  'bazel',
+  'bzl',
+  'ninja',
   // 图形与资源
-  'svg', 'png', 'jpg', 'jpeg', 'gif', 'ico', 'wasm',
+  'svg',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'ico',
+  'wasm',
 ];
 
 /**
@@ -128,8 +203,19 @@ const KNOWN_EXTENSIONS = [
  * 冻结被拦，而规格完全没问题。
  */
 export const KNOWN_EXTENSIONLESS_FILENAMES = [
-  'makefile', 'gnumakefile', 'dockerfile', 'license', 'licence', 'readme', 'changelog',
-  'contributing', 'codeowners', 'notice', 'authors', 'copying', 'news',
+  'makefile',
+  'gnumakefile',
+  'dockerfile',
+  'license',
+  'licence',
+  'readme',
+  'changelog',
+  'contributing',
+  'codeowners',
+  'notice',
+  'authors',
+  'copying',
+  'news',
 ];
 
 /**
@@ -235,7 +321,10 @@ function hasKnownExtension(text: string): boolean {
  * 只看 basename —— `build/Makefile` 的 basename 是 `Makefile`。
  */
 function hasKnownExtensionlessName(text: string): boolean {
-  const base = text.slice(text.lastIndexOf('/') + 1).trim().toLowerCase();
+  const base = text
+    .slice(text.lastIndexOf('/') + 1)
+    .trim()
+    .toLowerCase();
   if (!base) return false;
   // 带扩展名的不走这条判据（由 hasKnownExtension 管）
   if (base.includes('.')) {
@@ -298,8 +387,9 @@ export function parseMentionedPaths(content: string): string[] {
   //     「头文件 + 实现文件」对，目录必然相同。
   const backticked = /`([^`\n]+)`/g;
   const backtickSegments: { text: string; start: number; end: number }[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = backticked.exec(content)) !== null) {
+  for (;;) {
+    const m = backticked.exec(content);
+    if (m === null) break;
     const candidate = m[1].trim();
     // 反引号里是**命令行 / 短语**而不是路径（ZD-006）：
     // 「运行 `node --test tests/acceptance/x/acceptance.test.cjs`」
@@ -358,7 +448,7 @@ export function parseMentionedPaths(content: string): string[] {
     // 换行符本身，所以 `lastIndexOf('\n', lineStart - 1)` 会立刻命中它，
     // 算出来的「上一行起点」会等于 lineStart —— 跨行判据形同虚设。
     // 必须从 `lineStart - 2` 往前找。
-    const prevLineEnd = lineStart - 1;               // 上一行末尾的 '\n' 位置
+    const prevLineEnd = lineStart - 1; // 上一行末尾的 '\n' 位置
     const prevLineStart = prevLineEnd > 0 ? content.lastIndexOf('\n', prevLineEnd - 1) + 1 : 0;
 
     // 收集**最近的**合格候选（不是第一个）。
@@ -369,13 +459,13 @@ export function parseMentionedPaths(content: string): string[] {
     let best: { dir: string; end: number } | null = null;
 
     for (const prev of backtickSegments) {
-      if (prev.end > seg.start) continue;               // 必须在它之前
+      if (prev.end > seg.start) continue; // 必须在它之前
       // 同一行内 → 直接算候选
       const sameLine = prev.start >= lineStart;
       // 跨行 → 只认**紧邻的上一行**（中间不能隔别的行）
       const adjacentPrevLine = prev.start >= prevLineStart && prev.start < lineStart;
       if (!sameLine && !adjacentPrevLine) continue;
-      if (!prev.text.includes('/')) continue;            // 前序段要带目录
+      if (!prev.text.includes('/')) continue; // 前序段要带目录
       if (!hasKnownExtension(prev.text)) continue;
 
       const prevBase = prev.text.slice(prev.text.lastIndexOf('/') + 1);
@@ -408,8 +498,7 @@ export function parseMentionedPaths(content: string): string[] {
   // 修法：行内扫描**跳过反引号区间**。反引号里的内容已由上面的
   // 反引号分支处理过（含 ZD-024 的补齐），再扫一遍只会把它退回去。
   const backtickRanges: Array<[number, number]> = backtickSegments.map((s) => [s.start, s.end]);
-  const inBacktick = (pos: number): boolean =>
-    backtickRanges.some(([a, b]) => pos >= a && pos < b);
+  const inBacktick = (pos: number): boolean => backtickRanges.some(([a, b]) => pos >= a && pos < b);
 
   for (const seg of backtickSegments) {
     // ZD-024：裸文件名被补齐后，用补齐后的路径取代它。
@@ -438,7 +527,9 @@ export function parseMentionedPaths(content: string): string[] {
     `(?<![/:\\\\\\w.])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\\.(?:${extPattern}))(?![A-Za-z0-9_.-])`,
     'gi',
   );
-  while ((m = inline.exec(content)) !== null) {
+  for (;;) {
+    const m = inline.exec(content);
+    if (m === null) break;
     if (inBacktick(m.index)) continue; // 反引号区间已由上面处理过
     const candidate = m[1];
     const normalized = normalizeMentionedPath(candidate);
@@ -457,7 +548,9 @@ export function parseMentionedPaths(content: string): string[] {
     `(?<![/:\\\\\\w.])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/(?:${namePattern})|(?<![/:\\\\\\w.])(?:${namePattern}))(?![A-Za-z0-9_.-])`,
     'gi',
   );
-  while ((m = extensionless.exec(content)) !== null) {
+  for (;;) {
+    const m = extensionless.exec(content);
+    if (m === null) break;
     if (inBacktick(m.index)) continue; // 反引号区间已由上面处理过
     const candidate = m[1];
     const normalized = normalizeMentionedPath(candidate);
@@ -585,7 +678,12 @@ export function parseAcceptanceCriteria(content: string): string[] {
       continue;
     }
     // 续行：缩进、非空、且不是新的列表项 → 接上一条
-    if (current !== null && line.trim() && /^\s{2,}/.test(line) && !/^\s*([-*+]|\d+\.)\s/.test(line)) {
+    if (
+      current !== null &&
+      line.trim() &&
+      /^\s{2,}/.test(line) &&
+      !/^\s*([-*+]|\d+\.)\s/.test(line)
+    ) {
       current = `${current} ${line.trim()}`;
       continue;
     }

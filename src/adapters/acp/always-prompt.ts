@@ -51,7 +51,10 @@ export async function promptAlwaysAllow(
   output.write(`    3) 拒绝\n`);
   output.write(`\n`);
 
-  const rl = createInterface({ input: input as NodeJS.ReadableStream, output: output as NodeJS.WritableStream });
+  const rl = createInterface({
+    input: input as NodeJS.ReadableStream,
+    output: output as NodeJS.WritableStream,
+  });
   const answer = await new Promise<string>((resolve) => {
     rl.question('  选择 [1/2/3]: ', resolve);
   });

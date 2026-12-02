@@ -6,10 +6,10 @@
 //
 // C4: 安装/卸载都写事件（由调用方负责，这里只做纯文件操作）。
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
-import { dirname, join, resolve, isAbsolute } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadPolicyConfig, parseConfigYaml } from './shared.js';
 
 // ─── 常量 ───────────────────────────────────────────────────────────────────
@@ -92,12 +92,7 @@ export function buildPreToolHookExec(options: ClaudeHookOptions): {
   // 这里曾误填成 worktree —— worktree 里没有 .zelto/（它不入版本库），
   // 于是 hook 读不到写集预约，按「预约缺失 = 拒绝」把所有写入一律拦下。
   const projectRoot = resolve(options.projectRoot ?? options.root).replace(/\\/g, '/');
-  const args = [
-    entry,
-    'pretool',
-    '--project-root',
-    projectRoot,
-  ];
+  const args = [entry, 'pretool', '--project-root', projectRoot];
   if (options.worktree) {
     args.push('--worktree', resolve(options.worktree).replace(/\\/g, '/'));
   }
@@ -116,7 +111,9 @@ function quoteArg(value: string): string {
 }
 
 function isZeltoHookEntry(entry: { hooks?: ClaudeHookEntry[] }): boolean {
-  return (entry.hooks ?? []).some((h) => typeof h.command === 'string' && h.command.includes(HOOK_MARKER_ARG));
+  return (entry.hooks ?? []).some(
+    (h) => typeof h.command === 'string' && h.command.includes(HOOK_MARKER_ARG),
+  );
 }
 
 /**
@@ -272,9 +269,7 @@ function isZeltoCursorEntry(entry: CursorHookEntry): boolean {
   return typeof entry.command === 'string' && entry.command.includes(HOOK_MARKER_ARG);
 }
 
-function readHooksFile<T extends { hooks?: Record<string, CursorHookEntry[]> }>(
-  path: string,
-): T {
+function readHooksFile<T extends { hooks?: Record<string, CursorHookEntry[]> }>(path: string): T {
   if (!existsSync(path)) return {} as T;
   try {
     const raw = readFileSync(path, 'utf-8');
@@ -309,12 +304,7 @@ export function buildHarnessHookCommand(
   const args = [...exec.args];
   // 插在标记之前 —— 无所谓位置，但放前面便于人读命令时一眼看出 harness。
   const markerIdx = args.indexOf(HOOK_MARKER_ARG);
-  const withHarness = [
-    ...args.slice(0, markerIdx),
-    '--harness',
-    harness,
-    ...args.slice(markerIdx),
-  ];
+  const withHarness = [...args.slice(0, markerIdx), '--harness', harness, ...args.slice(markerIdx)];
   return [exec.command, ...withHarness].map(quoteArg).join(' ');
 }
 
@@ -484,7 +474,11 @@ export interface HookScriptOptions {
  *   否则策略没覆盖到的文件会把整条提交堵死，钩子反而变成摆设。运行时
  *   PreToolUse 对 agent 写仍是 fail closed；这里只降级提交时刻的兜底档。
  */
-export function hookScript(name: string, condition: string, options: HookScriptOptions = {}): string {
+export function hookScript(
+  name: string,
+  condition: string,
+  options: HookScriptOptions = {},
+): string {
   const binary = (options.binaryPath ?? '').replace(/\\/g, '/');
   const projectRoot = (options.projectRoot ?? '').replace(/\\/g, '/');
   const nodeBin = (options.nodePath ?? 'node').replace(/\\/g, '/');
@@ -496,14 +490,14 @@ ${GIT_HOOK_MARKER}
 
 # --- 定位 zelto-hook 二进制 ---
 ZELTO_HOOK="${binary}"
-if [ ! -f "\$ZELTO_HOOK" ]; then
-  FALLBACK="\$(git rev-parse --show-toplevel 2>/dev/null)/dist/hook/index.js"
-  if [ -f "\$FALLBACK" ]; then
-    ZELTO_HOOK="\$FALLBACK"
+if [ ! -f "$ZELTO_HOOK" ]; then
+  FALLBACK="$(git rev-parse --show-toplevel 2>/dev/null)/dist/hook/index.js"
+  if [ -f "$FALLBACK" ]; then
+    ZELTO_HOOK="$FALLBACK"
   fi
 fi
-if [ ! -f "\$ZELTO_HOOK" ]; then
-  echo "❌ zelto-hook: Binary not found at \$ZELTO_HOOK"
+if [ ! -f "$ZELTO_HOOK" ]; then
+  echo "❌ zelto-hook: Binary not found at $ZELTO_HOOK"
   echo "   Rebuild zelto, then re-run 'zelto hook --install'."
   echo "   To skip zelto check: git commit --no-verify"
   exit 1
@@ -511,13 +505,13 @@ fi
 
 # --- 策略所在的项目根 ---
 ZELTO_PROJECT_ROOT="${projectRoot}"
-if [ -z "\$ZELTO_PROJECT_ROOT" ]; then
-  ZELTO_PROJECT_ROOT="\$(git rev-parse --show-toplevel 2>/dev/null)"
+if [ -z "$ZELTO_PROJECT_ROOT" ]; then
+  ZELTO_PROJECT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
 fi
 export ZELTO_PROJECT_ROOT
 
 NODE_BIN="${nodeBin}"
-if [ ! -f "\$NODE_BIN" ]; then
+if [ ! -f "$NODE_BIN" ]; then
   NODE_BIN="node"
 fi
 
@@ -538,47 +532,47 @@ else
 fi
 
 ${condition}
-if [ \$? -ne 0 ]; then
+if [ $? -ne 0 ]; then
   FILES="${name === 'pre-commit' ? '$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR)' : '$(git -c core.quotePath=false diff --name-only @{push}.. 2>/dev/null || git -c core.quotePath=false diff --name-only HEAD~1..)'}"
   if [ -z "$FILES" ]; then
     exit 0
   fi
 
   HAS_DENY=0
-  FILE_LIST="\$(mktemp 2>/dev/null || echo "\${TMPDIR:-/tmp}/zelto-hooks-\$\$")"
-  printf '%s\\n' "$FILES" > "\$FILE_LIST"
+  FILE_LIST="$(mktemp 2>/dev/null || echo "\${TMPDIR:-/tmp}/zelto-hooks-$$")"
+  printf '%s\\n' "$FILES" > "$FILE_LIST"
 
   while IFS= read -r file; do
     if [ -n "$file" ]; then
-      RESULT=\$(echo "{\\"path\\":\\"$file\\",\\"operation\\":\\"write\\",\\"harness\\":\\"\$HARNESS\\"}" | "\$NODE_BIN" "\$ZELTO_HOOK" 2>/dev/null)
-      DECISION=\$(echo "\$RESULT" | grep -o '"decision":"[^"]*"' | head -1 | cut -d'"' -f4)
-      RULE=\$(echo "\$RESULT" | grep -o '"matched_rule":"[^"]*"' | head -1 | cut -d'"' -f4)
-      BASIS=\$(echo "\$RESULT" | grep -o '"basis":"[^"]*"' | head -1 | cut -d'"' -f4)
-      if [ "\$DECISION" = "deny" ] && [ "\$RULE" = "null" ]; then
+      RESULT=$(echo "{\\"path\\":\\"$file\\",\\"operation\\":\\"write\\",\\"harness\\":\\"$HARNESS\\"}" | "$NODE_BIN" "$ZELTO_HOOK" 2>/dev/null)
+      DECISION=$(echo "$RESULT" | grep -o '"decision":"[^"]*"' | head -1 | cut -d'"' -f4)
+      RULE=$(echo "$RESULT" | grep -o '"matched_rule":"[^"]*"' | head -1 | cut -d'"' -f4)
+      BASIS=$(echo "$RESULT" | grep -o '"basis":"[^"]*"' | head -1 | cut -d'"' -f4)
+      if [ "$DECISION" = "deny" ] && [ "$RULE" = "null" ]; then
         # 判定进程没给结论（崩溃 / 空输出 / 输入非法）—— fail closed（C9）。
-        echo "❌ zelto-hook: \$file 的策略判定未完成（no verdict）"
-        if [ -n "\$BASIS" ]; then echo "   Basis: \$BASIS"; fi
+        echo "❌ zelto-hook: $file 的策略判定未完成（no verdict）"
+        if [ -n "$BASIS" ]; then echo "   Basis: $BASIS"; fi
         echo "   To skip zelto check: git commit --no-verify"
         HAS_DENY=1
-      elif [ "\$DECISION" = "deny" ] && [ "\$RULE" = "default" ]; then
+      elif [ "$DECISION" = "deny" ] && [ "$RULE" = "default" ]; then
         # 没有规则匹配 —— 只告警（ADR-119 决策一）
-        echo "⚠️  zelto-hook: \$file 不在策略允许范围内（默认拒绝）—— 提交放行，但请确认"
-      elif [ "\$DECISION" = "deny" ]; then
-        echo "❌ zelto-hook: DENIED write to \$file"
-        echo "   Basis: \$BASIS"
+        echo "⚠️  zelto-hook: $file 不在策略允许范围内（默认拒绝）—— 提交放行，但请确认"
+      elif [ "$DECISION" = "deny" ]; then
+        echo "❌ zelto-hook: DENIED write to $file"
+        echo "   Basis: $BASIS"
         HAS_DENY=1
-      elif [ "\$DECISION" != "allow" ]; then
+      elif [ "$DECISION" != "allow" ]; then
         # 既不是 deny 也不是 allow —— 守卫没跑成，按判定未完成处理
-        echo "❌ zelto-hook: \$file 的策略判定未完成（no verdict）"
+        echo "❌ zelto-hook: $file 的策略判定未完成（no verdict）"
         echo "   To skip zelto check: git commit --no-verify"
         HAS_DENY=1
       fi
     fi
-  done < "\$FILE_LIST"
+  done < "$FILE_LIST"
 
-  rm -f "\$FILE_LIST"
+  rm -f "$FILE_LIST"
 
-  if [ "\$HAS_DENY" = "1" ]; then
+  if [ "$HAS_DENY" = "1" ]; then
     echo ""
     echo "zelto-hook: Policy check failed. Commit blocked."
     exit 1
@@ -649,7 +643,8 @@ export function resolveHookInstallRoot(cwd: string = process.cwd()): HookInstall
     }
     return {
       root: null,
-      reason: '这是 zelto 工具自身的源码库，且没有配置 targetProject —— git hooks 只装在被管理的项目里',
+      reason:
+        '这是 zelto 工具自身的源码库，且没有配置 targetProject —— git hooks 只装在被管理的项目里',
     };
   }
 
@@ -764,13 +759,17 @@ export async function hookCommand(args: string[]): Promise<number> {
     if (harness === 'cursor') {
       const result = removeCursorHook(root);
       console.log(
-        result.removed ? `  ✅ Cursor preToolUse hook uninstalled` : `  ⬜ Cursor preToolUse hook — not installed`,
+        result.removed
+          ? `  ✅ Cursor preToolUse hook uninstalled`
+          : `  ⬜ Cursor preToolUse hook — not installed`,
       );
       return;
     }
     const result = removeCodexHook(root);
     console.log(
-      result.removed ? `  ✅ Codex PreToolUse hook uninstalled` : `  ⬜ Codex PreToolUse hook — not installed`,
+      result.removed
+        ? `  ✅ Codex PreToolUse hook uninstalled`
+        : `  ⬜ Codex PreToolUse hook — not installed`,
     );
   }
 
@@ -877,7 +876,13 @@ export async function hookCommand(args: string[]): Promise<number> {
       if (await installHook('pre-commit', 'git diff --cached --quiet --exit-code')) count++;
     }
     if (hookType === 'pre-push' || hookType === 'all') {
-      if (await installHook('pre-push', 'git diff --quiet @{push}.. 2>/dev/null || git diff --quiet HEAD~1..')) count++;
+      if (
+        await installHook(
+          'pre-push',
+          'git diff --quiet @{push}.. 2>/dev/null || git diff --quiet HEAD~1..',
+        )
+      )
+        count++;
     }
     console.log(`\n✅ ${count} hook(s) installed.`);
     return 0;
@@ -939,7 +944,7 @@ export async function hookCommand(args: string[]): Promise<number> {
   // Test a single file
   const testPath = args.find((a) => !a.startsWith('--'));
   if (testPath) {
-    const { evaluatePolicy, isProtectedPath, hashPolicy } = await import('../../core/policy/engine.js');
+    const { evaluatePolicy, hashPolicy } = await import('../../core/policy/engine.js');
     const config = loadPolicyConfig();
     const policyVersion = hashPolicy(JSON.stringify(config));
     const decision = evaluatePolicy(config, testPath, 'write', policyVersion);
@@ -947,12 +952,18 @@ export async function hookCommand(args: string[]): Promise<number> {
     return 0;
   }
 
-  console.error('Usage: zelto hook --install [pre-commit|pre-push|all] [--claude] [--cursor] [--codex] [--all]');
-  console.error('       zelto hook --uninstall [pre-commit|pre-push|all] [--claude] [--cursor] [--codex] [--all]');
+  console.error(
+    'Usage: zelto hook --install [pre-commit|pre-push|all] [--claude] [--cursor] [--codex] [--all]',
+  );
+  console.error(
+    '       zelto hook --uninstall [pre-commit|pre-push|all] [--claude] [--cursor] [--codex] [--all]',
+  );
   console.error('       zelto hook --check [pre-commit|pre-push|all]');
   console.error('       zelto hook <file-path>');
   console.error('');
   console.error('  不带 harness 旗标时默认装全部已知 agent（claude-code / cursor / codex）。');
-  console.error('  Cursor 的钩子必须显式带 failClosed —— Cursor 默认 fail open（hook 出错就放行）。');
+  console.error(
+    '  Cursor 的钩子必须显式带 failClosed —— Cursor 默认 fail open（hook 出错就放行）。',
+  );
   return 1;
 }

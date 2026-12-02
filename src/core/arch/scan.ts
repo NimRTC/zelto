@@ -28,8 +28,8 @@ import {
 import {
   compareSpecificity,
   normalizeModuleSpecs,
-  patternSpecificity,
   type PatternSpecificity,
+  patternSpecificity,
 } from './normalize.js';
 import { isTestFile } from './test-files.js';
 import { isToolingFile } from './tooling-files.js';
@@ -38,8 +38,8 @@ import type {
   LangCoverage,
   ModuleEdge,
   ModuleSpec,
-  ScanResult,
   ScannedFile,
+  ScanResult,
 } from './types.js';
 
 /**
@@ -53,9 +53,24 @@ import type {
  * 判据：目录名匹配 `build` + 数字后缀（`build`、`build2`、`build10`）。
  */
 const SKIP_DIRS = new Set([
-  'node_modules', '.git', '.zelto', 'dist', 'dist-test', 'build', 'out', 'coverage',
-  '.next', '.nuxt', '__pycache__', '.venv', 'venv', 'target', '.cache', '.turbo',
-  'worktrees', '.worktrees',
+  'node_modules',
+  '.git',
+  '.zelto',
+  'dist',
+  'dist-test',
+  'build',
+  'out',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'target',
+  '.cache',
+  '.turbo',
+  'worktrees',
+  '.worktrees',
 ]);
 
 /** 是不是构建目录（`build` / `build2` / `build10` 这种带序号的） */
@@ -362,10 +377,7 @@ export function findGoModulePath(root: string): string | null {
  *
  * @returns 包目录路径（如 `internal/core`）；外部依赖返回 null
  */
-export function resolveGoImport(
-  specifier: string,
-  goModulePath: string | null,
-): string | null {
+export function resolveGoImport(specifier: string, goModulePath: string | null): string | null {
   if (!goModulePath) return null;
   if (!specifier.startsWith(goModulePath)) return null;
 
@@ -389,16 +401,52 @@ export function resolveGoImport(
  * 但 `linux_helper.go` 不认（最后一段是 `helper`）。
  */
 const GO_PLATFORM_SUFFIXES = new Set([
-  'aix', 'android', 'darwin', 'dragonfly', 'freebsd', 'hurd', 'illumos', 'ios',
-  'js', 'linux', 'nacl', 'netbsd', 'openbsd', 'plan9', 'solaris', 'wasip1', 'windows',
+  'aix',
+  'android',
+  'darwin',
+  'dragonfly',
+  'freebsd',
+  'hurd',
+  'illumos',
+  'ios',
+  'js',
+  'linux',
+  'nacl',
+  'netbsd',
+  'openbsd',
+  'plan9',
+  'solaris',
+  'wasip1',
+  'windows',
   'unix',
 ]);
 
 /** Go 的架构后缀 */
 const GO_ARCH_SUFFIXES = new Set([
-  '386', 'amd64', 'amd64p32', 'arm', 'arm64', 'arm64be', 'armbe', 'loong64', 'mips',
-  'mips64', 'mips64le', 'mips64p32', 'mips64p32le', 'mipsle', 'ppc', 'ppc64',
-  'ppc64le', 'riscv', 'riscv64', 's390', 's390x', 'sparc', 'sparc64', 'wasm',
+  '386',
+  'amd64',
+  'amd64p32',
+  'arm',
+  'arm64',
+  'arm64be',
+  'armbe',
+  'loong64',
+  'mips',
+  'mips64',
+  'mips64le',
+  'mips64p32',
+  'mips64p32le',
+  'mipsle',
+  'ppc',
+  'ppc64',
+  'ppc64le',
+  'riscv',
+  'riscv64',
+  's390',
+  's390x',
+  'sparc',
+  'sparc64',
+  'wasm',
 ]);
 
 /**
@@ -519,7 +567,8 @@ export function resolveRustImport(
   fromFile?: string | null,
 ): string | null {
   // crate 根相对于项目根，可能是空串（crate 就在项目根）
-  const srcRoots = cargoRoot === null ? ['src', ''] : [cargoRoot === '' ? 'src' : `${cargoRoot}/src`];
+  const srcRoots =
+    cargoRoot === null ? ['src', ''] : [cargoRoot === '' ? 'src' : `${cargoRoot}/src`];
 
   // `crate` 本身 → crate 根的文件
   if (specifier === 'crate' || specifier === 'crate::') {
@@ -674,11 +723,7 @@ function modulePath(segments: string[]): string {
 }
 
 /** 在指定目录里找 Rust 模块文件 */
-function findRustModuleInDir(
-  modulePath: string,
-  dir: string,
-  fileSet: Set<string>,
-): string | null {
+function findRustModuleInDir(modulePath: string, dir: string, fileSet: Set<string>): string | null {
   const direct = dir ? `${dir}/${modulePath}.rs` : `${modulePath}.rs`;
   if (fileSet.has(direct)) return direct;
 
@@ -739,10 +784,7 @@ function parentModuleDir(dir: string): string {
  *
  * 通配符 import（`a.b.*`）解析不到具体类 —— 返回 null（漏边，不猜）。
  */
-export function resolveJavaImport(
-  specifier: string,
-  fileSet: Set<string>,
-): string | null {
+export function resolveJavaImport(specifier: string, fileSet: Set<string>): string | null {
   if (!specifier || specifier.endsWith('.*')) return null;
 
   const segments = specifier.split('.').filter(Boolean);
@@ -820,7 +862,7 @@ export function scanArchitecture(root: string, rawModules: ModuleSpec[]): ScanRe
   // 于是报告里冒出「76 个 Rust 文件没验证」—— 而它们在 vendor 里，
   // 根本不参与架构检查。
   const vendorFiles = allFiles.filter((path) => isVendorPath(path, vendorDirs));
-  const projectSourceFiles = sourceFiles.filter((path) => !isVendorPath(path, vendorDirs));
+  const _projectSourceFiles = sourceFiles.filter((path) => !isVendorPath(path, vendorDirs));
 
   /**
    * **vendor 模块** —— 设计里声明了、但整个模块都是 vendor 目录的模块
@@ -1247,8 +1289,8 @@ function computeCoverage(
   });
 
   // 代码类但验不了的：C#（有 `using` 语义，扫描器还没实现解析）
-  const unverifiableCodeFiles = LANG_CATEGORY_KEYS.filter((category) =>
-    isCodeLangCategory(category) && !isVerifiableLang(category),
+  const unverifiableCodeFiles = LANG_CATEGORY_KEYS.filter(
+    (category) => isCodeLangCategory(category) && !isVerifiableLang(category),
   ).reduce((sum, category) => sum + (counts[category] ?? 0), 0);
 
   // 不产生依赖边的：构建脚本 / 文档 / 配置 / 其它

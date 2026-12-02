@@ -112,11 +112,7 @@ export function resolveDependencyNames(
  *
  * 返回 null 表示判不出来。
  */
-function resolveByOwnership(
-  dep: string,
-  modules: ModuleSpec[],
-  scan: ScanResult,
-): string | null {
+function resolveByOwnership(dep: string, modules: ModuleSpec[], scan: ScanResult): string | null {
   const prefix = `${dep.replace(/\/+$/, '')}/`;
   const owners = new Set<string>();
 

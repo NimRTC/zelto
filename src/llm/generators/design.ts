@@ -1,12 +1,12 @@
 // Design generator — calls LLM to generate a design document from requirements
 
-import type { LlmAdapter } from '../../core/ports/llm.js';
-import type { DesignDoc } from '../../core/design/types.js';
 import { parseDesignModules } from '../../core/design/parse.js';
+import type { DesignDoc } from '../../core/design/types.js';
+import type { LlmAdapter } from '../../core/ports/llm.js';
+import { chatWithOverflowFallback } from '../overflow-fallback.js';
 import { DESIGN_PROMPT } from '../prompts/design.js';
 import { REFINE_DESIGN_PROMPT } from '../prompts/refine-design.js';
-import { chatWithOverflowFallback } from '../overflow-fallback.js';
-import { isPlaceholderTitle, fallbackTitleFrom } from './placeholder-title.js';
+import { fallbackTitleFrom, isPlaceholderTitle } from './placeholder-title.js';
 
 /**
  * 生成设计文档。
@@ -22,7 +22,9 @@ export async function generateDesign(
   existingId: string,
   projectStructure?: string,
 ): Promise<Pick<DesignDoc, 'title' | 'body' | 'modules'>> {
-  const injectable = projectStructure && projectStructure.trim() ? projectStructure : '（本次没有提供项目扫描结果 —— 若需求没有写明目录结构，模块路径只写「沿用现有模块」而不要虚构。）';
+  const injectable = projectStructure?.trim()
+    ? projectStructure
+    : '（本次没有提供项目扫描结果 —— 若需求没有写明目录结构，模块路径只写「沿用现有模块」而不要虚构。）';
 
   // ZD-002：装不下就缩摘要重试一次。
   //
@@ -37,9 +39,10 @@ export async function generateDesign(
   const response = await chatWithOverflowFallback(
     llm,
     (structure) =>
-      DESIGN_PROMPT
-        .replace('{{PROJECT_STRUCTURE}}', structure)
-        .replace('{{REQUIREMENT_SPEC}}', requirementSpec),
+      DESIGN_PROMPT.replace('{{PROJECT_STRUCTURE}}', structure).replace(
+        '{{REQUIREMENT_SPEC}}',
+        requirementSpec,
+      ),
     injectable,
     {
       maxRetries: 1,
@@ -65,9 +68,10 @@ export async function refineDesign(
   currentBody: string,
   feedback: string,
 ): Promise<Pick<DesignDoc, 'title' | 'body' | 'modules'>> {
-  const prompt = REFINE_DESIGN_PROMPT
-    .replace('{{CURRENT_DESIGN}}', currentBody)
-    .replace('{{FEEDBACK}}', feedback);
+  const prompt = REFINE_DESIGN_PROMPT.replace('{{CURRENT_DESIGN}}', currentBody).replace(
+    '{{FEEDBACK}}',
+    feedback,
+  );
 
   const response = await llm.chat({
     messages: [

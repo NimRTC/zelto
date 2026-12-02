@@ -112,11 +112,7 @@ export function classifySliceKind(
   //   - `baseline` 字段**缺失**（不是 `false`）—— 工具还没这功能时的老文件
   //   - 零事件 —— 从没被动过
   //   - `completed` —— 开发切片走完状态机必然留下事件
-  if (
-    slice.baseline === undefined &&
-    slice.state === 'completed' &&
-    hasNoEvents(events)
-  ) {
+  if (slice.baseline === undefined && slice.state === 'completed' && hasNoEvents(events)) {
     return 'baseline';
   }
 

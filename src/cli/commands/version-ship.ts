@@ -15,21 +15,31 @@
 //   「这个版本整体长什么样」需要**不可变**锚点。
 
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { register, events, ZELTO_DIR, worktreeManager, loadConfig, validateVersionLabelArg } from './shared.js';
+import { isUntouchedAcceptanceSkeleton } from '../../core/project/managed-acceptance.js';
+import { isZeltoManagedSpecPath, isZeltoStatePath } from '../../core/project/managed-paths.js';
+import { clearUntrackedManagedSpecs } from '../../core/project/untracked-specs.js';
+import {
+  isSubmoduleOnlyDirty,
+  isSubmodulePointerMismatch,
+  parsePorcelainStatus,
+} from '../../core/sched/audit.js';
+import {
+  branchOfVersion,
+  planVersionTagName,
+  versionBranchName,
+} from '../../core/version/branch.js';
 import { VersionStore } from '../../core/version/store.js';
 import type { VersionPlan } from '../../core/version/types.js';
-import { branchOfVersion, versionBranchName, planVersionTagName } from '../../core/version/branch.js';
+import type { getDefaultFormatter } from '../output-formatter.js';
 import {
-  isZeltoManagedSpecPath,
-  isZeltoStatePath,
-} from '../../core/project/managed-paths.js';
-import { parsePorcelainStatus, isSubmoduleOnlyDirty, isSubmodulePointerMismatch } from '../../core/sched/audit.js';
-import { clearUntrackedManagedSpecs } from '../../core/project/untracked-specs.js';
-import { isUntouchedAcceptanceSkeleton } from '../../core/project/managed-acceptance.js';
+  events,
+  loadConfig,
+  validateVersionLabelArg,
+  worktreeManager,
+  ZELTO_DIR,
+} from './shared.js';
 import { branchExists, pathDiffersFromAnyRef } from './version-runtime.js';
-import { getDefaultFormatter } from '../output-formatter.js';
+
 interface GitResult {
   ok: boolean;
   stdout: string;
@@ -203,13 +213,17 @@ function shipBranch(
     }
 
     if (submoduleDirtyOnly.length > 0) {
-      log(`  ℹ️  ${submoduleDirtyOnly.length} 个 submodule 只有内部脏标记（指针未变，不影响 ship）：`);
+      log(
+        `  ℹ️  ${submoduleDirtyOnly.length} 个 submodule 只有内部脏标记（指针未变，不影响 ship）：`,
+      );
       for (const m of submoduleDirtyOnly.slice(0, 5)) log(`     ${m}`);
       if (submoduleDirtyOnly.length > 5) log('     …');
     }
 
     if (submodulePointerMismatch.length > 0) {
-      log(`  ℹ️  ${submodulePointerMismatch.length} 个 submodule 的指针与 index 记录不一致（与本次 ship 无关，不影响 ship）：`);
+      log(
+        `  ℹ️  ${submodulePointerMismatch.length} 个 submodule 的指针与 index 记录不一致（与本次 ship 无关，不影响 ship）：`,
+      );
       for (const m of submodulePointerMismatch.slice(0, 5)) log(`     ${m}`);
       if (submodulePointerMismatch.length > 5) log('     …');
     }
@@ -258,14 +272,18 @@ function shipBranch(
       if (specCleanup.removed.length > 5) log('     …');
     }
     if (specCleanup.backups.length > 0) {
-      log(`  ℹ️  ${specCleanup.backups.length} 个规格文件副本与 ${versionBranch} 不同（工作区是更早的冻结版），已备份后以分支版为准：`);
+      log(
+        `  ℹ️  ${specCleanup.backups.length} 个规格文件副本与 ${versionBranch} 不同（工作区是更早的冻结版），已备份后以分支版为准：`,
+      );
       for (const b of specCleanup.backups.slice(0, 5)) log(`     ${b.path}`);
       if (specCleanup.backups.length > 5) log('     …');
     }
   }
   for (const note of specCleanup.notes) log(`  ⚠️  ${note}`);
   if (specCleanup.conflicts.length > 0) {
-    log(`  ⚠️  ${specCleanup.conflicts.length} 个规格文件副本处理不了，已保留（合并可能被 git 拦）：`);
+    log(
+      `  ⚠️  ${specCleanup.conflicts.length} 个规格文件副本处理不了，已保留（合并可能被 git 拦）：`,
+    );
     for (const p of specCleanup.conflicts.slice(0, 5)) log(`     ${p}`);
   }
 
@@ -364,12 +382,13 @@ function shipBranch(
     // 判不出来（git 调用失败）→ 保守判「已前进」—— 宁可让人撞一次合并冲突。
     const mbOk = mb.ok;
     const mergeBaseEmpty = mb.stdout.trim() === '';
-    const mergeBaseIsAtOrBeforeBase = !mbOk || mergeBaseEmpty
-      ? false // git merge-base 失败或返回空（没共同祖先）→ 两条无关历史或损坏 → 必然是分叉
-      : versionBaseCommit === null
-        ? true
-        : mergeBase === versionBaseCommit ||
-          git(['merge-base', '--is-ancestor', mergeBase ?? '', versionBaseCommit], repoRoot).ok;
+    const mergeBaseIsAtOrBeforeBase =
+      !mbOk || mergeBaseEmpty
+        ? false // git merge-base 失败或返回空（没共同祖先）→ 两条无关历史或损坏 → 必然是分叉
+        : versionBaseCommit === null
+          ? true
+          : mergeBase === versionBaseCommit ||
+            git(['merge-base', '--is-ancestor', mergeBase ?? '', versionBaseCommit], repoRoot).ok;
 
     if (versionBaseCommit === null) {
       log('  ℹ️  主干已前进，改用合并提交（--no-ff）。');
@@ -459,12 +478,17 @@ function shipBranch(
   // 版本分支的 tip 不是 HEAD 的祖先时（内容压根没过去），没有诚实锚点 → 不打 tag。
   const versionTipRes = git(['rev-parse', versionBranch], repoRoot);
   const versionTip = versionTipRes.ok ? versionTipRes.stdout.trim() : null;
-  const versionIsAncestor = git(['merge-base', '--is-ancestor', versionBranch, 'HEAD'], repoRoot).ok;
+  const versionIsAncestor = git(
+    ['merge-base', '--is-ancestor', versionBranch, 'HEAD'],
+    repoRoot,
+  ).ok;
   const anchorCommit = producedCommit
     ? headAfter
-    : (versionIsAncestor && versionTip
+    : versionIsAncestor && versionTip
       ? versionTip
-      : (versionIsAncestor ? headAfter : null));
+      : versionIsAncestor
+        ? headAfter
+        : null;
 
   if (!producedCommit) {
     log('  ℹ️  合并是空操作 —— 版本分支的产物早已在目标分支上，本次没有产生新提交。');
@@ -499,7 +523,12 @@ function tagAlreadyExists(tag: string, repoRoot: string): boolean {
 }
 
 /** 打 tag（幂等 —— 已存在就跳过，不覆盖） */
-function tagVersion(tag: string, commit: string, repoRoot: string, log: (m: string) => void): boolean {
+function tagVersion(
+  tag: string,
+  commit: string,
+  repoRoot: string,
+  log: (m: string) => void,
+): boolean {
   const existing = git(['rev-parse', '--verify', `refs/tags/${tag}`], repoRoot);
   if (existing.ok) {
     log(`  ℹ️  tag "${tag}" 已存在 —— 不覆盖`);
@@ -527,7 +556,10 @@ export async function handleVersionShip(
 ): Promise<number> {
   const versionLabel = args[1];
   if (!versionLabel || versionLabel.startsWith('--')) {
-    f.error('USAGE', 'Usage: zelto version ship <version-label> [--plan <plan-id>] [--dry-run] [--no-tag]');
+    f.error(
+      'USAGE',
+      'Usage: zelto version ship <version-label> [--plan <plan-id>] [--dry-run] [--no-tag]',
+    );
     return 1;
   }
   if (!validateVersionLabelArg(versionLabel, f)) return 1;
@@ -564,7 +596,10 @@ export async function handleVersionShip(
   }
 
   if (version.status !== 'integrated' && version.status !== 'in_progress') {
-    f.error('INVALID_STATE', `Version "${versionLabel}" is ${version.status}. Must be "integrated" to ship.`);
+    f.error(
+      'INVALID_STATE',
+      `Version "${versionLabel}" is ${version.status}. Must be "integrated" to ship.`,
+    );
     return 1;
   }
 
@@ -593,7 +628,10 @@ export async function handleVersionShip(
 
   const versionBranch = branchOfVersion(version);
   if (!branchExists(versionBranch, process.cwd())) {
-    f.error('NOT_FOUND', `版本分支 "${versionBranch}" 不存在 —— 先跑 zelto version start ${versionLabel}。`);
+    f.error(
+      'NOT_FOUND',
+      `版本分支 "${versionBranch}" 不存在 —— 先跑 zelto version start ${versionLabel}。`,
+    );
     return 1;
   }
 
@@ -787,7 +825,10 @@ export async function handleVersionShip(
   // 版本分支上验过一遍了；合入时可能撞出集成缺口。
   // 这里在合入目标上再跑一次，把结论记进事件 —— 提示，不阻断。
   const cfg = loadConfigSafe();
-  let mainAcceptance: { passed: boolean; results: Array<{ name: string; passed: boolean; code: number | null }> } | null = null;
+  let mainAcceptance: {
+    passed: boolean;
+    results: Array<{ name: string; passed: boolean; code: number | null }>;
+  } | null = null;
   if (cfg && cfg.gate.commands.length > 0) {
     // D-63：标题里说真名 —— 「合入 main」在主仓停在 feat/xxx 时是假的。
     const targetLabel = result.targetBranch ?? '目标分支';
@@ -879,10 +920,14 @@ export async function handleVersionShip(
 
   f.out('');
   // D-63：说真名 —— 「已合入主干」在主仓停在 feat/xxx 时是假的。
-  f.out(`✅ 版本 ${versionLabel} 已合入 ${result.targetBranch ?? '目标分支'}${versionHasTag ? `，tag "${tag}"` : ''}`);
+  f.out(
+    `✅ 版本 ${versionLabel} 已合入 ${result.targetBranch ?? '目标分支'}${versionHasTag ? `，tag "${tag}"` : ''}`,
+  );
   // D-71：空操作合并要说真话 —— 本次没产生新提交。
   if (result.noop) {
-    f.out(`   本次合并是空操作 —— 产物早已在 ${result.targetBranch ?? '目标分支'} 上，没有产生新提交。`);
+    f.out(
+      `   本次合并是空操作 —— 产物早已在 ${result.targetBranch ?? '目标分支'} 上，没有产生新提交。`,
+    );
   }
   f.out(`   版本工作目录可清理：zelto version cleanup ${versionLabel}`);
 
@@ -908,7 +953,9 @@ export async function handleVersionCleanup(
 
   const manager = worktreeManager();
   if (!manager.versionExists(versionLabel)) {
-    f.out(`版本 "${versionLabel}" 的工作目录不存在（${manager.versionRelativePathFor(versionLabel)}）`);
+    f.out(
+      `版本 "${versionLabel}" 的工作目录不存在（${manager.versionRelativePathFor(versionLabel)}）`,
+    );
     return 0;
   }
 
@@ -951,7 +998,10 @@ function loadConfigSafe(): {
 async function runAcceptanceOnMain(
   commands: Array<{ name: string; run: string }>,
   timeoutSec: number,
-): Promise<{ passed: boolean; results: Array<{ name: string; passed: boolean; code: number | null }> }> {
+): Promise<{
+  passed: boolean;
+  results: Array<{ name: string; passed: boolean; code: number | null }>;
+}> {
   const { exec } = await import('node:child_process');
   const results: Array<{ name: string; passed: boolean; code: number | null }> = [];
 
@@ -960,7 +1010,12 @@ async function runAcceptanceOnMain(
     const code = await new Promise<number | null>((resolve) => {
       exec(
         cmd.run,
-        { cwd: process.cwd(), timeout: timeoutSec * 1000, maxBuffer: 10 * 1024 * 1024, windowsHide: true },
+        {
+          cwd: process.cwd(),
+          timeout: timeoutSec * 1000,
+          maxBuffer: 10 * 1024 * 1024,
+          windowsHide: true,
+        },
         (err) => {
           if (!err) return resolve(0);
           const c = (err as { code?: unknown }).code;
@@ -969,7 +1024,9 @@ async function runAcceptanceOnMain(
       );
     });
     results.push({ name: cmd.name, passed: code === 0, code });
-    process.stdout.write(`    ${code === 0 ? '✅' : '❌'} ${cmd.name}（exit ${code ?? 'signal'}）\n`);
+    process.stdout.write(
+      `    ${code === 0 ? '✅' : '❌'} ${cmd.name}（exit ${code ?? 'signal'}）\n`,
+    );
   }
 
   return { passed: results.every((r) => r.passed), results };

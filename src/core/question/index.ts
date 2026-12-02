@@ -1,20 +1,20 @@
 export {
+  isQuestionType,
+  MARKER_END,
+  MARKER_START,
+  parseQuestion,
+  QUESTION_INSTRUCTIONS,
+  QUESTION_TYPES,
+  severityForType,
+} from './protocol.js';
+export {
   QuestionStore,
   type QuestionStoreOptions,
 } from './store.js';
-export {
-  parseQuestion,
-  severityForType,
-  isQuestionType,
-  QUESTION_TYPES,
-  QUESTION_INSTRUCTIONS,
-  MARKER_START,
-  MARKER_END,
-} from './protocol.js';
 export type {
+  ParsedQuestion,
   QuestionRecord,
-  QuestionType,
   QuestionSeverity,
   QuestionStatus,
-  ParsedQuestion,
+  QuestionType,
 } from './types.js';

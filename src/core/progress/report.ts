@@ -148,7 +148,9 @@ export function parseCaseResults(output: string): CaseResult[] {
     // 默认 reporter 把 todo 写成 `- 名字 (1.0ms) # TODO` ——
     // 标记是 `-`（不是 ✖），但**带着 `# TODO` 后缀**。
     // 认不出这个后缀就会把 todo 当成「跳过了」，进而算成「验证过」。
-    const spec = line.match(/^\s*([✔✖✗x✘-])\s+(.+?)\s*(?:\([\d.]+m?s\)|\(skipped\)|\(todo\))?\s*(#\s*(?:TODO|SKIP))?\s*$/);
+    const spec = line.match(
+      /^\s*([✔✖✗x✘-])\s+(.+?)\s*(?:\([\d.]+m?s\)|\(skipped\)|\(todo\))?\s*(#\s*(?:TODO|SKIP))?\s*$/,
+    );
     if (spec) {
       const mark = spec[1];
       let name = spec[2].trim();
@@ -165,7 +167,6 @@ export function parseCaseResults(output: string): CaseResult[] {
         status = directive[1].toUpperCase() === 'TODO' ? 'todo' : 'skipped';
       }
       push(name, status);
-      continue;
     }
   }
 

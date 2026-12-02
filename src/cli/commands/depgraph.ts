@@ -5,7 +5,6 @@
 
 import { DependencyGraph } from '../../core/sched/depgraph.js';
 import { register } from './shared.js';
-import { store } from './shared.js';
 
 /**
  * zelto depgraph [<id1> <id2> ...] [--json]
@@ -24,7 +23,9 @@ register('depgraph', async (args) => {
   const asJson = args.includes('--json');
 
   if (ids.length === 0) {
-    console.error('Usage: zelto depgraph <slice-id-1> [slice-id-2 ...] [--depends-on <id>=<dep>] [--json]');
+    console.error(
+      'Usage: zelto depgraph <slice-id-1> [slice-id-2 ...] [--depends-on <id>=<dep>] [--json]',
+    );
     return 1;
   }
 

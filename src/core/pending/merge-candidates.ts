@@ -16,10 +16,18 @@
 // C3：只读文件与 git，不调模型、不触网。
 // C2：core/ 内，不依赖 adapters/。
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventStream } from '../events/stream.js';
+import {
+  type BranchIndex,
+  buildBranchIndex,
+  git,
+  isBranchMergedIntoRef,
+  type RefTree,
+  verifyArtifactsWithTree,
+  worktreeHasChangesAt,
+} from '../git/facts.js';
 import type { SliceStore } from '../slice/store.js';
 import {
   planVersionTagName,
@@ -27,15 +35,6 @@ import {
   resolveSliceOwnership,
   type SliceOwnership,
 } from '../version/branch.js';
-import {
-  buildBranchIndex,
-  git,
-  isBranchMergedIntoRef,
-  verifyArtifactsWithTree,
-  worktreeHasChangesAt,
-  type BranchIndex,
-  type RefTree,
-} from '../git/facts.js';
 
 /** 一个待合并候选的切片信息。 */
 export interface MergeCandidate {
@@ -94,7 +93,6 @@ export interface EffectiveTarget {
    */
   delivered: boolean;
 }
-
 
 /** 收集待合并候选所需的依赖（注入 —— core/ 不认识全局单例）。 */
 export interface MergeCandidateSource {
@@ -212,13 +210,7 @@ export async function collectMergeCandidates(
       // 落点不是「本次收集的默认目标」而是**切片自己的落点** ——
       // 否则合进 `version/v1` 的切片会被按 `main` 判，
       // 在 main 上找不到产物（真的还没合），却被当成「主干的空操作」。
-      const noop = await isNoopCandidate(
-        source,
-        req.sliceId,
-        effective,
-        treeCache,
-        deletedCache,
-      );
+      const noop = await isNoopCandidate(source, req.sliceId, effective, treeCache, deletedCache);
       if (noop) {
         candidates.push({
           id: req.sliceId,
@@ -356,7 +348,7 @@ export function resolveEffectiveTargetFor(
   }
 
   // 无版本归属 → 落点是主干当前分支。
-  if (!ownership || ownership.kind !== 'version') {
+  if (ownership?.kind !== 'version') {
     return {
       branch: null,
       eventLabel: 'main',
@@ -425,11 +417,8 @@ export function resolveEffectiveTargetFor(
 }
 
 /** 这个版本的 tag ref（读不到归属或版本 → null）。 */
-function tagRefsOf(
-  source: MergeCandidateSource,
-  ownership: SliceOwnership | null,
-): string[] {
-  if (!ownership || ownership.kind !== 'version') return [];
+function tagRefsOf(source: MergeCandidateSource, ownership: SliceOwnership | null): string[] {
+  if (ownership?.kind !== 'version') return [];
   const tagRef = versionTagRefFor(source, ownership.planId, ownership.version);
   return tagRef ? [tagRef] : [];
 }
@@ -475,7 +464,6 @@ function versionTagRefFor(
 function refExists(ref: string, repoRoot: string): boolean {
   return git(['rev-parse', '--verify', ref], repoRoot).ok;
 }
-
 
 /** 同步读一个切片（只拿规格路径）。读不到就返回 null。 */
 function storeSyncRead(
@@ -571,8 +559,7 @@ async function mergeHistoryFor(
     .map((e) => ({
       target: typeof e.payload?.target === 'string' ? e.payload.target : undefined,
       mode: typeof e.payload?.mode === 'string' ? e.payload.mode : undefined,
-      mergeCommit:
-        typeof e.payload?.mergeCommit === 'string' ? e.payload.mergeCommit : undefined,
+      mergeCommit: typeof e.payload?.mergeCommit === 'string' ? e.payload.mergeCommit : undefined,
     }));
 }
 
@@ -654,14 +641,9 @@ function isAncestorOfAnyRef(
  *
  * C4：事件流是追溯的唯一证据载体，这里只读不算新判定。
  */
-async function hasNoopMergeEvent(
-  source: MergeCandidateSource,
-  sliceId: string,
-): Promise<boolean> {
+async function hasNoopMergeEvent(source: MergeCandidateSource, sliceId: string): Promise<boolean> {
   const list = await source.events.read(sliceId);
-  return list.some(
-    (e) => e.type === 'merge.completed' && e.payload?.mode === 'noop',
-  );
+  return list.some((e) => e.type === 'merge.completed' && e.payload?.mode === 'noop');
 }
 
 /**

@@ -24,25 +24,14 @@
 // C3: 判定确定性 —— 这里全是文件读取与纯计算，不调模型、不触网
 
 import { SignManager } from '../../core/gate/sign.js';
-import { store, events, ZELTO_DIR } from './shared.js';
-import { enforceWriteSet, type RuntimeGuard } from './runtime-guard.js';
-import { join, resolve } from 'node:path';
-import { DEFAULT_ACCEPTANCE_COMMAND } from '../../core/gate/acceptance.js';
-import {
-  autoGateAfterRun,
-  markSliceStalled,
-  settleRunCost,
-} from './run-support.js';
-import {
-  budgetExhaustedMessage,
-  printOutcome,
-  writeSetOutcomeLines,
-} from './run-messages.js';
-import { classifyStall } from '../../core/stall/classifier.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
-import { isInWriteSet } from '../../core/spec/write-set.js';
 import { formatProgressLines, type ProgressReport } from '../../core/progress/index.js';
+import { classifyStall } from '../../core/stall/classifier.js';
 import { collectSliceProgress } from './progress-collect.js';
+import { budgetExhaustedMessage, printOutcome, writeSetOutcomeLines } from './run-messages.js';
+import { autoGateAfterRun, markSliceStalled, settleRunCost } from './run-support.js';
+import { enforceWriteSet, type RuntimeGuard } from './runtime-guard.js';
+import { events, store, ZELTO_DIR } from './shared.js';
 
 /** 收尾的输入 —— 前台与监督进程给的是同一组事实。 */
 export interface FinishRunOptions {
@@ -285,7 +274,9 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
           // 所以这一项不能只留在终端输出里。
           ...((await progressPayload()) ?? {}),
         });
-      } catch { /* 留痕失败不阻断停机 */ }
+      } catch {
+        /* 留痕失败不阻断停机 */
+      }
     }
 
     // 「做成了什么」—— 失败现场最该留下的信息。
@@ -336,7 +327,9 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
               : `agent failed: ${exitCode ?? 'signal'}`,
           },
         );
-      } catch { /* 状态被别处改过：事件照样留 */ }
+      } catch {
+        /* 状态被别处改过：事件照样留 */
+      }
     }
 
     return {

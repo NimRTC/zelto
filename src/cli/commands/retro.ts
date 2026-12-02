@@ -27,15 +27,19 @@
 // C1: 状态只落在文件里
 // C3: 判定在 core/retro/evidence.ts —— CLI 不另立判据
 
-import { register, store, events, ZELTO_DIR } from './shared.js';
 import { retroSlice } from '../../core/lifecycle/retro.js';
-import { resolveEffectiveTargetFor, type MergeCandidateSource } from '../../core/pending/merge-candidates.js';
-import { worktreeManager } from './shared.js';
+import {
+  type MergeCandidateSource,
+  resolveEffectiveTargetFor,
+} from '../../core/pending/merge-candidates.js';
+import { events, register, store, worktreeManager, ZELTO_DIR } from './shared.js';
 
 register('retro', async (args) => {
   const [id] = args;
   if (!id || id.startsWith('--')) {
-    console.error('Usage: zelto retro <slice-id> --reason "<为什么现在追认>" [--target <ref>] [--json]');
+    console.error(
+      'Usage: zelto retro <slice-id> --reason "<为什么现在追认>" [--target <ref>] [--json]',
+    );
     console.error('');
     console.error('追认 = 承认「这片已经做完了」，把治理记录补齐。');
     console.error('它要求：产物的每一条写集路径都在落点上。');

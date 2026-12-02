@@ -1,9 +1,13 @@
 // Command registry — imports all command group files (they call register() as side effects)
 // and exports the commands record + runCLI entry point.
 
-import { createLlmFromConfig } from './shared.js';
-import { commands } from './shared.js';
-import { OutputFormat, setDefaultFormatter, getDefaultFormatter, initFormatter } from '../output-formatter.js';
+import {
+  getDefaultFormatter,
+  initFormatter,
+  OutputFormat,
+  setDefaultFormatter,
+} from '../output-formatter.js';
+import { commands, createLlmFromConfig } from './shared.js';
 
 // Import all command group files — these call register() as module-level side effects
 import './core-slice.js';

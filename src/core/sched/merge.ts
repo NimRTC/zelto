@@ -13,10 +13,10 @@ import { pathsOverlap } from './paths.js';
  * Merge strategy for combining parallel slice outputs.
  */
 export type MergeStrategy =
-  | 'sequential_ff'    // Sequential fast-forward (dep graph guarantees no conflicts)
-  | 'merge_commit'     // Create merge commit (parallel slices, potential conflicts)
-  | 'rebase_onto'      // Rebase onto main branch (requires conflict resolution)
-  | 'manual';          // Manual intervention required
+  | 'sequential_ff' // Sequential fast-forward (dep graph guarantees no conflicts)
+  | 'merge_commit' // Create merge commit (parallel slices, potential conflicts)
+  | 'rebase_onto' // Rebase onto main branch (requires conflict resolution)
+  | 'manual'; // Manual intervention required
 
 /**
  * A single merge phase — part of a larger merge plan.
@@ -32,7 +32,7 @@ export interface MergePhase {
  */
 export interface MergeConflict {
   filePath: string;
-  between: [string, string];   // [sliceA, sliceB]
+  between: [string, string]; // [sliceA, sliceB]
   description: string;
 }
 
@@ -80,9 +80,7 @@ export class MergePlanner {
       return {
         slices: [graph[0].sliceId],
         strategy: 'sequential_ff',
-        phases: [
-          { phase: 0, slices: [graph[0].sliceId], strategy: 'sequential_ff' },
-        ],
+        phases: [{ phase: 0, slices: [graph[0].sliceId], strategy: 'sequential_ff' }],
         estimatedConflicts: [],
         createdAt: new Date().toISOString(),
       };
@@ -102,9 +100,7 @@ export class MergePlanner {
         return {
           slices: allSliceIds,
           strategy: 'manual',
-          phases: [
-            { phase: 0, slices: allSliceIds, strategy: 'manual' },
-          ],
+          phases: [{ phase: 0, slices: allSliceIds, strategy: 'manual' }],
           estimatedConflicts: overlaps,
           createdAt: new Date().toISOString(),
         };
@@ -113,9 +109,7 @@ export class MergePlanner {
       return {
         slices: allSliceIds,
         strategy: 'merge_commit',
-        phases: [
-          { phase: 0, slices: allSliceIds, strategy: 'merge_commit' },
-        ],
+        phases: [{ phase: 0, slices: allSliceIds, strategy: 'merge_commit' }],
         estimatedConflicts: [],
         createdAt: new Date().toISOString(),
       };
@@ -133,9 +127,7 @@ export class MergePlanner {
     // Collect all estimated conflicts
     const estimatedConflicts: string[] = [];
     for (const mp of mergePhases) {
-      estimatedConflicts.push(
-        ...this.findWriteSetOverlaps(mp.slices, slices),
-      );
+      estimatedConflicts.push(...this.findWriteSetOverlaps(mp.slices, slices));
     }
 
     return {
@@ -165,10 +157,7 @@ export class MergePlanner {
    * Find write-set overlaps among a set of slice IDs.
    * Returns file paths that appear in multiple slices' write-sets.
    */
-  private findWriteSetOverlaps(
-    sliceIds: string[],
-    slices: Map<string, SliceData>,
-  ): string[] {
+  private findWriteSetOverlaps(sliceIds: string[], slices: Map<string, SliceData>): string[] {
     const writeMap = new Map<string, string[]>(); // filePath → [sliceIds]
 
     for (const id of sliceIds) {
@@ -178,7 +167,7 @@ export class MergePlanner {
         if (!writeMap.has(w)) {
           writeMap.set(w, []);
         }
-        writeMap.get(w)!.push(id);
+        writeMap.get(w)?.push(id);
       }
     }
 

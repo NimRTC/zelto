@@ -1,8 +1,8 @@
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { register, SLICES_DIR } from './shared.js';
 import type { SliceData } from '../../core/slice/store.js';
 import { getDefaultFormatter } from '../output-formatter.js';
+import { register, SLICES_DIR } from './shared.js';
 
 register('slices', async (args) => {
   const f = getDefaultFormatter();
@@ -70,7 +70,9 @@ register('slices', async (args) => {
   if (filtered.length === 0 && activeOnly) {
     f.out('No active slices. Use --active to see active only, or omit to see all.');
     f.out('');
-    f.out(`Archived: ${slices.length - filtered.length} completed/abandoned slices (use "zelto slices" to show all).`);
+    f.out(
+      `Archived: ${slices.length - filtered.length} completed/abandoned slices (use "zelto slices" to show all).`,
+    );
     return 0;
   }
 
@@ -78,9 +80,7 @@ register('slices', async (args) => {
   f.out('');
   for (const s of filtered) {
     const age = now - new Date(s.updatedAt ?? s.createdAt).getTime();
-    const ageStr = age < DAY_MS
-      ? `${Math.floor(age / 3600000)}h`
-      : `${Math.floor(age / DAY_MS)}d`;
+    const ageStr = age < DAY_MS ? `${Math.floor(age / 3600000)}h` : `${Math.floor(age / DAY_MS)}d`;
 
     const icon: Record<string, string> = {
       running: '▶️',
@@ -97,10 +97,14 @@ register('slices', async (args) => {
   f.out('');
 
   if (!activeOnly) {
-    const activeCount = slices.filter((s) => s.state !== 'completed' && s.state !== 'abandoned').length;
+    const activeCount = slices.filter(
+      (s) => s.state !== 'completed' && s.state !== 'abandoned',
+    ).length;
     const archivedCount = slices.length - activeCount;
     if (archivedCount > 0) {
-      f.out(`Tip: Use "zelto slices --active" to show only active (${activeCount} active, ${archivedCount} archived).`);
+      f.out(
+        `Tip: Use "zelto slices --active" to show only active (${activeCount} active, ${archivedCount} archived).`,
+      );
     }
   }
 

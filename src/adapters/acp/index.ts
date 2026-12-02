@@ -37,21 +37,20 @@
 // C2: 本文件在 src/adapters/，允许第三方依赖；core/ 不受影响
 // C3: 判定确定性 —— 判定内核不触网、不调模型
 
-import { spawn, type ChildProcess } from 'node:child_process';
-import { platform } from 'node:os';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { platform } from 'node:os';
 
-import { client, type ClientApp, type ClientContext } from '@agentclientprotocol/sdk';
-
-import { type ExecutorAdapter, type AdapterMeta, type AdapterUsage } from '../../core/ports/executor.js';
+import { type ClientApp, client } from '@agentclientprotocol/sdk';
 import type { EventEnvelope } from '../../core/events/index.js';
+import type { AdapterMeta, AdapterUsage, ExecutorAdapter } from '../../core/ports/executor.js';
 import {
-  judgeAcpPermission,
-  renderAcpPermission,
   type AcpPermissionOption,
   type AcpToolCall,
+  judgeAcpPermission,
+  renderAcpPermission,
 } from '../../hook/acp.js';
+import { judgeAlwaysGrant } from '../../hook/acp-always.js';
 import {
   appendDecisionEvent,
   buildContext,
@@ -59,40 +58,38 @@ import {
   type PreToolVerdict,
 } from '../../hook/pretool.js';
 import { killProcessTreeGracefully } from '../process-tree.js';
-import { loadSession, saveSession, type PersistentSessionData } from '../session-store.js';
+import { loadSession, type PersistentSessionData, saveSession } from '../session-store.js';
+import { type AlwaysGrant, addGrant, hasGrant, loadGrants } from './always-grants.js';
+import { promptAlwaysAllow } from './always-prompt.js';
+import { type AcpAuthMethod, detectAuthRequired, extractAuthMethods } from './auth.js';
 import {
-  PROTOCOL_VERSION,
-  createAcpStream,
-  isSupportedProtocolVersion,
-  parseAcpSessionContinuation,
-  protocolVersionError,
-  type AcpSessionContinuation,
-} from './protocol.js';
-import { detectAuthRequired, extractAuthMethods, type AcpAuthMethod } from './auth.js';
-import {
+  type AcpSessionMode,
   buildFallbackContinueInstructions,
   buildFallbackResumeInstructions,
   decideSessionMode,
   describeSessionMode,
-  type AcpSessionMode,
 } from './continuation.js';
 import { extractAcpCost, extractAcpText, isProgressUpdate } from './events.js';
-// ADR-143：启动阶段（只从真实信号来，绝不用计时器）
-import {
-  DEFAULT_STARTUP_TIMEOUT_MS,
-  clearPhaseOnFirstOutput,
-  shouldExemptIdleTimeout,
-  type AcpStartupPhase,
-} from './startup-phase.js';
 import {
   PendingPermissionRegistry,
-  TERMINATED_BASIS,
   renderSettlementOutcome,
+  TERMINATED_BASIS,
   type TerminationReason,
 } from './permission.js';
-import { addGrant, hasGrant, loadGrants, type AlwaysGrant } from './always-grants.js';
-import { promptAlwaysAllow } from './always-prompt.js';
-import { judgeAlwaysGrant } from '../../hook/acp-always.js';
+import {
+  createAcpStream,
+  isSupportedProtocolVersion,
+  PROTOCOL_VERSION,
+  parseAcpSessionContinuation,
+  protocolVersionError,
+} from './protocol.js';
+// ADR-143：启动阶段（只从真实信号来，绝不用计时器）
+import {
+  type AcpStartupPhase,
+  clearPhaseOnFirstOutput,
+  DEFAULT_STARTUP_TIMEOUT_MS,
+  shouldExemptIdleTimeout,
+} from './startup-phase.js';
 
 /** ACP 适配器选项。 */
 export interface AcpAdapterOptions {
@@ -305,8 +302,7 @@ export class AcpAdapter implements ExecutorAdapter {
     this.sliceId = options.sliceId ?? null;
     this.alwaysAllowPaths = options.alwaysAllowPaths ?? [];
     this.promptAlwaysAllow =
-      options.promptAlwaysAllow ??
-      ((path: string) => promptAlwaysAllow(path));
+      options.promptAlwaysAllow ?? ((path: string) => promptAlwaysAllow(path));
     this.onOutput = options.onOutput;
     this.onProgress = options.onProgress;
   }
@@ -331,9 +327,9 @@ export class AcpAdapter implements ExecutorAdapter {
    * 逐写判定就被绕过了。
    */
   private async handleAlwaysGrant(
-    toolCall: AcpToolCall,
+    _toolCall: AcpToolCall,
     state: AcpSessionState,
-    options: AcpPermissionOption[],
+    _options: AcpPermissionOption[],
     verdict: PreToolVerdict,
   ): Promise<{ verdict: PreToolVerdict; basis: string; reason: string }> {
     // 1. 查已有的授权记忆。
@@ -648,10 +644,7 @@ export class AcpAdapter implements ExecutorAdapter {
    * @param request 发请求的函数
    * @param label 请求名（超时信息里要说清是哪一把）
    */
-  private async requestWithTimeout<T>(
-    request: () => Promise<T>,
-    label: string,
-  ): Promise<T> {
+  private async requestWithTimeout<T>(request: () => Promise<T>, label: string): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
@@ -765,7 +758,10 @@ export class AcpAdapter implements ExecutorAdapter {
     try {
       app = client({ name: 'zelto' });
     } catch (err) {
-      this.failSession(sessionId, `创建 ACP client 失败：${err instanceof Error ? err.message : String(err)}`);
+      this.failSession(
+        sessionId,
+        `创建 ACP client 失败：${err instanceof Error ? err.message : String(err)}`,
+      );
       state.resolveSessionMode(state.sessionMode);
       return;
     }
@@ -1601,13 +1597,13 @@ export class AcpAdapter implements ExecutorAdapter {
     const interval = this.progressIntervals.get(sessionId);
     if (interval) {
       clearInterval(interval);
-          // ADR-143：启动上界也要撤 —— 会话结束了，那个计时器没有意义。
-    const startupTimer = this.startupTimeouts.get(sessionId);
-    if (startupTimer) {
-      clearTimeout(startupTimer);
-      this.startupTimeouts.delete(sessionId);
-    }
-this.progressIntervals.delete(sessionId);
+      // ADR-143：启动上界也要撤 —— 会话结束了，那个计时器没有意义。
+      const startupTimer = this.startupTimeouts.get(sessionId);
+      if (startupTimer) {
+        clearTimeout(startupTimer);
+        this.startupTimeouts.delete(sessionId);
+      }
+      this.progressIntervals.delete(sessionId);
     }
 
     const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);

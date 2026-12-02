@@ -31,15 +31,15 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { atomicWriteText } from '../../../core/io/atomic-write.js';
-import { validateRule } from '../../../core/policy/validator.js';
 import {
   appendToSection,
   hasSection,
   removeSectionEntry,
   updateSectionEntryFields,
 } from '../../../core/policy/section-editor.js';
-import { parsePolicyYaml } from '../../../core/policy/yaml.js';
 import type { PolicyRule } from '../../../core/policy/types.js';
+import { validateRule } from '../../../core/policy/validator.js';
+import { parsePolicyYaml } from '../../../core/policy/yaml.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -361,14 +361,7 @@ export async function editPolicyRule(options: EditOptions): Promise<EditHandlerR
     };
   }
 
-  const updated = updateSectionEntryFields(
-    yaml,
-    'rules',
-    'id',
-    ruleId,
-    fields,
-    matchFields,
-  );
+  const updated = updateSectionEntryFields(yaml, 'rules', 'id', ruleId, fields, matchFields);
   // ADR-082：写失败或内容没变 → 不能报告成功。
   try {
     const changed = await writePolicyYaml(updated);
@@ -434,7 +427,8 @@ async function writePolicyYaml(content: string): Promise<boolean> {
 export function buildRuleBlock(rule: AddPolicyRuleOptions): string[] {
   const matchParts: string[] = [];
   if (rule.path !== undefined) matchParts.push(`path: "${escapeYamlString(rule.path)}"`);
-  if (rule.operation !== undefined) matchParts.push(`operation: "${escapeYamlString(rule.operation)}"`);
+  if (rule.operation !== undefined)
+    matchParts.push(`operation: "${escapeYamlString(rule.operation)}"`);
   if (matchParts.length === 0) matchParts.push('path: "**"');
 
   const lines: string[] = [];
@@ -457,7 +451,7 @@ export function buildRuleBlock(rule: AddPolicyRuleOptions): string[] {
 /**
  * 从一条已存在的规则生成 YAML 块（保留给未来的整条重建场景）。
  */
-function buildRuleBlockFromRule(rule: PolicyRule): string[] {
+function _buildRuleBlockFromRule(rule: PolicyRule): string[] {
   return buildRuleBlock({
     id: rule.id,
     ...(rule.match.path !== undefined ? { path: rule.match.path } : {}),

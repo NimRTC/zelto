@@ -5,9 +5,9 @@
  * C6: cli/policy/ may depend on adapters/ and core/, but not vice versa.
  */
 
-import { loadPolicyConfig } from '../../commands/shared.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { colors } from '../../color.js';
+import { loadPolicyConfig } from '../../commands/shared.js';
 import { writeOutput } from '../../output.js';
 
 // ---------------------------------------------------------------------------
@@ -45,7 +45,12 @@ export async function listPolicyRules(options: ListOptions): Promise<number> {
   } else {
     console.log(`${colors.bold('Policy Rules:')}`);
     for (const rule of config.rules) {
-      const status = rule.action === 'allow' ? colors.green('✓') : rule.action === 'deny' ? colors.red('✗') : colors.yellow('?');
+      const status =
+        rule.action === 'allow'
+          ? colors.green('✓')
+          : rule.action === 'deny'
+            ? colors.red('✗')
+            : colors.yellow('?');
       const action = rule.action.padEnd(5);
       const desc = rule.description ?? '(no description)';
       const path = rule.match.path ?? '*';

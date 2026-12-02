@@ -1,10 +1,10 @@
 // Slice plan generator — calls LLM to generate version + slice plan from design
 
-import type { LlmAdapter } from '../../core/ports/llm.js';
 import type { DesignModule } from '../../core/design/types.js';
-import type { VersionPlan, Version, VersionSlice } from '../../core/version/types.js';
-import { SLICE_PLAN_PROMPT } from '../prompts/slice-plan.js';
+import type { LlmAdapter } from '../../core/ports/llm.js';
+import type { Version, VersionPlan, VersionSlice } from '../../core/version/types.js';
 import { ADD_VERSION_PROMPT } from '../prompts/add-version.js';
+import { SLICE_PLAN_PROMPT } from '../prompts/slice-plan.js';
 
 interface LlmSlicePlan {
   title: string;
@@ -37,9 +37,10 @@ export async function generateSlicePlan(
     2,
   );
 
-  const prompt = SLICE_PLAN_PROMPT
-    .replace('{{DESIGN_BODY}}', designBody)
-    .replace('{{MODULES_JSON}}', modulesJson);
+  const prompt = SLICE_PLAN_PROMPT.replace('{{DESIGN_BODY}}', designBody).replace(
+    '{{MODULES_JSON}}',
+    modulesJson,
+  );
 
   const response = await llm.chat({
     messages: [
@@ -123,8 +124,7 @@ export async function generateVersion(
     2,
   );
 
-  const prompt = ADD_VERSION_PROMPT
-    .replace('{{DESIGN_BODY}}', designBody)
+  const prompt = ADD_VERSION_PROMPT.replace('{{DESIGN_BODY}}', designBody)
     .replace('{{EXISTING_VERSIONS}}', existingJson)
     .replace('{{VERSION_DESCRIPTION}}', versionDescription);
 

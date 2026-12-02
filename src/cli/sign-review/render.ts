@@ -5,10 +5,9 @@
 // 结构固定为六段 + 签字≠合并提示行（ADR-018 锚点），任何事实都聚合到
 // 固定行数 —— 宁可丢细节也不超屏（一屏铺开、不分页是验收标准）。
 
-import { colors } from '../color.js';
-import type { SignCheck } from '../../core/sign-review/types.js';
-import type { SignReviewFacts } from '../../core/sign-review/types.js';
 import { describeScope } from '../../core/sign-review/evaluate.js';
+import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js';
+import { colors } from '../color.js';
 
 /** 渲染视口。宽度控制每行截断，高度由结构固定行数保证不超。 */
 export interface SignReviewViewport {
@@ -90,7 +89,9 @@ export function renderSignReview(
   // ⑥ 四项确认项
   lines.push(sectionTitle('签字前请确认四件事'));
   for (const check of checks) {
-    lines.push(`  ${check.ok ? colors.green('✓') : colors.red('✗')} ${checkLabel(check.label)}${formatEvidence(check.evidence, width - 18)}`);
+    lines.push(
+      `  ${check.ok ? colors.green('✓') : colors.red('✗')} ${checkLabel(check.label)}${formatEvidence(check.evidence, width - 18)}`,
+    );
   }
   lines.push(divider(width));
 
@@ -235,11 +236,12 @@ function sectionTitle(title: string): string {
 
 /** 追溯行：`req  <值> ✓`。多于一条时聚合为「首条 等 N 项」。 */
 function traceLine(kind: string, label: string, items: string[], width: number): string {
-  const value = items.length === 0
-    ? '无记录'
-    : items.length === 1
-      ? items[0]
-      : `${items[0]} 等 ${items.length} 项`;
+  const value =
+    items.length === 0
+      ? '无记录'
+      : items.length === 1
+        ? items[0]
+        : `${items[0]} 等 ${items.length} 项`;
   const ok = items.length > 0;
   const marker = ok ? colors.green('✓') : colors.red('✗');
   return truncate(`  ${kind}  ${label}：${value}  ${marker}`, width);

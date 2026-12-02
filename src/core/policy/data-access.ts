@@ -8,12 +8,12 @@
  * C3: deterministic — no model calls, no network
  */
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parsePolicyYaml } from './yaml.js';
-import { serializeRulesToYaml } from './yaml-writer.js';
-import type { RuleData } from './yaml-writer.js';
 import type { ArchGuardRule } from './types.js';
+import { parsePolicyYaml } from './yaml.js';
+import type { RuleData } from './yaml-writer.js';
+import { serializeRulesToYaml } from './yaml-writer.js';
 
 export interface PolicyRuleEntry {
   id: string;
@@ -84,10 +84,7 @@ export function loadPolicy(projectRoot?: string): PolicyData | null {
  * If a rule with the same ID already exists, returns the current data
  * without modifying the file (no-op).
  */
-export function addRule(
-  rule: PolicyRuleEntry,
-  projectRoot?: string,
-): PolicyData | null {
+export function addRule(rule: PolicyRuleEntry, projectRoot?: string): PolicyData | null {
   const root = projectRoot ?? process.cwd();
   const policyPath = resolve(root, 'policy', 'policy.yaml');
 
@@ -131,10 +128,7 @@ export function addRule(
  * If no rule with the given ID is found, returns the current data without
  * modifying the file (no-op).
  */
-export function removeRule(
-  ruleId: string,
-  projectRoot?: string,
-): PolicyData | null {
+export function removeRule(ruleId: string, projectRoot?: string): PolicyData | null {
   const root = projectRoot ?? process.cwd();
   const policyPath = resolve(root, 'policy', 'policy.yaml');
 
@@ -152,11 +146,7 @@ export function removeRule(
   }
 
   const headerComment = extractHeader(policyPath);
-  const yamlContent = serializeRulesToYaml(
-    filtered as RuleData[],
-    headerComment,
-    current.arch,
-  );
+  const yamlContent = serializeRulesToYaml(filtered as RuleData[], headerComment, current.arch);
   writeFileSync(policyPath, yamlContent, 'utf-8');
 
   return {
@@ -174,7 +164,7 @@ function hashContent(content: string): string {
   let hash = 0;
   for (let i = 0; i < content.length; i++) {
     const char = content.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
+    hash = (hash << 5) - hash + char;
     hash |= 0; // Convert to 32bit integer
   }
   return Math.abs(hash).toString(16).padStart(8, '0');

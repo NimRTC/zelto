@@ -1,18 +1,18 @@
 // Data fetching for the trace command
 // Loads requirement → design → plan → version → slice chain from stores
 
-import { RequirementStore } from '../../../core/requirements/store.js';
-import { DesignStore } from '../../../core/design/store.js';
 import { deriveModules } from '../../../core/design/derive.js';
-import { VersionStore } from '../../../core/version/store.js';
+import { DesignStore } from '../../../core/design/store.js';
+import { RequirementStore } from '../../../core/requirements/store.js';
 import { SliceStore } from '../../../core/slice/store.js';
+import { VersionStore } from '../../../core/version/store.js';
 import type {
   TraceData,
-  TraceRequirement,
   TraceDesign,
   TracePlan,
-  TraceVersion,
+  TraceRequirement,
   TraceSlice,
+  TraceVersion,
 } from './model.js';
 
 /**
@@ -49,9 +49,9 @@ export async function fetchTraceData(
     const design = await designStore.read(ds.id);
 
     const allPlans = await versionStore.list();
-    const matchingPlans = (
-      await Promise.all(allPlans.map((p) => versionStore.read(p.id)))
-    ).filter((p) => p.designId === design.id);
+    const matchingPlans = (await Promise.all(allPlans.map((p) => versionStore.read(p.id)))).filter(
+      (p) => p.designId === design.id,
+    );
 
     const plans: TracePlan[] = [];
     for (const plan of matchingPlans) {

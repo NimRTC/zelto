@@ -3,8 +3,8 @@
 // See docs/adr-012-parallel-coordination.md §3.7
 // C3: deterministic, no model calls, no network
 
-import { detectArtifactConflicts, BUILTIN_MAPPINGS } from '../../core/sched/artifact.js';
 import type { ArtifactMapping } from '../../core/sched/artifact.js';
+import { BUILTIN_MAPPINGS, detectArtifactConflicts } from '../../core/sched/artifact.js';
 import { register, store } from './shared.js';
 
 /**
@@ -78,14 +78,20 @@ register('artifact', async (args) => {
   const conflicts = detectArtifactConflicts(slices, customMappings);
 
   if (asJson) {
-    console.log(JSON.stringify({
-      checkedSlices: ids,
-      totalConflicts: conflicts.length,
-      errorCount: conflicts.filter((c) => c.severity === 'error').length,
-      warningCount: conflicts.filter((c) => c.severity === 'warning').length,
-      infoCount: conflicts.filter((c) => c.severity === 'info').length,
-      conflicts,
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          checkedSlices: ids,
+          totalConflicts: conflicts.length,
+          errorCount: conflicts.filter((c) => c.severity === 'error').length,
+          warningCount: conflicts.filter((c) => c.severity === 'warning').length,
+          infoCount: conflicts.filter((c) => c.severity === 'info').length,
+          conflicts,
+        },
+        null,
+        2,
+      ),
+    );
   } else {
     const errors = conflicts.filter((c) => c.severity === 'error');
     const warnings = conflicts.filter((c) => c.severity === 'warning');
@@ -124,7 +130,9 @@ register('artifact', async (args) => {
       console.log('');
     }
 
-    console.log(`Total: ${conflicts.length} conflict(s) — ${errors.length} error(s), ${warnings.length} warning(s), ${infos.length} info(s)`);
+    console.log(
+      `Total: ${conflicts.length} conflict(s) — ${errors.length} error(s), ${warnings.length} warning(s), ${infos.length} info(s)`,
+    );
 
     if (errors.length > 0) {
       console.log('');

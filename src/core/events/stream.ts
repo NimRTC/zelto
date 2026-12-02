@@ -225,7 +225,9 @@ export class EventStream {
   constructor(baseDir: string) {
     this.baseDir = baseDir;
     // Restore last sequence number from existing files to survive restarts
-    this.restoreSeq().catch(() => { /* non-fatal */ });
+    this.restoreSeq().catch(() => {
+      /* non-fatal */
+    });
   }
 
   private async restoreSeq(): Promise<void> {
@@ -262,7 +264,13 @@ export class EventStream {
     }
   }
 
-  async append(sliceId: string, type: EventType, actor: string, payload: Record<string, unknown>, runId: string | null = null): Promise<EventEnvelope> {
+  async append(
+    sliceId: string,
+    type: EventType,
+    actor: string,
+    payload: Record<string, unknown>,
+    runId: string | null = null,
+  ): Promise<EventEnvelope> {
     const { mkdir } = await import('node:fs/promises');
     const { join } = await import('node:path');
 
@@ -335,7 +343,12 @@ export class EventStream {
           unchained += 1;
           continue;
         }
-        failures.push({ index: i, runSeq: typeof e.runSeq === 'number' ? e.runSeq : null, reason: '事件缺失 hash（链中间出现未上链事件）', ts });
+        failures.push({
+          index: i,
+          runSeq: typeof e.runSeq === 'number' ? e.runSeq : null,
+          reason: '事件缺失 hash（链中间出现未上链事件）',
+          ts,
+        });
         continue;
       }
       seenChained = true;
@@ -355,7 +368,9 @@ export class EventStream {
       }
       const { hash, ...rest } = e;
       void hash;
-      const recomputed = await sha256Hex(canonicalEventContent(rest as Omit<EventEnvelope, 'hash'>));
+      const recomputed = await sha256Hex(
+        canonicalEventContent(rest as Omit<EventEnvelope, 'hash'>),
+      );
       if (recomputed !== e.hash) {
         failures.push({
           index: i,
@@ -375,8 +390,7 @@ export class EventStream {
     // `ok` 字段保持向后兼容：它等于 `status !== 'broken'`，
     // 所以「无链」仍然是「不判假」（ADR-100 §3），但**读 `status` 才分得清
     // 「验过了」与「没东西可验」**。
-    const status: ChainStatus =
-      failures.length > 0 ? 'broken' : checked === 0 ? 'no-chain' : 'ok';
+    const status: ChainStatus = failures.length > 0 ? 'broken' : checked === 0 ? 'no-chain' : 'ok';
 
     // 最早断点时间（ADR-149 决策五）—— 让人能分辨「历史遗留」与「还在产生」。
     let earliestBreakTs: string | null = null;

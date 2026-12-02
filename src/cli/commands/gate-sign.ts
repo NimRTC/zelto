@@ -1,25 +1,30 @@
 // Gate and sign commands: gate, inbox, sign
 
+import { readdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { GateExecutor } from '../../core/gate/executor.js';
+import type { SignRequest } from '../../core/gate/sign.js';
 import { SignManager } from '../../core/gate/sign.js';
-import type { GateConfig } from '../../core/gate/types.js';
-import { register } from './shared.js';
-import { store, events, ZELTO_DIR, loadConfig, resolveTargetDir, existingWorktreePath } from './shared.js';
-import { checkSliceGateGuard, describeGuardKinds } from '../../core/arch/guard-wiring.js';
 // ADR-086：门禁编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
 import { runGate } from '../../core/lifecycle/gate.js';
-import { SpecMdExecutor } from '../../core/spec/SpecMdExecutor.js';
-import { resolve } from 'node:path';
-import { readdir } from 'node:fs/promises';
-import { runSignReview } from './sign-review.js';
-import { collectSignReviewFacts } from '../sign-review/collect-facts.js';
-import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
 import {
-  SIGN_APPROVAL_DEFAULT_EXEMPT,
   evaluateSignApprovalGate,
   renderSignApprovalBlockers,
+  SIGN_APPROVAL_DEFAULT_EXEMPT,
 } from '../../core/sign-review/approval-gate.js';
+import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
+import { SpecMdExecutor } from '../../core/spec/SpecMdExecutor.js';
+import { collectSignReviewFacts } from '../sign-review/collect-facts.js';
+import {
+  events,
+  existingWorktreePath,
+  loadConfig,
+  register,
+  resolveTargetDir,
+  store,
+  ZELTO_DIR,
+} from './shared.js';
+import { runSignReview } from './sign-review.js';
 
 // ─── gate ────────────────────────────────────────────────────────────────────
 
@@ -37,9 +42,13 @@ register('gate', async (args) => {
       // --spec-md without slice-id is handled above
       return 0;
     }
-    console.error('Usage: zelto gate <slice-id> [--retry <N>] [--dry-run] [--spec-md] [--only <name>] [--rerun-failed] [--full]');
+    console.error(
+      'Usage: zelto gate <slice-id> [--retry <N>] [--dry-run] [--spec-md] [--only <name>] [--rerun-failed] [--full]',
+    );
     console.error('       zelto gate --spec-md                    (validate all specs)');
-    console.error('       --full                                  强制跑全量（不做作用域收窄，ADR-097）');
+    console.error(
+      '       --full                                  强制跑全量（不做作用域收窄，ADR-097）',
+    );
     return 1;
   }
 
@@ -49,7 +58,10 @@ register('gate', async (args) => {
   // `--full` = 人显式要求跑全量（怀疑作用域规则漏了某个模块时的出口）。
   const forceFull = args.includes('--full');
   const retryFlag = args.indexOf('--retry');
-  const forceRetry = retryFlag >= 0 && args[retryFlag + 1] ? Math.max(0, parseInt(args[retryFlag + 1], 10) || 0) : -1;
+  const forceRetry =
+    retryFlag >= 0 && args[retryFlag + 1]
+      ? Math.max(0, parseInt(args[retryFlag + 1], 10) || 0)
+      : -1;
   const onlyFlag = args.indexOf('--only');
   const onlyCommand = onlyFlag >= 0 && args[onlyFlag + 1] ? args[onlyFlag + 1] : null;
 
@@ -61,9 +73,17 @@ register('gate', async (args) => {
         console.log(`zelto gate ${id} — re-running gate② (forced, state=${slice.state})...`);
       } else {
         if (isJson) {
-          console.log(JSON.stringify({ sliceId: id, passed: false, error: `Slice is in state "${slice.state}", must be "frozen"` }));
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              passed: false,
+              error: `Slice is in state "${slice.state}", must be "frozen"`,
+            }),
+          );
         } else {
-          console.error(`Slice "${id}" is in state "${slice.state}". Must be "frozen" to run gate.`);
+          console.error(
+            `Slice "${id}" is in state "${slice.state}". Must be "frozen" to run gate.`,
+          );
           console.error(`  Use --retry <N> to force re-run regardless of state.`);
         }
         return 1;
@@ -79,15 +99,16 @@ register('gate', async (args) => {
     // 本片专属命令优先（ADR-051）：不同模块的测试目标名不同，
     // 项目级命令去构建别的模块的目标，既不验本片产物又白等一次构建。
     const sliceSpecific = slice.spec?.gateCommands;
-    const projectGateCommands = targetDir && config.targetProject?.gate?.commands
-      ? config.targetProject.gate.commands
-      : config.gate.commands;
-    const gateCommands = sliceSpecific && sliceSpecific.length > 0
-      ? sliceSpecific
-      : projectGateCommands;
-    const gateProfiles = targetDir && config.targetProject?.gate?.profiles
-      ? config.targetProject.gate.profiles
-      : config.gate.profiles;
+    const projectGateCommands =
+      targetDir && config.targetProject?.gate?.commands
+        ? config.targetProject.gate.commands
+        : config.gate.commands;
+    const gateCommands =
+      sliceSpecific && sliceSpecific.length > 0 ? sliceSpecific : projectGateCommands;
+    const gateProfiles =
+      targetDir && config.targetProject?.gate?.profiles
+        ? config.targetProject.gate.profiles
+        : config.gate.profiles;
 
     if (targetDir) {
       console.log(`  Target:   ${targetDir}`);
@@ -109,7 +130,9 @@ register('gate', async (args) => {
       const result = await specMd.validate(id);
       if (!result.valid) {
         if (isJson) {
-          console.log(JSON.stringify({ sliceId: id, specMdValid: false, specMdErrors: result.errors }));
+          console.log(
+            JSON.stringify({ sliceId: id, specMdValid: false, specMdErrors: result.errors }),
+          );
         } else {
           console.log(`  Spec-MD: ❌ ${id} spec file validation failed`);
           for (const err of result.errors) {
@@ -146,7 +169,9 @@ register('gate', async (args) => {
         retryMax: forceRetry >= 0 ? forceRetry : config.gate.retry.max,
         ...(config.gate.acceptance ? { acceptance: config.gate.acceptance } : {}),
         ...(config.gate.scope ? { scope: config.gate.scope } : {}),
-        ...(config.gate.submoduleCheck !== undefined ? { submoduleCheck: config.gate.submoduleCheck } : {}),
+        ...(config.gate.submoduleCheck !== undefined
+          ? { submoduleCheck: config.gate.submoduleCheck }
+          : {}),
         ...(gateRoot ? { gateRoot } : {}),
         requestSign: true,
       },
@@ -162,19 +187,24 @@ register('gate', async (args) => {
     // ── 干跑：只看要跑什么 ────────────────────────────────────────────
     if (isDryRun) {
       if (isJson) {
-        console.log(JSON.stringify({
-          sliceId: id, dryRun: true,
-          commands: outcome.facts?.commands ?? [],
-          timeoutSec: config.gate.timeoutSec,
-          retry: config.gate.retry,
-          only: onlyCommand,
-          targetDir,
-        }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            dryRun: true,
+            commands: outcome.facts?.commands ?? [],
+            timeoutSec: config.gate.timeoutSec,
+            retry: config.gate.retry,
+            only: onlyCommand,
+            targetDir,
+          }),
+        );
       } else {
         const facts = (outcome.facts ?? {}) as { commands?: Array<{ name: string; run: string }> };
         const filteredCmds = facts.commands ?? [];
         console.log(`  Dry-run for gate ${id}:`);
-        console.log(`  Commands: ${filteredCmds.length}${onlyCommand ? ` (filtered: ${onlyCommand})` : ''}`);
+        console.log(
+          `  Commands: ${filteredCmds.length}${onlyCommand ? ` (filtered: ${onlyCommand})` : ''}`,
+        );
         for (const c of filteredCmds) {
           console.log(`    - ${c.name}: ${c.run}`);
         }
@@ -193,13 +223,21 @@ register('gate', async (args) => {
     const facts = (outcome.facts ?? {}) as {
       passed?: boolean;
       results?: Array<{
-        command: string; passed: boolean; exitCode: number | null; durationMs: number;
+        command: string;
+        passed: boolean;
+        exitCode: number | null;
+        durationMs: number;
         stderr?: string | null;
         failures?: Array<{ test?: string; message?: string; location?: string }>;
         reportedFailureCount?: number | null;
         runner?: string;
       }>;
-      acceptance?: { status: string; path: string | null; command: string | null; reason: string | null } | null;
+      acceptance?: {
+        status: string;
+        path: string | null;
+        command: string | null;
+        reason: string | null;
+      } | null;
       retryCount?: number;
       totalDurationMs?: number;
       signRequestId?: string;
@@ -220,7 +258,9 @@ register('gate', async (args) => {
     if (facts.code === 'arch_guard_blocked') {
       const msg = outcome.reason;
       if (isJson) {
-        console.log(JSON.stringify({ sliceId: id, passed: false, error: msg, code: 'arch_guard_blocked' }));
+        console.log(
+          JSON.stringify({ sliceId: id, passed: false, error: msg, code: 'arch_guard_blocked' }),
+        );
       } else {
         console.log(`  Arch:     ❌ ${msg}`);
         if (facts.designId) console.log(`  Design:   ${facts.designId}`);
@@ -259,16 +299,22 @@ register('gate', async (args) => {
     }
 
     if (isJson) {
-      console.log(JSON.stringify({
-        sliceId: id, passed: facts.passed,
-        commands: facts.results?.map((r) => ({
-          command: r.command, passed: r.passed, exitCode: r.exitCode, durationMs: r.durationMs,
-        })),
-        ...(facts.acceptance ? { acceptance: facts.acceptance } : {}),
-        retryCount: facts.retryCount,
-        totalDurationMs: facts.totalDurationMs,
-        ...(facts.scope ? { scope: facts.scope } : {}),
-      }));
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          passed: facts.passed,
+          commands: facts.results?.map((r) => ({
+            command: r.command,
+            passed: r.passed,
+            exitCode: r.exitCode,
+            durationMs: r.durationMs,
+          })),
+          ...(facts.acceptance ? { acceptance: facts.acceptance } : {}),
+          retryCount: facts.retryCount,
+          totalDurationMs: facts.totalDurationMs,
+          ...(facts.scope ? { scope: facts.scope } : {}),
+        }),
+      );
       // JSON 模式的退出码跟着**结论**走（重构前既有契约）：
       // 门禁没通过 = 结论为否 = 退出码 1。
       return facts.passed ? 0 : 1;
@@ -285,7 +331,9 @@ register('gate', async (args) => {
       if (scope.scoped) {
         const total = scope.totalTestCount ?? '?';
         const ran = scope.testCount ?? '?';
-        console.log(`  Scope:    🎯 收窄（标签：${scope.labels.join('、')}）—— 跑了 ${ran} / ${total} 个用例`);
+        console.log(
+          `  Scope:    🎯 收窄（标签：${scope.labels.join('、')}）—— 跑了 ${ran} / ${total} 个用例`,
+        );
       } else {
         console.log(`  Scope:    全量（${scope.reason}）`);
       }
@@ -293,7 +341,9 @@ register('gate', async (args) => {
 
     for (const r of facts.results ?? []) {
       const icon = r.passed ? '✅' : '❌';
-      console.log(`    ${icon} ${r.command} (${r.durationMs.toFixed(0)}ms, exit ${r.exitCode ?? 'signal'})`);
+      console.log(
+        `    ${icon} ${r.command} (${r.durationMs.toFixed(0)}ms, exit ${r.exitCode ?? 'signal'})`,
+      );
       if (!r.passed) {
         // ZD-027：先给结构化失败用例清单（哪个用例挂了、断言说了什么），
         // 再退回裸 stderr —— 后者往往只有一句「Errors while running CTest」。
@@ -319,7 +369,10 @@ register('gate', async (args) => {
             console.log(`         （运行器共报 ${reported} 个失败）`);
           }
         } else if (r.stderr) {
-          const stderrLines = r.stderr.split('\n').filter((l) => l.trim()).slice(0, 5);
+          const stderrLines = r.stderr
+            .split('\n')
+            .filter((l) => l.trim())
+            .slice(0, 5);
           for (const line of stderrLines) {
             console.log(`       ${line.slice(0, 200)}`);
           }
@@ -331,9 +384,8 @@ register('gate', async (args) => {
     // skipped 也要显式说 —— 静默跳过等于骗人。
     const acceptance = facts.acceptance;
     if (acceptance) {
-      const icon = acceptance.status === 'passed' ? '✅'
-        : acceptance.status === 'failed' ? '❌'
-        : '⏭️';
+      const icon =
+        acceptance.status === 'passed' ? '✅' : acceptance.status === 'failed' ? '❌' : '⏭️';
       const target = acceptance.path ? ` ${acceptance.path}` : '';
       console.log(`  Acceptance: ${icon} ${acceptance.status}${target}`);
       if (acceptance.command) {
@@ -499,9 +551,13 @@ async function runSpecMdOnAllSlices(): Promise<number> {
       }
     }
     if (allValid) {
-      console.log(`\n✅ ${validated} spec files validated (spec-md). ${skipped > 0 ? `${skipped} old-format skipped.` : ''}`);
+      console.log(
+        `\n✅ ${validated} spec files validated (spec-md). ${skipped > 0 ? `${skipped} old-format skipped.` : ''}`,
+      );
     } else {
-      console.error(`\n❌ Some spec files failed validation (spec-md). ${skipped > 0 ? `${skipped} old-format skipped.` : ''}`);
+      console.error(
+        `\n❌ Some spec files failed validation (spec-md). ${skipped > 0 ? `${skipped} old-format skipped.` : ''}`,
+      );
       return 1;
     }
     return 0;
@@ -529,7 +585,9 @@ register('sign', async (args) => {
 
   const [id, action] = args;
   if (!id || !action) {
-    console.error('Usage: zelto sign <slice-id> [--approve|--reject|--revoke|--revise] [--comment <text>]');
+    console.error(
+      'Usage: zelto sign <slice-id> [--approve|--reject|--revoke|--revise] [--comment <text>]',
+    );
     console.error('       zelto sign <slice-id> --approve [--force]');
     console.error('         --approve 会先跑签字前确认（追溯/验收/写集）；有不过的就拦下（D-48）');
     console.error('         --force   明知故犯地跳过确认项（会在输出里留痕）');
@@ -543,7 +601,13 @@ register('sign', async (args) => {
   if (args.includes('--push')) {
     const message = 'zelto sign 不再接受 --push（签字只改状态，不推远端）';
     if (isJson) {
-      console.log(JSON.stringify({ sliceId: id, error: 'sign does not accept --push', message: `${message}：zelto merge ${id} --push` }));
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          error: 'sign does not accept --push',
+          message: `${message}：zelto merge ${id} --push`,
+        }),
+      );
     } else {
       console.error(message);
       console.error(`        要推送合并结果，请跑：zelto merge ${id} --push`);
@@ -601,7 +665,7 @@ register('sign', async (args) => {
       // 签字是**人的决定** —— 工具不替人拒绝。
       // 切片状态对不上时（`sign.state_mismatch`），如实报出来，
       // 但不推翻签字 —— `--force` 存在的意义就是明知故犯地签。
-      let approved;
+      let approved: SignRequest;
       let autoRequested = false;
       if (!req) {
         const newReq = await signManager.request(id, 'human');
@@ -637,7 +701,7 @@ register('sign', async (args) => {
 
       if (stateMismatch) {
         console.error('');
-        console.error(`  ⚠️  切片状态仍是 ${sliceAfter!.state} —— 签字已记录，但状态没跟着变。`);
+        console.error(`  ⚠️  切片状态仍是 ${sliceAfter?.state} —— 签字已记录，但状态没跟着变。`);
         console.error('     这两件事在追溯链里对不上。多数情况是这片还没跑完门禁②。');
         console.error('');
         console.error('     要让状态与签字一致，先把片跑到 completed：');
@@ -653,7 +717,9 @@ register('sign', async (args) => {
       const req = pending.find((r) => r.sliceId === id);
       if (!req) {
         if (isJson) {
-          console.log(JSON.stringify({ sliceId: id, action: 'rejected', error: 'No pending sign request' }));
+          console.log(
+            JSON.stringify({ sliceId: id, action: 'rejected', error: 'No pending sign request' }),
+          );
         } else {
           console.error(`No pending sign request for slice "${id}".`);
         }
@@ -682,7 +748,7 @@ register('sign', async (args) => {
 
       if (stateMismatch) {
         console.error('');
-        console.error(`  ⚠️  切片状态仍是 ${sliceAfter!.state} —— 拒绝已记录，但状态没跟着变。`);
+        console.error(`  ⚠️  切片状态仍是 ${sliceAfter?.state} —— 拒绝已记录，但状态没跟着变。`);
         console.error('     多数情况是这片还没到 completed（门禁②没过）。');
         console.error('');
         console.error('     要让状态与拒绝一致，先把片跑到 completed 再拒：');
@@ -703,14 +769,16 @@ register('sign', async (args) => {
       //
       // **必须有意见**（ADR-094 §5.2）：不给意见就让人重跑 = 人自己也不
       // 清楚要改什么，重跑必然白跑（agent 拿到的信息与上一轮完全等价）。
-      if (!comment || !comment.trim()) {
+      if (!comment?.trim()) {
         if (isJson) {
-          console.log(JSON.stringify({
-            sliceId: id,
-            action: 'blocked',
-            error: '退回重跑必须带意见',
-            hint: 'zelto sign <id> --revise --comment "要改什么"',
-          }));
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              action: 'blocked',
+              error: '退回重跑必须带意见',
+              hint: 'zelto sign <id> --revise --comment "要改什么"',
+            }),
+          );
         } else {
           console.error('❌ 退回重跑必须带意见（--comment）。');
           console.error('   没有意见，agent 拿到的信息与上一轮完全等价 —— 重跑必然白跑。');
@@ -735,7 +803,9 @@ register('sign', async (args) => {
       const req = pendingReq ?? approvedReq;
       if (!req) {
         if (isJson) {
-          console.log(JSON.stringify({ sliceId: id, action: 'revised', error: 'No sign request to revise' }));
+          console.log(
+            JSON.stringify({ sliceId: id, action: 'revised', error: 'No sign request to revise' }),
+          );
         } else {
           console.error(`No sign request to revise for slice "${id}".`);
           console.error('  退回重跑要求有**待签字**或**已批准**的请求 —— 没请求就没法退。');
@@ -761,7 +831,7 @@ register('sign', async (args) => {
       // 状态不对就抛错，且**一个字都没改**（签字请求没被消耗）。
       //
       // 这里必须接住并说清楚：让异常冒到顶层会打印栈，对人没用。
-      let revised;
+      let revised: SignRequest;
       try {
         revised = await signManager.reviseRequest(req.id, 'human', comment);
       } catch (err) {
@@ -776,27 +846,29 @@ register('sign', async (args) => {
           console.error('  退回重跑要求切片处于 completed（门禁②过了、等签字）。');
           console.error('  各状态下的出路：');
           console.error('    - draft     —— 还没冻结：改完规格直接 freeze');
-          console.error('    - frozen   —— 已冻结未完成：zelto run ' + id);
-          console.error('    - running   —— 正在跑：等它跑完，或 zelto stall ' + id);
+          console.error(`    - frozen   —— 已冻结未完成：zelto run ${id}`);
+          console.error(`    - running   —— 正在跑：等它跑完，或 zelto stall ${id}`);
         }
         return 1;
       }
 
       if (isJson) {
-        console.log(JSON.stringify({
-          sliceId: id,
-          action: 'revised',
-          signId: revised.id,
-          ...(revokedApproval ? { revokedApproval: true } : {}),
-        }));
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            action: 'revised',
+            signId: revised.id,
+            ...(revokedApproval ? { revokedApproval: true } : {}),
+          }),
+        );
       } else {
         console.log(`zelto sign ${id} -- ↩️  Sent back for rework`);
         if (revokedApproval) {
-          console.log(`  ⚠️  此前的批准已作废（${approvedReq!.id}）—— 否则它仍可被合并。`);
+          console.log(`  ⚠️  此前的批准已作废（${approvedReq?.id}）—— 否则它仍可被合并。`);
         }
         console.log('  切片回到 frozen：规格与写集不动，可以重跑。');
         console.log('  你的意见会带进下一轮 agent 的上下文。');
-        console.log('下一步：zelto run ' + id);
+        console.log(`下一步：zelto run ${id}`);
       }
     } else if (action === '--revoke') {
       // 签错了要能回退：撤销已经通过的签字记录（ADR-021）
@@ -804,7 +876,9 @@ register('sign', async (args) => {
       const req = approved.find((r) => r.sliceId === id);
       if (!req) {
         if (isJson) {
-          console.log(JSON.stringify({ sliceId: id, action: 'revoked', error: 'No approved sign request' }));
+          console.log(
+            JSON.stringify({ sliceId: id, action: 'revoked', error: 'No approved sign request' }),
+          );
         } else {
           console.error(`No approved sign request for slice "${id}".`);
           console.error('  只有已签字（approved）的切片才能撤销。');

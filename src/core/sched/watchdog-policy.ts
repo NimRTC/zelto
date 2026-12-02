@@ -268,11 +268,12 @@ function classifyRecord(
   now: number,
   input: RunWatchdogInput,
 ): LivenessInfo {
-  const pid = typeof record.agentPid === 'number'
-    ? record.agentPid
-    : typeof record.pid === 'number'
-      ? record.pid
-      : null;
+  const pid =
+    typeof record.agentPid === 'number'
+      ? record.agentPid
+      : typeof record.pid === 'number'
+        ? record.pid
+        : null;
   const lastRaw = record.lastActivityAt ?? record.lastOutputAt ?? record.startedAt;
   const lastMs = tsOf(lastRaw);
   const idleMs = lastMs === null ? null : Math.max(0, now - lastMs);

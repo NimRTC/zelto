@@ -119,10 +119,7 @@ export function isAppendOnlyDocPath(path: string): boolean {
  * （「可能指向同一批文件」，严格），给需要严格口径的调用方用。
  * 这里给出的是**冲突判定**口径。
  */
-export function writeSetsConflict(
-  a: string[],
-  b: string[],
-): { hard: string[]; soft: string[] } {
+export function writeSetsConflict(a: string[], b: string[]): { hard: string[]; soft: string[] } {
   const hard: string[] = [];
   const soft: string[] = [];
 

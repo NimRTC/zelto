@@ -10,16 +10,15 @@
  * 签字前确认就成了走形式（D-11 教训：两处各判一套必然漂移）。
  */
 
-import { register } from '../commands/shared.js';
-import { store, existingWorktreePath } from '../commands/shared.js';
-import { colors } from '../color.js';
 import { execSync } from 'node:child_process';
 import {
   collectDiffFacts,
-  resolveDiffBase,
   type DiffFile,
   type DiffFileStatus,
+  resolveDiffBase,
 } from '../../core/sign-review/diff.js';
+import { colors } from '../color.js';
+import { existingWorktreePath, register, store } from '../commands/shared.js';
 
 register('diff', async (args) => {
   const [id] = args;
@@ -53,11 +52,14 @@ register('diff', async (args) => {
     // 全文 diff —— 只在 `zelto diff` 这里给（签字复查放不下全文）
     let diffOutput = '';
     try {
-      diffOutput = execSync(
-        `git diff ${baseRef ?? 'HEAD'}`,
-        { encoding: 'utf-8', timeout: 10000, cwd },
-      ).trim();
-    } catch { /* no changes */ }
+      diffOutput = execSync(`git diff ${baseRef ?? 'HEAD'}`, {
+        encoding: 'utf-8',
+        timeout: 10000,
+        cwd,
+      }).trim();
+    } catch {
+      /* no changes */
+    }
 
     if (isStat && !isJson) {
       console.log(`Changes for slice "${id}":`);

@@ -6,28 +6,34 @@
 //
 // C1: 问题状态只落在文件里；C4: 每个动作写一条 append-only 事件。
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { QuestionStore, parseQuestion, type QuestionRecord } from '../../core/question/index.js';
-import { findRunConclusion } from '../../core/sched/index.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
-import { register } from './shared.js';
-import {
-  store, events, ZELTO_DIR, loadConfig, createExecutorAdapter, resolveAgentCommand, existingWorktreePath,
-} from './shared.js';
-// 直接从 run-support 拿 autoGateAfterRun —— core-slice.ts 只是再导出它。
-// 经 core-slice 绕一圈会形成 question.ts → core-slice.ts → question.ts 的环，
-// 而 core-slice.ts 又 import 并行执行器，于是变成三条命令文件互相咬。
-import { autoGateAfterRun, settleRunCost, markSliceStalled } from './run-support.js';
+import { parseQuestion, type QuestionRecord, QuestionStore } from '../../core/question/index.js';
+import { findRunConclusion } from '../../core/sched/index.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 // ADR-142：配额识别（纯函数，在 core/stall/ 下 —— C3 判定层）
 import { detectUsageLimit } from '../../core/stall/usage-limit.js';
-import { budgetExhaustedMessage, printOutcome } from './run-messages.js';
 // ADR-139：续跑段要重新装运行时守卫（C9 的主防线）。
 // 装法在独立模块里 —— 它要的 `zeltoOwnedPaths` 住在 parallel-executor.ts，
 // 而那个文件 import 了本文件（并行路径要检测提问），直接 import 会成环。
 import { installResumeGuard } from './resume-guard.js';
+import { budgetExhaustedMessage, printOutcome } from './run-messages.js';
+// 直接从 run-support 拿 autoGateAfterRun —— core-slice.ts 只是再导出它。
+// 经 core-slice 绕一圈会形成 question.ts → core-slice.ts → question.ts 的环，
+// 而 core-slice.ts 又 import 并行执行器，于是变成三条命令文件互相咬。
+import { autoGateAfterRun, markSliceStalled, settleRunCost } from './run-support.js';
 import { enforceWriteSet, type RuntimeGuard } from './runtime-guard.js';
+import {
+  createExecutorAdapter,
+  events,
+  existingWorktreePath,
+  loadConfig,
+  register,
+  resolveAgentCommand,
+  store,
+  ZELTO_DIR,
+} from './shared.js';
 
 const QUESTIONS_DIR = join(ZELTO_DIR, 'questions');
 
@@ -56,7 +62,10 @@ function questionStore(): QuestionStore {
  * `resumeRunIdForAnswer` 找的是 `run.started` + `stall.classified`，
  * `run.resumed` **不参与**判定 —— 少一条/晚一条都不影响结果。
  */
-export function resumeRunIdForAnswer(sliceId: string, stream: ReadonlyArray<unknown>): string | null {
+export function resumeRunIdForAnswer(
+  sliceId: string,
+  stream: ReadonlyArray<unknown>,
+): string | null {
   const task = loadRunningTask(sliceId);
   if (!task?.runId) return null;
   if (findRunConclusion(stream, task.runId)) return null;
@@ -330,7 +339,9 @@ register('answer', async (args) => {
   );
 
   if (!adapter.metadata.capabilities.resume) {
-    console.error(`Adapter "${adapter.name}" does not support resume — cannot continue the conversation.`);
+    console.error(
+      `Adapter "${adapter.name}" does not support resume — cannot continue the conversation.`,
+    );
     return 1;
   }
 
@@ -425,9 +436,7 @@ register('answer', async (args) => {
   });
 
   if (sessionMode === 'new') {
-    console.error(
-      '⚠️  agent 不支持 session/resume / session/load —— 这次续跑是**新会话**。',
-    );
+    console.error('⚠️  agent 不支持 session/resume / session/load —— 这次续跑是**新会话**。');
     console.error('    agent 之前的上下文已丢失，它需要重新摸索。');
   }
 
@@ -471,7 +480,11 @@ register('answer', async (args) => {
   if (exitCode !== 0) {
     const elapsedNote = `exit ${exitCode ?? 'signal'}`;
     console.error(`❌ Agent exited with ${elapsedNote} after the answer.`);
-    await events.append(sliceId, 'run.aborted', 'zelto', { sliceId, exitCode, ...(runId ? { runId } : {}) });
+    await events.append(sliceId, 'run.aborted', 'zelto', {
+      sliceId,
+      exitCode,
+      ...(runId ? { runId } : {}),
+    });
 
     // ADR-142：配额耗尽要**单独**分类 —— 它不可自动恢复
     //（配额墙不会因为重试而恢复），而且退出码与普通失败**一模一样**。
@@ -483,21 +496,25 @@ register('answer', async (args) => {
     // 续跑失败同样要退回 frozen（ADR-047）：切片本来就在 running
     // （提问回路挂起时不迁状态），不退回就永远卡在 running ——
     // 准入只认 frozen / completed，人救不回来。
-    await markSliceStalled(sliceId, classifyStall({
-      type: usageLimit.isUsageLimit
-        ? 'usage_limit'
-        : exitCode === null
-          ? 'build_failure'
-          : 'test_failure',
-      message: `Agent exited with code ${exitCode ?? 'signal'} after the answer`,
-      attempts: 1,
-    }), {
-      exitCode,
-      reason: `agent failed after answer: ${exitCode ?? 'signal'}`,
-      // ADR-142：配额重置时间（取不到就是 null —— 不编）。
-      resetAt: usageLimit.resetAt,
-      retryAfterSec: usageLimit.retryAfterSec,
-    });
+    await markSliceStalled(
+      sliceId,
+      classifyStall({
+        type: usageLimit.isUsageLimit
+          ? 'usage_limit'
+          : exitCode === null
+            ? 'build_failure'
+            : 'test_failure',
+        message: `Agent exited with code ${exitCode ?? 'signal'} after the answer`,
+        attempts: 1,
+      }),
+      {
+        exitCode,
+        reason: `agent failed after answer: ${exitCode ?? 'signal'}`,
+        // ADR-142：配额重置时间（取不到就是 null —— 不编）。
+        resetAt: usageLimit.resetAt,
+        retryAfterSec: usageLimit.retryAfterSec,
+      },
+    );
 
     // 配额耗尽要**说清「等，别重跑」**（ADR-142 决策五）。
     if (usageLimit.isUsageLimit) {
@@ -518,9 +535,10 @@ register('answer', async (args) => {
   // `enforceWriteSet` 已经把切片退回 frozen 并写了 `run.aborted` 事件。
   if (!withinBounds.ok) {
     console.error('');
-    printOutcome(
-      [`写集越界：agent 写了写集之外的文件。`, ...withinBounds.violations.map((v) => `  ${v}`)],
-    );
+    printOutcome([
+      `写集越界：agent 写了写集之外的文件。`,
+      ...withinBounds.violations.map((v) => `  ${v}`),
+    ]);
     console.error('   状态: → frozen（等人扩写集后重跑）');
     return 1;
   }
@@ -553,13 +571,23 @@ register('answer', async (args) => {
   try {
     await store.transit(sliceId, 'RUN_FINISH');
     cost = await settleRunCost(sliceId, adapter, newSessionId);
-    await events.append(sliceId, 'run.finished', 'zelto', { sliceId, exitCode: 0, costUsd: cost.costUsd, ...(runId ? { runId } : {}) });
+    await events.append(sliceId, 'run.finished', 'zelto', {
+      sliceId,
+      exitCode: 0,
+      costUsd: cost.costUsd,
+      ...(runId ? { runId } : {}),
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`❌ Could not finish the run for slice "${sliceId}": ${msg}`);
     console.error(`   The agent finished, but the slice state was not updated.`);
     console.error(`   Check with: zelto slice show ${sliceId}`);
-    await events.append(sliceId, 'run.aborted', 'zelto', { sliceId, exitCode, reason: msg, ...(runId ? { runId } : {}) });
+    await events.append(sliceId, 'run.aborted', 'zelto', {
+      sliceId,
+      exitCode,
+      reason: msg,
+      ...(runId ? { runId } : {}),
+    });
     return 1;
   }
   console.log(`✅ Agent completed after the answer.`);

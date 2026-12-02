@@ -157,8 +157,8 @@ import type { SliceType } from '../slice/kind.js';
 import type { GateFailureSummary } from './diagnostics.js';
 import type { ScopeConfig, ScopeSource } from './scope.js';
 
-export type { GateFailureSummary, GateFailureExtraction } from './diagnostics.js';
-export type { ScopeConfig, ScopeRule, ScopeSource, ScopeMatch } from './scope.js';
+export type { GateFailureExtraction, GateFailureSummary } from './diagnostics.js';
+export type { ScopeConfig, ScopeMatch, ScopeRule, ScopeSource } from './scope.js';
 
 /**
  * Slice type classification for gate profile selection.
@@ -183,14 +183,12 @@ export function detectSliceType(writes: string[]): SliceType {
   const allMd = writes.every((w) => w.endsWith('.md') || w.includes('docs/'));
   if (allMd) return 'docs';
 
-  const allConfig = writes.every((w) =>
-    /\.(yaml|yml|json|toml|ini|cfg)$/i.test(w) || w.includes('config'),
+  const allConfig = writes.every(
+    (w) => /\.(yaml|yml|json|toml|ini|cfg)$/i.test(w) || w.includes('config'),
   );
   if (allConfig) return 'config';
 
-  const allRefactor = writes.every((w) =>
-    /\.(ts|js|tsx|jsx)$/.test(w) && !w.includes('test'),
-  );
+  const allRefactor = writes.every((w) => /\.(ts|js|tsx|jsx)$/.test(w) && !w.includes('test'));
   if (allRefactor && writes.length <= 3) return 'refactor';
 
   return 'code';

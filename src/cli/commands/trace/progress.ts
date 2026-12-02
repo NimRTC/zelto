@@ -77,10 +77,7 @@ export function computeProgress(data: TraceData): TraceProgress {
     versions,
     overallTotal,
     overallCompleted,
-    overallPercentage:
-      overallTotal > 0
-        ? Math.round((overallCompleted / overallTotal) * 100)
-        : 0,
+    overallPercentage: overallTotal > 0 ? Math.round((overallCompleted / overallTotal) * 100) : 0,
   };
 }
 
@@ -149,8 +146,7 @@ export function renderVersionLine(vp: VersionProgress): string {
   const desc = vp.description ? `  ${colors.dim(vp.description)}` : '';
   const bar = renderProgressBar(vp.percentage);
   return (
-    `   ${versionLabel}${desc}\n` +
-    `     ${bar}  ${vp.completedSlices}/${vp.totalSlices} slices`
+    `   ${versionLabel}${desc}\n` + `     ${bar}  ${vp.completedSlices}/${vp.totalSlices} slices`
   );
 }
 
@@ -233,9 +229,7 @@ export function renderSliceBreakdown(data: TraceData): string {
         lines.push(`   ${colors.cyan(v.version)} slice states:`);
         for (const s of v.slices) {
           const colorFn = getStateColor(s.state);
-          lines.push(
-            `     ${s.id}  ${colorFn(`[${s.state}]`)}  ${s.title}  [module: ${s.module}]`,
-          );
+          lines.push(`     ${s.id}  ${colorFn(`[${s.state}]`)}  ${s.title}  [module: ${s.module}]`);
         }
       }
     }

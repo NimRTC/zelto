@@ -354,9 +354,7 @@ describe('ADR-096 · --rerun-failed 端到端收窄', () => {
     const events = new EventStream(EVENTS);
 
     const slice = store.create('e2e-096', 'e2e');
-    slice.state = 'frozen';
-    slice.spec.frozenHash = 'h';
-    slice.spec.frozenAt = new Date().toISOString();
+    slice.state = 'frozen';    slice.spec.frozenAt = new Date().toISOString();
     await store.write(slice);
 
     // 第一轮：全量，失败
@@ -405,9 +403,7 @@ describe('ADR-096 · --rerun-failed 端到端收窄', () => {
     const events = new EventStream(EVENTS);
 
     const slice = store.create('e2e-096b', 'e2e');
-    slice.state = 'frozen';
-    slice.spec.frozenHash = 'h';
-    slice.spec.frozenAt = new Date().toISOString();
+    slice.state = 'frozen';    slice.spec.frozenAt = new Date().toISOString();
     await store.write(slice);
 
     const cfg: GateConfig = {

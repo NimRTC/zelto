@@ -21,8 +21,8 @@
 // C3: 确定性 —— glob 匹配 + 内置工件映射 + 集合运算，不调模型、不触网
 // C6: core/ 内，不依赖 adapters/
 
+import { type ArtifactMapping, type ConflictSeverity, mapPathToArtifacts } from './artifact.js';
 import { pathMatches, writeSetsOverlap } from './paths.js';
-import { mapPathToArtifacts, type ArtifactMapping, type ConflictSeverity } from './artifact.js';
 
 /**
  * 跨版本判定专属的工件映射（ADR-056 真实项目验证补的）。

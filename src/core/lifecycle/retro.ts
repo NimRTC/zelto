@@ -28,10 +28,10 @@
 // C2: core/ 内，不依赖 adapters/。
 
 import type { RefTree } from '../git/facts.js';
+import { isRetroEligibleState, verifyRetroEvidence } from '../retro/evidence.js';
 import type { SliceData } from '../slice/store.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
-import { isRetroEligibleState, verifyRetroEvidence } from '../retro/evidence.js';
 
 /** 追认的选项。 */
 export interface RetroOptions {
@@ -87,9 +87,7 @@ export async function retroSlice(
   try {
     slice = await store.read(sliceId);
   } catch {
-    return fail(`切片 "${sliceId}" 不存在`, [
-      'zelto slices --json 看看有哪些切片。',
-    ]);
+    return fail(`切片 "${sliceId}" 不存在`, ['zelto slices --json 看看有哪些切片。']);
   }
 
   // ── 状态允许追认吗 ──────────────────────────────────────────────
@@ -157,12 +155,13 @@ export async function retroSlice(
   });
 
   // 状态迁移事件 —— 与常规流程一样留痕（C4）。
-  await events.append(
+  await events.append(sliceId, 'slice.state.changed', actor, {
     sliceId,
-    'slice.state.changed',
-    actor,
-    { sliceId, from: previousState, to: 'completed', event: 'RETRO', via },
-  );
+    from: previousState,
+    to: 'completed',
+    event: 'RETRO',
+    via,
+  });
 
   return ok(
     `切片 "${sliceId}" 已追认（${previousState} → completed）`,

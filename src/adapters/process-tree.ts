@@ -71,10 +71,7 @@ export function killProcessTree(
  * 走单段；POSIX 上先 SIGTERM 让 agent 有机会收尾（写完最后一行输出），
  * 超时再 SIGKILL。
  */
-export function killProcessTreeGracefully(
-  pid: number | undefined,
-  graceMs = 3000,
-): void {
+export function killProcessTreeGracefully(pid: number | undefined, graceMs = 3000): void {
   if (!pid || pid <= 0) return;
 
   if (platform() === 'win32') {
