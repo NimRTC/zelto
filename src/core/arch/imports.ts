@@ -10,20 +10,95 @@ import type { ImportRef, LangCategory, SourceLang } from './types.js';
 
 /** Node 内置模块（够用的那一批） */
 const NODE_BUILTINS = new Set([
-  'assert', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants',
-  'crypto', 'dgram', 'diagnostics_channel', 'dns', 'domain', 'events', 'fs', 'http', 'http2',
-  'https', 'inspector', 'module', 'net', 'os', 'path', 'perf_hooks', 'process', 'punycode',
-  'querystring', 'readline', 'repl', 'stream', 'string_decoder', 'timers', 'tls', 'trace_events',
-  'tty', 'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
+  'assert',
+  'async_hooks',
+  'buffer',
+  'child_process',
+  'cluster',
+  'console',
+  'constants',
+  'crypto',
+  'dgram',
+  'diagnostics_channel',
+  'dns',
+  'domain',
+  'events',
+  'fs',
+  'http',
+  'http2',
+  'https',
+  'inspector',
+  'module',
+  'net',
+  'os',
+  'path',
+  'perf_hooks',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'repl',
+  'stream',
+  'string_decoder',
+  'timers',
+  'tls',
+  'trace_events',
+  'tty',
+  'url',
+  'util',
+  'v8',
+  'vm',
+  'wasi',
+  'worker_threads',
+  'zlib',
 ]);
 
 /** Python 标准库（够用的那一批） */
 const PYTHON_STDLIB = new Set([
-  'abc', 'argparse', 'asyncio', 'base64', 'collections', 'contextlib', 'copy', 'csv', 'dataclasses',
-  'datetime', 'enum', 'functools', 'glob', 'hashlib', 'http', 'importlib', 'inspect', 'io', 'itertools',
-  'json', 'logging', 'math', 'os', 'pathlib', 'pickle', 'platform', 'random', 're', 'shutil', 'socket',
-  'sqlite3', 'string', 'subprocess', 'sys', 'tempfile', 'textwrap', 'threading', 'time', 'typing',
-  'unittest', 'urllib', 'uuid', 'warnings', 'xml',
+  'abc',
+  'argparse',
+  'asyncio',
+  'base64',
+  'collections',
+  'contextlib',
+  'copy',
+  'csv',
+  'dataclasses',
+  'datetime',
+  'enum',
+  'functools',
+  'glob',
+  'hashlib',
+  'http',
+  'importlib',
+  'inspect',
+  'io',
+  'itertools',
+  'json',
+  'logging',
+  'math',
+  'os',
+  'pathlib',
+  'pickle',
+  'platform',
+  'random',
+  're',
+  'shutil',
+  'socket',
+  'sqlite3',
+  'string',
+  'subprocess',
+  'sys',
+  'tempfile',
+  'textwrap',
+  'threading',
+  'time',
+  'typing',
+  'unittest',
+  'urllib',
+  'uuid',
+  'warnings',
+  'xml',
 ]);
 
 /**
@@ -38,8 +113,20 @@ const PYTHON_STDLIB = new Set([
  */
 export function detectLang(filePath: string): SourceLang | null {
   const lower = filePath.toLowerCase();
-  if (lower.endsWith('.ts') || lower.endsWith('.tsx') || lower.endsWith('.mts') || lower.endsWith('.cts')) return 'ts';
-  if (lower.endsWith('.js') || lower.endsWith('.jsx') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'ts';
+  if (
+    lower.endsWith('.ts') ||
+    lower.endsWith('.tsx') ||
+    lower.endsWith('.mts') ||
+    lower.endsWith('.cts')
+  )
+    return 'ts';
+  if (
+    lower.endsWith('.js') ||
+    lower.endsWith('.jsx') ||
+    lower.endsWith('.mjs') ||
+    lower.endsWith('.cjs')
+  )
+    return 'ts';
   if (lower.endsWith('.py')) return 'python';
   if (CPP_EXTENSIONS.has(lower.slice(lower.lastIndexOf('.')))) return 'cpp';
   if (lower.endsWith('.go')) return 'go';
@@ -50,8 +137,19 @@ export function detectLang(filePath: string): SourceLang | null {
 
 /** C / C++ 的扩展名（小写，含点） */
 const CPP_EXTENSIONS = new Set([
-  '.c', '.h', '.cc', '.cpp', '.cxx', '.ccc',
-  '.hpp', '.hh', '.hxx', '.h++', '.ipp', '.tpp', '.inl',
+  '.c',
+  '.h',
+  '.cc',
+  '.cpp',
+  '.cxx',
+  '.ccc',
+  '.hpp',
+  '.hh',
+  '.hxx',
+  '.h++',
+  '.ipp',
+  '.tpp',
+  '.inl',
 ]);
 
 /**
@@ -80,20 +178,38 @@ export type { LangCategory } from './types.js';
 /** 文件扩展名 → 语言类别 */
 const LANG_BY_EXTENSION: Record<string, LangCategory> = {
   // TypeScript / JavaScript
-  ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
-  js: 'typescript', jsx: 'typescript', mjs: 'typescript', cjs: 'typescript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
+  js: 'typescript',
+  jsx: 'typescript',
+  mjs: 'typescript',
+  cjs: 'typescript',
   // Python
-  py: 'python', pyi: 'python',
+  py: 'python',
+  pyi: 'python',
   // C / C++
-  c: 'cpp', h: 'cpp', cc: 'cpp', cpp: 'cpp', cxx: 'cpp',
-  hpp: 'cpp', hh: 'cpp', hxx: 'cpp', ipp: 'cpp', inl: 'cpp',
-  m: 'cpp', mm: 'cpp',
+  c: 'cpp',
+  h: 'cpp',
+  cc: 'cpp',
+  cpp: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  hh: 'cpp',
+  hxx: 'cpp',
+  ipp: 'cpp',
+  inl: 'cpp',
+  m: 'cpp',
+  mm: 'cpp',
   // Go
   go: 'go',
   // Rust
   rs: 'rust',
   // Java / Kotlin
-  java: 'java', kt: 'java', kts: 'java',
+  java: 'java',
+  kt: 'java',
+  kts: 'java',
   // C# —— **有依赖语义但扫描器读不懂**
   //
   // 它是「代码类但验不了」的代表（ADR-061）：
@@ -101,15 +217,36 @@ const LANG_BY_EXTENSION: Record<string, LangCategory> = {
   // 否则一个 C# 项目会显示成「没有源码」或「全部验过」。
   cs: 'csharp',
   // 构建脚本
-  cmake: 'build', mk: 'build', bzl: 'build', bazel: 'build', ninja: 'build',
-  gyp: 'build', gypi: 'build', gradle: 'build',
+  cmake: 'build',
+  mk: 'build',
+  bzl: 'build',
+  bazel: 'build',
+  ninja: 'build',
+  gyp: 'build',
+  gypi: 'build',
+  gradle: 'build',
   // 文档
-  md: 'doc', mdx: 'doc', rst: 'doc', adoc: 'doc', txt: 'doc',
+  md: 'doc',
+  mdx: 'doc',
+  rst: 'doc',
+  adoc: 'doc',
+  txt: 'doc',
   // 配置
-  json: 'config', jsonc: 'config', json5: 'config',
-  yaml: 'config', yml: 'config', toml: 'config', ini: 'config', cfg: 'config',
-  conf: 'config', env: 'config', properties: 'config',
-  xml: 'config', lock: 'config', sum: 'config', mod: 'config',
+  json: 'config',
+  jsonc: 'config',
+  json5: 'config',
+  yaml: 'config',
+  yml: 'config',
+  toml: 'config',
+  ini: 'config',
+  cfg: 'config',
+  conf: 'config',
+  env: 'config',
+  properties: 'config',
+  xml: 'config',
+  lock: 'config',
+  sum: 'config',
+  mod: 'config',
 };
 
 /**
@@ -294,9 +431,7 @@ function parseCppIncludes(source: string): ImportRef[] {
     const line = lineOf(source, match.index ?? 0);
 
     // 落在真条件块里（守卫不算 —— 守卫永远为真）
-    const active = blocks.filter(
-      (b) => !b.isGuard && b.startLine < line && line < b.endLine,
-    );
+    const active = blocks.filter((b) => !b.isGuard && b.startLine < line && line < b.endLine);
 
     refs.push({
       specifier,
@@ -332,7 +467,8 @@ export function findCppConditionalBlocks(
 ): Array<{ startLine: number; endLine: number; condition: string; isGuard: boolean }> {
   const lines = source.split('\n');
   const stack: Array<{ startLine: number; condition: string; isGuard: boolean }> = [];
-  const blocks: Array<{ startLine: number; endLine: number; condition: string; isGuard: boolean }> = [];
+  const blocks: Array<{ startLine: number; endLine: number; condition: string; isGuard: boolean }> =
+    [];
 
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].trim();
@@ -342,7 +478,10 @@ export function findCppConditionalBlocks(
     const ifMatch = t.match(/^#\s*if\s+(.+)$/);
 
     if (ifndef || ifdef || ifMatch) {
-      const condition = ifndef ? ifndef[1] : ifdef ? ifdef[1] : ifMatch![1].trim();
+      // 三个分支里必有一个命中 —— 但类型系统看不到这个事实，
+      // 所以显式取「第一个有值的那支」，不给 `condition` 留 undefined 的口子。
+      const condition = (ifndef?.[1] ?? ifdef?.[1] ?? ifMatch?.[1])?.trim();
+      if (condition === undefined) continue;
       // include 守卫：`#ifndef X` 紧跟 `#define X`
       let isGuard = false;
       if (ifndef) {
@@ -396,7 +535,8 @@ export function findCppConditionalBlocks(
  */
 function parseJavaImports(source: string): ImportRef[] {
   const refs: ImportRef[] = [];
-  const pattern = /^[ \t]*import[ \t]+(?:static[ \t]+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\.\*)?)(?:[ \t]+as[ \t]+[A-Za-z_$][\w$]*)?[ \t]*;?/gm;
+  const pattern =
+    /^[ \t]*import[ \t]+(?:static[ \t]+)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\.\*)?)(?:[ \t]+as[ \t]+[A-Za-z_$][\w$]*)?[ \t]*;?/gm;
 
   for (const match of source.matchAll(pattern)) {
     const specifier = match[1];
@@ -512,11 +652,42 @@ export function findGoBuildTag(source: string): string | null {
 
 /** Go 标准库（够用的那一批） */
 const GO_STDLIB = new Set([
-  'bufio', 'bytes', 'context', 'crypto', 'database', 'encoding', 'errors',
-  'expvar', 'flag', 'fmt', 'go', 'hash', 'html', 'image', 'index', 'io',
-  'log', 'math', 'mime', 'net', 'os', 'path', 'plugin', 'reflect', 'regexp',
-  'runtime', 'sort', 'strconv', 'strings', 'sync', 'syscall', 'testing',
-  'text', 'time', 'unicode', 'unsafe',
+  'bufio',
+  'bytes',
+  'context',
+  'crypto',
+  'database',
+  'encoding',
+  'errors',
+  'expvar',
+  'flag',
+  'fmt',
+  'go',
+  'hash',
+  'html',
+  'image',
+  'index',
+  'io',
+  'log',
+  'math',
+  'mime',
+  'net',
+  'os',
+  'path',
+  'plugin',
+  'reflect',
+  'regexp',
+  'runtime',
+  'sort',
+  'strconv',
+  'strings',
+  'sync',
+  'syscall',
+  'testing',
+  'text',
+  'time',
+  'unicode',
+  'unsafe',
 ]);
 
 /**
@@ -696,7 +867,11 @@ const RUST_STDLIB_PREFIXES = ['std', 'core', 'alloc', 'proc_macro', 'test'];
  * - 其它 → 外部 crate（`package`）
  */
 export function classifyRustSpecifier(specifier: string): ImportRef['kind'] {
-  if (specifier.startsWith('crate::') || specifier.startsWith('self::') || specifier.startsWith('super::')) {
+  if (
+    specifier.startsWith('crate::') ||
+    specifier.startsWith('self::') ||
+    specifier.startsWith('super::')
+  ) {
     return 'relative';
   }
   const base = specifier.split('::')[0];
@@ -704,7 +879,8 @@ export function classifyRustSpecifier(specifier: string): ImportRef['kind'] {
   return 'package';
 }
 
-function parseTsImports(source: string): ImportRef[] {  const refs: ImportRef[] = [];
+function parseTsImports(source: string): ImportRef[] {
+  const refs: ImportRef[] = [];
   const patterns: RegExp[] = [
     // import ... from 'x'
     /(?:^|[\s;])import\s+(?:type\s+)?[^'"]*?\bfrom\s*['"]([^'"]+)['"]/g,

@@ -17,8 +17,8 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { GateAcceptanceConfig, GatePhase } from '../gate/types.js';
 import { parseScopeConfig, type ScopeConfig } from '../gate/scope.js';
+import type { GateAcceptanceConfig, GatePhase } from '../gate/types.js';
 import { stripSurroundingQuotes } from '../policy/yaml.js';
 import { parseBlockScalarHeader, readBlockScalar } from './blocks.js';
 
@@ -45,7 +45,6 @@ export interface GateCommandConfig {
   /** 阶段（ZD-009）。没写 = 老行为（按配置顺序）。 */
   phase?: GatePhase;
 }
-
 
 export interface ZeltoConfig {
   gate: {
@@ -193,7 +192,13 @@ export interface ZeltoConfig {
      */
     launchTimeoutMs?: number;
   };
-  llm?: { provider: string; apiKey?: string; baseUrl?: string; model?: string; pricing?: Record<string, { inputPer1k: number; outputPer1k: number }> };
+  llm?: {
+    provider: string;
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    pricing?: Record<string, { inputPer1k: number; outputPer1k: number }>;
+  };
   /**
    * worktree 的**准备阶段**（ADR-095 §3.2）。
    *
@@ -432,8 +437,13 @@ function validateConfig(config: ZeltoConfig): void {
   if (!config.gate?.commands?.length) {
     console.warn('  ⚠️  Config: no gate commands defined. Gate② will be a no-op.');
   }
-  if (config.gate?.timeoutSec !== undefined && (config.gate.timeoutSec < 10 || config.gate.timeoutSec > 3600)) {
-    console.warn(`  ⚠️  Config: gate.timeoutSec (${config.gate.timeoutSec}) seems unusual. Expected 10-3600.`);
+  if (
+    config.gate?.timeoutSec !== undefined &&
+    (config.gate.timeoutSec < 10 || config.gate.timeoutSec > 3600)
+  ) {
+    console.warn(
+      `  ⚠️  Config: gate.timeoutSec (${config.gate.timeoutSec}) seems unusual. Expected 10-3600.`,
+    );
   }
   if (config.gate?.retry?.max !== undefined && config.gate.retry.max < 0) {
     console.warn(`  ⚠️  Config: gate.retry.max (${config.gate.retry.max}) is negative. Using 0.`);
@@ -443,7 +453,9 @@ function validateConfig(config: ZeltoConfig): void {
     console.warn('  ⚠️  Config: no agent command defined. "zelto run" will fail.');
   }
   if (config.llm?.apiKey && config.llm.apiKey === 'sk-your-key-here' && !resolveApiKey(undefined)) {
-    console.warn('  ⚠️  Config: LLM API key appears to be a placeholder. Set ZELTO_LLM_API_KEY or update .zelto/config.yaml with a real key.');
+    console.warn(
+      '  ⚠️  Config: LLM API key appears to be a placeholder. Set ZELTO_LLM_API_KEY or update .zelto/config.yaml with a real key.',
+    );
   }
 }
 
@@ -478,7 +490,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   let agentAcpIndent = 0;
   let agentAcpCommand: string | undefined;
   // ADR-133 补充：「以后都允许」的白名单（缺省空 = 关闭）
-  let agentAcpAlwaysAllowPaths: string[] = [];
+  const agentAcpAlwaysAllowPaths: string[] = [];
   let inAgentAcpAlwaysAllowSection = false;
   let agentAcpAlwaysAllowIndent = 0;
   let currentCommand: GateCommandConfig | null = null;
@@ -551,7 +563,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   const flushPendingCommand = (): void => {
     if (!currentCommand) return;
     if (currentProfile) {
-      (profiles[currentProfile] ??= []).push(currentCommand);
+      if (profiles[currentProfile] === undefined) {
+        profiles[currentProfile] = [];
+      }
+      profiles[currentProfile].push(currentCommand);
     } else {
       commands.push(currentCommand);
     }
@@ -699,7 +714,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       if (profileMatch && inProfileSection) {
         // Push pending command to the previous profile before switching
         if (currentCommand && currentProfile) {
-          (profiles[currentProfile] ??= []).push(currentCommand);
+          if (profiles[currentProfile] === undefined) {
+            profiles[currentProfile] = [];
+          }
+          profiles[currentProfile].push(currentCommand);
           currentCommand = null;
         }
         currentProfile = profileMatch[1];
@@ -749,7 +767,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       if (inlineMatch) {
         if (currentCommand) {
           if (currentProfile) {
-            (profiles[currentProfile] ??= []).push(currentCommand);
+            if (profiles[currentProfile] === undefined) {
+              profiles[currentProfile] = [];
+            }
+            profiles[currentProfile].push(currentCommand);
           } else {
             commands.push(currentCommand);
           }
@@ -762,7 +783,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       if (trimmed === '- name: test' || trimmed.startsWith('- name:')) {
         if (currentCommand) {
           if (currentProfile) {
-            (profiles[currentProfile] ??= []).push(currentCommand);
+            if (profiles[currentProfile] === undefined) {
+              profiles[currentProfile] = [];
+            }
+            profiles[currentProfile].push(currentCommand);
           } else {
             commands.push(currentCommand);
           }
@@ -791,7 +815,8 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
 
       // timeoutSec：缩进比命令项更深 → 该命令专属；否则 → gate 全局
       if (trimmed.startsWith('timeoutSec:')) {
-        const isPerCommand = currentCommand !== null && currentCommand.run !== '' && indent > currentCommandIndent;
+        const isPerCommand =
+          currentCommand !== null && currentCommand.run !== '' && indent > currentCommandIndent;
         if (isPerCommand && currentCommand) {
           currentCommand.timeoutSec = Number.parseInt(trimmed.slice(11).trim(), 10) || undefined;
         } else {
@@ -813,7 +838,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
           if (!GATE_PHASES.includes(raw)) {
             throw new Error(
               `gate 命令 "${currentCommand.name}" 的 phase: "${raw}" 不认识。` +
-              `可用值：${GATE_PHASES.join(' / ')}`,
+                `可用值：${GATE_PHASES.join(' / ')}`,
             );
           }
           currentCommand.phase = raw as GatePhase;
@@ -882,13 +907,11 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
           inAgentCursorSection = false;
         } else {
           if (trimmed.startsWith('endpoint:')) {
-            agentCursorEndpoint =
-              stripSurroundingQuotes(trimmed.slice(9).trim()) || undefined;
+            agentCursorEndpoint = stripSurroundingQuotes(trimmed.slice(9).trim()) || undefined;
             continue;
           }
           if (trimmed.startsWith('apiKeyEnv:')) {
-            agentCursorApiKeyEnv =
-              stripSurroundingQuotes(trimmed.slice(10).trim()) || undefined;
+            agentCursorApiKeyEnv = stripSurroundingQuotes(trimmed.slice(10).trim()) || undefined;
             continue;
           }
         }
@@ -1102,8 +1125,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
             currentPrepareCommand !== null && indent > currentPrepareCommandIndent;
           if (isPerCommand && currentPrepareCommand) {
             const sec = Number.parseInt(withoutDash.slice(11).trim(), 10);
-            currentPrepareCommand.timeoutSec =
-              Number.isFinite(sec) && sec > 0 ? sec : undefined;
+            currentPrepareCommand.timeoutSec = Number.isFinite(sec) && sec > 0 ? sec : undefined;
           }
           continue;
         }
@@ -1182,7 +1204,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         const profileMatch = trimmed.match(/^(\w+):$/);
         if (profileMatch && inTpProfileSection) {
           if (currentTpCommand && currentTpProfile) {
-            (targetProjectProfiles[currentTpProfile] ??= []).push(currentTpCommand);
+            if (targetProjectProfiles[currentTpProfile] === undefined) {
+              targetProjectProfiles[currentTpProfile] = [];
+            }
+            targetProjectProfiles[currentTpProfile].push(currentTpCommand);
             currentTpCommand = null;
           }
           currentTpProfile = profileMatch[1];
@@ -1199,7 +1224,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         if (inlineMatch) {
           if (currentTpCommand) {
             if (currentTpProfile) {
-              (targetProjectProfiles[currentTpProfile] ??= []).push(currentTpCommand);
+              if (targetProjectProfiles[currentTpProfile] === undefined) {
+                targetProjectProfiles[currentTpProfile] = [];
+              }
+              targetProjectProfiles[currentTpProfile].push(currentTpCommand);
             } else {
               targetProjectCommands.push(currentTpCommand);
             }
@@ -1212,7 +1240,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         if (trimmed.startsWith('- name:')) {
           if (currentTpCommand) {
             if (currentTpProfile) {
-              (targetProjectProfiles[currentTpProfile] ??= []).push(currentTpCommand);
+              if (targetProjectProfiles[currentTpProfile] === undefined) {
+                targetProjectProfiles[currentTpProfile] = [];
+              }
+              targetProjectProfiles[currentTpProfile].push(currentTpCommand);
             } else {
               targetProjectCommands.push(currentTpCommand);
             }
@@ -1241,8 +1272,9 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
 
         if (trimmed.startsWith('timeoutSec:')) {
           // 缩进比命令项更深 → 该命令专属；否则忽略（targetProject.gate 没有全局超时）
-          if (currentTpCommand && currentTpCommand.run && indent > currentTpCommandIndent) {
-            currentTpCommand.timeoutSec = Number.parseInt(trimmed.slice(11).trim(), 10) || undefined;
+          if (currentTpCommand?.run && indent > currentTpCommandIndent) {
+            currentTpCommand.timeoutSec =
+              Number.parseInt(trimmed.slice(11).trim(), 10) || undefined;
           }
           continue;
         }
@@ -1254,7 +1286,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
             if (!GATE_PHASES.includes(raw)) {
               throw new Error(
                 `targetProject.gate 的命令 "${currentTpCommand.name}" 的 phase: "${raw}" 不认识。` +
-                `可用值：${GATE_PHASES.join(' / ')}`,
+                  `可用值：${GATE_PHASES.join(' / ')}`,
               );
             }
             currentTpCommand.phase = raw as GatePhase;
@@ -1267,7 +1299,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
 
   if (currentCommand) {
     if (currentProfile) {
-      (profiles[currentProfile] ??= []).push(currentCommand);
+      if (profiles[currentProfile] === undefined) {
+        profiles[currentProfile] = [];
+      }
+      profiles[currentProfile].push(currentCommand);
     } else {
       commands.push(currentCommand);
     }
@@ -1285,7 +1320,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   // Flush pending targetProject command
   if (currentTpCommand) {
     if (currentTpProfile) {
-      (targetProjectProfiles[currentTpProfile] ??= []).push(currentTpCommand);
+      if (targetProjectProfiles[currentTpProfile] === undefined) {
+        targetProjectProfiles[currentTpProfile] = [];
+      }
+      targetProjectProfiles[currentTpProfile].push(currentTpCommand);
     } else {
       targetProjectCommands.push(currentTpCommand);
     }
@@ -1295,7 +1333,9 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   // The llm section is kept as long as it carries any of its own fields.
   // The apiKey may come from the environment (ADR-022), so requiring
   // `provider && apiKey` here would drop baseUrl/model/pricing along with it.
-  const hasLlm = Boolean(llmProvider || llmApiKey || llmModel || llmBaseUrl || pricingKeys.length > 0);
+  const hasLlm = Boolean(
+    llmProvider || llmApiKey || llmModel || llmBaseUrl || pricingKeys.length > 0,
+  );
   const llm = hasLlm
     ? {
         provider: llmProvider,
@@ -1318,23 +1358,24 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       }
     : undefined;
 
-  const gate = commands.length > 0
-    ? {
-        commands,
-        ...(Object.keys(profiles).length > 0 ? { profiles } : {}),
-        ...(acceptance ? { acceptance } : {}),
-        ...(gateScope ? { scope: gateScope } : {}),
-        timeoutSec,
-        ...(submoduleCheck !== undefined ? { submoduleCheck } : {}),
-        retry: { max: retryMax },
-      }
-    : {
-        commands: [],
-        ...(acceptance ? { acceptance } : {}),
-        ...(gateScope ? { scope: gateScope } : {}),
-        timeoutSec: 120,
-        retry: { max: 2 },
-      };
+  const gate =
+    commands.length > 0
+      ? {
+          commands,
+          ...(Object.keys(profiles).length > 0 ? { profiles } : {}),
+          ...(acceptance ? { acceptance } : {}),
+          ...(gateScope ? { scope: gateScope } : {}),
+          timeoutSec,
+          ...(submoduleCheck !== undefined ? { submoduleCheck } : {}),
+          retry: { max: retryMax },
+        }
+      : {
+          commands: [],
+          ...(acceptance ? { acceptance } : {}),
+          ...(gateScope ? { scope: gateScope } : {}),
+          timeoutSec: 120,
+          retry: { max: 2 },
+        };
 
   const targetProject = targetProjectPath
     ? {
@@ -1344,7 +1385,9 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
           ? {
               gate: {
                 commands: targetProjectCommands,
-                ...(Object.keys(targetProjectProfiles).length > 0 ? { profiles: targetProjectProfiles } : {}),
+                ...(Object.keys(targetProjectProfiles).length > 0
+                  ? { profiles: targetProjectProfiles }
+                  : {}),
               },
             }
           : {}),
@@ -1354,7 +1397,9 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   const web =
     webMaxConcurrentRuns !== undefined || webLaunchTimeoutMs !== undefined
       ? {
-          ...(webMaxConcurrentRuns !== undefined ? { maxConcurrentRuns: webMaxConcurrentRuns } : {}),
+          ...(webMaxConcurrentRuns !== undefined
+            ? { maxConcurrentRuns: webMaxConcurrentRuns }
+            : {}),
           ...(webLaunchTimeoutMs !== undefined ? { launchTimeoutMs: webLaunchTimeoutMs } : {}),
         }
       : undefined;
@@ -1368,7 +1413,15 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       ? { prepare: { commands: worktreePrepareCommands } }
       : undefined;
 
-  return commands.length > 0 || Object.keys(profiles).length > 0 || acceptance || llm || targetProject || web || worktree || haltTtlSec !== undefined || budgetLimitUsd !== undefined
+  return commands.length > 0 ||
+    Object.keys(profiles).length > 0 ||
+    acceptance ||
+    llm ||
+    targetProject ||
+    web ||
+    worktree ||
+    haltTtlSec !== undefined ||
+    budgetLimitUsd !== undefined
     ? {
         gate,
         agent: {
