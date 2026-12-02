@@ -1,5 +1,22 @@
 ﻿// ZD-063：测试进程不许硬退（Windows + Node>=23 的 libuv 断言崩溃）
 //
+// ── 平台边界（2026-12-01 补）────────────────────────────────────────
+//
+//   这个 bug 是 **libuv 的 Windows 专有代码**崩的：
+//
+//     Assertion failed: !(handle->flags & UV_HANDLE_CLOSING),
+//     file src\win\async.c, line 94
+//
+//   `src\win\async.c` 是 **Windows 专属源文件**。POSIX 上 libuv 走
+//   `src/unix/*.c`，没有这条断言 —— 同一个形状在 Linux/macOS 上**不崩**。
+//
+//   后果：任何以「子进程输出里出现 UV_HANDLE_CLOSING」为判据的用例，
+//   在 Linux 上**永远拿不到**那段输出 → 断言必红 → CI 的 Linux 腿永远红。
+//   那是**判据用错了平台**，不是 zelto 出了问题。
+//
+//   所以：最小复现（①）只在 Windows 上跑；②③④ 是跨平台的，任何平台都必须过 ——
+//   它们才是「绕行方案在位」这个结论的真正依据。
+//
 // ── 病灶（实测本机 Node 24.16.0 / Windows，2026-11-27）──────────────
 //
 //   `npm run test:unit` 偶发红 2~3 个测试文件。但**没有一个断言不通过**：
@@ -61,6 +78,16 @@ import { spawnSync } from 'node:child_process';
 // （`import.meta.dirname` 在这里指向 `dist-test/tests`，不是仓库根。）
 const ROOT = join(import.meta.dirname, '..', '..');
 
+/**
+ * 这个 bug 是 **libuv 的 Windows 专有代码**崩的（`src\win\async.c`）。
+ *
+ * POSIX 上 libuv 走 `src/unix/*.c`，没有那条断言 —— 同一个形状**不崩**。
+ * 所以依赖「子进程崩了」这个判据的用例只能在 Windows 上跑。
+ *
+ * 判据来自崩在哪：不是「CI 主要跑 Windows」，而是**崩溃点在 Windows 专属源文件里**。
+ */
+const IS_WINDOWS = process.platform === 'win32';
+
 describe('ZD-063：测试进程不许硬退', () => {
   // ── ① 最小复现：证明这个 bug 还在 ──────────────────────────────────
   //
@@ -70,7 +97,26 @@ describe('ZD-063：测试进程不许硬退', () => {
   // 为什么要有它：Node 什么时候修好，我们不知道。
   // 修好的那天，这条测试会红 —— 那正是我们该把绕行方案（不传 force-exit）
   // 和注释一起清掉的信号。没有它，绕行会永远留着，没人知道为什么。
-  it('最小复现：2 次 fetch 后 process.exit() 会触发 libuv 断言', () => {
+  //
+  // ── 为什么只在 Windows 上跑（2026-12-01 补）─────────────────────
+  //
+  // 这个 bug 是 **libuv 的 Windows 专有代码**崩的：
+  //
+  //     Assertion failed: !(handle->flags & UV_HANDLE_CLOSING),
+  //     file src\win\async.c, line 94
+  //
+  // `src\win\async.c` —— **Windows 专属源文件**。POSIX 上 libuv 走的是
+  // `src/unix/*.c`，没有这条断言，所以那个形状在 Linux/macOS 上**根本不崩**。
+  //
+  // 而这条测试的判据是「子进程输出里出现 `UV_HANDLE_CLOSING`」。
+  // 在 Linux 上它永远拿不到那段输出 → 断言必红 → **CI 的 Linux 腿永远红**。
+  // 那是「判据用错了平台」造成的假红，不是 zelto 出了问题。
+  //
+  // 所以：**最小复现只在 Windows 上跑**。
+  // 下面 ②③④ 三条（脚本不传 force-exit、有 --test-timeout 兜底、
+  // 1 次 fetch 不崩的对照组）是**跨平台**的，任何平台都必须过 ——
+  // 它们才是「绕行方案在位」这个结论的真正依据。
+  it('最小复现：2 次 fetch 后 process.exit() 会触发 libuv 断言', { skip: !IS_WINDOWS }, () => {
     const script = `
       const { createServer } = require('node:http');
       const server = createServer((req, res) => {

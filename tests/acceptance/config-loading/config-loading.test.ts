@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-const BASE_DIR = join(tmpdir(), 'zelto-acceptance-config-loading');
+const BASE_DIR = join(tmpdir(), `zelto-acceptance-config-loading-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const SLICES_DIR = join(BASE_DIR, '.zelto', 'slices');
 const EVENTS_DIR = join(BASE_DIR, '.zelto', 'events');

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ArtifactStore } from '../src/core/artifacts/store.js';
 
-const TEST_DIR = join(tmpdir(), 'zelto-artifact-test');
+const TEST_DIR = join(tmpdir(), `zelto-artifact-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
 describe('ArtifactStore', () => {
   let store: ArtifactStore;

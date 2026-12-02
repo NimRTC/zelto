@@ -29,7 +29,7 @@ import {
 } from '../src/adapters/cursor-agent/index.js';
 import { resolveCursorGateway, mergeAgentEnv } from '../src/cli/commands/shared.js';
 
-const TEST_DIR = join(tmpdir(), 'zelto-cursor-adapter-test');
+const TEST_DIR = join(tmpdir(), `zelto-cursor-adapter-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
 describe('Cursor NDJSON 事件流解析', () => {
   it('解析一行合法事件', () => {

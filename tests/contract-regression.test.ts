@@ -14,7 +14,7 @@ import {
   parseTapResults,
 } from '../src/core/regression/index.js';
 
-const TEST_DIR = join(tmpdir(), 'zelto-contract-baseline-test');
+const TEST_DIR = join(tmpdir(), `zelto-contract-baseline-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
 describe('ContractBaselineStore', () => {
   beforeEach(async () => {

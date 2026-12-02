@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 
-const BASE_DIR = join(tmpdir(), 'zelto-acceptance-event-emission');
+const BASE_DIR = join(tmpdir(), `zelto-acceptance-event-emission-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {

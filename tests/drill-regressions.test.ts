@@ -6,7 +6,7 @@
 // D-5：近形命令（`requirement` → `require`）不该掉进 LLM 自然语言路由
 // D-8：门禁②的失败信息要能区分「没写断言」与「断言写错了」
 
-import { describe, it } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,8 +17,34 @@ import { optionValue, optionValueStrict } from '../src/cli/commands/shared.js';
 import { isPlaceholderTitle, fallbackTitleFrom } from '../src/llm/generators/placeholder-title.js';
 import { parseTestRunnerStats, verifyAcceptanceRanTests, classifyAcceptanceFailure } from '../src/core/gate/acceptance.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-d2-d3-d5-d8-test-${Date.now()}`);
+// 临时目录名带上 **pid + 随机后缀**，不只用 `Date.now()`。
+//
+// 为什么：全量 `npm test` 会并发跑几十个测试文件。两个文件若在同一毫秒
+// 启动，`Date.now()` 会给出**同一个**目录名 —— 于是两个文件共用一个
+// 临时目录，A 的 `after` 里的 `rm -rf` 把 B 正在用的状态删了。
+//
+// 症状是随机地红，且**单独跑必绿** —— 那是最坏的一种红：它教人不信测试。
+//
+// 同一个坑 `tests/event-emission.test.ts` 已经踩过并修好了，
+// 这里跟上同一口径。
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-d2-d3-d5-d8-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
+
+// D-5 那三条用例都要**这个目录存在**才能跑通 `zelto req list`。
+//
+// 之前把 `mkdir` 写在第一条用例的**函数体里**，于是另外两条要靠
+// 「第一条恰好先跑完」才拿得到目录 —— 用例之间的执行顺序不该是
+// 隐式契约。把准备工作提到 `before` 里，用例就只管断言。
+before(async () => {
+  await mkdir(join(TEST_DIR, '.zelto', 'requirements'), { recursive: true });
+});
+
+after(async () => {
+  await rm(TEST_DIR, { recursive: true, force: true });
+});
 
 function runCommand(...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
@@ -128,7 +154,6 @@ describe('D-3：占位符标题识别', () => {
 
 describe('D-5：近形命令别名', () => {
   it('`requirement list` 走 require 通路而不是 LLM 路由', async () => {
-    await mkdir(join(TEST_DIR, '.zelto', 'requirements'), { recursive: true });
     const { stdout, stderr, code } = await runCommand('requirement', 'list');
     const output = stdout + stderr;
     // 不是 LLM 那套「需求似乎不够明确」的提示

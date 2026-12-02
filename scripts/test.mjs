@@ -137,6 +137,12 @@ try {
     stdio: 'inherit',
   });
 
+  // 1.5 临时目录隔离检查 —— 固定名 tmpdir 会被并发进程互踩（随机红）
+  execFileSync(process.execPath, [join(root, 'scripts', 'check-test-tmpdirs.mjs')], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+
   // 2. 构建 `dist/` —— 验收测试要跑它
   //
   // 注意：**直接调**，不 fork —— fork 会去拿同一把锁 → **死锁**。

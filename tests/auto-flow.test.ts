@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { hashSpecFile } from '../src/core/lifecycle/freeze.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-auto-flow-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -72,10 +73,14 @@ agent:
     assert.equal(code, 0);
 
     // Manually set it to frozen by writing frozen state
+    const specPath = join(TEST_DIR, 'specs', 'slices', `${sliceId}.md`);
+    await mkdir(join(TEST_DIR, 'specs', 'slices'), { recursive: true });
+    await writeFile(specPath, '# 自动签字测试规格\n冻结内容。\n', 'utf-8');
     const slicePath = join(TEST_DIR, '.zelto', 'slices', `${sliceId}.json`);
     const sliceData = JSON.parse(await readFile(slicePath, 'utf-8'));
     sliceData.state = 'frozen';
-    sliceData.spec.frozenHash = 'sha256:test';
+    sliceData.spec.path = `specs/slices/${sliceId}.md`;
+    sliceData.spec.frozenHash = hashSpecFile(specPath);
     sliceData.spec.frozenAt = new Date().toISOString();
     // 追溯要齐 —— 签字前确认项①的判据（ADR-060/032，D-48）
     sliceData.trace = {

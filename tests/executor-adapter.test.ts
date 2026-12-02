@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
 
-const TEST_DIR = join(tmpdir(), 'zelto-adapter-test');
+const TEST_DIR = join(tmpdir(), `zelto-adapter-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
 describe('ClaudeAgentAdapter', () => {
   before(async () => {

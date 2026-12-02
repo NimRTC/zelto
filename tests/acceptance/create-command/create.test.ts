@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 
-const BASE_DIR = join(tmpdir(), 'zelto-acceptance-create-test');
+const BASE_DIR = join(tmpdir(), `zelto-acceptance-create-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function runCreate(...args: string[]): Promise<{ stdout: string; code: number }> {

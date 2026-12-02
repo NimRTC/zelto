@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ContractRegistry } from '../src/core/contracts/registry.js';
 
-const TEST_DIR = join(tmpdir(), 'zelto-contract-test');
+const TEST_DIR = join(tmpdir(), `zelto-contract-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 const SCHEMAS_DIR = join(TEST_DIR, 'schemas');
 
 describe('ContractRegistry', () => {
