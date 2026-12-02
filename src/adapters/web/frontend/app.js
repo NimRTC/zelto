@@ -1,6 +1,3 @@
-
-'use strict';
-
 const TOKEN = window.__ZELTO_TOKEN__;
 const main = document.getElementById('main');
 const summaryLine = document.getElementById('summary-line');
@@ -27,13 +24,13 @@ let currentLocation = { scope: 'root', label: null };
 
 /** 把 scope/label 拼成查询串 / 请求体里那两项（不传时返回空）。 */
 function locQuery(loc) {
-  if (!loc || !loc.scope) return '';
-  var q = '?scope=' + encodeURIComponent(loc.scope);
-  if (loc.label) q += '&label=' + encodeURIComponent(loc.label);
+  if (!loc?.scope) return '';
+  var q = `?scope=${encodeURIComponent(loc.scope)}`;
+  if (loc.label) q += `&label=${encodeURIComponent(loc.label)}`;
   return q;
 }
 function locBody(loc) {
-  if (!loc || !loc.scope) return {};
+  if (!loc?.scope) return {};
   return { scope: loc.scope, label: loc.label || null };
 }
 
@@ -44,7 +41,7 @@ function locBody(loc) {
  * 而签字、门禁、开跑都得去那个目录（或经驾驶舱路由过去）。
  */
 function rootName(scope, label) {
-  if (scope === 'version') return '版本目录 ' + (label || '?');
+  if (scope === 'version') return `版本目录 ${label || '?'}`;
   return '仓库根';
 }
 // 当前是否停在**切片详情页**。
@@ -54,7 +51,7 @@ function rootName(scope, label) {
 // 靠它判断「在不在详情页」会判错，于是轮询把详情页整个换掉
 // （实测：进详情后 4 秒被刷回总览，人正在看的东西被抢走）。
 let inDetail = false;
-let pollTimer = null;
+let _pollTimer = null;
 
 // ── 轮询在飞标记 ────────────────────────────────────────────────────────
 //
@@ -113,10 +110,14 @@ let currentSliceId = null;
  */
 function friendlyError(err) {
   if (err instanceof TypeError) {
-    return '连不上 zelto 服务（' + err.message + '）。' +
-      '多半是服务已经停了 —— 回到终端重新跑 zelto web，然后刷新本页。';
+    return (
+      '连不上 zelto 服务（' +
+      err.message +
+      '）。' +
+      '多半是服务已经停了 —— 回到终端重新跑 zelto web，然后刷新本页。'
+    );
   }
-  return err && err.message ? err.message : String(err);
+  return err?.message ? err.message : String(err);
 }
 
 /**
@@ -135,19 +136,19 @@ function markConnectionError(err) {
 }
 
 function isConnectionError(err) {
-  return !!(err && err.isConnectionError);
+  return !!err?.isConnectionError;
 }
 
 async function apiGet(path) {
   let res;
   try {
-    res = await fetch(path, { headers: { 'Accept': 'application/json' } });
+    res = await fetch(path, { headers: { Accept: 'application/json' } });
   } catch (err) {
     // fetch 连不上时抛 TypeError —— 先翻译再抛，别把裸异常漏给 UI
     throw markConnectionError(new Error(friendlyError(err)));
   }
-  const body = await res.json().catch(function () { return { error: '响应不是 JSON' }; });
-  if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+  const body = await res.json().catch(() => ({ error: '响应不是 JSON' }));
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
   return body;
 }
 
@@ -158,14 +159,14 @@ async function apiPost(path, payload) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Zelto-Token': TOKEN
+        'X-Zelto-Token': TOKEN,
       },
-      body: JSON.stringify(payload || {})
+      body: JSON.stringify(payload || {}),
     });
   } catch (err) {
     throw markConnectionError(new Error(friendlyError(err)));
   }
-  const body = await res.json().catch(function () { return { error: '响应不是 JSON' }; });
+  const body = await res.json().catch(() => ({ error: '响应不是 JSON' }));
   return { ok: res.ok, status: res.status, body: body };
 }
 
@@ -245,12 +246,15 @@ function collapsible(title, hint) {
 function copyText(text) {
   const value = String(text == null ? '' : text);
   if (!value) return;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(value).then(function () {
-      flashHint('已复制：' + value);
-    }).catch(function () {
-      flashHint('复制失败 —— 请手动选中命令文本复制');
-    });
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard
+      .writeText(value)
+      .then(() => {
+        flashHint(`已复制：${value}`);
+      })
+      .catch(() => {
+        flashHint('复制失败 —— 请手动选中命令文本复制');
+      });
     return;
   }
   flashHint('复制失败 —— 请手动选中命令文本复制');
@@ -340,14 +344,14 @@ function table(headers, rows) {
       tr.className = 'clickable';
       // 整行可点（鼠标）。但**第一格里的真按钮**自己处理点击 ——
       // 否则行处理器与按钮处理器会**各触发一次**（点一下打开两次）。
-      tr.addEventListener('click', function (ev) {
-        if (ev.target && ev.target.closest && ev.target.closest('.row-open')) return;
+      tr.addEventListener('click', (ev) => {
+        if (ev.target?.closest?.('.row-open')) return;
         r.onClick(ev);
       });
       // 注意：`<tr>` 上**不挂** tabindex / role / keydown ——
       // 键盘语义由第一格里的真按钮承担（见上面的说明）。
     }
-    r.cells.forEach(function (cell, i) {
+    r.cells.forEach((cell, i) => {
       const td = el('td');
       // 列名挂进 data-label —— 窄屏转卡片时用 ::before 显示
       if (headers[i] !== undefined) td.setAttribute('data-label', String(headers[i]));
@@ -367,7 +371,7 @@ function table(headers, rows) {
           // 标识列是空的 —— 给个能念出来的名字
           btn.textContent = '打开详情';
         }
-        btn.addEventListener('click', function (ev) {
+        btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           r.onClick(ev);
         });
@@ -396,10 +400,13 @@ function table(headers, rows) {
  */
 function stateBadge(state, slice) {
   var wrap = el('span');
-  wrap.appendChild(el('span', 'badge state-' + state, state));
-  if (slice && slice.stalled) {
-    var s = el('span', 'badge live-stale', '⚠ 停机');
-    s.title = '上次运行被停机（' + (slice.stallClass || '原因未分类') + '）—— 可重跑 / 续跑，不是「还没跑」';
+  wrap.appendChild(el('span', `badge state-${state}`, state));
+  if (slice?.stalled) {
+    const s = el('span', 'badge live-stale', '⚠ 停机');
+    s.title =
+      '上次运行被停机（' +
+      (slice.stallClass || '原因未分类') +
+      '）—— 可重跑 / 续跑，不是「还没跑」';
     wrap.appendChild(document.createTextNode(' '));
     wrap.appendChild(s);
   }
@@ -421,15 +428,16 @@ function stateBadge(state, slice) {
  */
 function branchCell(s) {
   if (s.onBranch === true) {
-    var b = el('span', 'badge live-active', '✔ 在分支');
+    const b = el('span', 'badge live-active', '✔ 在分支');
     if (s.committedState && s.committedState !== s.state) {
-      b.appendChild(el('span', 'muted small', ' (提交里: ' + s.committedState + ')'));
+      b.appendChild(el('span', 'muted small', ` (提交里: ${s.committedState})`));
     }
     return b;
   }
   if (s.onBranch === false) {
-    var b2 = el('span', 'badge live-stale', '⚠ 仅在盘上');
-    b2.title = '状态文件没有提交进所属分支（.zelto/ 在 .gitignore 里）—— 换台机器或换 worktree 就查不到';
+    const b2 = el('span', 'badge live-stale', '⚠ 仅在盘上');
+    b2.title =
+      '状态文件没有提交进所属分支（.zelto/ 在 .gitignore 里）—— 换台机器或换 worktree 就查不到';
     return b2;
   }
   return el('span', 'muted', '未知');
@@ -450,13 +458,18 @@ function branchCell(s) {
  * - null：拿不到证据（不是 git 仓库 / 分支不存在）—— 说「未知」，不说「没有」
  */
 function artifactCell(planIndex, id) {
-  var p = planIndex && planIndex[id];
+  var p = planIndex?.[id];
   if (!p) return el('span', 'muted', '—');
   if (p.artifactOnBranch === true) {
-    var b = el('span', 'badge live-active', '✔ 有产物');
+    const b = el('span', 'badge live-active', '✔ 有产物');
     if (p.artifactCommit) {
-      b.title = (p.artifactSubject ? p.artifactSubject + '\n' : '') +
-        '提交 ' + p.artifactCommit + '（分支 ' + (p.versionBranch || '?') + '）';
+      b.title =
+        (p.artifactSubject ? `${p.artifactSubject}\n` : '') +
+        '提交 ' +
+        p.artifactCommit +
+        '（分支 ' +
+        (p.versionBranch || '?') +
+        '）';
     }
     return b;
   }
@@ -464,15 +477,19 @@ function artifactCell(planIndex, id) {
     // ADR-126r2：栈式版本里，本版自己没有这一片的 trailer 提交，
     // 但它随祖先版本进了本版 —— 那不是「查不到」，是「在祖先上」。
     if (p.artifactOnAncestor === true) {
-      var b3 = el('span', 'badge live-active', '✔ 随祖先版本并入');
-      b3.title = '本版分支上没有这一片自己的 Refs-Slice 提交，但它在**祖先版本分支**上'
-        + (p.artifactAncestorCommit ? '（提交 ' + p.artifactAncestorCommit + '）' : '')
-        + ' —— 产物已随栈进入本版';
+      const b3 = el('span', 'badge live-active', '✔ 随祖先版本并入');
+      b3.title =
+        '本版分支上没有这一片自己的 Refs-Slice 提交，但它在**祖先版本分支**上' +
+        (p.artifactAncestorCommit ? `（提交 ${p.artifactAncestorCommit}）` : '') +
+        ' —— 产物已随栈进入本版';
       return b3;
     }
-    var b2 = el('span', 'badge live-stale', '⚠ 分支上查不到');
-    b2.title = '所属版本分支（' + (p.versionBranch || '?') + '）和它的祖先分支上都没有这一片的 Refs-Slice 提交'
-      + ' —— 可能合到了别的分支（归属错位），也可能还没合';
+    const b2 = el('span', 'badge live-stale', '⚠ 分支上查不到');
+    b2.title =
+      '所属版本分支（' +
+      (p.versionBranch || '?') +
+      '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
+      ' —— 可能合到了别的分支（归属错位），也可能还没合';
     return b2;
   }
   return el('span', 'muted', '未知');
@@ -485,10 +502,10 @@ function artifactCell(planIndex, id) {
  * 如实显示「不在计划」—— 不在计划里本身是事实，不是错误。
  */
 function planCell(planIndex, id) {
-  var p = planIndex && planIndex[id];
+  var p = planIndex?.[id];
   if (!p) return el('span', 'muted', '不在计划');
-  var txt = (p.version || '?') + ' · 计划 ' + (p.plannedState || '?');
-  if (p.status && p.status !== 'planned') txt += '（版本 ' + p.status + '）';
+  var txt = `${p.version || '?'} · 计划 ${p.plannedState || '?'}`;
+  if (p.status && p.status !== 'planned') txt += `（版本 ${p.status}）`;
   return el('span', 'small', txt);
 }
 
@@ -507,12 +524,12 @@ function liveBadge(s) {
 
 /** idle 毫秒说成人话 —— 服务端给数字，前端只做展示（不判定）。 */
 function formatIdleMs(ms) {
-  if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) return '—';
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
   const sec = Math.floor(ms / 1000);
-  if (sec < 60) return sec + ' 秒';
+  if (sec < 60) return `${sec} 秒`;
   const min = Math.floor(sec / 60);
-  if (min < 60) return min + ' 分 ' + (sec % 60) + ' 秒';
-  return Math.floor(min / 60) + ' 小时 ' + (min % 60) + ' 分';
+  if (min < 60) return `${min} 分 ${sec % 60} 秒`;
+  return `${Math.floor(min / 60)} 小时 ${min % 60} 分`;
 }
 
 /**
@@ -530,15 +547,21 @@ function progressCell(s) {
   const box = el('div');
   const head = el('div', 'small');
   if (typeof s.elapsedMs === 'number') {
-    head.appendChild(el('span', null, '已跑 ' + formatIdleMs(s.elapsedMs)));
+    head.appendChild(el('span', null, `已跑 ${formatIdleMs(s.elapsedMs)}`));
   }
   if (s.progressAt) {
-    head.appendChild(el('span', 'muted', (head.firstChild ? ' · ' : '') + '更新于 ' + new Date(s.progressAt).toLocaleTimeString()));
+    head.appendChild(
+      el(
+        'span',
+        'muted',
+        `${head.firstChild ? ' · ' : ''}更新于 ${new Date(s.progressAt).toLocaleTimeString()}`,
+      ),
+    );
   }
   // 输出静默时长（ADR-074）：agent 活着但很久没吐字 —— 如实说，不留空白让人猜。
   // 不是「死了」（死了有活性徽标说），而是「在跑，只是没产出」。
   if (typeof s.elapsedIdleMs === 'number' && s.elapsedIdleMs >= 60000) {
-    head.appendChild(el('span', 'muted', ' · ' + formatIdleMs(s.elapsedIdleMs) + '无输出'));
+    head.appendChild(el('span', 'muted', ` · ${formatIdleMs(s.elapsedIdleMs)}无输出`));
   }
   if (!head.firstChild) head.appendChild(el('span', 'muted', '等待 agent 输出…'));
   box.appendChild(head);
@@ -547,9 +570,10 @@ function progressCell(s) {
   } else if (s.state === 'running' && s.liveness !== 'dead') {
     // 没输出 ≠ 没在跑：claude --output-format json 下 agent 只在结束时吐一次 stdout。
     // 说清这一点，人才不会把「安静的进度行」当成「死掉」。
-    const hint = s.liveness === 'stale'
-      ? '很久没有动静 —— 看一眼 zelto status'
-      : 'agent 运行中（当前模式下输出会在结束时一次性给出）';
+    const hint =
+      s.liveness === 'stale'
+        ? '很久没有动静 —— 看一眼 zelto status'
+        : 'agent 运行中（当前模式下输出会在结束时一次性给出）';
     box.appendChild(el('div', 'progress-line muted', hint));
   }
   return box;
@@ -566,13 +590,13 @@ function progressCell(s) {
  */
 function buildPlanIndex(coverage) {
   var idx = {};
-  var plans = (coverage && coverage.plans) || [];
-  for (var i = 0; i < plans.length; i++) {
-    var plan = plans[i];
-    for (var j = 0; j < (plan.versions || []).length; j++) {
-      var v = plan.versions[j];
-      for (var k = 0; k < (v.slices || []).length; k++) {
-        var row = v.slices[k];
+  var plans = coverage?.plans || [];
+  for (let i = 0; i < plans.length; i++) {
+    const plan = plans[i];
+    for (let j = 0; j < (plan.versions || []).length; j++) {
+      const v = plan.versions[j];
+      for (let k = 0; k < (v.slices || []).length; k++) {
+        const row = v.slices[k];
         if (idx[row.id]) continue;
         idx[row.id] = {
           planId: plan.id,
@@ -588,7 +612,7 @@ function buildPlanIndex(coverage) {
           artifactSubject: row.artifactSubject,
           artifactOnAncestor: row.artifactOnAncestor,
           artifactAncestorCommit: row.artifactAncestorCommit,
-          versionBranch: v.branch
+          versionBranch: v.branch,
         };
       }
     }
@@ -620,25 +644,30 @@ function buildPlanIndex(coverage) {
  * 只是它现在诚实地说自己是 0，而不是冒充「完成度」。
  */
 function renderPlanCoverage(target, coverage) {
-  var plans = (coverage && coverage.plans) || [];
+  var plans = coverage?.plans || [];
   if (plans.length === 0) return;
 
   // 折叠（2026-11-30）：实测本仓有 **10 份计划**、每份一张 10 列表 ——
   // 平铺占 **1563px**。这是「逐份逐版」的结构性明细，属清单。
   //
   // 标题带结论（份数）—— 人不用展开就知道该不该展开。
-  const fold = collapsible('版本计划（' + plans.length + ' 份）', '点开看逐版对照');
-  fold.foldBody.appendChild(el('p', 'muted small',
-    '计划 vs 盘上 vs 分支：分开数、不合成。计划里的状态来自 .zelto/versions，' +
-    '盘上是切片状态文件，「分支上有产物」= 该片在所属版本分支上留过 ' +
-    'Refs-Slice 标记的提交（ADR-126）。'));
+  const fold = collapsible(`版本计划（${plans.length} 份）`, '点开看逐版对照');
+  fold.foldBody.appendChild(
+    el(
+      'p',
+      'muted small',
+      '计划 vs 盘上 vs 分支：分开数、不合成。计划里的状态来自 .zelto/versions，' +
+        '盘上是切片状态文件，「分支上有产物」= 该片在所属版本分支上留过 ' +
+        'Refs-Slice 标记的提交（ADR-126）。',
+    ),
+  );
 
-  for (var i = 0; i < plans.length; i++) {
-    var plan = plans[i];
-    var where = plan.scope === 'version' ? '（版本目录 ' + plan.label + '）' : '（仓库根）';
-    fold.foldBody.appendChild(el('h3', null, plan.title + ' ' + where + ' · ' + plan.id));
+  for (let i = 0; i < plans.length; i++) {
+    const plan = plans[i];
+    const where = plan.scope === 'version' ? `（版本目录 ${plan.label}）` : '（仓库根）';
+    fold.foldBody.appendChild(el('h3', null, `${plan.title} ${where} · ${plan.id}`));
 
-    var rows = (plan.versions || []).map(function (v) {
+    const rows = (plan.versions || []).map((v) => {
       var c = v.counts || {};
       var gap = (c.completed || 0) - (c.artifactOnBranch || 0) - (c.artifactOnAncestor || 0);
       var cells = [
@@ -650,14 +679,27 @@ function renderPlanCoverage(target, coverage) {
         artifactCountCell(c.artifactOnBranch || 0, c.artifactOnAncestor || 0, gap),
         String(c.onBranch || 0),
         (v.dependsOn || []).join(', ') || '—',
-        v.branch || '—'
+        v.branch || '—',
       ];
       return { cells: cells };
     });
-    fold.foldBody.appendChild(table(
-      ['版本', '版本状态', '计划片数', '盘上有片', '盘上完成', '本版分支有产物', '随祖先版本并入', '状态文件进分支', '依赖', '分支'],
-      rows
-    ));
+    fold.foldBody.appendChild(
+      table(
+        [
+          '版本',
+          '版本状态',
+          '计划片数',
+          '盘上有片',
+          '盘上完成',
+          '本版分支有产物',
+          '随祖先版本并入',
+          '状态文件进分支',
+          '依赖',
+          '分支',
+        ],
+        rows,
+      ),
+    );
   }
   target.appendChild(fold);
 }
@@ -675,15 +717,16 @@ function renderPlanCoverage(target, coverage) {
 function artifactCountCell(own, anc, gap) {
   var box = el('span', null, String(own));
   if (anc > 0) {
-    var a = el('span', 'badge live-active', '+ ' + anc + ' 随祖先版本');
+    const a = el('span', 'badge live-active', `+ ${anc} 随祖先版本`);
     a.title = '这些片的产物在祖先版本分支上（栈式版本的常态）—— 已随祖先进入本版';
     box.appendChild(document.createTextNode(' '));
     box.appendChild(a);
   }
   if (gap > 0) {
-    var w = el('span', 'badge live-stale', gap + ' 片两边都查不到');
-    w.title = '这些片在盘上是 completed，但所属版本分支与它的祖先分支上都没有它们的 Refs-Slice 提交'
-      + '—— 可能合到了别的分支（归属错位），也可能还没合。逐片看产物证据列。';
+    const w = el('span', 'badge live-stale', `${gap} 片两边都查不到`);
+    w.title =
+      '这些片在盘上是 completed，但所属版本分支与它的祖先分支上都没有它们的 Refs-Slice 提交' +
+      '—— 可能合到了别的分支（归属错位），也可能还没合。逐片看产物证据列。';
     box.appendChild(document.createTextNode(' '));
     box.appendChild(w);
   }
@@ -712,7 +755,7 @@ function renderNextActions(target, pending) {
   if (!pending || !Array.isArray(pending.items)) return;
 
   const items = pending.items;
-  const block = el('div', 'next-block' + (pending.top ? ' top' : ''));
+  const block = el('div', `next-block${pending.top ? ' top' : ''}`);
 
   if (items.length === 0) {
     // 「没事要做」是**好消息**，值得明说 —— 别让人对着空页面猜。
@@ -726,7 +769,7 @@ function renderNextActions(target, pending) {
   const top = pending.top;
   if (top) {
     const line = el('div', 'next-top');
-    line.appendChild(el('span', 'next-kind ' + top.kind, pendingKindLabel(top.kind)));
+    line.appendChild(el('span', `next-kind ${top.kind}`, pendingKindLabel(top.kind)));
     line.appendChild(el('span', 'what', top.prepare || top.title));
     if (top.id) line.appendChild(el('span', 'who', top.id));
     block.appendChild(line);
@@ -742,10 +785,10 @@ function renderNextActions(target, pending) {
     if (topActions.length > 0) {
       const topBox = el('div', 'next-actions next-actions-top');
       for (const a of topActions) {
-        const b = el('button', 'btn ' + (a.tone || ''), a.label);
+        const b = el('button', `btn ${a.tone || ''}`, a.label);
         b.type = 'button';
         b.title = a.hint || a.label;
-        b.addEventListener('click', function (ev) {
+        b.addEventListener('click', (ev) => {
           ev.stopPropagation();
           a.run(b);
         });
@@ -758,7 +801,9 @@ function renderNextActions(target, pending) {
     if (top.action) {
       const cmd = el('code', 'next-cmd', top.action);
       cmd.title = '点一下复制这条命令';
-      cmd.addEventListener('click', function () { copyText(cmd.textContent); });
+      cmd.addEventListener('click', () => {
+        copyText(cmd.textContent);
+      });
       block.appendChild(cmd);
     }
     if (top.reason) block.appendChild(el('p', 'next-why', top.reason));
@@ -792,17 +837,18 @@ function renderNextActions(target, pending) {
   if (rest.length > 0) {
     // 服务端的 groups 是权威；拿不到就退回自己按 kind 归并
     // （只归并，不重排 —— 顺序仍按 items 的原序）。
-    var groups = Array.isArray(pending.groups) && pending.groups.length > 0
-      ? pending.groups
-      : groupRestLocally(rest);
+    const groups =
+      Array.isArray(pending.groups) && pending.groups.length > 0
+        ? pending.groups
+        : groupRestLocally(rest);
     // 第一组展开（那是「最该人管的」那一类），其余收起。
-    for (var gi = 0; gi < groups.length; gi++) {
-      var g = groups[gi];
-      var gItems = g.items || [];
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
+      const gItems = g.items || [];
       if (gItems.length === 0) continue;
-      var fold = collapsible(
-        (g.label || pendingKindLabel(g.kind)) + '（' + gItems.length + '）',
-        gi === 0 ? '' : '点开看逐条'
+      const fold = collapsible(
+        `${g.label || pendingKindLabel(g.kind)}（${gItems.length}）`,
+        gi === 0 ? '' : '点开看逐条',
       );
       if (gi === 0) fold.open = true;
       for (const it of gItems) {
@@ -819,13 +865,14 @@ function renderNextActions(target, pending) {
   // 仓库根之外的版本目录各有各的待办 —— 不列出来，人不知道「那边也有活」。
   // 折叠成一行计数，点开才看 —— 别让它抢首屏的注意力。
   if (Array.isArray(pending.byRoot)) {
-    const others = pending.byRoot.filter(function (r) {
-      return r.scope !== 'root' && r.items && r.items.length > 0;
-    });
+    const others = pending.byRoot.filter(
+      (r) => r.scope !== 'root' && r.items && r.items.length > 0,
+    );
     for (const r of others) {
       const details = el('details');
-      details.appendChild(el('summary', 'muted small',
-        '版本目录 ' + (r.label || '?') + '：还有 ' + r.items.length + ' 件待办'));
+      details.appendChild(
+        el('summary', 'muted small', `版本目录 ${r.label || '?'}：还有 ${r.items.length} 件待办`),
+      );
       const list = el('div', 'next-list');
       for (const it of r.items) {
         list.appendChild(pendingRow(it, false));
@@ -847,7 +894,7 @@ function renderNextActions(target, pending) {
  */
 function pendingRow(it, withCmd) {
   const row = el('div', 'next-item');
-  row.appendChild(el('span', 'next-kind ' + it.kind, pendingKindLabel(it.kind)));
+  row.appendChild(el('span', `next-kind ${it.kind}`, pendingKindLabel(it.kind)));
   row.appendChild(el('span', 'id', it.id || it.title));
   row.appendChild(el('span', 'prep', it.prepare || ''));
 
@@ -860,12 +907,12 @@ function pendingRow(it, withCmd) {
   // 只读类（自动恢复过）配「执行」按钮是骗人 —— 点了什么都不会变。
   var actions = pendingActions(it);
   if (actions.length > 0) {
-    var box = el('span', 'next-actions');
+    const box = el('span', 'next-actions');
     for (const a of actions) {
-      var b = el('button', 'btn ' + (a.tone || ''), a.label);
+      const b = el('button', `btn ${a.tone || ''}`, a.label);
       b.type = 'button';
       b.title = a.hint || a.label;
-      b.addEventListener('click', function (ev) {
+      b.addEventListener('click', (ev) => {
         ev.stopPropagation();
         a.run(b);
       });
@@ -877,7 +924,9 @@ function pendingRow(it, withCmd) {
   if (withCmd !== false && it.action) {
     const cmd = el('code', 'next-cmd', it.action);
     cmd.title = '点一下复制这条命令';
-    cmd.addEventListener('click', function () { copyText(cmd.textContent); });
+    cmd.addEventListener('click', () => {
+      copyText(cmd.textContent);
+    });
     row.appendChild(cmd);
   }
   return row;
@@ -916,34 +965,42 @@ function pendingActions(it) {
     case 'draft': {
       // 决策五：确认与作废是**两个**按钮（语义相反，后果都不可逆）。
       if (!it.draftKind) return [];
-      var kind = it.draftKind;
-      var id = it.id;
+      const kind = it.draftKind;
+      const id = it.id;
       return [
         {
           label: '✓ 确认',
           tone: 'ok',
-          hint: '确认这份' + draftKindLabel(kind) + '草稿 —— 需要写明理由',
-          run: function (btn) { openDraftReasonModal(kind, id, 'confirm', it.title, btn, loc); }
+          hint: `确认这份${draftKindLabel(kind)}草稿 —— 需要写明理由`,
+          run: (btn) => {
+            openDraftReasonModal(kind, id, 'confirm', it.title, btn, loc);
+          },
         },
         {
           label: '✕ 作废',
           tone: 'bad',
-          hint: '作废这份' + draftKindLabel(kind) + '草稿 —— 终态，不能再确认',
-          run: function (btn) { openDraftReasonModal(kind, id, 'discard', it.title, btn, loc); }
-        }
+          hint: `作废这份${draftKindLabel(kind)}草稿 —— 终态，不能再确认`,
+          run: (btn) => {
+            openDraftReasonModal(kind, id, 'discard', it.title, btn, loc);
+          },
+        },
       ];
     }
 
     case 'merge': {
       // 决策二：合并是**两步** —— 这里的按钮只开预览，不直接合。
       if (inVersionRoot) return [];
-      var mergeId = it.id;
-      return [{
-        label: '合并…',
-        tone: 'ok',
-        hint: '先看合并预览（哪些片、合到哪、会不会冲突），确认后才真的合',
-        run: function (btn) { openMergePreviewModal(mergeId, it.title, btn, loc); }
-      }];
+      const mergeId = it.id;
+      return [
+        {
+          label: '合并…',
+          tone: 'ok',
+          hint: '先看合并预览（哪些片、合到哪、会不会冲突），确认后才真的合',
+          run: (btn) => {
+            openMergePreviewModal(mergeId, it.title, btn, loc);
+          },
+        },
+      ];
     }
 
     case 'version': {
@@ -953,61 +1010,81 @@ function pendingActions(it) {
       // 那是服务端的事；adopt / status 只是查看。
       if (it.versionAction !== 'ship') return [];
       if (inVersionRoot) return [];
-      var vLabel = it.versionLabel || it.id;
-      var vPlan = it.versionPlanId || null;
-      return [{
-        label: '交付…',
-        tone: 'ok',
-        hint: '先看交付预览（版本分支、合入目标、要打的 tag），确认后才真的交付',
-        run: function (btn) { openShipPreviewModal(vLabel, vPlan, it.title, btn, loc); }
-      }];
+      const vLabel = it.versionLabel || it.id;
+      const vPlan = it.versionPlanId || null;
+      return [
+        {
+          label: '交付…',
+          tone: 'ok',
+          hint: '先看交付预览（版本分支、合入目标、要打的 tag），确认后才真的交付',
+          run: (btn) => {
+            openShipPreviewModal(vLabel, vPlan, it.title, btn, loc);
+          },
+        },
+      ];
     }
 
     case 'sign':
     case 'requestSign': {
       // 签字有专门的页签，且签字要逐项确认 —— 待办行只做「跳过去」。
-      return [{
-        label: '去签字',
-        tone: '',
-        hint: '去「待签字」页签逐片确认',
-        run: function () { render('signs'); }
-      }];
+      return [
+        {
+          label: '去签字',
+          tone: '',
+          hint: '去「待签字」页签逐片确认',
+          run: () => {
+            render('signs');
+          },
+        },
+      ];
     }
 
     case 'sliceState': {
       // 未开始的片：冻结（draft）或开跑（frozen）。
       // 具体是哪个由**服务端**的 action 决定 —— 前端不猜。
-      var action = it.action || '';
+      const action = it.action || '';
       if (action.indexOf('freeze') >= 0) {
-        var fid = it.id;
-        return [{
-          label: '❄ 冻结',
-          tone: '',
-          hint: '冻结规格（与 zelto freeze 同一份编排）',
-          run: function (btn) { doFreeze(fid, btn, false, loc); }
-        }];
+        const fid = it.id;
+        return [
+          {
+            label: '❄ 冻结',
+            tone: '',
+            hint: '冻结规格（与 zelto freeze 同一份编排）',
+            run: (btn) => {
+              doFreeze(fid, btn, false, loc);
+            },
+          },
+        ];
       }
       if (action.indexOf('run') >= 0) {
-        var rid = it.id;
-        return [{
-          label: '▶ 开跑',
-          tone: 'ok',
-          hint: '起一个后台 agent（与 zelto run 同一份编排）',
-          run: function (btn) { doRun(rid, btn, loc); }
-        }];
+        const rid = it.id;
+        return [
+          {
+            label: '▶ 开跑',
+            tone: 'ok',
+            hint: '起一个后台 agent（与 zelto run 同一份编排）',
+            run: (btn) => {
+              doRun(rid, btn, loc);
+            },
+          },
+        ];
       }
       return [];
     }
 
     case 'rerun': {
       // 退回待重跑 —— 续跑（恢复以便重跑）。
-      var rrId = it.id;
-      return [{
-        label: '↻ 续跑',
-        tone: 'warn',
-        hint: '恢复这片以便重跑',
-        run: function (btn) { doResume(rrId, btn, loc); }
-      }];
+      const rrId = it.id;
+      return [
+        {
+          label: '↻ 续跑',
+          tone: 'warn',
+          hint: '恢复这片以便重跑',
+          run: (btn) => {
+            doResume(rrId, btn, loc);
+          },
+        },
+      ];
     }
 
     default:
@@ -1069,7 +1146,7 @@ function openModal(title, body, foot) {
   box.appendChild(content);
 
   if (foot) {
-    var f = el('div', 'modal-foot');
+    const f = el('div', 'modal-foot');
     f.appendChild(foot);
     box.appendChild(f);
   }
@@ -1077,7 +1154,7 @@ function openModal(title, body, foot) {
   overlay.appendChild(box);
   // 点遮罩外面 = 取消。合并预览这种「看一眼」的场景，
   // 不该逼人点「取消」才能关掉。
-  overlay.addEventListener('click', function (ev) {
+  overlay.addEventListener('click', (ev) => {
     if (ev.target === overlay) closeModal();
   });
 
@@ -1117,14 +1194,24 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
   var where = loc || currentLocation;
 
   var body = el('div');
-  body.appendChild(el('p', 'modal-lead',
-    isConfirm
-      ? '确认这份' + draftKindLabel(kind) + '草稿 —— 确认后它是「人批准的出处」，下游代码都能追溯到这里。'
-      : '作废这份' + draftKindLabel(kind) + '草稿 —— 作废是**终态**，之后不能再确认。'));
-  body.appendChild(el('p', 'muted small', '标识：' + id + (title ? ' · ' + title : '')));
+  body.appendChild(
+    el(
+      'p',
+      'modal-lead',
+      isConfirm
+        ? '确认这份' +
+            draftKindLabel(kind) +
+            '草稿 —— 确认后它是「人批准的出处」，下游代码都能追溯到这里。'
+        : `作废这份${draftKindLabel(kind)}草稿 —— 作废是**终态**，之后不能再确认。`,
+    ),
+  );
+  body.appendChild(el('p', 'muted small', `标识：${id}${title ? ` · ${title}` : ''}`));
 
-  var label = el('label', 'modal-label',
-    isConfirm ? '确认理由（批准的是什么）' : '作废理由（为什么不需要了）');
+  var label = el(
+    'label',
+    'modal-label',
+    isConfirm ? '确认理由（批准的是什么）' : '作废理由（为什么不需要了）',
+  );
   var input = el('textarea', 'modal-text');
   input.rows = 3;
   input.placeholder = isConfirm
@@ -1140,13 +1227,16 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
   cancel.addEventListener('click', closeModal);
-  var ok = el('button', 'btn ' + (isConfirm ? 'ok' : 'bad'),
-    isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿');
+  var ok = el(
+    'button',
+    `btn ${isConfirm ? 'ok' : 'bad'}`,
+    isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿',
+  );
   ok.type = 'button';
   foot.appendChild(cancel);
   foot.appendChild(ok);
 
-  ok.addEventListener('click', async function () {
+  ok.addEventListener('click', async () => {
     var reason = input.value.trim();
     if (!reason) {
       errLine.textContent = '理由不能为空 —— 这是人做的决定，追溯链上要记这一笔。';
@@ -1158,17 +1248,19 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
     errLine.textContent = '';
 
     var res = await apiPost(
-      '/api/drafts/' + encodeURIComponent(kind) + '/' + action,
-      Object.assign({ id: id, reason: reason }, locBody(where))
+      `/api/drafts/${encodeURIComponent(kind)}/${action}`,
+      Object.assign({ id: id, reason: reason }, locBody(where)),
     );
-    if (res.ok && res.body && res.body.ok) {
+    if (res.ok && res.body?.ok) {
       closeModal();
-      showBanner('notice ok', '✅ ' + (res.body.reason || (isConfirm ? '已确认。' : '已作废。')));
-      if (btn) { btn.disabled = false; }
+      showBanner('notice ok', `✅ ${res.body.reason || (isConfirm ? '已确认。' : '已作废。')}`);
+      if (btn) {
+        btn.disabled = false;
+      }
       await render(currentView);
       return;
     }
-    var msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
+    var msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
     errLine.textContent = msg;
     ok.disabled = false;
     ok.textContent = isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿';
@@ -1183,46 +1275,57 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
  * 预览里必须说清楚四件事：合哪几片、合到哪个分支、什么策略、会不会冲突。
  * 少了任何一件，人就是在**盲签**一次改主干的操作。
  */
-async function openMergePreviewModal(sliceId, title, btn, loc) {
+async function openMergePreviewModal(sliceId, title, _btn, loc) {
   var where = loc || currentLocation;
   var body = el('div');
   body.appendChild(el('p', 'modal-lead', '正在算合并计划…'));
 
   openModal('合并预览', body, null);
 
-  var res = await apiPost(
-    '/api/merge/preview',
-    Object.assign({ ids: [sliceId] }, locBody(where))
-  );
-  if (!res.ok || !res.body || !res.body.ok) {
-    var msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
+  var res = await apiPost('/api/merge/preview', Object.assign({ ids: [sliceId] }, locBody(where)));
+  if (!res.ok || !res.body?.ok) {
+    const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
     clear(body);
-    body.appendChild(el('p', 'notice bad', '预览失败：' + msg));
-    body.appendChild(el('p', 'muted small',
-      '合并的前置条件由服务端判定（签字门、归属解析、产物是否在目标分支上）。' +
-      '上面的原因就是它拒绝的理由。'));
+    body.appendChild(el('p', 'notice bad', `预览失败：${msg}`));
+    body.appendChild(
+      el(
+        'p',
+        'muted small',
+        '合并的前置条件由服务端判定（签字门、归属解析、产物是否在目标分支上）。' +
+          '上面的原因就是它拒绝的理由。',
+      ),
+    );
     return;
   }
 
   const plan = res.body.plan || {};
   clear(body);
-  body.appendChild(el('p', 'modal-lead',
-    '下面是**将要**发生的合并。这一步只读 —— 不会改动任何 git 状态。'));
+  body.appendChild(
+    el('p', 'modal-lead', '下面是**将要**发生的合并。这一步只读 —— 不会改动任何 git 状态。'),
+  );
 
   var facts = el('div', 'modal-facts');
   addFact(facts, '切片', (res.body.slices || plan.slices || [sliceId]).join('、'));
-  addFact(facts, '合并目标',
-    res.body.targetBranch || plan.targetBranch || res.body.targetLabel || plan.targetLabel || '（主仓当前分支）');
+  addFact(
+    facts,
+    '合并目标',
+    res.body.targetBranch ||
+      plan.targetBranch ||
+      res.body.targetLabel ||
+      plan.targetLabel ||
+      '（主仓当前分支）',
+  );
   addFact(facts, '策略', res.body.strategy || plan.strategy || '—');
   addFact(facts, '阶段', String((plan.phases || []).length));
   body.appendChild(facts);
 
-  if (title) body.appendChild(el('p', 'muted small', '标题：' + title));
+  if (title) body.appendChild(el('p', 'muted small', `标题：${title}`));
 
   var conflicts = plan.estimatedConflicts || [];
   if (conflicts.length > 0) {
-    body.appendChild(el('p', 'modal-warn',
-      '⚠️ 预估冲突（' + conflicts.length + '）：' + conflicts.join('；')));
+    body.appendChild(
+      el('p', 'modal-warn', `⚠️ 预估冲突（${conflicts.length}）：${conflicts.join('；')}`),
+    );
   } else {
     body.appendChild(el('p', 'modal-ok', '没有预估到写集冲突。'));
   }
@@ -1236,29 +1339,26 @@ async function openMergePreviewModal(sliceId, title, btn, loc) {
   foot.appendChild(cancel);
   foot.appendChild(ok);
 
-  ok.addEventListener('click', async function () {
+  ok.addEventListener('click', async () => {
     ok.disabled = true;
     ok.textContent = '合并中…（可能要一会儿）';
-    var run = await apiPost(
-      '/api/merge',
-      Object.assign({ ids: [sliceId] }, locBody(where))
-    );
-    if (run.ok && run.body && run.body.ok) {
+    var run = await apiPost('/api/merge', Object.assign({ ids: [sliceId] }, locBody(where)));
+    if (run.ok && run.body?.ok) {
       closeModal();
-      showBanner('notice ok', '✅ ' + (run.body.reason || '合并完成。'));
+      showBanner('notice ok', `✅ ${run.body.reason || '合并完成。'}`);
       if (run.body.merged && run.body.merged.length > 0) {
-        showBanner('notice', '已合入：' + run.body.merged.join('、'));
+        showBanner('notice', `已合入：${run.body.merged.join('、')}`);
       }
       await render(currentView);
       return;
     }
-    var msg = (run.body && (run.body.error || run.body.reason)) || ('HTTP ' + run.status);
+    var msg = (run.body && (run.body.error || run.body.reason)) || `HTTP ${run.status}`;
     var errLine = el('p', 'modal-err');
     errLine.textContent = msg;
     body.appendChild(errLine);
-    if (run.body && run.body.conflicts && run.body.conflicts.length > 0) {
+    if (run.body?.conflicts && run.body.conflicts.length > 0) {
       for (const c of run.body.conflicts) {
-        body.appendChild(el('p', 'modal-err', '· ' + c.sliceId + '：' + (c.message || '')));
+        body.appendChild(el('p', 'modal-err', `· ${c.sliceId}：${c.message || ''}`));
       }
     }
     ok.disabled = false;
@@ -1279,7 +1379,7 @@ async function openMergePreviewModal(sliceId, title, btn, loc) {
  *
  * tag 是不可变锚点 —— 打错了改不回来。所以预览必须显示确切的 tag 名。
  */
-async function openShipPreviewModal(versionLabel, planId, title, btn, loc) {
+async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
   var where = loc || currentLocation;
   var body = el('div');
   body.appendChild(el('p', 'modal-lead', '正在算交付预览…'));
@@ -1290,16 +1390,17 @@ async function openShipPreviewModal(versionLabel, planId, title, btn, loc) {
   if (planId) payload.plan = planId;
 
   var res = await apiPost('/api/version/ship/preview', payload);
-  if (!res.ok || !res.body || !res.body.ok) {
-    var msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
+  if (!res.ok || !res.body?.ok) {
+    const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
     clear(body);
-    body.appendChild(el('p', 'notice bad', '预览失败：' + msg));
+    body.appendChild(el('p', 'notice bad', `预览失败：${msg}`));
     return;
   }
 
   clear(body);
-  body.appendChild(el('p', 'modal-lead',
-    '下面是**将要**发生的交付。这一步只读 —— 不会合入主干，也不会打 tag。'));
+  body.appendChild(
+    el('p', 'modal-lead', '下面是**将要**发生的交付。这一步只读 —— 不会合入主干，也不会打 tag。'),
+  );
 
   var facts = el('div', 'modal-facts');
   addFact(facts, '版本', res.body.version || versionLabel);
@@ -1308,9 +1409,10 @@ async function openShipPreviewModal(versionLabel, planId, title, btn, loc) {
   addFact(facts, '要打的 tag', res.body.tag || '（不打）');
   body.appendChild(facts);
 
-  if (title) body.appendChild(el('p', 'muted small', '标题：' + title));
-  body.appendChild(el('p', 'modal-warn',
-    'tag 是**不可变**的 —— 打错了改不回来。请核对上面的 tag 名。'));
+  if (title) body.appendChild(el('p', 'muted small', `标题：${title}`));
+  body.appendChild(
+    el('p', 'modal-warn', 'tag 是**不可变**的 —— 打错了改不回来。请核对上面的 tag 名。'),
+  );
 
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
@@ -1321,18 +1423,18 @@ async function openShipPreviewModal(versionLabel, planId, title, btn, loc) {
   foot.appendChild(cancel);
   foot.appendChild(ok);
 
-  ok.addEventListener('click', async function () {
+  ok.addEventListener('click', async () => {
     ok.disabled = true;
     ok.textContent = '交付中…（可能要一会儿）';
     var run = await apiPost('/api/version/ship', payload);
-    if (run.ok && run.body && run.body.ok) {
+    if (run.ok && run.body?.ok) {
       closeModal();
-      showBanner('notice ok', '✅ ' + (run.body.reason || '交付完成。'));
-      if (run.body.tag) showBanner('notice', 'tag：' + run.body.tag);
+      showBanner('notice ok', `✅ ${run.body.reason || '交付完成。'}`);
+      if (run.body.tag) showBanner('notice', `tag：${run.body.tag}`);
       await render(currentView);
       return;
     }
-    var msg = (run.body && (run.body.error || run.body.reason)) || ('HTTP ' + run.status);
+    var msg = (run.body && (run.body.error || run.body.reason)) || `HTTP ${run.status}`;
     var errLine = el('p', 'modal-err');
     errLine.textContent = msg;
     body.appendChild(errLine);
@@ -1366,15 +1468,15 @@ function addFact(box, label, value) {
 function groupRestLocally(rest) {
   var out = [];
   var byKind = new Map();
-  for (var i = 0; i < rest.length; i++) {
-    var k = rest[i].kind;
+  for (let i = 0; i < rest.length; i++) {
+    const k = rest[i].kind;
     if (!byKind.has(k)) {
       byKind.set(k, []);
       out.push({ kind: k, label: pendingKindLabel(k), items: [] });
     }
     byKind.get(k).push(rest[i]);
   }
-  for (var j = 0; j < out.length; j++) out[j].items = byKind.get(out[j].kind);
+  for (let j = 0; j < out.length; j++) out[j].items = byKind.get(out[j].kind);
   return out;
 }
 
@@ -1390,7 +1492,7 @@ function pendingKindLabel(kind) {
     version: '版本',
     autoResolved: '自愈过',
     sliceState: '未开始',
-    longRunning: '长跑'
+    longRunning: '长跑',
   };
   return map[kind] || kind;
 }
@@ -1411,19 +1513,35 @@ function pendingKindLabel(kind) {
 function renderDiffSection(target, diff) {
   if (!diff || typeof diff.filesChanged !== 'number') return;
 
-  target.appendChild(el('h2', null,
-    '改了什么（' + diff.filesChanged + ' 文件 · +' + diff.addedLines + ' -' + diff.deletedLines + '）'));
+  target.appendChild(
+    el(
+      'h2',
+      null,
+      '改了什么（' +
+        diff.filesChanged +
+        ' 文件 · +' +
+        diff.addedLines +
+        ' -' +
+        diff.deletedLines +
+        '）',
+    ),
+  );
 
   if (diff.baseNote) {
-    target.appendChild(el('p', 'muted small', '基准：' + diff.baseNote));
+    target.appendChild(el('p', 'muted small', `基准：${diff.baseNote}`));
   }
 
   const files = diff.files || [];
   if (files.length === 0) {
-    target.appendChild(el('p', 'muted',
-      diff.filesChanged === 0
-        ? '没有查到文件级改动。'
-        : '查到 ' + diff.filesChanged + ' 个文件，但没有文件级明细。'));
+    target.appendChild(
+      el(
+        'p',
+        'muted',
+        diff.filesChanged === 0
+          ? '没有查到文件级改动。'
+          : `查到 ${diff.filesChanged} 个文件，但没有文件级明细。`,
+      ),
+    );
     return;
   }
 
@@ -1452,14 +1570,14 @@ function renderDiffSection(target, diff) {
   target.appendChild(list);
 
   /** 渲染一批文件行（追加到 list）。 */
-  const renderRows = function (items) {
+  const renderRows = (items) => {
     for (const f of items) {
       const row = el('div', 'diff-file');
-      row.appendChild(el('span', 'diff-status ' + f.status, diffStatusLabel(f.status)));
+      row.appendChild(el('span', `diff-status ${f.status}`, diffStatusLabel(f.status)));
       row.appendChild(el('code', 'diff-path', f.path));
       const delta = el('span', 'diff-delta');
-      if (f.added) delta.appendChild(el('span', 'add', '+' + f.added));
-      if (f.deleted) delta.appendChild(el('span', 'del', '-' + f.deleted));
+      if (f.added) delta.appendChild(el('span', 'add', `+${f.added}`));
+      if (f.deleted) delta.appendChild(el('span', 'del', `-${f.deleted}`));
       row.appendChild(delta);
       list.appendChild(row);
     }
@@ -1480,30 +1598,28 @@ function renderDiffSection(target, diff) {
     const note = el('p', 'muted small');
     const noteText = el('span');
     const toggle = el('button', 'btn link', '展开全部');
-    const countText = '还有 ' + (files.length - budget) + ' 个文件。';
+    const countText = `还有 ${files.length - budget} 个文件。`;
 
-    toggle.addEventListener('click', function () {
+    toggle.addEventListener('click', () => {
       if (expanded) {
         // 收起 —— 把超出封顶的行删掉，回到首屏友好的样子。
         const rows = list.querySelectorAll('.diff-file');
         for (let i = budget; i < rows.length; i++) rows[i].remove();
         expanded = false;
         toggle.textContent = '展开全部';
-        noteText.textContent = countText + ' 想看全部：';
+        noteText.textContent = `${countText} 想看全部：`;
       } else {
         renderRows(files.slice(budget));
         expanded = true;
         toggle.textContent = '收起';
-        noteText.textContent = '已展开全部 ' + files.length + ' 个文件。';
+        noteText.textContent = `已展开全部 ${files.length} 个文件。`;
       }
     });
 
-    noteText.textContent = countText + ' 想看全部：';
+    noteText.textContent = `${countText} 想看全部：`;
     note.appendChild(noteText);
     note.appendChild(toggle);
-    note.appendChild(
-      document.createTextNode(' 或终端跑 zelto diff ' + (currentSliceId || '<id>')),
-    );
+    note.appendChild(document.createTextNode(` 或终端跑 zelto diff ${currentSliceId || '<id>'}`));
     target.appendChild(note);
   }
 }
@@ -1517,7 +1633,7 @@ function diffStatusLabel(status) {
     renamed: '改名',
     copied: '复制',
     untracked: '未跟踪',
-    unknown: '未知'
+    unknown: '未知',
   };
   return map[status] || status;
 }
@@ -1542,80 +1658,99 @@ function renderWorktreeMap(target, map) {
     root: '仓库根',
     version: '版本集成目录',
     slice: '切片执行目录',
-    extra: '额外工作区'
+    extra: '额外工作区',
   };
   // 折叠（2026-11-30）：这是「盘上有几份检出」的**逐条**明细 ——
   // 实测本仓 5 条战线，占 293px。属清单，折起来。
   //
   // 但**默认展开**：它回答的是「这场仗分成几条战线」——
   // 那是**结构**，不是逐条流水账；而且条数不多（通常个位数）。
-  const fold = collapsible('执行目录脉络（' + map.entries.length + '）', '点开看逐条战线');
+  const fold = collapsible(`执行目录脉络（${map.entries.length}）`, '点开看逐条战线');
   fold.open = true;
-  fold.foldBody.appendChild(el('p', 'muted small',
-    '同一个仓库在盘上有几份检出 —— 仓库根、版本集成目录（version/<v>）、' +
-    '切片执行目录（slice/<id>，zelto run 建的）、以及 git 记录的额外工作区。' +
-    '切片状态只从 .zelto 根读；执行目录里的是基线快照，不当状态用。'));
-  fold.foldBody.appendChild(table(
-    ['种类', '路径', '分支 / HEAD', '本目录状态', '本片位置'],
-    map.entries.map(function (e) {
-      const kindCell = el('span', 'badge', kindName[e.kind] || e.kind);
-      const bh = el('span');
-      if (e.branch) bh.appendChild(el('code', null, e.branch));
-      else bh.appendChild(el('span', 'muted', e.head ? 'detached' : '未知'));
-      if (e.head) bh.appendChild(el('span', 'muted small', ' @' + String(e.head).slice(0, 8)));
-      // 「这条战线的活是否已在主干里」—— 只是 git 祖先关系（HEAD ⊆ 主干），
-      // 不是版本交付状态。全列出来的时候 v1/v2/v3 早就合进主干，
-      // 不标的话人会把「5 条版本战线」读成「5 个版本在并行」。
-      if (e.kind === 'version') {
-        if (e.mergedIntoTrunk === 'merged') {
-          bh.appendChild(el('span', 'badge', ' 已并入主干'));
-        } else if (e.mergedIntoTrunk === 'diverged') {
-          // 中性徽标，不是告警色：版本分支比主干跑得快是常态（v3 delivered 时
-          // 可能还领先主干几十个提交）。红字会让人读成「和 delivered 矛盾」。
-          // 真正该警惕的是「有未合并提交**且**版本状态说已交付」—— 那种由
-          // 版本状态单元格自己去对照，这里只摆 git 事实。
-          const d = el('span', 'badge', ' 主干之外');
-          d.title = '这条版本分支/HEAD 有主干还没有的提交（git 祖先关系）'
-            + (e.version ? '；版本状态是 ' + e.version : '')
-            + ' —— 只是 git 事实，不代表台账错了';
-          bh.appendChild(d);
+  fold.foldBody.appendChild(
+    el(
+      'p',
+      'muted small',
+      '同一个仓库在盘上有几份检出 —— 仓库根、版本集成目录（version/<v>）、' +
+        '切片执行目录（slice/<id>，zelto run 建的）、以及 git 记录的额外工作区。' +
+        '切片状态只从 .zelto 根读；执行目录里的是基线快照，不当状态用。',
+    ),
+  );
+  fold.foldBody.appendChild(
+    table(
+      ['种类', '路径', '分支 / HEAD', '本目录状态', '本片位置'],
+      map.entries.map((e) => {
+        const kindCell = el('span', 'badge', kindName[e.kind] || e.kind);
+        const bh = el('span');
+        if (e.branch) bh.appendChild(el('code', null, e.branch));
+        else bh.appendChild(el('span', 'muted', e.head ? 'detached' : '未知'));
+        if (e.head) bh.appendChild(el('span', 'muted small', ` @${String(e.head).slice(0, 8)}`));
+        // 「这条战线的活是否已在主干里」—— 只是 git 祖先关系（HEAD ⊆ 主干），
+        // 不是版本交付状态。全列出来的时候 v1/v2/v3 早就合进主干，
+        // 不标的话人会把「5 条版本战线」读成「5 个版本在并行」。
+        if (e.kind === 'version') {
+          if (e.mergedIntoTrunk === 'merged') {
+            bh.appendChild(el('span', 'badge', ' 已并入主干'));
+          } else if (e.mergedIntoTrunk === 'diverged') {
+            // 中性徽标，不是告警色：版本分支比主干跑得快是常态（v3 delivered 时
+            // 可能还领先主干几十个提交）。红字会让人读成「和 delivered 矛盾」。
+            // 真正该警惕的是「有未合并提交**且**版本状态说已交付」—— 那种由
+            // 版本状态单元格自己去对照，这里只摆 git 事实。
+            const d = el('span', 'badge', ' 主干之外');
+            d.title =
+              '这条版本分支/HEAD 有主干还没有的提交（git 祖先关系）' +
+              (e.version ? `；版本状态是 ${e.version}` : '') +
+              ' —— 只是 git 事实，不代表台账错了';
+            bh.appendChild(d);
+          }
         }
-      }
-      const stateCell = el('span', 'muted small', e.hasZeltoState ? '有 .zelto 状态' : '无');
-      const sliceCell = el('span');
-      if (!e.slices || e.slices.length === 0) {
-        sliceCell.textContent = '—';
-      } else if (e.kind === 'slice') {
-        const s = e.slices[0];
-        sliceCell.appendChild(stateBadge(s.state, s));
-        sliceCell.appendChild(el('span', null, ' ' + s.id));
-        // 执行目录自己的 .zelto 只是基线快照 —— 状态借自它真正所在的根
-        sliceCell.appendChild(el('span', 'muted small',
-          '（状态取自' + rootName(s.scope, s.label) + '）'));
-      } else {
-        sliceCell.appendChild(el('span', null, e.slices.length + ' 片 · ' +
-          e.slices.filter(function (s) { return s.state === 'completed'; }).length + ' 完成'));
-        // 状态分布：一眼看出这条战线卡在哪一段（frozen = 待跑，running = 在跑）
-        const dist = {};
-        e.slices.forEach(function (s) { dist[s.state] = (dist[s.state] || 0) + 1; });
-        const parts = Object.keys(dist).map(function (k) { return k + ' ' + dist[k]; });
-        if (parts.length > 0) {
-          const line = el('div', 'muted small', parts.join(' · '));
-          sliceCell.appendChild(line);
-        }
-      }
-      const row = {
-        cells: [kindCell, el('code', null, e.dir), bh, stateCell, sliceCell]
-      };
-      if (e.slices && e.slices.length > 0) {
-        row.onClick = function () {
+        const stateCell = el('span', 'muted small', e.hasZeltoState ? '有 .zelto 状态' : '无');
+        const sliceCell = el('span');
+        if (!e.slices || e.slices.length === 0) {
+          sliceCell.textContent = '—';
+        } else if (e.kind === 'slice') {
           const s = e.slices[0];
-          showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+          sliceCell.appendChild(stateBadge(s.state, s));
+          sliceCell.appendChild(el('span', null, ` ${s.id}`));
+          // 执行目录自己的 .zelto 只是基线快照 —— 状态借自它真正所在的根
+          sliceCell.appendChild(
+            el('span', 'muted small', `（状态取自${rootName(s.scope, s.label)}）`),
+          );
+        } else {
+          sliceCell.appendChild(
+            el(
+              'span',
+              null,
+              e.slices.length +
+                ' 片 · ' +
+                e.slices.filter((s) => s.state === 'completed').length +
+                ' 完成',
+            ),
+          );
+          // 状态分布：一眼看出这条战线卡在哪一段（frozen = 待跑，running = 在跑）
+          const dist = {};
+          e.slices.forEach((s) => {
+            dist[s.state] = (dist[s.state] || 0) + 1;
+          });
+          const parts = Object.keys(dist).map((k) => `${k} ${dist[k]}`);
+          if (parts.length > 0) {
+            const line = el('div', 'muted small', parts.join(' · '));
+            sliceCell.appendChild(line);
+          }
+        }
+        const row = {
+          cells: [kindCell, el('code', null, e.dir), bh, stateCell, sliceCell],
         };
-      }
-      return row;
-    })
-  ));
+        if (e.slices && e.slices.length > 0) {
+          row.onClick = () => {
+            const s = e.slices[0];
+            showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+          };
+        }
+        return row;
+      }),
+    ),
+  );
   target.appendChild(fold);
 }
 
@@ -1637,8 +1772,8 @@ async function viewOverview(target) {
   // 拿不到就整节不显示（不编一份计划出来），不影响其它两块。
   const [s, coverage, pending] = await Promise.all([
     getSummary(false),
-    apiGet('/api/plan-coverage').catch(function () { return null; }),
-    apiGet('/api/pending-actions').catch(function () { return null; }),
+    apiGet('/api/plan-coverage').catch(() => null),
+    apiGet('/api/pending-actions').catch(() => null),
   ]);
   clear(target);
 
@@ -1681,7 +1816,7 @@ async function viewOverview(target) {
   // 不是来读仪表的。但状态必须**紧跟其后**，不能被 47 条待办埋掉。
   //
   const cards = el('div', 'cards');
-  const card = function (n, l, title) {
+  const card = (n, l, title) => {
     const c = el('div', 'card');
     c.appendChild(el('div', 'n', n));
     c.appendChild(el('div', 'l', l));
@@ -1730,7 +1865,9 @@ async function viewOverview(target) {
     cards.appendChild(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）'));
   }
   if (gaveUpCount > 0) {
-    cards.appendChild(card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理'));
+    cards.appendChild(
+      card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理'),
+    );
   }
   if (deadCount > 0) {
     cards.appendChild(card(deadCount, '已死', '进程没了的片'));
@@ -1758,7 +1895,7 @@ async function viewOverview(target) {
   //
   // 而且超支是**要人管的事** —— 埋在页面最尾等于藏起来。
   const cost = el('dl', 'kv cost-line');
-  const ckv = function (k, v) {
+  const ckv = (k, v) => {
     cost.appendChild(el('dt', null, k));
     const dd = el('dd');
     setValue(dd, v);
@@ -1773,10 +1910,16 @@ async function viewOverview(target) {
   //
   // 两者混在一行会让人以为「账是完整的」—— 那不是事实。
   if (s.unmeasuredSlices && s.unmeasuredSlices.length > 0) {
-    ckv('未记账切片', el('span', 'muted', s.unmeasuredSlices.join('、') + '（无成本事件，未计入上面金额）'));
+    ckv(
+      '未记账切片',
+      el('span', 'muted', `${s.unmeasuredSlices.join('、')}（无成本事件，未计入上面金额）`),
+    );
   }
   if (s.checkedNoUsageSlices && s.checkedNoUsageSlices.length > 0) {
-    ckv('未测到切片', el('span', 'muted', s.checkedNoUsageSlices.join('、') + '（已核查，agent 未报出用量）'));
+    ckv(
+      '未测到切片',
+      el('span', 'muted', `${s.checkedNoUsageSlices.join('、')}（已核查，agent 未报出用量）`),
+    );
   }
   // 上限可能是「不限」（ADR-035 §3.6：budgetLimitUsd: 0 = 不限）。
   // 不限时服务端给 null + unlimited:true —— 不能显示成「$null」。
@@ -1784,7 +1927,7 @@ async function viewOverview(target) {
   if (s.exhausted) {
     ckv('状态', el('span', 'notice bad', '已超支'));
   } else if (typeof s.spendRatio === 'number') {
-    ckv('占比', Math.round(s.spendRatio * 100) + '%');
+    ckv('占比', `${Math.round(s.spendRatio * 100)}%`);
   }
   target.appendChild(cost);
 
@@ -1803,8 +1946,15 @@ async function viewOverview(target) {
   if (staleForAlerts.length > 0 || deadForAlerts.length > 0 || gaveUpForAlerts.length > 0) {
     const abnormal = el('div', 'fold abnormal');
     const sum = el('summary', 'fold-sum');
-    sum.appendChild(el('span', 'fold-title',
-      '需要人管（' + (staleForAlerts.length + deadForAlerts.length + gaveUpForAlerts.length) + '）'));
+    sum.appendChild(
+      el(
+        'span',
+        'fold-title',
+        '需要人管（' +
+          (staleForAlerts.length + deadForAlerts.length + gaveUpForAlerts.length) +
+          '）',
+      ),
+    );
     sum.appendChild(el('span', 'fold-hint', '点开看现场'));
     abnormal.appendChild(sum);
     const abBody = el('div', 'fold-body');
@@ -1816,39 +1966,71 @@ async function viewOverview(target) {
     const wdForAlerts = s.watchdog || {};
     const escalatedForAlerts = wdForAlerts.escalated || [];
     if (escalatedForAlerts.length > 0) {
-      abBody.appendChild(el('p', 'notice bad',
-        '🚨 看门狗已上报（假死超 3 次不再自救）：' + escalatedForAlerts.join('、') + ' —— 请看现场后 zelto resume 重跑'));
+      abBody.appendChild(
+        el(
+          'p',
+          'notice bad',
+          '🚨 看门狗已上报（假死超 3 次不再自救）：' +
+            escalatedForAlerts.join('、') +
+            ' —— 请看现场后 zelto resume 重跑',
+        ),
+      );
     }
     // 看门狗已放弃、状态却停在 running 的片（ADR-123）
     // 它们既不在「停机」（stall.class 为 null），也不该算「在跑」。
     if (gaveUpForAlerts.length > 0) {
-      abBody.appendChild(el('h3', null, '需人收（看门狗已停救）（' + gaveUpForAlerts.length + '）'));
-      abBody.appendChild(el('p', 'muted small',
-        '这些片的状态还是 running，但进程已经没了（或很久没动静），且自动自愈已经到头。'
-        + '它们不属于任何停机分类，所以上面的「停机」数里没有它们。'
-        + '处理：看现场后 zelto resume <id> 重跑，或 zelto abandon <id> 收掉。'));
-      abBody.appendChild(table(
-        ['切片', '活性', '自愈 / 上报', '最后活动', '现场'],
-        gaveUpForAlerts.map(function (x) {
-          const tag = x.liveness === 'dead' ? '💀 dead' : '⚠️ stale';
-          const rec = '已自愈 ' + (x.recoveries || 0) + ' 次' + (x.escalated ? ' · 已上报' : '');
-          return {
-            onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id),
-            cells: [x.id, tag, rec, x.lastActivityAt ? new Date(x.lastActivityAt).toLocaleString() : '—', x.reason || '']
-          };
-        })
-      ));
+      abBody.appendChild(el('h3', null, `需人收（看门狗已停救）（${gaveUpForAlerts.length}）`));
+      abBody.appendChild(
+        el(
+          'p',
+          'muted small',
+          '这些片的状态还是 running，但进程已经没了（或很久没动静），且自动自愈已经到头。' +
+            '它们不属于任何停机分类，所以上面的「停机」数里没有它们。' +
+            '处理：看现场后 zelto resume <id> 重跑，或 zelto abandon <id> 收掉。',
+        ),
+      );
+      abBody.appendChild(
+        table(
+          ['切片', '活性', '自愈 / 上报', '最后活动', '现场'],
+          gaveUpForAlerts.map((x) => {
+            const tag = x.liveness === 'dead' ? '💀 dead' : '⚠️ stale';
+            const rec = `已自愈 ${x.recoveries || 0} 次${x.escalated ? ' · 已上报' : ''}`;
+            return {
+              onClick: ((id) => () => {
+                showSliceDetail(id);
+              })(x.id),
+              cells: [
+                x.id,
+                tag,
+                rec,
+                x.lastActivityAt ? new Date(x.lastActivityAt).toLocaleString() : '—',
+                x.reason || '',
+              ],
+            };
+          }),
+        ),
+      );
     }
     // 活性：可疑 / 已死（D-30）
     if (staleForAlerts.length > 0 || deadForAlerts.length > 0) {
       abBody.appendChild(el('h3', null, '活性（可疑 / 已死）'));
       const rows = [];
       for (const x of staleForAlerts) {
-        rows.push({ onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id), cells: [x.id, '⚠️ stale', formatIdleMs(x.idleMs) + '没动静', x.reason || ''] });
+        rows.push({
+          onClick: ((id) => () => {
+            showSliceDetail(id);
+          })(x.id),
+          cells: [x.id, '⚠️ stale', `${formatIdleMs(x.idleMs)}没动静`, x.reason || ''],
+        });
       }
       for (const x of deadForAlerts) {
         const tag = x.escalated ? '💀 dead（已上报，需人看）' : '💀 dead（看门狗可自愈）';
-        rows.push({ onClick: (function (id) { return function () { showSliceDetail(id); }; })(x.id), cells: [x.id, tag, x.reason || '', '已自愈 ' + (x.recoveries || 0) + ' 次'] });
+        rows.push({
+          onClick: ((id) => () => {
+            showSliceDetail(id);
+          })(x.id),
+          cells: [x.id, tag, x.reason || '', `已自愈 ${x.recoveries || 0} 次`],
+        });
       }
       abBody.appendChild(table(['切片', '活性', '现场', '说明'], rows));
     }
@@ -1871,7 +2053,7 @@ async function viewOverview(target) {
   var worktreeMap = null;
   try {
     worktreeMap = await apiGet('/api/worktrees');
-  } catch (err) {
+  } catch (_err) {
     worktreeMap = null;
   }
   renderWorktreeMap(target, worktreeMap);
@@ -1882,18 +2064,27 @@ async function viewOverview(target) {
   // 签字请求、事件），驾驶舱不知道它存在就无从去那里签字。
   // 这里直说扫了哪几个目录、各有多少片 —— 比让人从总数里猜强。
   if (Array.isArray(s.roots) && s.roots.length > 0) {
-    const rootsFold = collapsible('扫描的根（' + s.roots.length + '）', '点开看逐根');
-    rootsFold.foldBody.appendChild(el('p', 'muted small',
-      '驾驶舱同时看仓库根和每个版本集成目录 —— 切片在版本目录里冻结、过门禁、签字，就落在那个目录里。'));
-    rootsFold.foldBody.appendChild(table(
-      ['根', '切片数', '状态分布'],
-      s.roots.map(function (r) {
-        var dist = Object.keys(r.byState || {}).map(function (k) { return k + ' ' + r.byState[k]; }).join(' · ');
-        return {
-          cells: [rootName(r.scope, r.label), String(r.total), dist || '—']
-        };
-      })
-    ));
+    const rootsFold = collapsible(`扫描的根（${s.roots.length}）`, '点开看逐根');
+    rootsFold.foldBody.appendChild(
+      el(
+        'p',
+        'muted small',
+        '驾驶舱同时看仓库根和每个版本集成目录 —— 切片在版本目录里冻结、过门禁、签字，就落在那个目录里。',
+      ),
+    );
+    rootsFold.foldBody.appendChild(
+      table(
+        ['根', '切片数', '状态分布'],
+        s.roots.map((r) => {
+          var dist = Object.keys(r.byState || {})
+            .map((k) => `${k} ${r.byState[k]}`)
+            .join(' · ');
+          return {
+            cells: [rootName(r.scope, r.label), String(r.total), dist || '—'],
+          };
+        }),
+      ),
+    );
     target.appendChild(rootsFold);
   }
 
@@ -1911,18 +2102,25 @@ async function viewOverview(target) {
   // 直说「哪些是基线」而不是让人自己猜 —— 判据是内部的，
   // 人没有义务知道 `baseline` 字段缺失也算基线。
   if (base.total > 0) {
-    const baseFold = collapsible('基线切片（' + base.total + '）', '点开看清单');
-    baseFold.foldBody.appendChild(el('p', 'muted',
-      '这些切片描述的是接管项目时已有的现状，不改代码 —— 所以不计入上面的开发进度。'));
-    baseFold.foldBody.appendChild(table(
-      ['切片'],
-      (base.ids || []).map(function (id) {
-        return {
-          onClick: function () { showSliceDetail(id); },
-          cells: [id]
-        };
-      })
-    ));
+    const baseFold = collapsible(`基线切片（${base.total}）`, '点开看清单');
+    baseFold.foldBody.appendChild(
+      el(
+        'p',
+        'muted',
+        '这些切片描述的是接管项目时已有的现状，不改代码 —— 所以不计入上面的开发进度。',
+      ),
+    );
+    baseFold.foldBody.appendChild(
+      table(
+        ['切片'],
+        (base.ids || []).map((id) => ({
+          onClick: () => {
+            showSliceDetail(id);
+          },
+          cells: [id],
+        })),
+      ),
+    );
     target.appendChild(baseFold);
   }
 
@@ -1937,24 +2135,31 @@ async function viewOverview(target) {
   // 而「没有在跑」时它会显示成一行空提示。
   try {
     const all = await apiGet('/api/slices');
-    const runningRows = all.filter(function (x) { return x.state === 'running'; });
-    const runFold = collapsible('正在运行（' + runningRows.length + '）',
-      runningRows.length === 0 ? '没有正在跑的切片' : '点开看逐片进度');
+    const runningRows = all.filter((x) => x.state === 'running');
+    const runFold = collapsible(
+      `正在运行（${runningRows.length}）`,
+      runningRows.length === 0 ? '没有正在跑的切片' : '点开看逐片进度',
+    );
     if (runningRows.length === 0) {
       runFold.foldBody.appendChild(el('p', 'muted', '没有正在运行的切片。'));
     } else {
       runFold.open = true;
-      runFold.foldBody.appendChild(table(
-        ['切片', '活性', '进度', '最后活动'],
-        runningRows.map(function (x) {
-          var last = formatIdleMs(x.idleMs) + '没动静';
-          if (x.lastActivityAt) last = new Date(x.lastActivityAt).toLocaleTimeString() + ' · ' + last;
-          return {
-            onClick: function () { showSliceDetail(x.id, false, { scope: x.scope, label: x.label }); },
-            cells: [x.id, liveBadge(x), progressCell(x), last]
-          };
-        })
-      ));
+      runFold.foldBody.appendChild(
+        table(
+          ['切片', '活性', '进度', '最后活动'],
+          runningRows.map((x) => {
+            var last = `${formatIdleMs(x.idleMs)}没动静`;
+            if (x.lastActivityAt)
+              last = `${new Date(x.lastActivityAt).toLocaleTimeString()} · ${last}`;
+            return {
+              onClick: () => {
+                showSliceDetail(x.id, false, { scope: x.scope, label: x.label });
+              },
+              cells: [x.id, liveBadge(x), progressCell(x), last],
+            };
+          }),
+        ),
+      );
     }
     target.appendChild(runFold);
   } catch (err) {
@@ -1965,21 +2170,25 @@ async function viewOverview(target) {
   // ── 待签字（清单）────────────────────────────────────────────────
   //
   // 待签字数已经提到**卡片**里（「待签字 N」），这里只是逐片清单 → 折叠。
-  const signFold = collapsible('待签字（' + ((s.pendingSigns && s.pendingSigns.length) || 0) + '）',
-    (s.pendingSigns && s.pendingSigns.length) ? '点开看逐片' : '没有待签字的切片');
+  const signFold = collapsible(
+    `待签字（${s.pendingSigns?.length || 0}）`,
+    s.pendingSigns?.length ? '点开看逐片' : '没有待签字的切片',
+  );
   if (!s.pendingSigns || s.pendingSigns.length === 0) {
     signFold.foldBody.appendChild(el('p', 'muted', '没有待签字的切片。'));
   } else {
     signFold.open = true; // 待签字是**要人管的** —— 默认展开
-    signFold.foldBody.appendChild(table(
-      ['切片', '根', '请求时间'],
-      s.pendingSigns.map(function (p) {
-        return {
-          onClick: function () { showSliceDetail(p.sliceId, true, { scope: p.scope, label: p.label }); },
-          cells: [p.sliceId, rootName(p.scope, p.label), new Date(p.requestedAt).toLocaleString()]
-        };
-      })
-    ));
+    signFold.foldBody.appendChild(
+      table(
+        ['切片', '根', '请求时间'],
+        s.pendingSigns.map((p) => ({
+          onClick: () => {
+            showSliceDetail(p.sliceId, true, { scope: p.scope, label: p.label });
+          },
+          cells: [p.sliceId, rootName(p.scope, p.label), new Date(p.requestedAt).toLocaleString()],
+        })),
+      ),
+    );
   }
   target.appendChild(signFold);
 
@@ -1989,14 +2198,19 @@ async function viewOverview(target) {
   // 但停机是**人已被交还控制权**那刻最该看见的（core/pending 优先级 10），
   // 所以默认展开。
   if (s.stalledSlices && s.stalledSlices.length > 0) {
-    const stallFold = collapsible('停机（' + s.stalledSlices.length + '）', '点开看逐片');
+    const stallFold = collapsible(`停机（${s.stalledSlices.length}）`, '点开看逐片');
     stallFold.open = true;
-    stallFold.foldBody.appendChild(table(
-      ['切片', '分类'],
-      s.stalledSlices.map(function (x) {
-        return { onClick: function () { showSliceDetail(x.id); }, cells: [x.id, x.stallClass] };
-      })
-    ));
+    stallFold.foldBody.appendChild(
+      table(
+        ['切片', '分类'],
+        s.stalledSlices.map((x) => ({
+          onClick: () => {
+            showSliceDetail(x.id);
+          },
+          cells: [x.id, x.stallClass],
+        })),
+      ),
+    );
     target.appendChild(stallFold);
   }
 }
@@ -2018,12 +2232,12 @@ async function viewSlices(target) {
   const [slices, planCoverage, worktrees] = await Promise.all([
     apiGet('/api/slices'),
     // ADR-114：计划索引（id → {version, plannedState, ...}）—— 拿不到就不出「计划」列
-    apiGet('/api/plan-coverage').catch(function () { return null; }),
-    apiGet('/api/worktrees').catch(function () { return null; }),
+    apiGet('/api/plan-coverage').catch(() => null),
+    apiGet('/api/worktrees').catch(() => null),
   ]);
   var planIndex = planCoverage ? buildPlanIndex(planCoverage) : null;
   clear(target);
-  target.appendChild(el('h2', null, '全部切片（' + slices.length + '）'));
+  target.appendChild(el('h2', null, `全部切片（${slices.length}）`));
 
   // ── 执行目录脉络（多工作区进展）─────────────────────────────────
   //
@@ -2044,7 +2258,7 @@ async function viewSlices(target) {
   var byRoot = {};
   var rootOrder = [];
   for (const s of slices) {
-    var key = (s.scope || 'root') + '/' + (s.label || '');
+    const key = `${s.scope || 'root'}/${s.label || ''}`;
     if (!byRoot[key]) {
       byRoot[key] = { scope: s.scope || 'root', label: s.label || null, rows: [] };
       rootOrder.push(key);
@@ -2052,80 +2266,103 @@ async function viewSlices(target) {
     byRoot[key].rows.push(s);
   }
   // 仓库根排第一，版本目录按 label 排 —— 与服务端根发现顺序一致
-  rootOrder.sort(function (a, b) {
+  rootOrder.sort((a, b) => {
     var A = byRoot[a];
     var B = byRoot[b];
     if (A.scope !== B.scope) return A.scope === 'root' ? -1 : 1;
-    return String(A.label || '') < String(B.label || '') ? -1 : String(A.label || '') > String(B.label || '') ? 1 : 0;
+    return String(A.label || '') < String(B.label || '')
+      ? -1
+      : String(A.label || '') > String(B.label || '')
+        ? 1
+        : 0;
   });
 
   for (const key of rootOrder) {
     const group = byRoot[key];
     // 这一组里的开发 / 基线分开 —— 与全量口径同一套理由（基线不算进度）
-    var devSlices = group.rows.filter(function (s) { return s.kind !== 'baseline'; });
-    var baseSlices = group.rows.filter(function (s) { return s.kind === 'baseline'; });
+    const devSlices = group.rows.filter((s) => s.kind !== 'baseline');
+    const baseSlices = group.rows.filter((s) => s.kind === 'baseline');
 
-    target.appendChild(el('h2', null, rootName(group.scope, group.label) + '（' + group.rows.length + '）'));
+    target.appendChild(
+      el('h2', null, `${rootName(group.scope, group.label)}（${group.rows.length}）`),
+    );
     if (group.scope === 'version') {
-      target.appendChild(el('p', 'muted small',
-        '这个版本集成目录里有自己独立的 .zelto 状态 —— 在这里冻结、过门禁、签字的切片，都落在这个目录里。'));
+      target.appendChild(
+        el(
+          'p',
+          'muted small',
+          '这个版本集成目录里有自己独立的 .zelto 状态 —— 在这里冻结、过门禁、签字的切片，都落在这个目录里。',
+        ),
+      );
     }
 
     if (devSlices.length > 0) {
-      target.appendChild(el('h3', null, '开发切片（' + devSlices.length + '）'));
-      var devHeaders = ['切片', '标题', '状态'];
+      target.appendChild(el('h3', null, `开发切片（${devSlices.length}）`));
+      const devHeaders = ['切片', '标题', '状态'];
       if (planIndex) devHeaders.push('计划');
-      devHeaders.push('分支证据', '产物证据', '活性 / 进度', '追溯(需/契/测)', '写集', '运行', '花费', '更新');
-      target.appendChild(table(
-        devHeaders,
-        devSlices.map(function (s) {
-          var wd = '';
-          if (s.escalated) wd = ' 🚨已上报';
-          else if (s.recoveries > 0) wd = ' 自愈' + s.recoveries + '次';
-          var cells = [
-            s.id,
-            s.title,
-            stateBadge(s.state, s)
-          ];
-          if (planIndex) cells.push(planCell(planIndex, s.id));
-          cells.push(
-            branchCell(s),
-            artifactCell(planIndex, s.id),
-            livenessCell(s),
-            traceCounts(s.trace),
-            String(s.writeCount),
-            s.runCount === 0 ? '—' : (s.lastRunOk ? '✅ ' + s.runCount : '❌ ' + s.runCount) + wd,
-            costCell(s),
-            new Date(s.updatedAt).toLocaleString()
-          );
-          return {
-            onClick: function () { showSliceDetail(s.id, false, { scope: s.scope, label: s.label }); },
-            cells: cells
-          };
-        })
-      ));
+      devHeaders.push(
+        '分支证据',
+        '产物证据',
+        '活性 / 进度',
+        '追溯(需/契/测)',
+        '写集',
+        '运行',
+        '花费',
+        '更新',
+      );
+      target.appendChild(
+        table(
+          devHeaders,
+          devSlices.map((s) => {
+            var wd = '';
+            if (s.escalated) wd = ' 🚨已上报';
+            else if (s.recoveries > 0) wd = ` 自愈${s.recoveries}次`;
+            var cells = [s.id, s.title, stateBadge(s.state, s)];
+            if (planIndex) cells.push(planCell(planIndex, s.id));
+            cells.push(
+              branchCell(s),
+              artifactCell(planIndex, s.id),
+              livenessCell(s),
+              traceCounts(s.trace),
+              String(s.writeCount),
+              s.runCount === 0 ? '—' : (s.lastRunOk ? `✅ ${s.runCount}` : `❌ ${s.runCount}`) + wd,
+              costCell(s),
+              new Date(s.updatedAt).toLocaleString(),
+            );
+            return {
+              onClick: () => {
+                showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+              },
+              cells: cells,
+            };
+          }),
+        ),
+      );
     }
 
     if (baseSlices.length > 0) {
-      target.appendChild(el('h3', null, '基线切片（' + baseSlices.length + '）'));
-      target.appendChild(el('p', 'muted',
-        '描述接管项目时已有的现状，不改代码 —— 不计入开发进度。'));
-      target.appendChild(table(
-        ['切片', '标题', '状态', '追溯(需/契/测)', '写集', '更新'],
-        baseSlices.map(function (s) {
-          return {
-            onClick: function () { showSliceDetail(s.id, false, { scope: s.scope, label: s.label }); },
+      target.appendChild(el('h3', null, `基线切片（${baseSlices.length}）`));
+      target.appendChild(
+        el('p', 'muted', '描述接管项目时已有的现状，不改代码 —— 不计入开发进度。'),
+      );
+      target.appendChild(
+        table(
+          ['切片', '标题', '状态', '追溯(需/契/测)', '写集', '更新'],
+          baseSlices.map((s) => ({
+            onClick: () => {
+              showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+            },
             cells: [
               s.id,
               s.title,
               stateBadge(s.state, s),
               traceCounts(s.trace),
               String(s.writeCount),
-              new Date(s.updatedAt).toLocaleString()
-            ]
-          };
-        })
-      ));
+              new Date(s.updatedAt).toLocaleString(),
+            ],
+          })),
+        ),
+      );
     }
   }
 }
@@ -2145,11 +2382,11 @@ function livenessCell(s) {
     // 它不是「没在运行」这么简单，而是「上次跑挂了、等人处理」。
     // 只显示「—」会让人误以为这片还没跑过（实测 2026-11-26）。
     if (s.stalled) {
-      var warn = el('span', 'badge live-stale', '停机');
-      warn.title = (s.stallClass || '原因未分类') + ' —— 可重跑 / 续跑';
+      const warn = el('span', 'badge live-stale', '停机');
+      warn.title = `${s.stallClass || '原因未分类'} —— 可重跑 / 续跑`;
       box.appendChild(warn);
       if (s.lastRunOk === false && typeof s.runCount === 'number') {
-        box.appendChild(el('div', 'muted small', '上次运行失败（共 ' + s.runCount + ' 次）'));
+        box.appendChild(el('div', 'muted small', `上次运行失败（共 ${s.runCount} 次）`));
       }
       return box;
     }
@@ -2158,8 +2395,8 @@ function livenessCell(s) {
   }
   box.appendChild(liveBadge(s));
   var parts = [];
-  if (typeof s.idleMs === 'number') parts.push(formatIdleMs(s.idleMs) + '没动静');
-  if (s.lastActivityAt) parts.push('最后活动 ' + new Date(s.lastActivityAt).toLocaleString());
+  if (typeof s.idleMs === 'number') parts.push(`${formatIdleMs(s.idleMs)}没动静`);
+  if (s.lastActivityAt) parts.push(`最后活动 ${new Date(s.lastActivityAt).toLocaleString()}`);
   if (parts.length > 0) {
     box.appendChild(el('div', 'muted small', parts.join(' · ')));
   } else if (s.liveReason) {
@@ -2206,14 +2443,14 @@ function costCell(s) {
  * 但**明细是可查的**：点进详情页看完整追溯链。
  */
 function traceCounts(trace) {
-  const c = (trace && trace.counts) || { requirements: 0, contracts: 0, tests: 0 };
-  return c.requirements + '/' + c.contracts + '/' + c.tests;
+  const c = trace?.counts || { requirements: 0, contracts: 0, tests: 0 };
+  return `${c.requirements}/${c.contracts}/${c.tests}`;
 }
 
 /** 金额格式化 —— 保留 4 位小数（成本通常很小）。 */
 function formatUsd(v) {
-  if (typeof v !== 'number' || !isFinite(v)) return '—';
-  return '$' + v.toFixed(4);
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `$${v.toFixed(4)}`;
 }
 
 // ── 度量 / 停机 / 策略 / 预算 / 全链 ────────────────────────────────────
@@ -2229,9 +2466,18 @@ async function viewMetrics(target) {
   const m = await apiGet('/api/metrics');
   clear(target);
   target.appendChild(el('h2', null, '度量'));
-  target.appendChild(el('p', 'muted',
-    '切片 ' + m.sliceCount + ' 片 · 事件 ' + m.eventCount + ' 条 · 生成于 ' +
-    new Date(m.generatedAt).toLocaleString()));
+  target.appendChild(
+    el(
+      'p',
+      'muted',
+      '切片 ' +
+        m.sliceCount +
+        ' 片 · 事件 ' +
+        m.eventCount +
+        ' 条 · 生成于 ' +
+        new Date(m.generatedAt).toLocaleString(),
+    ),
+  );
 
   const metrics = m.metrics || [];
   if (metrics.length === 0) {
@@ -2247,65 +2493,69 @@ async function viewMetrics(target) {
   }
   for (const name of Object.keys(byName)) {
     target.appendChild(el('h2', null, name));
-    target.appendChild(table(
-      ['切片', '值', '单位', '时间'],
-      byName[name].map(function (x) {
-        return {
-          onClick: function () { showSliceDetail(x.sliceId); },
+    target.appendChild(
+      table(
+        ['切片', '值', '单位', '时间'],
+        byName[name].map((x) => ({
+          onClick: () => {
+            showSliceDetail(x.sliceId);
+          },
           cells: [
             x.sliceId,
             formatMetricValue(x.value, x.unit),
             x.unit || '—',
-            new Date(x.timestamp).toLocaleString()
-          ]
-        };
-      })
-    ));
+            new Date(x.timestamp).toLocaleString(),
+          ],
+        })),
+      ),
+    );
   }
 }
 
 /** 度量值的显示 —— 比率转百分比，时间转可读时长。 */
 function formatMetricValue(value, unit) {
   if (typeof value !== 'number') return String(value);
-  if (unit === 'ratio') return (value * 100).toFixed(1) + '%';
+  if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`;
   if (unit === 'seconds') return formatDuration(value);
   return String(value);
 }
 
 /** 秒 → 人看得懂的时长。 */
 function formatDuration(seconds) {
-  if (typeof seconds !== 'number' || !isFinite(seconds)) return '—';
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '—';
   const s = Math.round(seconds);
-  if (s < 60) return s + ' 秒';
-  if (s < 3600) return Math.round(s / 60) + ' 分 ' + (s % 60) + ' 秒';
+  if (s < 60) return `${s} 秒`;
+  if (s < 3600) return `${Math.round(s / 60)} 分 ${s % 60} 秒`;
   const h = Math.floor(s / 3600);
   const m = Math.round((s % 3600) / 60);
-  return h + ' 小时 ' + m + ' 分';
+  return `${h} 小时 ${m} 分`;
 }
 
 async function viewStalls(target) {
   const stalls = await apiGet('/api/stalls');
   clear(target);
-  target.appendChild(el('h2', null, '停机（' + stalls.length + '）'));
+  target.appendChild(el('h2', null, `停机（${stalls.length}）`));
   if (stalls.length === 0) {
     target.appendChild(el('p', 'muted', '没有停机的切片。'));
     return;
   }
-  target.appendChild(table(
-    ['切片', '标题', '分类', '状态', '更新'],
-    stalls.map(function (x) {
-      return {
-        onClick: function () { showSliceDetail(x.id); },
+  target.appendChild(
+    table(
+      ['切片', '标题', '分类', '状态', '更新'],
+      stalls.map((x) => ({
+        onClick: () => {
+          showSliceDetail(x.id);
+        },
         cells: [
           x.id,
           x.title,
           x.stallClass || '—',
           stateBadge(x.state),
-          new Date(x.updatedAt).toLocaleString()
-        ]
-      };
-    })
-  ));
+          new Date(x.updatedAt).toLocaleString(),
+        ],
+      })),
+    ),
+  );
 }
 
 async function viewPolicy(target) {
@@ -2318,36 +2568,30 @@ async function viewPolicy(target) {
     return;
   }
 
-  target.appendChild(el('h2', null, '策略规则（' + p.rules.length + '）'));
-  target.appendChild(el('p', 'muted', '来源：' + p.path + ' · 版本 ' + p.version));
+  target.appendChild(el('h2', null, `策略规则（${p.rules.length}）`));
+  target.appendChild(el('p', 'muted', `来源：${p.path} · 版本 ${p.version}`));
   if (p.rules.length === 0) {
     target.appendChild(el('p', 'muted', '策略里没有规则。'));
   } else {
-    target.appendChild(table(
-      ['id', '动作', '匹配路径', '操作', '依据'],
-      p.rules.map(function (r) {
-        return {
-          cells: [
-            r.id,
-            r.action,
-            (r.match && r.match.path) || '—',
-            (r.match && r.match.operation) || '—',
-            r.basis || '—'
-          ]
-        };
-      })
-    ));
+    target.appendChild(
+      table(
+        ['id', '动作', '匹配路径', '操作', '依据'],
+        p.rules.map((r) => ({
+          cells: [r.id, r.action, r.match?.path || '—', r.match?.operation || '—', r.basis || '—'],
+        })),
+      ),
+    );
   }
 
   // arch: 段也是策略的一部分 —— 只给 rules 会让人以为策略只有一条规则
   if (p.arch && p.arch.length > 0) {
-    target.appendChild(el('h2', null, '架构护栏（' + p.arch.length + '）'));
-    target.appendChild(table(
-      ['种类', '动作', '依据'],
-      p.arch.map(function (a) {
-        return { cells: [a.kind, a.action, a.basis || '—'] };
-      })
-    ));
+    target.appendChild(el('h2', null, `架构护栏（${p.arch.length}）`));
+    target.appendChild(
+      table(
+        ['种类', '动作', '依据'],
+        p.arch.map((a) => ({ cells: [a.kind, a.action, a.basis || '—'] })),
+      ),
+    );
   }
 }
 
@@ -2357,7 +2601,7 @@ async function viewBudget(target) {
   target.appendChild(el('h2', null, '预算'));
 
   const dl = el('dl', 'kv');
-  const kv = function (k, v) {
+  const kv = (k, v) => {
     dl.appendChild(el('dt', null, k));
     const dd = el('dd');
     setValue(dd, v);
@@ -2368,21 +2612,23 @@ async function viewBudget(target) {
   if (b.exhausted) {
     kv('状态', el('span', 'notice bad', '已超支'));
   } else if (typeof b.spendRatio === 'number') {
-    kv('占比', Math.round(b.spendRatio * 100) + '%');
+    kv('占比', `${Math.round(b.spendRatio * 100)}%`);
   }
   target.appendChild(dl);
 
   if (b.topSpenders && b.topSpenders.length > 0) {
     target.appendChild(el('h2', null, '花费最高的切片'));
-    target.appendChild(table(
-      ['切片', '标题', '花费'],
-      b.topSpenders.map(function (x) {
-        return {
-          onClick: function () { showSliceDetail(x.id); },
-          cells: [x.id, x.title, formatUsd(x.spentUsd)]
-        };
-      })
-    ));
+    target.appendChild(
+      table(
+        ['切片', '标题', '花费'],
+        b.topSpenders.map((x) => ({
+          onClick: () => {
+            showSliceDetail(x.id);
+          },
+          cells: [x.id, x.title, formatUsd(x.spentUsd)],
+        })),
+      ),
+    );
   }
 }
 
@@ -2397,7 +2643,7 @@ async function viewPipeline(target) {
     ['设计', p.designs],
     ['计划', p.plans],
     ['版本', p.versions],
-    ['切片', p.slices]
+    ['切片', p.slices],
   ];
   const cards = el('div', 'cards');
   for (const pair of stages) {
@@ -2409,39 +2655,41 @@ async function viewPipeline(target) {
   target.appendChild(cards);
 
   // 各版本的切片归属
-  const byVersion = (p.slices && p.slices.byVersion) || {};
+  const byVersion = p.slices?.byVersion || {};
   const versionKeys = Object.keys(byVersion);
   if (versionKeys.length > 0) {
     target.appendChild(el('h2', null, '切片的版本归属'));
-    target.appendChild(table(
-      ['版本', '切片数'],
-      versionKeys.map(function (k) {
-        return { cells: [k, String(byVersion[k])] };
-      })
-    ));
+    target.appendChild(
+      table(
+        ['版本', '切片数'],
+        versionKeys.map((k) => ({ cells: [k, String(byVersion[k])] })),
+      ),
+    );
   }
 
   // 不属于任何版本的切片 —— 直说，别让人以为漏了
-  const unassigned = (p.slices && p.slices.unassigned) || [];
+  const unassigned = p.slices?.unassigned || [];
   if (unassigned.length > 0) {
-    target.appendChild(el('h2', null, '未归属版本（' + unassigned.length + '）'));
+    target.appendChild(el('h2', null, `未归属版本（${unassigned.length}）`));
     target.appendChild(el('p', 'muted', '这些切片没进任何版本计划，也不是版本切片。'));
-    target.appendChild(table(
-      ['切片'],
-      unassigned.map(function (id) {
-        return {
-          onClick: function () { showSliceDetail(id); },
-          cells: [id]
-        };
-      })
-    ));
+    target.appendChild(
+      table(
+        ['切片'],
+        unassigned.map((id) => ({
+          onClick: () => {
+            showSliceDetail(id);
+          },
+          cells: [id],
+        })),
+      ),
+    );
   }
 }
 
 async function viewSigns(target) {
   const reqs = await apiGet('/api/sign-requests?status=pending');
   clear(target);
-  target.appendChild(el('h2', null, '待签字（' + reqs.length + '）'));
+  target.appendChild(el('h2', null, `待签字（${reqs.length}）`));
   if (reqs.length === 0) {
     target.appendChild(el('p', 'muted', '没有待签字的切片。'));
     return;
@@ -2449,44 +2697,55 @@ async function viewSigns(target) {
   for (const r of reqs) {
     target.appendChild(el('h2', null, r.sliceId));
     // ADR-112：签字请求在哪个根，就去哪个根的详情页签 —— 不靠 id 猜
-    target.appendChild(el('p', 'muted small', '所在根：' + rootName(r.scope, r.label)));
+    target.appendChild(el('p', 'muted small', `所在根：${rootName(r.scope, r.label)}`));
     const btn = el('button', 'btn ok', '查看并签字');
-    btn.addEventListener('click', function () {
+    btn.addEventListener('click', () => {
       showSliceDetail(r.sliceId, true, { scope: r.scope, label: r.label });
-    });    target.appendChild(btn);
+    });
+    target.appendChild(btn);
   }
 }
 
 async function viewEvents(target) {
   const events = await apiGet('/api/events?limit=200');
   clear(target);
-  target.appendChild(el('h2', null, '最近事件（' + events.length + '）'));
+  target.appendChild(el('h2', null, `最近事件（${events.length}）`));
 
   // 去重说明必须写出来：服务端把「相邻的完全重复」折叠成一条（带次数），
   // 人得知道这一行代表 N 条，否则会以为事件真的只有这么少。
-  const collapsed = events.filter(function (e) { return (e.count || 1) > 1; });
+  const collapsed = events.filter((e) => (e.count || 1) > 1);
   if (collapsed.length > 0) {
-    target.appendChild(el('p', 'muted small',
-      '相同事件已折叠：一行代表 N 条连续的完全重复（展开看次数）。共折叠 ' +
-      collapsed.reduce(function (n, e) { return n + ((e.count || 1) - 1); }, 0) + ' 条。'));
+    target.appendChild(
+      el(
+        'p',
+        'muted small',
+        '相同事件已折叠：一行代表 N 条连续的完全重复（展开看次数）。共折叠 ' +
+          collapsed.reduce((n, e) => n + ((e.count || 1) - 1), 0) +
+          ' 条。',
+      ),
+    );
   }
 
-  target.appendChild(table(
-    ['时间', '切片', '类型', '操作者', '次数'],
-    events.map(function (e) {
-      var count = e.count || 1;
-      return {
-        onClick: function () { showSliceDetail(e.slice); },
-        cells: [
-          new Date(e.ts).toLocaleString(),
-          e.slice,
-          e.type,
-          e.actor,
-          count > 1 ? el('span', 'badge live-stale', '×' + count) : el('span', 'muted', '1')
-        ]
-      };
-    })
-  ));
+  target.appendChild(
+    table(
+      ['时间', '切片', '类型', '操作者', '次数'],
+      events.map((e) => {
+        var count = e.count || 1;
+        return {
+          onClick: () => {
+            showSliceDetail(e.slice);
+          },
+          cells: [
+            new Date(e.ts).toLocaleString(),
+            e.slice,
+            e.type,
+            e.actor,
+            count > 1 ? el('span', 'badge live-stale', `×${count}`) : el('span', 'muted', '1'),
+          ],
+        };
+      }),
+    ),
+  );
 }
 
 async function showSliceDetail(id, forSign, loc) {
@@ -2494,15 +2753,20 @@ async function showSliceDetail(id, forSign, loc) {
   // 领一个代号，把正在飞的 render 作废（否则详情页画完了，
   // 又被一个慢的列表渲染盖掉）。
   const myToken = ++renderToken;
-  const isCurrent = function () { return myToken === renderToken; };
+  const isCurrent = () => myToken === renderToken;
 
   clear(main);
   inDetail = true;
   currentSliceId = id;
   // ADR-112：记住这个详情页看的是哪个根 —— 轮询、签字、门禁都落回同一个根
-  currentLocation = loc && loc.scope ? { scope: loc.scope, label: loc.label || null } : { scope: 'root', label: null };
+  currentLocation = loc?.scope
+    ? { scope: loc.scope, label: loc.label || null }
+    : { scope: 'root', label: null };
   const back = el('button', 'back', '← 返回');
-  back.addEventListener('click', function () { stopDetailPolling(); render(currentView); });
+  back.addEventListener('click', () => {
+    stopDetailPolling();
+    render(currentView);
+  });
   main.appendChild(back);
 
   let d;
@@ -2512,16 +2776,16 @@ async function showSliceDetail(id, forSign, loc) {
   //
   // 计划索引拿不到就**不显示那一行**（不编）—— 与原来的 try/catch 同语义。
   const [detailResult, planCoverage] = await Promise.all([
-    apiGet('/api/slices/' + encodeURIComponent(id) + locQuery(currentLocation))
-      .then(function (v) { return { ok: true, v: v }; })
-      .catch(function (err) { return { ok: false, err: err }; }),
+    apiGet(`/api/slices/${encodeURIComponent(id)}${locQuery(currentLocation)}`)
+      .then((v) => ({ ok: true, v: v }))
+      .catch((err) => ({ ok: false, err: err })),
     apiGet('/api/plan-coverage')
-      .then(function (v) { return v; })
-      .catch(function () { return null; }),
+      .then((v) => v)
+      .catch(() => null),
   ]);
   if (!detailResult.ok) {
     if (!isCurrent()) return;
-    main.appendChild(el('p', 'notice bad', '加载失败：' + friendlyError(detailResult.err)));
+    main.appendChild(el('p', 'notice bad', `加载失败：${friendlyError(detailResult.err)}`));
     if (isConnectionError(detailResult.err)) noteDisconnected(detailResult.err);
     return;
   }
@@ -2529,7 +2793,7 @@ async function showSliceDetail(id, forSign, loc) {
   if (!isCurrent()) return;
   d = detailResult.v;
   const slice = d.slice;
-  main.appendChild(el('h2', null, id + ' — ' + slice.title));
+  main.appendChild(el('h2', null, `${id} — ${slice.title}`));
 
   // ADR-126：产物证据需要计划索引（所属版本分支从计划来）——
   // 拿不到就不显示这一行（不编）。
@@ -2537,45 +2801,70 @@ async function showSliceDetail(id, forSign, loc) {
     planIndexForDetail = buildPlanIndex(planCoverage);
   }
   // ADR-112：说清这片看的是哪个根 —— 同一个 id 可能在好几个根里都有副本
-  if (d.summary && d.summary.scope) {
-    const roots = (d.summary.roots || []).map(function (r) {
-      return r === 'root' ? '仓库根' : '版本目录 ' + r;
-    }).join('、');
-    main.appendChild(el('p', 'muted small',
-      '所在根：' + rootName(d.summary.scope, d.summary.label) +
-      (roots ? ' · 这片在以下根有记录：' + roots : '')));
+  if (d.summary?.scope) {
+    const roots = (d.summary.roots || [])
+      .map((r) => (r === 'root' ? '仓库根' : `版本目录 ${r}`))
+      .join('、');
+    main.appendChild(
+      el(
+        'p',
+        'muted small',
+        '所在根：' +
+          rootName(d.summary.scope, d.summary.label) +
+          (roots ? ` · 这片在以下根有记录：${roots}` : ''),
+      ),
+    );
   }
 
   // ADR-114：分支证据 —— 「completed」是不是在版本分支里完成的
   if (d.summary) {
-    var bLine = el('p', 'small');
+    const bLine = el('p', 'small');
     bLine.appendChild(el('span', null, '分支证据：'));
     bLine.appendChild(branchCell(d.summary));
     if (d.summary.onBranch === false) {
-      bLine.appendChild(el('span', 'muted small',
-        ' 状态文件 .zelto/slices/' + id + '.json 未提交进所属分支（.zelto/ 在 .gitignore 里）'
-        + ' —— 这项恒为「仅在盘上」不是缺陷；产物证据见下一行。'));
+      bLine.appendChild(
+        el(
+          'span',
+          'muted small',
+          ' 状态文件 .zelto/slices/' +
+            id +
+            '.json 未提交进所属分支（.zelto/ 在 .gitignore 里）' +
+            ' —— 这项恒为「仅在盘上」不是缺陷；产物证据见下一行。',
+        ),
+      );
     }
     main.appendChild(bLine);
   }
 
   // ADR-126：产物证据 —— 这一片的产物在所属版本分支上吗
-  if (planIndexForDetail && planIndexForDetail[id]) {
-    var aLine = el('p', 'small');
+  if (planIndexForDetail?.[id]) {
+    const aLine = el('p', 'small');
     aLine.appendChild(el('span', null, '产物证据：'));
     aLine.appendChild(artifactCell(planIndexForDetail, id));
-    var pa = planIndexForDetail[id];
+    const pa = planIndexForDetail[id];
     if (pa.artifactOnBranch === false) {
-      aLine.appendChild(el('span', 'muted small',
-        pa.artifactOnAncestor === true
-          ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上'
-            + (pa.artifactAncestorCommit ? '（提交 ' + pa.artifactAncestorCommit + '）' : '')
-            + ' —— 已随栈进入本版。'
-          : ' 所属版本分支（' + (pa.versionBranch || '?') + '）和它的祖先分支上都没有这一片的 Refs-Slice 提交'
-            + ' —— 可能合到了别的分支（归属错位），也可能还没合。'));
+      aLine.appendChild(
+        el(
+          'span',
+          'muted small',
+          pa.artifactOnAncestor === true
+            ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
+                (pa.artifactAncestorCommit ? `（提交 ${pa.artifactAncestorCommit}）` : '') +
+                ' —— 已随栈进入本版。'
+            : ' 所属版本分支（' +
+                (pa.versionBranch || '?') +
+                '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
+                ' —— 可能合到了别的分支（归属错位），也可能还没合。',
+        ),
+      );
     } else if (pa.artifactOnBranch === true && pa.artifactCommit) {
-      aLine.appendChild(el('span', 'muted small',
-        ' ' + pa.artifactCommit + (pa.artifactSubject ? ' ' + pa.artifactSubject : '')));
+      aLine.appendChild(
+        el(
+          'span',
+          'muted small',
+          ` ${pa.artifactCommit}${pa.artifactSubject ? ` ${pa.artifactSubject}` : ''}`,
+        ),
+      );
     }
     main.appendChild(aLine);
   }
@@ -2606,15 +2895,15 @@ async function showSliceDetail(id, forSign, loc) {
   startDetailPolling(id, liveBox);
 
   const dl = el('dl', 'kv');
-  const kv = function (k, v) {
+  const kv = (k, v) => {
     dl.appendChild(el('dt', null, k));
     const dd = el('dd');
     setValue(dd, v);
     dl.appendChild(dd);
   };
   kv('类型', slice.type || '—');
-  kv('写集', String((slice.writes || []).length) + ' 项');
-  kv('运行', String((slice.runs || []).length) + ' 次');
+  kv('写集', `${String((slice.writes || []).length)} 项`);
+  kv('运行', `${String((slice.runs || []).length)} 次`);
   kv('创建', new Date(slice.createdAt).toLocaleString());
   kv('更新', new Date(slice.updatedAt).toLocaleString());
   main.appendChild(dl);
@@ -2629,10 +2918,10 @@ async function showSliceDetail(id, forSign, loc) {
   try {
     // ADR-112：提问在仓库根的问题 store 里读 —— 不按切片根路由，
     // 版本目录里的提问暂不在驾驶舱归集（见 ADR-112 边界）。
-    const pending = await apiGet('/api/questions?status=pending&slice=' + encodeURIComponent(id));
+    const pending = await apiGet(`/api/questions?status=pending&slice=${encodeURIComponent(id)}`);
     if (!isCurrent()) return;
     if (pending && pending.length > 0) {
-      main.appendChild(el('h2', null, 'agent 在问你（' + pending.length + '）'));
+      main.appendChild(el('h2', null, `agent 在问你（${pending.length}）`));
       for (const q of pending) {
         main.appendChild(renderQuestionBox(id, q));
       }
@@ -2644,9 +2933,9 @@ async function showSliceDetail(id, forSign, loc) {
 
   // ── 签字前确认项 ────────────────────────────────────────────────────
   main.appendChild(el('h2', null, '签字前请确认四件事'));
-  const allOk = d.checks.every(function (c) { return c.ok; });
+  const allOk = d.checks.every((c) => c.ok);
   for (const c of d.checks) {
-    const row = el('div', 'check ' + (c.ok ? 'ok' : 'no'));
+    const row = el('div', `check ${c.ok ? 'ok' : 'no'}`);
     row.appendChild(el('span', 'mark', c.ok ? '✓' : '✗'));
     row.appendChild(el('span', 'label', c.label));
     row.appendChild(el('span', 'ev', c.evidence));
@@ -2663,7 +2952,7 @@ async function showSliceDetail(id, forSign, loc) {
   // 人签字时要回答的是「这个改动该不该签」，
   // 而「改了 3 个文件 +120 -10」回答不了这个问题 ——
   // 「哪些文件」才回答得了（ADR-072 §5.2）。
-  renderDiffSection(main, d.facts && d.facts.diff);
+  renderDiffSection(main, d.facts?.diff);
 
   // ── 签字 ────────────────────────────────────────────────────────────
   if (forSign) {
@@ -2676,7 +2965,9 @@ async function showSliceDetail(id, forSign, loc) {
     // 把这四项传给服务端 —— 当「人确认过了」的凭据。
     // 服务端不信任内容（自己重算），但「有没有带」是信号：
     // 没带就说明人没在页面上看过这四项（ADR-072 §5.2）。
-    btn.addEventListener('click', function () { doApprove(id, btn, d.checks); });
+    btn.addEventListener('click', () => {
+      doApprove(id, btn, d.checks);
+    });
     main.appendChild(btn);
 
     // ADR-084：**拒签** —— 驾驶舱要能拒签，否则只能签不能拒，
@@ -2685,7 +2976,9 @@ async function showSliceDetail(id, forSign, loc) {
     // 注意它**不受确认项的约束**：确认项是「批准前要核对的四件事」，
     // 拒签是「不批准」—— 没有要核对的东西。
     const rejBtn = el('button', 'btn bad', '拒签');
-    rejBtn.addEventListener('click', function () { doReject(id, rejBtn); });
+    rejBtn.addEventListener('click', () => {
+      doReject(id, rejBtn);
+    });
     main.appendChild(rejBtn);
 
     // ADR-094 §5.1：**退回重跑 / 退回上游** —— 「不批准」还有两档，
@@ -2699,11 +2992,15 @@ async function showSliceDetail(id, forSign, loc) {
     // **意见是强制的**（服务端也强制）：不给意见就让人重跑
     // = 人自己也不清楚要改什么，重跑必然白跑。
     const revBtn = el('button', 'btn warn', '退回重跑…');
-    revBtn.addEventListener('click', function () { doSendBack(id, revBtn, 'revise', '退回重跑'); });
+    revBtn.addEventListener('click', () => {
+      doSendBack(id, revBtn, 'revise', '退回重跑');
+    });
     main.appendChild(revBtn);
 
     const retBtn = el('button', 'btn warn', '退回上游…');
-    retBtn.addEventListener('click', function () { doSendBack(id, retBtn, 'return', '退回上游'); });
+    retBtn.addEventListener('click', () => {
+      doSendBack(id, retBtn, 'return', '退回上游');
+    });
     main.appendChild(retBtn);
   }
 
@@ -2711,7 +3008,7 @@ async function showSliceDetail(id, forSign, loc) {
   main.appendChild(el('h2', null, '追溯链'));
   const trace = d.trace || { requirements: [], contracts: [], tests: [] };
   const tdl = el('dl', 'kv');
-  const tk = function (k, list) {
+  const tk = (k, list) => {
     tdl.appendChild(el('dt', null, k));
     const dd = el('dd');
     if (!list || list.length === 0) dd.appendChild(el('span', 'muted', '（空）'));
@@ -2726,23 +3023,25 @@ async function showSliceDetail(id, forSign, loc) {
   // ── 写集 ────────────────────────────────────────────────────────────
   main.appendChild(el('h2', null, '写集'));
   const wdiv = el('div');
-  for (const w of (d.writes || [])) wdiv.appendChild(el('span', 'tag', w));
+  for (const w of d.writes || []) wdiv.appendChild(el('span', 'tag', w));
   if ((d.writes || []).length === 0) wdiv.appendChild(el('span', 'muted', '（空）'));
   main.appendChild(wdiv);
 
   // ── 事件 ────────────────────────────────────────────────────────────
   main.appendChild(el('h2', null, '事件'));
   try {
-    const events = await apiGet('/api/slices/' + encodeURIComponent(id) + '/events?limit=100' + locQuery(currentLocation));
+    const events = await apiGet(
+      `/api/slices/${encodeURIComponent(id)}/events?limit=100${locQuery(currentLocation)}`,
+    );
     if (!isCurrent()) return;
-    main.appendChild(table(
-      ['时间', '类型', '操作者'],
-      events.map(function (e) {
-        return { cells: [new Date(e.ts).toLocaleString(), e.type, e.actor] };
-      })
-    ));
+    main.appendChild(
+      table(
+        ['时间', '类型', '操作者'],
+        events.map((e) => ({ cells: [new Date(e.ts).toLocaleString(), e.type, e.actor] })),
+      ),
+    );
   } catch (err) {
-    main.appendChild(el('p', 'muted', '事件加载失败：' + err.message));
+    main.appendChild(el('p', 'muted', `事件加载失败：${err.message}`));
   }
 
   // ── 审计 ────────────────────────────────────────────────────────────
@@ -2752,28 +3051,25 @@ async function showSliceDetail(id, forSign, loc) {
   // 端点实现了却没人用，等于没实现（ADR-010 §5.4 详情页的「📋 审计」按钮）。
   main.appendChild(el('h2', null, '审计'));
   try {
-    const audit = await apiGet('/api/slices/' + encodeURIComponent(id) + '/audit' + locQuery(currentLocation));
+    const audit = await apiGet(
+      `/api/slices/${encodeURIComponent(id)}/audit${locQuery(currentLocation)}`,
+    );
     if (!isCurrent()) return;
-    const entries = (audit && audit.entries) || [];
+    const entries = audit?.entries || [];
     if (entries.length === 0) {
       main.appendChild(el('p', 'muted', '没有审计记录。'));
     } else {
-      main.appendChild(table(
-        ['序号', '时间', '事件', '摘要'],
-        entries.map(function (e) {
-          return {
-            cells: [
-              String(e.seq),
-              new Date(e.timestamp).toLocaleString(),
-              e.eventType,
-              e.summary
-            ]
-          };
-        })
-      ));
+      main.appendChild(
+        table(
+          ['序号', '时间', '事件', '摘要'],
+          entries.map((e) => ({
+            cells: [String(e.seq), new Date(e.timestamp).toLocaleString(), e.eventType, e.summary],
+          })),
+        ),
+      );
     }
   } catch (err) {
-    main.appendChild(el('p', 'muted', '审计加载失败：' + friendlyError(err)));
+    main.appendChild(el('p', 'muted', `审计加载失败：${friendlyError(err)}`));
   }
 }
 
@@ -2782,8 +3078,8 @@ async function doApprove(sliceId, btn, checks) {
   btn.textContent = '签字中…';
 
   // 先找这条切片的 pending 签字请求 —— ADR-112：只在该切片所在的根里找
-  const reqs = await apiGet('/api/sign-requests?status=pending' + locQuery(currentLocation));
-  const req = reqs.find(function (r) { return r.sliceId === sliceId; });
+  const reqs = await apiGet(`/api/sign-requests?status=pending${locQuery(currentLocation)}`);
+  const req = reqs.find((r) => r.sliceId === sliceId);
   if (!req) {
     // 用**横幅**而不是往主区域里 append —— 主区域每 5 秒被轮询清空一次，
     // 提示插进去活不过一轮（人点了「确认签字」，什么都没看到）。
@@ -2798,10 +3094,10 @@ async function doApprove(sliceId, btn, checks) {
   // 必须带上四项确认项 —— 服务端拿它当「人确认过了」的凭据。
   // 服务端不信任内容（自己重算一遍），但「有没有带」本身是信号。
   const res = await apiPost(
-    '/api/sign-requests/' + encodeURIComponent(req.id) + '/approve',
-    Object.assign({ checks: checks || [] }, locBody(currentLocation))
+    `/api/sign-requests/${encodeURIComponent(req.id)}/approve`,
+    Object.assign({ checks: checks || [] }, locBody(currentLocation)),
   );
-  if (res.ok && res.body && res.body.ok) {
+  if (res.ok && res.body?.ok) {
     // 提示必须在视图切换**之后**追加 —— 切换会 clear(main)，
     // 追加在前面的话提示会被一起清掉，人点了按钮却什么都没看到
     // （实测：签字成功了，但「已签字」的提示一闪就没）。
@@ -2813,8 +3109,8 @@ async function doApprove(sliceId, btn, checks) {
     showBanner('notice', res.body.nextStep);
     return;
   }
-  const msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
-  showBanner('notice bad', '签字被拒绝：' + msg);
+  const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
+  showBanner('notice bad', `签字被拒绝：${msg}`);
   btn.disabled = false;
   btn.textContent = '确认签字';
 }
@@ -2834,8 +3130,8 @@ async function doReject(sliceId, btn) {
   btn.disabled = true;
   btn.textContent = '拒签中…';
 
-  const reqs = await apiGet('/api/sign-requests?status=pending' + locQuery(currentLocation));
-  const req = reqs.find(function (r) { return r.sliceId === sliceId; });
+  const reqs = await apiGet(`/api/sign-requests?status=pending${locQuery(currentLocation)}`);
+  const req = reqs.find((r) => r.sliceId === sliceId);
   if (!req) {
     showBanner('notice bad', '找不到这条切片的待签字请求。');
     btn.disabled = false;
@@ -2845,16 +3141,16 @@ async function doReject(sliceId, btn) {
 
   const comment = window.prompt('拒签理由（可留空）：') || null;
   const res = await apiPost(
-    '/api/sign-requests/' + encodeURIComponent(req.id) + '/reject',
-    Object.assign({ comment: comment }, locBody(currentLocation))
+    `/api/sign-requests/${encodeURIComponent(req.id)}/reject`,
+    Object.assign({ comment: comment }, locBody(currentLocation)),
   );
-  if (res.ok && res.body && res.body.ok) {
+  if (res.ok && res.body?.ok) {
     await render('signs');
-    showBanner('notice ok', '⛔ 已拒签' + (comment ? '：' + comment : '。'));
+    showBanner('notice ok', `⛔ 已拒签${comment ? `：${comment}` : '。'}`);
     return;
   }
-  const msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
-  showBanner('notice bad', '拒签失败：' + msg);
+  const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
+  showBanner('notice bad', `拒签失败：${msg}`);
   btn.disabled = false;
   btn.textContent = '拒签';
 }
@@ -2883,38 +3179,39 @@ async function doReject(sliceId, btn) {
  * @param mode 'revise' = 退回重跑；'return' = 退回上游
  */
 async function doSendBack(sliceId, btn, mode, label) {
-  const reqs = await apiGet('/api/sign-requests?status=pending' + locQuery(currentLocation));
-  let req = reqs.find(function (r) { return r.sliceId === sliceId; });
+  const reqs = await apiGet(`/api/sign-requests?status=pending${locQuery(currentLocation)}`);
+  let req = reqs.find((r) => r.sliceId === sliceId);
   if (!req) {
     // 已批准也能退（ADR-094 D11）—— 「签了字又发现方向不对」才是最该退的。
-    const approved = await apiGet('/api/sign-requests?status=approved' + locQuery(currentLocation));
-    req = approved.find(function (r) { return r.sliceId === sliceId; });
+    const approved = await apiGet(`/api/sign-requests?status=approved${locQuery(currentLocation)}`);
+    req = approved.find((r) => r.sliceId === sliceId);
   }
   if (!req) {
     showBanner('notice bad', '找不到这条切片的可退签字请求（待签或已批准都没有）。');
     return;
   }
 
-  const promptText = mode === 'revise'
-    ? '要改什么？（规格不动，带着这条意见重跑）'
-    : '方向哪里不对？（片会回到 draft，规格可以改了）';
+  const promptText =
+    mode === 'revise'
+      ? '要改什么？（规格不动，带着这条意见重跑）'
+      : '方向哪里不对？（片会回到 draft，规格可以改了）';
   const comment = window.prompt(promptText);
   if (comment === null) return; // 人取消了 —— 不当成空意见
   if (!comment.trim()) {
-    showBanner('notice bad', label + '必须带意见 —— 没有意见，重跑必然白跑。');
+    showBanner('notice bad', `${label}必须带意见 —— 没有意见，重跑必然白跑。`);
     return;
   }
 
   btn.disabled = true;
-  btn.textContent = label + '中…';
+  btn.textContent = `${label}中…`;
 
   const res = await apiPost(
-    '/api/sign-requests/' + encodeURIComponent(req.id) + '/' + mode,
-    Object.assign({ comment: comment.trim() }, locBody(currentLocation))
+    `/api/sign-requests/${encodeURIComponent(req.id)}/${mode}`,
+    Object.assign({ comment: comment.trim() }, locBody(currentLocation)),
   );
-  if (res.ok && res.body && res.body.ok) {
+  if (res.ok && res.body?.ok) {
     await render(currentView);
-    showBanner('notice ok', '↩️ 已' + label + '。');
+    showBanner('notice ok', `↩️ 已${label}。`);
     // 「批准被连带作废」这件事**必须明说** —— 不能悄悄做。
     if (res.body.revokedApproval) {
       showBanner('notice bad', '⚠️ 此前的批准已被作废 —— 否则它仍可被合并。');
@@ -2922,10 +3219,10 @@ async function doSendBack(sliceId, btn, mode, label) {
     if (res.body.nextStep) showBanner('notice', res.body.nextStep);
     return;
   }
-  const msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
-  showBanner('notice bad', label + '失败：' + msg);
+  const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
+  showBanner('notice bad', `${label}失败：${msg}`);
   btn.disabled = false;
-  btn.textContent = label + '…';
+  btn.textContent = `${label}…`;
 }
 
 /**
@@ -2944,18 +3241,24 @@ async function doAnswer(sliceId, input, btn) {
   btn.disabled = true;
   btn.textContent = '提交中…';
 
-  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/answer', Object.assign({
-    answer: text
-  }, locBody(currentLocation)));
-  if (res.ok && res.body && res.body.ok) {
+  const res = await apiPost(
+    `/api/slices/${encodeURIComponent(sliceId)}/answer`,
+    Object.assign(
+      {
+        answer: text,
+      },
+      locBody(currentLocation),
+    ),
+  );
+  if (res.ok && res.body?.ok) {
     input.value = '';
     showBanner('notice ok', '✅ 答案已记录。');
     showBanner('notice', res.body.nextStep || '');
     await render(currentView);
     return;
   }
-  const msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
-  showBanner('notice bad', '提交答案失败：' + msg);
+  const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
+  showBanner('notice bad', `提交答案失败：${msg}`);
   btn.disabled = false;
   btn.textContent = '提交答案';
 }
@@ -2981,14 +3284,19 @@ function renderQuestionBox(sliceId, q) {
 
   // ── 头部：类型 + 状态 ──
   const head = el('div', 'q-head');
-  head.appendChild(el('span', 'q-type ' + (q.type || 'unknown'), questionTypeLabel(q.type)));
+  head.appendChild(el('span', `q-type ${q.type || 'unknown'}`, questionTypeLabel(q.type)));
   if (q.severity) {
-    head.appendChild(el('span', 'q-sev ' + q.severity, q.severity === 'blocking' ? '阻塞中' : '不阻塞'));
+    head.appendChild(
+      el('span', `q-sev ${q.severity}`, q.severity === 'blocking' ? '阻塞中' : '不阻塞'),
+    );
   }
-  head.appendChild(el('span', 'muted small', '问于 ' + (q.askedAt ? new Date(q.askedAt).toLocaleString() : '—')));
+  head.appendChild(
+    el('span', 'muted small', `问于 ${q.askedAt ? new Date(q.askedAt).toLocaleString() : '—'}`),
+  );
   // 恢复状态 —— 答完之后能不能接着聊，靠的是会话 id 在不在。
-  head.appendChild(el('span', 'muted small',
-    q.agentSessionId ? '可恢复会话' : '无会话可恢复（只能记录答案）'));
+  head.appendChild(
+    el('span', 'muted small', q.agentSessionId ? '可恢复会话' : '无会话可恢复（只能记录答案）'),
+  );
   box.appendChild(head);
 
   box.appendChild(el('div', 'q-text', q.question || q.text || q.prompt || '(问题内容为空)'));
@@ -3001,9 +3309,12 @@ function renderQuestionBox(sliceId, q) {
       const chip = el('button', 'q-option', opt);
       chip.type = 'button';
       chip.title = '点一下填进输入框（确认后再提交）';
-      chip.addEventListener('click', function () {
+      chip.addEventListener('click', () => {
         const input = box.querySelector('.answer-input');
-        if (input) { input.value = opt; input.focus(); }
+        if (input) {
+          input.value = opt;
+          input.focus();
+        }
       });
       opts.appendChild(chip);
     }
@@ -3016,7 +3327,9 @@ function renderQuestionBox(sliceId, q) {
   input.type = 'text';
   input.placeholder = '你的回答…';
   const send = el('button', 'btn', '提交答案');
-  send.addEventListener('click', function () { doAnswer(sliceId, input, send); });
+  send.addEventListener('click', () => {
+    doAnswer(sliceId, input, send);
+  });
   row.appendChild(input);
   row.appendChild(send);
   box.appendChild(row);
@@ -3029,7 +3342,7 @@ function questionTypeLabel(type) {
   const map = {
     spec_gap: '规格缺口',
     choice: '选择题',
-    blocker: '阻塞'
+    blocker: '阻塞',
   };
   return map[type] || type || '提问';
 }
@@ -3059,46 +3372,61 @@ function questionTypeLabel(type) {
 function renderThrottleButtons(row, sliceId, slice, summary) {
   clear(row);
   const state = slice.state;
-  const stalled = !!(summary && summary.stalled);
+  const stalled = !!summary?.stalled;
 
   // ── 冻结 ────────────────────────────────────────────────────────────
   if (state === 'draft' || state === 'clarifying') {
     const b = el('button', 'btn', '❄ 冻结规格');
-    b.addEventListener('click', function () { doFreeze(sliceId, b, false); });
+    b.addEventListener('click', () => {
+      doFreeze(sliceId, b, false);
+    });
     row.appendChild(b);
   } else if (state === 'frozen') {
     // 已冻结 —— 「重新冻结」是改规格后的正常路径（最常见是扩写集）。
     // 不给这个路径，那个切片就永久卡住（规格改了、哈希对不上、又冻不了）。
     const b = el('button', 'btn', '❄ 重新冻结');
-    b.addEventListener('click', function () { doFreeze(sliceId, b, true); });
+    b.addEventListener('click', () => {
+      doFreeze(sliceId, b, true);
+    });
     row.appendChild(b);
   }
 
   // ── 门禁 ────────────────────────────────────────────────────────────
   if (state === 'frozen') {
     const b = el('button', 'btn', '🛡 跑门禁');
-    b.addEventListener('click', function () { doGate(sliceId, b); });
+    b.addEventListener('click', () => {
+      doGate(sliceId, b);
+    });
     row.appendChild(b);
   }
 
   // ── 开跑 ────────────────────────────────────────────────────────────
   if (state === 'frozen' || state === 'completed') {
     const b = el('button', 'btn ok', '▶ 开跑');
-    b.addEventListener('click', function () { doRun(sliceId, b); });
+    b.addEventListener('click', () => {
+      doRun(sliceId, b);
+    });
     row.appendChild(b);
   }
 
   // ── 续跑 ────────────────────────────────────────────────────────────
   if (stalled) {
     const b = el('button', 'btn', '↻ 续跑');
-    b.addEventListener('click', function () { doResume(sliceId, b); });
+    b.addEventListener('click', () => {
+      doResume(sliceId, b);
+    });
     row.appendChild(b);
   }
 
   // 一个按钮都不该出现时，说清为什么 —— 否则人以为驾驶舱坏了。
   if (row.childNodes.length === 0) {
-    row.appendChild(el('span', 'muted',
-      '当前状态（' + state + '）下没有可执行的动作 —— 动作按状态开放，不摆不能用的按钮。'));
+    row.appendChild(
+      el(
+        'span',
+        'muted',
+        `当前状态（${state}）下没有可执行的动作 —— 动作按状态开放，不摆不能用的按钮。`,
+      ),
+    );
   }
 }
 
@@ -3119,7 +3447,7 @@ function renderLiveBox(box, summary) {
   if (summary.stalled) {
     row.appendChild(document.createTextNode(' '));
     const w = el('span', 'badge live-stale', '⚠ 停机');
-    w.title = '上次运行被停机（' + (summary.stallClass || '原因未分类') + '）—— 可重跑 / 续跑';
+    w.title = `上次运行被停机（${summary.stallClass || '原因未分类'}）—— 可重跑 / 续跑`;
     row.appendChild(w);
   }
   // liveBadge / costCell / progressCell 返回的是**节点**，不是文本 ——
@@ -3156,13 +3484,15 @@ function renderLiveBox(box, summary) {
 let detailPollTimer = null;
 function startDetailPolling(sliceId, box) {
   stopDetailPolling();
-  detailPollTimer = setInterval(function () {
-    apiGet('/api/slices/' + encodeURIComponent(sliceId) + locQuery(currentLocation)).then(function (d) {
-      renderLiveBox(box, d.summary);
-      noteConnected();
-    }).catch(function (err) {
-      if (isConnectionError(err)) noteDisconnected(err);
-    });
+  detailPollTimer = setInterval(() => {
+    apiGet(`/api/slices/${encodeURIComponent(sliceId)}${locQuery(currentLocation)}`)
+      .then((d) => {
+        renderLiveBox(box, d.summary);
+        noteConnected();
+      })
+      .catch((err) => {
+        if (isConnectionError(err)) noteDisconnected(err);
+      });
   }, 3000);
 }
 function stopDetailPolling() {
@@ -3180,10 +3510,12 @@ function stopDetailPolling() {
 async function doFreeze(sliceId, btn, refreeze, loc) {
   btn.disabled = true;
   btn.textContent = refreeze ? '重新冻结中…' : '冻结中…';
-  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/freeze',
-    Object.assign(refreeze ? { refreeze: true } : {}, locBody(loc || currentLocation)));
-  if (res.ok && res.body && res.body.ok) {
-    showBanner('notice ok', '✅ ' + (res.body.reason || '已冻结'));
+  const res = await apiPost(
+    `/api/slices/${encodeURIComponent(sliceId)}/freeze`,
+    Object.assign(refreeze ? { refreeze: true } : {}, locBody(loc || currentLocation)),
+  );
+  if (res.ok && res.body?.ok) {
+    showBanner('notice ok', `✅ ${res.body.reason || '已冻结'}`);
     // 详情页 → 刷新详情；待办列表 → 刷新列表（别把人甩进详情页）。
     if (inDetail) await showSliceDetail(sliceId);
     else await render(currentView);
@@ -3197,10 +3529,10 @@ function showFreezeFailure(res, btn, refreeze) {
   const body = res.body || {};
   const details = body.details || [];
   const advisories = body.advisories || [];
-  const msg = (body.error || body.reason) || ('HTTP ' + res.status);
-  showBanner('notice bad', '❌ ' + msg);
-  for (const d of details) showBanner('notice bad', '· ' + d);
-  for (const a of advisories) showBanner('notice', '· ' + a);
+  const msg = body.error || body.reason || `HTTP ${res.status}`;
+  showBanner('notice bad', `❌ ${msg}`);
+  for (const d of details) showBanner('notice bad', `· ${d}`);
+  for (const a of advisories) showBanner('notice', `· ${a}`);
   btn.disabled = false;
   btn.textContent = refreeze ? '❄ 重新冻结' : '❄ 冻结规格';
 }
@@ -3213,9 +3545,12 @@ function showFreezeFailure(res, btn, refreeze) {
 async function doGate(sliceId, btn) {
   btn.disabled = true;
   btn.textContent = '门禁运行中…';
-  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/gate', locBody(currentLocation));
-  if (res.ok && res.body && res.body.ok) {
-    showBanner('notice ok', '✅ ' + (res.body.reason || '门禁通过'));
+  const res = await apiPost(
+    `/api/slices/${encodeURIComponent(sliceId)}/gate`,
+    locBody(currentLocation),
+  );
+  if (res.ok && res.body?.ok) {
+    showBanner('notice ok', `✅ ${res.body.reason || '门禁通过'}`);
     const facts = res.body.facts || {};
     if (facts.signRequestId) {
       showBanner('notice', '已发出签字请求 —— 去「待签字」页签逐片确认。');
@@ -3224,9 +3559,9 @@ async function doGate(sliceId, btn) {
     return;
   }
   const body = res.body || {};
-  const msg = (body.error || body.reason) || ('HTTP ' + res.status);
-  showBanner('notice bad', '❌ ' + msg);
-  for (const d of (body.details || [])) showBanner('notice bad', '· ' + d);
+  const msg = body.error || body.reason || `HTTP ${res.status}`;
+  showBanner('notice bad', `❌ ${msg}`);
+  for (const d of body.details || []) showBanner('notice bad', `· ${d}`);
   btn.disabled = false;
   btn.textContent = '🛡 跑门禁';
 }
@@ -3241,10 +3576,12 @@ async function doGate(sliceId, btn) {
 async function doRun(sliceId, btn, loc) {
   btn.disabled = true;
   btn.textContent = '起跑中…';
-  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/run',
-    locBody(loc || currentLocation));
-  if (res.ok && res.body && res.body.ok) {
-    showBanner('notice ok', '🚀 ' + (res.body.reason || '已在后台起跑'));
+  const res = await apiPost(
+    `/api/slices/${encodeURIComponent(sliceId)}/run`,
+    locBody(loc || currentLocation),
+  );
+  if (res.ok && res.body?.ok) {
+    showBanner('notice ok', `🚀 ${res.body.reason || '已在后台起跑'}`);
     if (res.body.nextStep) showBanner('notice', res.body.nextStep);
     // 详情页 → 刷新详情；待办列表 → 刷新列表。
     if (inDetail) await showSliceDetail(sliceId);
@@ -3252,8 +3589,8 @@ async function doRun(sliceId, btn, loc) {
     return;
   }
   const body = res.body || {};
-  const msg = (body.error || body.reason) || ('HTTP ' + res.status);
-  showBanner('notice bad', '❌ 起跑失败：' + msg);
+  const msg = body.error || body.reason || `HTTP ${res.status}`;
+  showBanner('notice bad', `❌ 起跑失败：${msg}`);
   btn.disabled = false;
   btn.textContent = '▶ 开跑';
 }
@@ -3268,20 +3605,24 @@ async function doResume(sliceId, btn, loc) {
   btn.disabled = true;
   const choice = window.confirm(
     '续跑这片停机的切片：\n\n' +
-    '确定 = 恢复以便重跑（保留停机记录）\n' +
-    '取消 = 放弃这片（不可逆）\n\n' +
-    '想「只标记已解决、不重跑」请用终端：zelto resume ' + sliceId + ' --skip'
+      '确定 = 恢复以便重跑（保留停机记录）\n' +
+      '取消 = 放弃这片（不可逆）\n\n' +
+      '想「只标记已解决、不重跑」请用终端：zelto resume ' +
+      sliceId +
+      ' --skip',
   );
   if (choice === null) {
     btn.disabled = false;
     btn.textContent = '↻ 续跑';
     return;
   }
-  const res = await apiPost('/api/slices/' + encodeURIComponent(sliceId) + '/resume',
-    Object.assign(choice ? {} : { abandon: true }, locBody(loc || currentLocation)));
-  if (res.ok && res.body && res.body.ok) {
-    showBanner('notice ok', '✅ ' + (res.body.reason || '已恢复'));
-    for (const a of (res.body.advisories || [])) showBanner('notice', '· ' + a);
+  const res = await apiPost(
+    `/api/slices/${encodeURIComponent(sliceId)}/resume`,
+    Object.assign(choice ? {} : { abandon: true }, locBody(loc || currentLocation)),
+  );
+  if (res.ok && res.body?.ok) {
+    showBanner('notice ok', `✅ ${res.body.reason || '已恢复'}`);
+    for (const a of res.body.advisories || []) showBanner('notice', `· ${a}`);
     // 已经在详情页 → 回到详情刷新；不在（从待办列表点的）→ 刷新列表。
     //
     // 为什么要分两种：从待办列表点「续跑」，却把人**甩进**详情页 ——
@@ -3291,8 +3632,8 @@ async function doResume(sliceId, btn, loc) {
     return;
   }
   const body = res.body || {};
-  const msg = (body.error || body.reason) || ('HTTP ' + res.status);
-  showBanner('notice bad', '❌ 续跑失败：' + msg);
+  const msg = body.error || body.reason || `HTTP ${res.status}`;
+  showBanner('notice bad', `❌ 续跑失败：${msg}`);
   btn.disabled = false;
   btn.textContent = '↻ 续跑';
 }
@@ -3312,14 +3653,14 @@ async function doHalt(btn) {
 
   btn.disabled = true;
   const res = await apiPost('/api/halt', { scope: 'all', reason: reason || '人工拉闸' });
-  if (res.ok && res.body && res.body.ok) {
+  if (res.ok && res.body?.ok) {
     showBanner('notice ok', '⏸ 已拉闸 —— 批次暂停，控制权交回给你。');
     showBanner('notice', '处理完现场后：zelto halt --clear 解除暂停。');
     await render(currentView);
     return;
   }
-  const msg = (res.body && (res.body.error || res.body.reason)) || ('HTTP ' + res.status);
-  showBanner('notice bad', '拉闸失败：' + msg);
+  const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
+  showBanner('notice bad', `拉闸失败：${msg}`);
   btn.disabled = false;
 }
 
@@ -3355,7 +3696,7 @@ const VIEWS = {
   stalls: viewStalls,
   policy: viewPolicy,
   budget: viewBudget,
-  pipeline: viewPipeline
+  pipeline: viewPipeline,
 };
 
 /**
@@ -3385,7 +3726,7 @@ async function render(view) {
   // 领代号 —— 这一轮的身份。
   const myToken = ++renderToken;
   // 「我还是最新那一轮吗」—— 不最新就别画了。
-  const isCurrent = function () { return myToken === renderToken; };
+  const isCurrent = () => myToken === renderToken;
 
   currentView = view;
   // 回到列表视图 —— 详情页的状态不再成立
@@ -3411,8 +3752,8 @@ async function render(view) {
   // 所以还要一个视觉隐藏的前缀（sr-only），让播报变成
   // 「当前视图：总览」而不是干巴巴一个「总览」。
   if (navCurrent) {
-    var activeBtn = document.querySelector('#nav-list button[data-view].active');
-    var label = activeBtn ? activeBtn.textContent : view;
+    const activeBtn = document.querySelector('#nav-list button[data-view].active');
+    const label = activeBtn ? activeBtn.textContent : view;
     clear(navCurrent);
     navCurrent.appendChild(el('span', 'sr-only', '当前视图：'));
     navCurrent.appendChild(document.createTextNode(label));
@@ -3444,7 +3785,7 @@ async function render(view) {
     await VIEWS[view](holder);
   } catch (err) {
     clear(holder);
-    holder.appendChild(el('p', 'notice bad', '加载失败：' + friendlyError(err)));
+    holder.appendChild(el('p', 'notice bad', `加载失败：${friendlyError(err)}`));
     // 连接层面的失败要在状态条上也说一声 —— 主区域会被下一次轮询换掉，
     // 但状态条会一直在
     if (isConnectionError(err)) noteDisconnected(err);
@@ -3498,7 +3839,7 @@ function focusPath(node) {
 function nodeAtPath(path) {
   let cur = document.body;
   for (const idx of path) {
-    if (!cur || !cur.childNodes || !cur.childNodes[idx]) return null;
+    if (!cur?.childNodes?.[idx]) return null;
     cur = cur.childNodes[idx];
   }
   return cur && cur !== document.body ? cur : null;
@@ -3531,7 +3872,11 @@ function preserveFocus() {
       node.focus({ preventScroll: true });
     } catch {
       // 老浏览器不支持 options —— 不带参数再试一次
-      try { node.focus(); } catch { /* 放弃就算了 */ }
+      try {
+        node.focus();
+      } catch {
+        /* 放弃就算了 */
+      }
     }
   };
 }
@@ -3590,7 +3935,7 @@ function noteDisconnected(err) {
   const msg = friendlyError(err);
   if (conn.dataset.msg === msg) return;
   conn.dataset.msg = msg;
-  conn.textContent = '⚠️ 与 zelto 服务的连接已断开：' + msg;
+  conn.textContent = `⚠️ 与 zelto 服务的连接已断开：${msg}`;
   conn.className = 'banner bad';
   conn.style.display = '';
   // 顶端心跳也要变红 —— 页面中间的内容还是旧的，光靠底部横幅
@@ -3633,7 +3978,7 @@ function flashHint(msg) {
   conn.textContent = msg;
   conn.className = 'banner';
   conn.style.display = '';
-  hintTimer = setTimeout(function () {
+  hintTimer = setTimeout(() => {
     // 只清掉自己写的那条 —— 别把期间发生的连接提示抹掉。
     if (conn.dataset.msg !== msg) return;
     conn.dataset.msg = '';
@@ -3682,12 +4027,12 @@ async function getSummary(fresh) {
   }
   if (summaryInflight) return summaryInflight;
   summaryInflight = apiGet('/api/summary')
-    .then(function (s) {
+    .then((s) => {
       summaryCached = s;
       summaryCachedAt = Date.now();
       return s;
     })
-    .finally(function () {
+    .finally(() => {
       summaryInflight = null;
     });
   return summaryInflight;
@@ -3705,10 +4050,16 @@ async function refreshSummary() {
     const gaveUp = (live.gaveUp || []).length;
     // 「在跑」只算看门狗没放弃的 —— gaveUp 那批进程都没了，算进在跑就是说谎
     const runningNow = (live.active || []).length + (live.stale || []).length - gaveUp;
-    let line = s.totalSlices + ' 切片 · ' + s.pendingSignCount + ' 待签字 · ' + s.stalledCount + ' 停机'
-      + (runningNow > 0 ? ' · ' + runningNow + ' 在跑' : '');
-    if ((live.dead || []).length > 0) line += ' · ' + live.dead.length + ' 已死';
-    if (gaveUp > 0) line += ' · ' + gaveUp + ' 需人收（看门狗已停救）';
+    let line =
+      s.totalSlices +
+      ' 切片 · ' +
+      s.pendingSignCount +
+      ' 待签字 · ' +
+      s.stalledCount +
+      ' 停机' +
+      (runningNow > 0 ? ` · ${runningNow} 在跑` : '');
+    if ((live.dead || []).length > 0) line += ` · ${live.dead.length} 已死`;
+    if (gaveUp > 0) line += ` · ${gaveUp} 需人收（看门狗已停救）`;
     summaryLine.textContent = line;
     noteConnected();
   } catch (err) {
@@ -3749,7 +4100,7 @@ async function refreshSummary() {
 async function refreshHealth() {
   try {
     const h = await apiGet('/api/health');
-    if (!h || !h.crashes) {
+    if (!h?.crashes) {
       noteHealthy();
       return;
     }
@@ -3764,12 +4115,16 @@ async function refreshHealth() {
 
 /** 服务出过错的提示（顶栏独占一行 —— 与「连接断开」分开）。 */
 function noteUnhealthy(count, last) {
-  const key = 'crashes:' + count + ':' + (last.at || '');
+  const key = `crashes:${count}:${last.at || ''}`;
   if (crashLine.dataset.crashKey === key) return;
   crashLine.dataset.crashKey = key;
   const when = last.at ? new Date(last.at).toLocaleTimeString() : '未知时刻';
   crashLine.textContent =
-    '⚠️ 出过错 ' + count + ' 次（最后一次 ' + when + '：' +
+    '⚠️ 出过错 ' +
+    count +
+    ' 次（最后一次 ' +
+    when +
+    '：' +
     (last.message || '原因不明') +
     '）—— 服务仍在运行，数据可能不新鲜。完整栈见终端。';
   crashLine.className = 'small bad';
@@ -3797,8 +4152,9 @@ function markRefresh(stale) {
   refreshLine.className = stale ? 'muted small' : 'small';
   clear(refreshLine);
   refreshLine.appendChild(el('span', 'dot'));
-  refreshLine.appendChild(el('span', null,
-    '最后刷新 ' + now.toLocaleTimeString() + (stale ? '（内容未变）' : '')));
+  refreshLine.appendChild(
+    el('span', null, `最后刷新 ${now.toLocaleTimeString()}${stale ? '（内容未变）' : ''}`),
+  );
 }
 
 /**
@@ -3815,7 +4171,7 @@ async function loadProjectInfo() {
     const p = await apiGet('/api/project');
     if (p.name) {
       projectName.textContent = p.name;
-      document.title = p.name + ' · zelto 驾驶舱';
+      document.title = `${p.name} · zelto 驾驶舱`;
     }
     if (p.root) {
       projectRoot.textContent = p.root;
@@ -3835,7 +4191,7 @@ async function loadProjectInfo() {
 // 点击就会 `render(null)` —— 直接把视图渲染搞崩。
 const viewButtons = document.querySelectorAll('#nav-list button[data-view]');
 for (const b of viewButtons) {
-  b.addEventListener('click', function () {
+  b.addEventListener('click', () => {
     render(b.getAttribute('data-view'));
     // 窄屏下选完视图就收起菜单 —— 否则菜单一直占着屏幕，
     // 把刚选中的视图内容顶到屏幕外。
@@ -3865,19 +4221,19 @@ function closeNavMenu() {
 }
 
 if (navToggle && nav) {
-  navToggle.addEventListener('click', function () {
+  navToggle.addEventListener('click', () => {
     var open = nav.classList.toggle('open');
     navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     navToggle.setAttribute('aria-label', open ? '收起视图菜单' : '展开视图菜单');
   });
   // 点菜单外面就收起 —— 手机上没有「点外面」这个概念太别扭了。
-  document.addEventListener('click', function (ev) {
+  document.addEventListener('click', (ev) => {
     if (!nav.classList.contains('open')) return;
     if (nav.contains(ev.target)) return;
     closeNavMenu();
   });
   // Esc 也收起 —— 键盘用户的惯例。
-  document.addEventListener('keydown', function (ev) {
+  document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') closeNavMenu();
   });
 }
@@ -3886,7 +4242,9 @@ if (navToggle && nav) {
 // 不该藏在某个视图里让人先找到那个视图。
 const haltBtn = document.getElementById('halt-btn');
 if (haltBtn) {
-  haltBtn.addEventListener('click', function () { doHalt(haltBtn); });
+  haltBtn.addEventListener('click', () => {
+    doHalt(haltBtn);
+  });
 }
 
 // 工程名先于一切加载 —— 标题得先正确，别让人看到「…」几分钟
@@ -3895,7 +4253,7 @@ loadProjectInfo();
 render('overview');
 
 // 轮询（不是 SSE —— ADR-072 §6：服务端不留连接状态）
-pollTimer = setInterval(function () {
+_pollTimer = setInterval(() => {
   // 「刷新心跳」无条件走 —— 否则进详情页几分钟后顶端时间戳停住，
   // 看着又像页面死了。数据是否刷新是另一回事（下一行）。
   // 断连时**不能**把它刷成绿的：那等于用假心跳掩盖连接已断（比不刷更糟）。
@@ -3905,7 +4263,7 @@ pollTimer = setInterval(function () {
   // 上一轮还没跑完就**不发起新一轮** —— 见下方 pollInFlight 的注释。
   if (pollInFlight) return;
   pollInFlight = true;
-  refreshSilently(currentView).finally(function () {
+  refreshSilently(currentView).finally(() => {
     pollInFlight = false;
   });
 }, 5000);

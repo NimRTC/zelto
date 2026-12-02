@@ -22,12 +22,12 @@
 // 这是 ADR-109 决策二**已知并接受**的取舍（人选择了信任网络隔离）。
 // 所以 `--host` 非回环时，CLI 层必须打印警示横幅 —— 见 `src/cli/commands/web.ts`。
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { createWebRouter, type WebContext } from './router.js';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { WebApi } from './api.js';
-import { renderIndexHtml } from './frontend.js';
 import type { CockpitCrashGuard } from './crash-guard.js';
+import { renderIndexHtml } from './frontend.js';
+import { createWebRouter, type WebContext } from './router.js';
 
 export interface WebServerOptions {
   /** 监听端口 */

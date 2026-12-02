@@ -117,8 +117,7 @@ export async function runCli(
     return {
       ok: false,
       reason:
-        '找不到 zelto CLI 入口 —— 无法从驾驶舱执行这个动作。' +
-        '请在终端里执行对应的 zelto 命令。',
+        '找不到 zelto CLI 入口 —— 无法从驾驶舱执行这个动作。' + '请在终端里执行对应的 zelto 命令。',
     };
   }
 
@@ -188,8 +187,7 @@ export async function runCli(
         resolvePromise({
           ok: false,
           reason:
-            'CLI 的输出不是预期的 JSON —— 无法确认操作结果。' +
-            '请在终端里跑同一条命令看详情。',
+            'CLI 的输出不是预期的 JSON —— 无法确认操作结果。' + '请在终端里跑同一条命令看详情。',
           stdout,
           stderr,
         });

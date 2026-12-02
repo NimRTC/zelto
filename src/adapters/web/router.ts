@@ -49,10 +49,10 @@
 // **Web 侧不重写判定，只调 core** —— 每一件都复用 CLI 侧同一个实现。
 
 import type { ServerResponse } from 'node:http';
-import { sendJson, validId } from './server.js';
+import type { CockpitScope } from '../../core/project/cockpit-roots.js';
 import type { WebApi } from './api.js';
 import type { CockpitCrashGuard } from './crash-guard.js';
-import type { CockpitScope } from '../../core/project/cockpit-roots.js';
+import { sendJson, validId } from './server.js';
 
 /**
  * 从请求里解析「根」定位（ADR-112）—— `scope` + `label`。
@@ -236,10 +236,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
   if (method === 'GET' && path === '/api/sign-requests') {
     const status = ctx.query.get('status') ?? undefined;
     // ADR-112：可选的 scope/label 收窄到某个根；不带则跨根合并
-    sendJson(res, 200, await api.listSignRequests(status, parseLocation(
-      ctx.query.get('scope') ?? undefined,
-      ctx.query.get('label') ?? undefined,
-    )));
+    sendJson(
+      res,
+      200,
+      await api.listSignRequests(
+        status,
+        parseLocation(ctx.query.get('scope') ?? undefined, ctx.query.get('label') ?? undefined),
+      ),
+    );
     return;
   }
 
@@ -258,7 +262,11 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
     // 把前端传来的「人确认过了这四项」凭据传给 api 层。
     // 内容不作数（服务端自己重算），但「有没有带」是信号 —— 见 api.ts。
     const body = ctx.body as { checks?: unknown; scope?: unknown; label?: unknown } | undefined;
-    const result = await api.approveSign(signId, body?.checks, parseLocation(body?.scope, body?.label));
+    const result = await api.approveSign(
+      signId,
+      body?.checks,
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       // 409 —— 请求本身合法，但**前置条件不满足**（确认项没过 / 状态不对）
       //
@@ -472,9 +480,13 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       return;
     }
     const body = ctx.body as { refreeze?: unknown; scope?: unknown; label?: unknown } | undefined;
-    const result = await api.freezeSlice(id, {
-      ...(body?.refreeze === true ? { refreeze: true } : {}),
-    }, parseLocation(body?.scope, body?.label));
+    const result = await api.freezeSlice(
+      id,
+      {
+        ...(body?.refreeze === true ? { refreeze: true } : {}),
+      },
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       sendLifecycleFailure(res, result);
       return;
@@ -496,20 +508,31 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '切片 id 非法' });
       return;
     }
-    const body = ctx.body as {
-      only?: unknown; retry?: unknown; dryRun?: unknown; full?: unknown;
-      scope?: unknown; label?: unknown;
-    } | undefined;
+    const body = ctx.body as
+      | {
+          only?: unknown;
+          retry?: unknown;
+          dryRun?: unknown;
+          full?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     const only = typeof body?.only === 'string' ? body.only : undefined;
-    const retry = typeof body?.retry === 'number' && Number.isFinite(body.retry)
-      ? Math.max(0, Math.floor(body.retry))
-      : undefined;
-    const result = await api.runGate(id, {
-      ...(only ? { only } : {}),
-      ...(retry !== undefined ? { retry } : {}),
-      ...(body?.dryRun === true ? { dryRun: true } : {}),
-      ...(body?.full === true ? { full: true } : {}),
-    }, parseLocation(body?.scope, body?.label));
+    const retry =
+      typeof body?.retry === 'number' && Number.isFinite(body.retry)
+        ? Math.max(0, Math.floor(body.retry))
+        : undefined;
+    const result = await api.runGate(
+      id,
+      {
+        ...(only ? { only } : {}),
+        ...(retry !== undefined ? { retry } : {}),
+        ...(body?.dryRun === true ? { dryRun: true } : {}),
+        ...(body?.full === true ? { full: true } : {}),
+      },
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       sendLifecycleFailure(res, result);
       return;
@@ -535,9 +558,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '切片 id 非法' });
       return;
     }
-    const body = ctx.body as {
-      hotfix?: unknown; confirmHotfix?: unknown; scope?: unknown; label?: unknown;
-    } | undefined;
+    const body = ctx.body as
+      | {
+          hotfix?: unknown;
+          confirmHotfix?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     const hotfix = body?.hotfix === true;
     // ADR-015 §3.1：hotfix 跳过门禁② —— 必须显式确认。
     // Web 端要**两个独立字段**（hotfix + confirmHotfix），比 CLI 的两个词更严。
@@ -549,10 +577,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       });
       return;
     }
-    const result = await api.runSlice(id, {
-      hotfix,
-      confirmHotfix: body?.confirmHotfix === true,
-    }, parseLocation(body?.scope, body?.label));
+    const result = await api.runSlice(
+      id,
+      {
+        hotfix,
+        confirmHotfix: body?.confirmHotfix === true,
+      },
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
       return;
@@ -574,18 +606,24 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '切片 id 非法' });
       return;
     }
-    const body = ctx.body as {
-      skip?: unknown;
-      abandon?: unknown;
-      resetRetry?: unknown;
-      scope?: unknown;
-      label?: unknown;
-    } | undefined;
-    const result = await api.resumeSlice(id, {
-      ...(body?.skip === true ? { skip: true } : {}),
-      ...(body?.abandon === true ? { abandon: true } : {}),
-      ...(body?.resetRetry === true ? { resetRetry: true } : {}),
-    }, parseLocation(body?.scope, body?.label));
+    const body = ctx.body as
+      | {
+          skip?: unknown;
+          abandon?: unknown;
+          resetRetry?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
+    const result = await api.resumeSlice(
+      id,
+      {
+        ...(body?.skip === true ? { skip: true } : {}),
+        ...(body?.abandon === true ? { abandon: true } : {}),
+        ...(body?.resetRetry === true ? { resetRetry: true } : {}),
+      },
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       sendLifecycleFailure(res, result);
       return;
@@ -610,9 +648,13 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 405, { error: 'Method not allowed' });
       return;
     }
-    const body = ctx.body as {
-      ids?: unknown; scope?: unknown; label?: unknown;
-    } | undefined;
+    const body = ctx.body as
+      | {
+          ids?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     const ids = Array.isArray(body?.ids)
       ? body.ids.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
       : [];
@@ -646,9 +688,13 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 405, { error: 'Method not allowed' });
       return;
     }
-    const body = ctx.body as {
-      ids?: unknown; scope?: unknown; label?: unknown;
-    } | undefined;
+    const body = ctx.body as
+      | {
+          ids?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     const ids = Array.isArray(body?.ids)
       ? body.ids.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
       : [];
@@ -682,9 +728,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 405, { error: 'Method not allowed' });
       return;
     }
-    const body = ctx.body as {
-      version?: unknown; plan?: unknown; scope?: unknown; label?: unknown;
-    } | undefined;
+    const body = ctx.body as
+      | {
+          version?: unknown;
+          plan?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     const version = typeof body?.version === 'string' ? body.version.trim() : '';
     if (!version) {
       sendJson(res, 400, { ok: false, error: '缺少版本 label。' });
@@ -714,9 +765,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 405, { error: 'Method not allowed' });
       return;
     }
-    const body = ctx.body as {
-      version?: unknown; plan?: unknown; scope?: unknown; label?: unknown;
-    } | undefined;
+    const body = ctx.body as
+      | {
+          version?: unknown;
+          plan?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     const version = typeof body?.version === 'string' ? body.version.trim() : '';
     if (!version) {
       sendJson(res, 400, { ok: false, error: '缺少版本 label。' });
@@ -759,18 +815,25 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '草稿种类非法（require / design / plan）' });
       return;
     }
-    const body = ctx.body as { id?: unknown; reason?: unknown; scope?: unknown; label?: unknown } | undefined;
+    const body = ctx.body as
+      | { id?: unknown; reason?: unknown; scope?: unknown; label?: unknown }
+      | undefined;
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
     if (!id) {
       sendJson(res, 400, { error: '缺少草稿 id。' });
       return;
     }
     const reason = typeof body?.reason === 'string' ? body.reason : null;
-    if (!reason || !reason.trim()) {
+    if (!reason?.trim()) {
       sendJson(res, 400, { ok: false, error: '请填写确认理由 —— 追溯链上要记这一笔。' });
       return;
     }
-    const result = await api.confirmDraft(kind, id, reason, parseLocation(body?.scope, body?.label));
+    const result = await api.confirmDraft(
+      kind,
+      id,
+      reason,
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
       return;
@@ -792,18 +855,25 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '草稿种类非法（require / design / plan）' });
       return;
     }
-    const body = ctx.body as { id?: unknown; reason?: unknown; scope?: unknown; label?: unknown } | undefined;
+    const body = ctx.body as
+      | { id?: unknown; reason?: unknown; scope?: unknown; label?: unknown }
+      | undefined;
     const id = typeof body?.id === 'string' ? body.id.trim() : '';
     if (!id) {
       sendJson(res, 400, { error: '缺少草稿 id。' });
       return;
     }
     const reason = typeof body?.reason === 'string' ? body.reason : null;
-    if (!reason || !reason.trim()) {
+    if (!reason?.trim()) {
       sendJson(res, 400, { ok: false, error: '请填写作废理由 —— 追溯链上要记这一笔。' });
       return;
     }
-    const result = await api.discardDraft(kind, id, reason, parseLocation(body?.scope, body?.label));
+    const result = await api.discardDraft(
+      kind,
+      id,
+      reason,
+      parseLocation(body?.scope, body?.label),
+    );
     if (!result.ok) {
       sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
       return;
@@ -825,10 +895,10 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       return;
     }
     try {
-      const detail = await api.getSlice(id, parseLocation(
-        ctx.query.get('scope') ?? undefined,
-        ctx.query.get('label') ?? undefined,
-      ));
+      const detail = await api.getSlice(
+        id,
+        parseLocation(ctx.query.get('scope') ?? undefined, ctx.query.get('label') ?? undefined),
+      );
       if (!detail) {
         sendJson(res, 404, { error: `切片不存在：${id}` });
         return;
@@ -853,10 +923,15 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       return;
     }
     const limit = parseLimit(ctx.query.get('limit'), 200);
-    sendJson(res, 200, await api.sliceEvents(id, limit, parseLocation(
-      ctx.query.get('scope') ?? undefined,
-      ctx.query.get('label') ?? undefined,
-    )));
+    sendJson(
+      res,
+      200,
+      await api.sliceEvents(
+        id,
+        limit,
+        parseLocation(ctx.query.get('scope') ?? undefined, ctx.query.get('label') ?? undefined),
+      ),
+    );
     return;
   }
 
@@ -872,10 +947,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '切片 id 非法' });
       return;
     }
-    sendJson(res, 200, await api.sliceAudit(id, parseLocation(
-      ctx.query.get('scope') ?? undefined,
-      ctx.query.get('label') ?? undefined,
-    )));
+    sendJson(
+      res,
+      200,
+      await api.sliceAudit(
+        id,
+        parseLocation(ctx.query.get('scope') ?? undefined, ctx.query.get('label') ?? undefined),
+      ),
+    );
     return;
   }
 

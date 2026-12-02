@@ -127,8 +127,7 @@ export async function launchRun(
     return {
       ok: false,
       reason:
-        '找不到 zelto CLI 入口 —— 无法从驾驶舱发起运行。' +
-        '请在终端里执行：zelto run <slice-id>',
+        '找不到 zelto CLI 入口 —— 无法从驾驶舱发起运行。' + '请在终端里执行：zelto run <slice-id>',
     };
   }
 

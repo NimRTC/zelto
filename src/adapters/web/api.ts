@@ -11,84 +11,87 @@
 // 不在这里做任何**新的判定**（C3）：能读的事实就读，
 // 需要的判定调 core 里已经存在的纯函数。
 
-import { join, basename } from 'node:path';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { SliceStore } from '../../core/slice/store.js';
-import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
-import { EventStream, type EventEnvelope } from '../../core/events/stream.js';
-import { SignManager } from '../../core/gate/sign.js';
-import { AuditTrail } from '../../core/audit/trail.js';
-import { collectSignReviewFacts } from '../../core/sign-review/collect.js';
-import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
-import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js';
-import { WorktreeManager } from '../../core/worktree/manager.js';
-import { BudgetCollector, UNLIMITED_BUDGET, type CostMeasurement } from '../../core/budget/collector.js';
-import { MetricsCollector } from '../../core/metrics/collector.js';
-import { isSliceStalled } from '../../core/stall/classifier.js';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import {
-  classifyLiveness,
   classifyLivenessAsync,
   lastOutputLine,
   readRecoveries,
   readSliceLivenessRecord,
 } from '../../core/activity/index.js';
-import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
-import { loadPolicy } from '../../core/policy/data-access.js';
-import { VersionStore } from '../../core/version/store.js';
+import { AuditTrail } from '../../core/audit/trail.js';
+import {
+  BudgetCollector,
+  type CostMeasurement,
+  UNLIMITED_BUDGET,
+} from '../../core/budget/collector.js';
+import { loadConfigAt } from '../../core/config/index.js';
 import { DesignStore } from '../../core/design/store.js';
-import { RequirementStore } from '../../core/requirements/store.js';
-import { resolveSliceOwnership, branchOfVersion, readVersionPlans } from '../../core/version/branch.js';
-// 「眼下该做什么」—— 与 CLI 的 `zelto next` / `suggest` / `dashboard` 同一份判定
-import {
-  collectPendingFacts,
-  groupPending,
-  rankPending,
-  type PendingItem,
-  type PendingKind,
-  type PendingSource,
-} from '../../core/pending/index.js';
+import { type EventEnvelope, EventStream } from '../../core/events/stream.js';
+import { SignManager } from '../../core/gate/sign.js';
 import { buildBranchIndex } from '../../core/git/facts.js';
-// ADR-126：产物证据（`Refs-Slice:` trailer 在版本分支上）——
-// 补上 ADR-114 那列恒为 0 的「状态文件是否进分支」给不出的信息。
-import { defaultArtifactProbe, ArtifactGitMemo } from '../../core/project/artifact-evidence.js';
-import type { Version, VersionPlan } from '../../core/version/types.js';
 import { HaltStore } from '../../core/halt/index.js';
-import { QuestionStore, type QuestionRecord } from '../../core/question/index.js';
-// ADR-112：驾驶舱按「根」扫描 —— 版本集成目录里的切片不许看不见
-import {
-  discoverCockpitRoots,
-  isRootScope,
-  type CockpitRoot,
-  type CockpitScope,
-} from '../../core/project/cockpit-roots.js';
-// ADR-114：分支可见性 —— 「完成」是在盘上完成，还是在版本分支里完成
-import { annotateBranchEvidenceAsync } from '../../core/project/branch-evidence.js';
-// 执行目录脉络：仓库根 / 版本目录 / 切片执行目录 / 额外工作区
-import {
-  discoverWorktrees,
-  normalizeDir,
-  readGitWorktrees,
-  resolveTrunkAsync,
-  type WorktreeEntry,
-} from '../../core/project/worktree-map.js';
+import type { HaltRequest } from '../../core/halt/store.js';
 // ADR-086：驾驶舱的油门 —— freeze / gate / resume 直接调 core 编排，
 // run 拉起 CLI 进程。判定不分叉（C3）。
 import {
   freezeSlice,
+  type LifecycleContext,
   resumeSlice,
   runGate,
-  type LifecycleContext,
 } from '../../core/lifecycle/index.js';
-import { loadConfigAt } from '../../core/config/index.js';
-import { launchRun } from './throttle.js';
+import { MetricsCollector } from '../../core/metrics/collector.js';
 // ADR-147 决策一：草稿处置调 core —— CLI 与 Web 驾驶舱同一份。
+import { confirmDraft, type DraftKind, discardDraft } from '../../core/pending/draft-actions.js';
+// 「眼下该做什么」—— 与 CLI 的 `zelto next` / `suggest` / `dashboard` 同一份判定
 import {
-  confirmDraft,
-  discardDraft,
-  type DraftKind,
-} from '../../core/pending/draft-actions.js';
+  collectPendingFacts,
+  groupPending,
+  type PendingItem,
+  type PendingKind,
+  type PendingSource,
+  rankPending,
+} from '../../core/pending/index.js';
+import { loadPolicy } from '../../core/policy/data-access.js';
+// ADR-126：产物证据（`Refs-Slice:` trailer 在版本分支上）——
+// 补上 ADR-114 那列恒为 0 的「状态文件是否进分支」给不出的信息。
+import { ArtifactGitMemo, defaultArtifactProbe } from '../../core/project/artifact-evidence.js';
+// ADR-114：分支可见性 —— 「完成」是在盘上完成，还是在版本分支里完成
+import { annotateBranchEvidenceAsync } from '../../core/project/branch-evidence.js';
+// ADR-112：驾驶舱按「根」扫描 —— 版本集成目录里的切片不许看不见
+import {
+  type CockpitRoot,
+  type CockpitScope,
+  discoverCockpitRoots,
+  isRootScope,
+} from '../../core/project/cockpit-roots.js';
+// 执行目录脉络：仓库根 / 版本目录 / 切片执行目录 / 额外工作区
+import {
+  discoverWorktrees,
+  readGitWorktrees,
+  resolveTrunkAsync,
+  type WorktreeEntry,
+} from '../../core/project/worktree-map.js';
+import { type QuestionRecord, QuestionStore } from '../../core/question/index.js';
+import { RequirementStore } from '../../core/requirements/store.js';
+import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
+import { collectSignReviewFacts } from '../../core/sign-review/collect.js';
+import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
+import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js';
+import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
+import { SliceStore } from '../../core/slice/store.js';
+import { isSliceStalled } from '../../core/stall/classifier.js';
+import {
+  branchOfVersion,
+  readVersionPlans,
+  resolveSliceOwnership,
+} from '../../core/version/branch.js';
+import { VersionStore } from '../../core/version/store.js';
+import type { Version, VersionPlan } from '../../core/version/types.js';
+import { WorktreeManager } from '../../core/worktree/manager.js';
 // ADR-147 决策一：merge / ship 拉起 CLI 进程 —— 判定不分叉（C3）。
 import { runCli } from './cli-actions.js';
+import { launchRun } from './throttle.js';
 
 export interface SliceSummary {
   id: string;
@@ -444,18 +447,22 @@ export class WebApi {
         return {
           ...entry,
           slices: rows,
-          version: entry.kind === 'version' && entry.label ? versionStatus.get(entry.label) ?? null : null,
+          version:
+            entry.kind === 'version' && entry.label
+              ? (versionStatus.get(entry.label) ?? null)
+              : null,
         };
       }),
     };
   }
 
-  /** 按 scope + label 找根；找不到返回 null（不猜）。 */  private findWorkspace(loc: SliceLocation): SliceWorkspace | null {
+  /** 按 scope + label 找根；找不到返回 null（不猜）。 */ private findWorkspace(
+    loc: SliceLocation,
+  ): SliceWorkspace | null {
     if (isRootScope(loc.scope, loc.label)) return this.rootWs;
     return (
-      this.workspaces.find(
-        (ws) => ws.root.scope === loc.scope && ws.root.label === loc.label,
-      ) ?? null
+      this.workspaces.find((ws) => ws.root.scope === loc.scope && ws.root.label === loc.label) ??
+      null
     );
   }
 
@@ -464,7 +471,10 @@ export class WebApi {
    *
    * 不进缓存：根扫描本就是一次参数下发的动作，驾驶舱调用频率低。
    */
-  private async resolveWorkspace(id: string, loc: SliceLocation = {}): Promise<SliceWorkspace | null> {
+  private async resolveWorkspace(
+    id: string,
+    loc: SliceLocation = {},
+  ): Promise<SliceWorkspace | null> {
     if (loc.scope !== undefined) return this.findWorkspace(loc);
     // 默认：仓库根里有就落在仓库根（老行为的延伸）；没有就按合并结论找
     if (await this.rootWs.store.exists(id)) return this.rootWs;
@@ -498,9 +508,7 @@ export class WebApi {
     // 慢在这里 = 首屏白屏。
     //
     // ADR-112：多个根之间也并发 —— 根的数量 = 1 + 版本数（个位数）。
-    const perRoot = await Promise.all(
-      this.workspaces.map((ws) => this.listSlicesInRoot(ws)),
-    );
+    const perRoot = await Promise.all(this.workspaces.map((ws) => this.listSlicesInRoot(ws)));
     // ADR-114 的分支证据要问 git —— 用**异步**探针：
     // 同步 spawn 会把事件循环卡住（实测几十行 × 3 次调用合计阻塞 93 秒，
     // 期间 /api/health 都排队），而驾驶舱的每一次请求都落在这条路径上。
@@ -524,8 +532,9 @@ export class WebApi {
     key: string;
     rows: Array<{ onBranch: boolean | null; committedState: string | null }>;
   } | null = null;
-  private evidenceInflight: Promise<Array<{ onBranch: boolean | null; committedState: string | null }>> | null =
-    null;
+  private evidenceInflight: Promise<
+    Array<{ onBranch: boolean | null; committedState: string | null }>
+  > | null = null;
 
   private branchEvidenceFor(
     rows: SliceSummary[],
@@ -598,15 +607,6 @@ export class WebApi {
       trace: facts.trace,
       writes: slice.writes ?? [],
     };
-  }
-
-  /** 这片在哪些根里有记录（版本 label；仓库根记为 `root`）。 */
-  private async rootsOf(id: string): Promise<string[]> {
-    const present: string[] = [];
-    for (const ws of this.workspaces) {
-      if (await ws.store.exists(id)) present.push(rootLabelOf(ws.root));
-    }
-    return present;
   }
 
   /**
@@ -811,7 +811,9 @@ export class WebApi {
     }
   }
 
-  /** 某个版本计划下的版本明细（读版本计划文件）。 */  private async versionDetails(planId: string): Promise<Version[]> {
+  /** 某个版本计划下的版本明细（读版本计划文件）。 */ private async versionDetails(
+    planId: string,
+  ): Promise<Version[]> {
     try {
       const plan = await this.versions.read(planId);
       return plan.versions ?? [];
@@ -1176,12 +1178,22 @@ export class WebApi {
       // ── 被动活性（D-30）：running 里到底几个活着、几个可疑、几个死了 ──
       live: {
         active: slices.filter((s) => s.liveness === 'active').map((s) => s.id),
-        stale: slices.filter((s) => s.liveness === 'stale').map((s) => ({
-          id: s.id, idleMs: s.idleMs, lastActivityAt: s.lastActivityAt, reason: s.liveReason,
-        })),
-        dead: slices.filter((s) => s.liveness === 'dead').map((s) => ({
-          id: s.id, reason: s.liveReason, recoveries: s.recoveries, escalated: s.escalated,
-        })),
+        stale: slices
+          .filter((s) => s.liveness === 'stale')
+          .map((s) => ({
+            id: s.id,
+            idleMs: s.idleMs,
+            lastActivityAt: s.lastActivityAt,
+            reason: s.liveReason,
+          })),
+        dead: slices
+          .filter((s) => s.liveness === 'dead')
+          .map((s) => ({
+            id: s.id,
+            reason: s.liveReason,
+            recoveries: s.recoveries,
+            escalated: s.escalated,
+          })),
         /**
          * 看门狗已经放弃、状态却停在 running 的片（D-30 / `watchdogGaveUp`）。
          *
@@ -1190,20 +1202,26 @@ export class WebApi {
          * 不给前端这一条，总览页的「正在运行」就会把一具尸体算成活的
          * （实测 nimrtc-v14：两片进程没了、自愈 7 次 / 上报过，界面毫无提示）。
          */
-        gaveUp: slices.filter((s) => s.watchdogGaveUp).map((s) => ({
-          id: s.id,
-          liveness: s.liveness,
-          recoveries: s.recoveries,
-          escalated: s.escalated,
-          lastActivityAt: s.lastActivityAt,
-          reason: s.liveReason,
-        })),
+        gaveUp: slices
+          .filter((s) => s.watchdogGaveUp)
+          .map((s) => ({
+            id: s.id,
+            liveness: s.liveness,
+            recoveries: s.recoveries,
+            escalated: s.escalated,
+            lastActivityAt: s.lastActivityAt,
+            reason: s.liveReason,
+          })),
       },
       // ── 看门狗上报（D-30）：超 3 次不再自救的，等人看 ──
       watchdog: {
-        recovered: slices.filter((s) => s.recoveries > 0).map((s) => ({
-          id: s.id, recoveries: s.recoveries, escalated: s.escalated,
-        })),
+        recovered: slices
+          .filter((s) => s.recoveries > 0)
+          .map((s) => ({
+            id: s.id,
+            recoveries: s.recoveries,
+            escalated: s.escalated,
+          })),
         escalated: slices.filter((s) => s.escalated).map((s) => s.id),
       },
       // ── 成本（ADR-072 §6）──
@@ -1282,7 +1300,9 @@ export class WebApi {
     const byPlanId = new Map<string, (typeof candidates)[number]>();
     const planDirs: Array<{ scope: CockpitScope; label: string | null; zeltoDir: string }> = [
       { scope: 'root', label: null, zeltoDir: this.zeltoDir },
-      ...this.workspaces.slice(1).map((ws) => ({ scope: ws.root.scope, label: ws.root.label, zeltoDir: ws.zeltoDir })),
+      ...this.workspaces
+        .slice(1)
+        .map((ws) => ({ scope: ws.root.scope, label: ws.root.label, zeltoDir: ws.zeltoDir })),
     ];
     for (const d of planDirs) {
       for (const plan of readVersionPlans(join(d.zeltoDir, 'versions'))) {
@@ -1358,70 +1378,73 @@ export class WebApi {
             const hit = own?.get(s.id) ?? null;
             const ancHit = own !== null && hit === null ? (anc?.get(s.id) ?? null) : null;
             return {
-            id: s.id,
-            title: s.title,
-            plannedState: s.state ?? 'draft',
-            /** 盘上找不到（计划里有、没有切片文件） */
-            onDisk: actual !== null,
-            actualState: actual?.state ?? null,
-            /** 这一行事实的所在根（ADR-112 路由凭据） */
-            scope: actual?.scope ?? null,
-            label: actual?.label ?? null,
-            /** ADR-114：状态文件是否已进所属根的 git 跟踪 */
-            onBranch: actual?.onBranch ?? null,
-            committedState: actual?.committedState ?? null,
+              id: s.id,
+              title: s.title,
+              plannedState: s.state ?? 'draft',
+              /** 盘上找不到（计划里有、没有切片文件） */
+              onDisk: actual !== null,
+              actualState: actual?.state ?? null,
+              /** 这一行事实的所在根（ADR-112 路由凭据） */
+              scope: actual?.scope ?? null,
+              label: actual?.label ?? null,
+              /** ADR-114：状态文件是否已进所属根的 git 跟踪 */
+              onBranch: actual?.onBranch ?? null,
+              committedState: actual?.committedState ?? null,
+              /**
+               * ADR-126：产物证据 —— 这一片在**所属版本的分支**上有没有
+               * 留下过 `Refs-Slice:` 标记的提交。
+               *
+               * 与 `onBranch` 的区别：`onBranch` 问的是「状态文件进 git 了没」
+               * （`.zelto/` 被忽略 → 恒为 false）；这一项问的是「产物在分支上了没」
+               * —— 那才是「这版做完没有」的真凭据。
+               */
+              artifactOnBranch: own === null ? null : hit !== null,
+              artifactCommit: hit?.hash ?? null,
+              artifactSubject: hit?.subject ?? null,
+              /**
+               * ADR-126r2：产物在**祖先版本分支**上（栈式版本的本版形态）。
+               * 与 `artifactOnBranch` 并排展示 —— 不合成一个百分比。
+               */
+              artifactOnAncestor: own === null ? null : anc === null ? null : ancHit !== null,
+              artifactAncestorCommit: ancHit?.hash ?? null,
+            };
+          });
+          return {
+            version: v.version,
+            description: v.description,
+            dependsOn: v.dependsOn,
+            status: v.status,
+            branch: branchOfVersion(v),
+            baseCommit: v.baseCommit ?? null,
+            slices: rows,
             /**
-             * ADR-126：产物证据 —— 这一片在**所属版本的分支**上有没有
-             * 留下过 `Refs-Slice:` 标记的提交。
+             * 计数口径（**分开数，不合成一个「完成度」**）：
+             * - planned：计划里这一版的片数
+             * - onDisk：盘上有状态文件的片数
+             * - completed：盘上 completed 的片数
+             * - onBranch：已完成且状态文件已进版本分支的片数
+             *   （`.zelto/` 在 .gitignore 里 → 这一项通常恒为 0，
+             *   保留是为了不丢掉 ADR-114 已有的事实）
+             * - artifactOnBranch：**产物提交**在所属版本分支上的片数
+             *   （ADR-126）—— 这才是「这版做完没有」的可查证凭据
+             * - artifactOnAncestor：产物在**祖先版本分支**上的片数（ADR-126r2）
+             *   —— 栈式版本里这部分才是本版的大多数
              *
-             * 与 `onBranch` 的区别：`onBranch` 问的是「状态文件进 git 了没」
-             * （`.zelto/` 被忽略 → 恒为 false）；这一项问的是「产物在分支上了没」
-             * —— 那才是「这版做完没有」的真凭据。
+             * 「计划 10 片里 7 片在分支上完成」与「盘上 10 片全 completed
+             * 但分支只跟踪 0 片」是两种事实，合成一个百分比会抹掉差别。
              */
-            artifactOnBranch: own === null ? null : hit !== null,
-            artifactCommit: hit?.hash ?? null,
-            artifactSubject: hit?.subject ?? null,
-            /**
-             * ADR-126r2：产物在**祖先版本分支**上（栈式版本的本版形态）。
-             * 与 `artifactOnBranch` 并排展示 —— 不合成一个百分比。
-             */
-            artifactOnAncestor: own === null ? null : anc === null ? null : ancHit !== null,
-            artifactAncestorCommit: ancHit?.hash ?? null,
+            counts: {
+              planned: rows.length,
+              onDisk: rows.filter((r) => r.onDisk).length,
+              completed: rows.filter((r) => r.actualState === 'completed').length,
+              onBranch: rows.filter((r) => r.actualState === 'completed' && r.onBranch === true)
+                .length,
+              artifactOnBranch: rows.filter((r) => r.artifactOnBranch === true).length,
+              artifactOnAncestor: rows.filter(
+                (r) => r.artifactOnBranch === false && r.artifactOnAncestor === true,
+              ).length,
+            },
           };
-        });
-        return {
-          version: v.version,
-          description: v.description,
-          dependsOn: v.dependsOn,
-          status: v.status,
-          branch: branchOfVersion(v),
-          baseCommit: v.baseCommit ?? null,
-          slices: rows,
-          /**
-           * 计数口径（**分开数，不合成一个「完成度」**）：
-           * - planned：计划里这一版的片数
-           * - onDisk：盘上有状态文件的片数
-           * - completed：盘上 completed 的片数
-           * - onBranch：已完成且状态文件已进版本分支的片数
-           *   （`.zelto/` 在 .gitignore 里 → 这一项通常恒为 0，
-           *   保留是为了不丢掉 ADR-114 已有的事实）
-           * - artifactOnBranch：**产物提交**在所属版本分支上的片数
-           *   （ADR-126）—— 这才是「这版做完没有」的可查证凭据
-           * - artifactOnAncestor：产物在**祖先版本分支**上的片数（ADR-126r2）
-           *   —— 栈式版本里这部分才是本版的大多数
-           *
-           * 「计划 10 片里 7 片在分支上完成」与「盘上 10 片全 completed
-           * 但分支只跟踪 0 片」是两种事实，合成一个百分比会抹掉差别。
-           */
-          counts: {
-            planned: rows.length,
-            onDisk: rows.filter((r) => r.onDisk).length,
-            completed: rows.filter((r) => r.actualState === 'completed').length,
-            onBranch: rows.filter((r) => r.actualState === 'completed' && r.onBranch === true).length,
-            artifactOnBranch: rows.filter((r) => r.artifactOnBranch === true).length,
-            artifactOnAncestor: rows.filter((r) => r.artifactOnBranch === false && r.artifactOnAncestor === true).length,
-          },
-        };
         }),
       });
     }
@@ -1572,10 +1595,11 @@ export class WebApi {
    * 为什么驾驶舱要能拒签：签字队列是「人在被交还控制权的那一刻」看的页面。
    * 只能签不能拒，就等于把人赶回终端 —— 驾驶舱在最该起作用的时候失效。
    */
-  async rejectSign(signId: string, comment?: string | null, loc: SliceLocation = {}): Promise<
-    | { ok: true; request: unknown }
-    | { ok: false; reason: string }
-  > {
+  async rejectSign(
+    signId: string,
+    comment?: string | null,
+    loc: SliceLocation = {},
+  ): Promise<{ ok: true; request: unknown } | { ok: false; reason: string }> {
     // ADR-112：拒签落在请求所在的根
     const ws = await this.workspaceHoldingSign(signId, loc);
     if (!ws) return { ok: false, reason: `签字请求不存在：${signId}` };
@@ -1643,7 +1667,10 @@ export class WebApi {
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { ok: false, reason: `退回重跑失败：${message}（没有退回：签字请求与切片状态都没动）` };
+      return {
+        ok: false,
+        reason: `退回重跑失败：${message}（没有退回：签字请求与切片状态都没动）`,
+      };
     }
   }
 
@@ -1695,7 +1722,10 @@ export class WebApi {
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { ok: false, reason: `退回上游失败：${message}（没有退回：签字请求与切片状态都没动）` };
+      return {
+        ok: false,
+        reason: `退回上游失败：${message}（没有退回：签字请求与切片状态都没动）`,
+      };
     }
   }
 
@@ -1712,10 +1742,7 @@ export class WebApi {
     sliceId: string,
     answer: string,
     loc: SliceLocation = {},
-  ): Promise<
-    | { ok: true; questionId: string; nextStep: string }
-    | { ok: false; reason: string }
-  > {
+  ): Promise<{ ok: true; questionId: string; nextStep: string } | { ok: false; reason: string }> {
     const text = (answer ?? '').trim();
     if (!text) {
       return { ok: false, reason: '答案为空' };
@@ -1769,8 +1796,7 @@ export class WebApi {
     return {
       ok: true,
       questionId: question.id,
-      nextStep:
-        `答案已记录。续跑请在终端执行：zelto answer ${question.id} "${text}"`,
+      nextStep: `答案已记录。续跑请在终端执行：zelto answer ${question.id} "${text}"`,
     };
   }
 
@@ -1791,7 +1817,7 @@ export class WebApi {
     const haltScope = (scope ?? '').trim() || 'all';
     const haltReason = (reason ?? '').trim() || '人工拉闸';
 
-    let req;
+    let req: HaltRequest;
     try {
       req = await this.halts.request(haltScope, 'human', haltReason);
     } catch (err) {
@@ -1918,9 +1944,7 @@ export class WebApi {
     }
 
     const config = loadConfigAt(ws.root.dir);
-    const gateRoot = ws.worktrees.exists(sliceId)
-      ? ws.worktrees.pathFor(sliceId)
-      : undefined;
+    const gateRoot = ws.worktrees.exists(sliceId) ? ws.worktrees.pathFor(sliceId) : undefined;
 
     const outcome = await runGate(
       this.lifecycleContext(ws),
@@ -2160,7 +2184,10 @@ export class WebApi {
       // CLI 失败时也可能给出结构化结论（冲突明细）—— 有就带上，
       // 让人知道**为什么**失败，而不是只看到一个「失败」。
       const data = run.data as
-        | { conflicts?: Array<{ sliceId: string; files: string[]; message: string }>; abortReason?: string }
+        | {
+            conflicts?: Array<{ sliceId: string; files: string[]; message: string }>;
+            abortReason?: string;
+          }
         | undefined;
       return {
         ok: false,
@@ -2438,7 +2465,14 @@ function withRoot(
   const roots = [here, ...otherRoots.filter((r) => r !== here)];
   // onBranch / committedState 由调用方（需要 git 事实的那层）补上 ——
   // 这里只填占位，保证「单根行」与「合并行」形状一致。
-  return { ...summary, scope: root.scope, label: root.label, roots, onBranch: null, committedState: null };
+  return {
+    ...summary,
+    scope: root.scope,
+    label: root.label,
+    roots,
+    onBranch: null,
+    committedState: null,
+  };
 }
 
 /**
@@ -2630,10 +2664,15 @@ async function toSummary(
     const r = readRecoveries(repoRoot, slice.id);
     recoveries = r.count;
     escalated = r.escalated;
-  } catch { /* 没有计数文件就是 0 */ }
+  } catch {
+    /* 没有计数文件就是 0 */
+  }
 
-  const { spent: spentUsd, measured: costMeasured, measurement: costMeasurement } =
-    await budget.getSpentDetail(slice.id, events);
+  const {
+    spent: spentUsd,
+    measured: costMeasured,
+    measurement: costMeasurement,
+  } = await budget.getSpentDetail(slice.id, events);
   return {
     id: slice.id,
     title: slice.title,
@@ -2721,9 +2760,7 @@ function sameEvent(
  * 刻意**不**校验「四项都 ok」—— 那是服务端重算后才知道的事。
  * 前端报「有一项没过」也是有效凭据（说明人看到了失败项）。
  */
-function parseClientChecks(
-  raw: unknown,
-): { ok: true } | { ok: false; reason: string } {
+function parseClientChecks(raw: unknown): { ok: true } | { ok: false; reason: string } {
   if (raw === undefined || raw === null) {
     return {
       ok: false,
