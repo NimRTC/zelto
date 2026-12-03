@@ -14,6 +14,52 @@ const conn = document.getElementById('conn');
 // crashLine 说「服务还在，但出过错，数据可能不新鲜」。
 const crashLine = document.getElementById('crash-line');
 let currentView = 'overview';
+
+// ── URL 状态 ────────────────────────────────────────────────────────────
+//
+// 视图与详情页以前只活在内存变量里：刷新回到总览，
+// 「我看到的这一片」也没法发给同事（ADR-145 的信息架构再好，
+// 分享不了就等于不存在）。用 location.hash 记三件事：
+//   #view=<视图>              列表视图
+//   #slice=<id>[&scope=…&label=…]  详情页（含根定位，ADR-112）
+// 只写 hash、不发请求 —— 浏览器历史可前进后退，服务端零负担（C1）。
+function writeHash() {
+  if (typeof location === 'undefined' || typeof history === 'undefined') return;
+  let h;
+  if (inDetail && currentSliceId) {
+    const p = new URLSearchParams({ slice: currentSliceId });
+    if (currentLocation?.scope) p.set('scope', currentLocation.scope);
+    if (currentLocation?.label) p.set('label', currentLocation.label);
+    h = `#${p.toString()}`;
+  } else {
+    h = `#view=${encodeURIComponent(currentView)}`;
+  }
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
+
+/** 从 hash 还原视图/详情；返回 null 表示「没有可还原的东西」。 */
+function readHash() {
+  if (typeof location === 'undefined' || typeof location.hash !== 'string') return null;
+  const raw = location.hash.replace(/^#/, '');
+  if (!raw) return null;
+  const p = new URLSearchParams(raw);
+  const slice = p.get('slice');
+  if (slice) {
+    return {
+      kind: 'slice',
+      id: slice,
+      loc: {
+        scope: p.get('scope') || 'root',
+        label: p.get('label') || null,
+      },
+    };
+  }
+  const view = p.get('view');
+  if (view && document.querySelector(`#nav-list button[data-view="${CSS.escape(view)}"]`)) {
+    return { kind: 'view', view };
+  }
+  return null;
+}
 // ── ADR-112：当前详情页看的是哪个「根」上的那片 ──────────────────────
 //
 // 同一个 id 可能同时存在于仓库根和版本目录里（基线切片实测 4 份）。
@@ -2215,6 +2261,73 @@ async function viewOverview(target) {
   }
 }
 
+var sliceFilter = { text: '', state: 'all' };
+
+/**
+ * 切片列表的检索控件 —— 不分页、不虚拟滚动（ADR-145 明确否决），
+ * 只把已经在内存里的列表按「文本 + 状态」筛一遍。
+ *
+ * 为什么在前端做：服务端 `/api/slices` 已经返回全量，
+ * 再加服务端过滤端点就是第二套判据（C3 隐患）。
+ * 过滤只改「显示什么」，不改任何事实。
+ */
+function sliceFilterBar(total, onchange) {
+  const bar = el('div', 'filter-bar');
+  const text = el('input', 'filter-text');
+  text.type = 'search';
+  text.placeholder = '按 id / 标题 / 追溯 id 筛选…';
+  text.value = sliceFilter.text;
+  text.setAttribute('aria-label', '筛选切片');
+  text.addEventListener('input', () => {
+    sliceFilter.text = text.value.trim().toLowerCase();
+    onchange();
+  });
+  bar.appendChild(text);
+  const state = el('select', 'filter-state');
+  state.setAttribute('aria-label', '按状态筛选');
+  for (const [v, label] of [
+    ['all', '全部状态'],
+    ['draft', '草稿'],
+    ['frozen', '已冻结'],
+    ['running', '在跑'],
+    ['completed', '已完成'],
+    ['stalled', '停机'],
+  ]) {
+    const opt = el('option', null, label);
+    opt.value = v;
+    if (sliceFilter.state === v) opt.selected = true;
+    state.appendChild(opt);
+  }
+  state.addEventListener('change', () => {
+    sliceFilter.state = state.value;
+    onchange();
+  });
+  bar.appendChild(state);
+  const count = el('span', 'filter-count', `${total} 片`);
+  bar.appendChild(count);
+  return { bar, count };
+}
+
+/** 一条切片是否命中当前的文本 + 状态筛选。 */
+function sliceMatches(s) {
+  if (sliceFilter.state === 'stalled') {
+    if (!s.stalled) return false;
+  } else if (sliceFilter.state !== 'all' && s.state !== sliceFilter.state) {
+    return false;
+  }
+  if (!sliceFilter.text) return true;
+  const hay = [
+    s.id,
+    s.title,
+    ...(s.trace?.requirements || []),
+    ...(s.trace?.contracts || []),
+    ...(s.trace?.tests || []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(sliceFilter.text);
+}
+
 async function viewSlices(target) {
   // ── 三个接口并发取（2026-11-28）────────────────────────────────────
   //
@@ -2238,6 +2351,12 @@ async function viewSlices(target) {
   var planIndex = planCoverage ? buildPlanIndex(planCoverage) : null;
   clear(target);
   target.appendChild(el('h2', null, `全部切片（${slices.length}）`));
+  const filter = sliceFilterBar(slices.length, () => viewSlices(target));
+  target.appendChild(filter.bar);
+
+  // ── 过滤只影响「显示哪些行」—— 分组口径仍与服务端一致 ──────────
+  const shown = slices.filter(sliceMatches);
+  filter.count.textContent = `${shown.length} / ${slices.length} 片`;
 
   // ── 执行目录脉络（多工作区进展）─────────────────────────────────
   //
@@ -2257,7 +2376,7 @@ async function viewSlices(target) {
   // 分组判据是列表行上的 scope + label（服务端给的归属），不按 id 猜。
   var byRoot = {};
   var rootOrder = [];
-  for (const s of slices) {
+  for (const s of shown) {
     const key = `${s.scope || 'root'}/${s.label || ''}`;
     if (!byRoot[key]) {
       byRoot[key] = { scope: s.scope || 'root', label: s.label || null, rows: [] };
@@ -2762,6 +2881,7 @@ async function showSliceDetail(id, forSign, loc) {
   currentLocation = loc?.scope
     ? { scope: loc.scope, label: loc.label || null }
     : { scope: 'root', label: null };
+  writeHash();
   const back = el('button', 'back', '← 返回');
   back.addEventListener('click', () => {
     stopDetailPolling();
@@ -2775,11 +2895,14 @@ async function showSliceDetail(id, forSign, loc) {
   // 口径与 viewSlices / viewOverview 一致：能并发就并发。
   //
   // 计划索引拿不到就**不显示那一行**（不编）—— 与原来的 try/catch 同语义。
-  const [detailResult, planCoverage] = await Promise.all([
+  const [detailResult, planCoverage, specResult] = await Promise.all([
     apiGet(`/api/slices/${encodeURIComponent(id)}${locQuery(currentLocation)}`)
       .then((v) => ({ ok: true, v: v }))
       .catch((err) => ({ ok: false, err: err })),
     apiGet('/api/plan-coverage')
+      .then((v) => v)
+      .catch(() => null),
+    apiGet(`/api/slices/${encodeURIComponent(id)}/spec${locQuery(currentLocation)}`)
       .then((v) => v)
       .catch(() => null),
   ]);
@@ -2930,6 +3053,26 @@ async function showSliceDetail(id, forSign, loc) {
     // 拿不到提问不致命 —— 详情页其它内容照常显示
     void err;
   }
+
+  // ── 规格说了什么（正文）─────────────────────────────────────────────
+  //
+  // 驾驶舱以前只能「审批」不能「查阅」：签字时能看「改了什么」（diff），
+  // 却看不到规格本身写了什么 —— 而追溯链的第一环正是规格。
+  // 正文按原文呈现（textContent，不拼 innerHTML，ADR-072 §7）。
+  const specText = specResult?.spec;
+  const specFold = collapsible(
+    '规格说了什么',
+    specText ? `${slice.spec?.path || '规格文件'} · ${specText.length} 字` : '规格文件不存在',
+  );
+  if (specText) {
+    const pre = el('pre', 'spec-body', specText);
+    specFold.foldBody.appendChild(pre);
+  } else {
+    specFold.foldBody.appendChild(
+      el('p', 'notice', '规格文件读不到 —— 无法在驾驶舱里查阅正文，请到终端查看。'),
+    );
+  }
+  main.appendChild(specFold);
 
   // ── 签字前确认项 ────────────────────────────────────────────────────
   main.appendChild(el('h2', null, '签字前请确认四件事'));
@@ -3647,12 +3790,56 @@ async function doResume(sliceId, btn, loc) {
  * 但**拉闸的语义没变** —— 它只交回控制权，不推进任何东西。
  */
 async function doHalt(btn) {
-  const reason = window.prompt('拉闸原因（可留空）：', '人工拉闸');
-  // prompt 返回 null = 人点了「取消」—— 那就不该有任何副作用。
-  if (reason === null) return;
+  // 拉闸理由要能写长（ADR-147 决策五的同一理由）—— 用现成的
+  // openModal + textarea，不再用只能收一行的 window.prompt。
+  const body = el('div');
+  body.appendChild(
+    el('p', 'modal-lead', '拉闸会暂停当前批次，把控制权交回给你。理由会记进事件流，事后能查。'),
+  );
+  const input = el('textarea', 'modal-reason');
+  input.rows = 3;
+  input.value = '人工拉闸';
+  input.setAttribute('aria-label', '拉闸理由');
+  body.appendChild(input);
+  const foot = el('div', 'modal-btns');
+  const cancel = el('button', 'btn', '取消');
+  cancel.type = 'button';
+  const confirm = el('button', 'btn bad', '确认拉闸');
+  confirm.type = 'button';
+  foot.appendChild(cancel);
+  foot.appendChild(confirm);
 
+  await new Promise((resolve) => {
+    const finish = (value) => {
+      closeModal();
+      resolve(value);
+    };
+    // 取消按钮、点 X、点遮罩、Esc 都走 closeModal —— 靠一个
+    // 「弹层还在不在」的巡查来兜住所有取消路径。
+    cancel.addEventListener('click', () => finish(null));
+    confirm.addEventListener('click', () => finish(input.value.trim() || '人工拉闸'));
+    openModal('拉闸', body, foot);
+    const wasOpen = () => activeModal !== null;
+    // closeModal 会把 activeModal 清掉；这里只监听一次点击事件即可区分：
+    // 若 confirm 被点，finish 已被调用，后续巡查不会再 resolve（Promise 只 resolve 一次）。
+    // 取消的其它路径（X / 遮罩 / Esc）没有 finish 调用，巡查负责 resolve(null)。
+    const checkCancel = () => {
+      if (!wasOpen()) {
+        resolve(null);
+        return;
+      }
+      setTimeout(checkCancel, 100);
+    };
+    setTimeout(checkCancel, 100);
+  }).then((reason) => {
+    if (reason === null) return;
+    return performHalt(btn, reason);
+  });
+}
+
+async function performHalt(btn, reason) {
   btn.disabled = true;
-  const res = await apiPost('/api/halt', { scope: 'all', reason: reason || '人工拉闸' });
+  const res = await apiPost('/api/halt', { scope: 'all', reason: reason });
   if (res.ok && res.body?.ok) {
     showBanner('notice ok', '⏸ 已拉闸 —— 批次暂停，控制权交回给你。');
     showBanner('notice', '处理完现场后：zelto halt --clear 解除暂停。');
@@ -3729,6 +3916,7 @@ async function render(view) {
   const isCurrent = () => myToken === renderToken;
 
   currentView = view;
+  writeHash();
   // 回到列表视图 —— 详情页的状态不再成立
   inDetail = false;
   // 详情页自己的小轮询也要停 —— 离开详情页后它还在往一个已被清空的
@@ -4250,7 +4438,25 @@ if (haltBtn) {
 // 工程名先于一切加载 —— 标题得先正确，别让人看到「…」几分钟
 markRefresh(false);
 loadProjectInfo();
-render('overview');
+// 从 URL 还原状态：刷新/分享链接要落在同一视图/同一片上。
+const restored = readHash();
+if (restored?.kind === 'slice') {
+  void showSliceDetail(restored.id, false, restored.loc);
+} else {
+  void render(restored?.kind === 'view' ? restored.view : 'overview');
+}
+// 浏览器前进/后退也要还原（replaceState 不产生历史记录，
+// 但用户手动改 hash / 从别处点过来时会触发）。
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('hashchange', () => {
+    const r = readHash();
+    if (r?.kind === 'slice') {
+      void showSliceDetail(r.id, false, r.loc);
+    } else {
+      void render(r?.kind === 'view' ? r.view : 'overview');
+    }
+  });
+}
 
 // 轮询（不是 SSE —— ADR-072 §6：服务端不留连接状态）
 _pollTimer = setInterval(() => {

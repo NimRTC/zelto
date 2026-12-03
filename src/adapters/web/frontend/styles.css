@@ -267,6 +267,48 @@ h2:first-child {
   padding: 0 14px 12px;
   border-top: 1px solid var(--border);
 }
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 14px;
+}
+.filter-text,
+.filter-state {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  padding: 7px 10px;
+  font: inherit;
+}
+.filter-text {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+.filter-count {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.spec-body {
+  margin: 10px 0 0;
+  padding: 12px;
+  max-height: 480px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font:
+    12px / 1.6 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    "Liberation Mono",
+    monospace;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
 /* 展开箭头 —— 靠 ::before 画，不动 DOM */
 .fold-sum::before {
   content: "▸";

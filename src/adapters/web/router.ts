@@ -910,6 +910,29 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
     return;
   }
 
+  // ── GET /api/slices/:id/spec ────────────────────────────────────────
+  // 切片规格正文 —— 「能审批但不能查阅」的直接补口（ADR-072 §5.2、
+  // ADR-145 决策四：判定仍在服务端，前端只呈现正文）。
+  // 纯只读。读不到返回 null（不编造），客户端据此说明「规格文件不存在」。
+  const specMatch = path.match(/^\/api\/slices\/([^/]+)\/spec$/);
+  if (specMatch) {
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const id = validId(specMatch[1]);
+    if (!id) {
+      sendJson(res, 400, { error: '切片 id 非法' });
+      return;
+    }
+    const spec = await api.sliceSpec(
+      id,
+      parseLocation(ctx.query.get('scope') ?? undefined, ctx.query.get('label') ?? undefined),
+    );
+    sendJson(res, 200, { id, spec });
+    return;
+  }
+
   // ── GET /api/slices/:id/events ──────────────────────────────────────
   const eventsMatch = path.match(/^\/api\/slices\/([^/]+)\/events$/);
   if (eventsMatch) {

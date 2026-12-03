@@ -402,8 +402,9 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     name: 'web',
     group: '全景与依赖',
     args: '',
-    summary: '启动浏览器驾驶舱（只读 + 签字）',
-    detail: '--port, --open（--port 0 = 系统分配空闲端口）',
+    summary: '启动浏览器驾驶舱（总览 + 接管 + 油门）',
+    detail:
+      '--port, --open（--port 0 = 系统分配空闲端口）；签字/拒签/退回/答问/拉闸/冻结/门禁/开跑/续跑/合并/交付',
   },
 
   // ─── 其他 ──────────────────────────────────────────────────────────────

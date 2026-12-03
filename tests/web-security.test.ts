@@ -667,6 +667,25 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
   // 只读的度量与状态展示原本就在 ADR-010 §5.3 的范围里。
   // 人要求「都在驾驶舱里能看到」—— 这些端点补上。
 
+  it('只读 API：切片规格正文可读，缺文件不编造', async () => {
+    await writeSlice('spec-read');
+    await writeFile(
+      join(TEST_DIR, 'specs', 'slices', 'spec-read.md'),
+      '# 规格正文\n\n这片说的是真的。\n',
+      'utf-8',
+    );
+    const res = await req('/api/slices/spec-read/spec');
+    assert.equal(res.status, 200, res.raw);
+    assert.equal(res.body.id, 'spec-read');
+    assert.match(res.body.spec, /这片说的是真的/);
+
+    // 没写规格文件的切片 —— spec: null，不编造
+    await writeSlice('spec-missing');
+    const miss = await req('/api/slices/spec-missing/spec');
+    assert.equal(miss.status, 200, miss.raw);
+    assert.equal(miss.body.spec, null);
+  });
+
   it('只读端点：度量 / 停机 / 策略 / 预算 / 全链 全部可用', async () => {
     const endpoints = [
       '/api/metrics',

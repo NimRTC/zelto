@@ -12,7 +12,8 @@
 // 需要的判定调 core 里已经存在的纯函数。
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import {
   classifyLivenessAsync,
   lastOutputLine,
@@ -620,6 +621,30 @@ export class WebApi {
         ws.worktrees.exists(sliceId) ? ws.worktrees.pathFor(sliceId) : null,
       repoRoot: ws.root.dir,
     });
+  }
+
+  /**
+   * 切片规格正文 —— 签字时要回答「这片说的到底是什么」。
+   *
+   * 纯只读：只从 `spec.path` 指向的 markdown 读文本，不判定、不缓存、不触网。
+   * 根定位跟详情页走同一份 `resolveWorkspace`（ADR-112）——
+   * 同一个 id 在版本目录里也有副本时，看到的必须是同一根上的规格。
+   * 读不到就返回 null —— 不编造规格内容。
+   */
+  async sliceSpec(id: string, loc: SliceLocation = {}): Promise<string | null> {
+    const ws = await this.resolveWorkspace(id, loc);
+    if (!ws) return null;
+    const slice = await ws.store.read(id);
+    if (!slice?.spec?.path) return null;
+    const full = join(ws.root.dir, slice.spec.path);
+    const rel = relative(ws.root.dir, full);
+    // 路径穿越防线：spec.path 必须落在根内（Windows 上 join 用 \，不能按 / 前缀判）
+    if (rel.startsWith('..') || isAbsolute(rel)) return null;
+    try {
+      return await readFile(full, 'utf-8');
+    } catch {
+      return null;
+    }
   }
 
   /** 某片的事件流。 */
