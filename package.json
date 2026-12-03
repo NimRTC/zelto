@@ -26,9 +26,9 @@
     "verify:adr056": "node scripts/verify-adr056.mjs",
     "verify:adr056:multiversion": "node scripts/verify-adr056-multiversion.mjs",
     "verify:adr056:nimrtc": "node scripts/verify-adr056-nimrtc.mjs",
-    "lint": "biome check src/",
-    "lint:fix": "biome check --write src/",
-    "format": "biome format --write src/",
+    "lint": "biome check src/ tests/ scripts/",
+    "lint:fix": "biome check --write src/ tests/ scripts/",
+    "format": "biome format --write src/ tests/ scripts/",
     "clean": "node scripts/clean.mjs",
     "prepublishOnly": "pnpm clean && pnpm build && pnpm test && node scripts/version-check.mjs"
   },

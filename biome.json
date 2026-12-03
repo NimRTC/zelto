@@ -22,5 +22,25 @@
 			"quoteStyle": "single",
 			"semicolons": "always"
 		}
-	}
+	},
+	"json": {
+		"formatter": {
+			"expand": "always"
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["tests/**", "scripts/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noNonNullAssertion": "off"
+					},
+					"suspicious": {
+						"noTemplateCurlyInString": "off"
+					}
+				}
+			}
+		}
+	]
 }
