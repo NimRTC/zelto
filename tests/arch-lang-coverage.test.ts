@@ -7,13 +7,13 @@
 // 这两件事对人的行动含义完全不同：前者说「去修一下」，
 // 后者说「补判据或换工具」。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { scanArchitecture } from '../src/core/arch/scan.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { classifyLangCategory, isVerifiableLang } from '../src/core/arch/imports.js';
+import { scanArchitecture } from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-arch-coverage-${Date.now()}`);
@@ -29,15 +29,11 @@ describe('ADR-060 §4：架构扫描的语言覆盖面', () => {
     await mkdir(join(TEST_DIR, 'src', 'engine'), { recursive: true });
 
     // TS —— 有 import 语义，已支持
-    await writeFile(
-      join(TEST_DIR, 'src', 'core', 'index.ts'),
-      "export const x = 1;\n",
-      'utf-8',
-    );
+    await writeFile(join(TEST_DIR, 'src', 'core', 'index.ts'), 'export const x = 1;\n', 'utf-8');
     // Python —— 有 import 语义，已支持
     await writeFile(
       join(TEST_DIR, 'src', 'core', 'helper.py'),
-      "def f():\n    return 1\n",
+      'def f():\n    return 1\n',
       'utf-8',
     );
     // C++ —— 有 include 语义，**尚未支持**
@@ -46,11 +42,7 @@ describe('ADR-060 §4：架构扫描的语言覆盖面', () => {
       '#include "core.hpp"\nint main() { return 0; }\n',
       'utf-8',
     );
-    await writeFile(
-      join(TEST_DIR, 'src', 'engine', 'engine.hpp'),
-      '#pragma once\n',
-      'utf-8',
-    );
+    await writeFile(join(TEST_DIR, 'src', 'engine', 'engine.hpp'), '#pragma once\n', 'utf-8');
     // Java / Kotlin —— 已支持（D-75 / ADR-082：import 语义可解析）
     await writeFile(
       join(TEST_DIR, 'src', 'engine', 'Main.java'),

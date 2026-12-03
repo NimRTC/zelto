@@ -1,6 +1,11 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { transitionSlice, SLICE_TRANSITIONS } from '../src/core/slice/state.js';
+import { describe, it } from 'node:test';
+import {
+  SLICE_TRANSITIONS,
+  type SliceEvent,
+  type SliceState,
+  transitionSlice,
+} from '../src/core/slice/state.js';
 
 describe('SliceState', () => {
   it('starts in draft', () => {
@@ -23,7 +28,7 @@ describe('SliceState', () => {
   });
 
   it('allows all valid transitions', () => {
-    const cases: Array<[string, string, string]> = [
+    const cases: Array<[SliceState, SliceEvent, SliceState]> = [
       ['draft', 'CLARIFY_START', 'clarifying'],
       ['clarifying', 'CLARIFY_CONVERGED', 'draft'],
       ['draft', 'FREEZE', 'frozen'],
@@ -35,7 +40,7 @@ describe('SliceState', () => {
       ['frozen', 'ABANDON', 'abandoned'],
     ];
     for (const [from, event, expected] of cases) {
-      assert.equal(transitionSlice(from as any, event as any), expected);
+      assert.equal(transitionSlice(from, event), expected);
     }
   });
 
@@ -99,7 +104,7 @@ describe('SliceState', () => {
   });
 
   it('abandoned state has no outgoing transitions', () => {
-    const transitions = SLICE_TRANSITIONS['abandoned'];
+    const transitions = SLICE_TRANSITIONS.abandoned;
     assert.equal(Object.keys(transitions).length, 0);
   });
 

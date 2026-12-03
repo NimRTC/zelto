@@ -210,8 +210,7 @@ function checkMap() {
     // 台账里的 commit 可能是短哈希（7/8 位），也可能是完整哈希 ——
     // 两种都要能比。判据：**互为前缀**（短的被长的包含）。
     const actualLower = actual.toLowerCase();
-    const match =
-      actualLower.startsWith(expected) || expected.startsWith(actualLower);
+    const match = actualLower.startsWith(expected) || expected.startsWith(actualLower);
     if (!match) {
       // 输出**完整**哈希 —— 人拿到就能直接 `git show <commit>` / `git cat-file`。
       // 截断成 7 位看着简洁，但台账里若记的是 8 位以上，短哈希就没法直接用

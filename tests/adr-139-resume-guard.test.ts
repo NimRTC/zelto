@@ -25,19 +25,12 @@
 //
 // 所以这里钉住**四条**：预约在、钩子在、装不上就拒绝、结束必释放。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { installResumeGuard } from '../src/cli/commands/resume-guard.js';
 import { MANAGED_SETTINGS_PATH } from '../src/cli/commands/runtime-guard.js';
@@ -65,8 +58,13 @@ function seedSlice(sliceId: string, writes: string[]): void {
         id: sliceId,
         title: sliceId,
         state: 'running',
-        spec: { path: `specs/slices/${sliceId}.md`, frozenHash: null, frozenAt: null, boundaryHash: null },
-        acceptance: { dir: `tests/acceptance/${sliceId}/`, frozenHash: null, oracleSrc: null },
+        spec: {
+          path: `specs/slices/${sliceId}.md`,
+          frozenHash: null,
+          frozenAt: null,
+          boundaryHash: null,
+        },
+        acceptance: { dir: `tests/acceptance/${sliceId}/`, oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -123,11 +121,7 @@ describe('ADR-139 —— 续跑段的守卫：预约在、钩子在', () => {
       null,
       '续跑段的预约必须是**生效中**的 —— releasedAt 有值就等于没有预约',
     );
-    assert.deepEqual(
-      lock.writes,
-      ['src/**'],
-      '预约里的写集必须来自切片记录',
-    );
+    assert.deepEqual(lock.writes, ['src/**'], '预约里的写集必须来自切片记录');
 
     await guard.release();
   });
@@ -193,10 +187,7 @@ describe('ADR-139 —— 续跑段结束必须释放', () => {
 
     const lockPath = join(ROOT, '.zelto', 'locks', 'adr139-release.json');
     const lock = JSON.parse(readFileSync(lockPath, 'utf-8')) as { releasedAt?: string | null };
-    assert.ok(
-      lock.releasedAt,
-      '释放后预约必须被释放 —— 悬空的预约会让下片撞写集冲突',
-    );
+    assert.ok(lock.releasedAt, '释放后预约必须被释放 —— 悬空的预约会让下片撞写集冲突');
   });
 
   it('释放后 zelto 那条钩子被撤掉', async () => {

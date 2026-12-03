@@ -13,12 +13,12 @@
 // 注意：合并路径要求 git 仓库。这里用最小 git 仓库 + 手工造的切片状态文件
 // + 手工造的签字请求文件，绕开 agent 执行。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-merge-noop-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -59,7 +59,7 @@ async function writeSlice(id: string, writes: string[]): Promise<void> {
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -156,14 +156,8 @@ describe('zelto merge —— 空操作合并（ADR-071 / D-32）', () => {
 
     const { stdout, code } = await runCommand('merge', 'noop-slice');
     assert.equal(code, 0, `空操作合并应当成功，实际输出：${stdout}`);
-    assert.ok(
-      stdout.includes('空操作'),
-      `应当明说这是空操作合并，实际输出：${stdout}`,
-    );
-    assert.ok(
-      stdout.includes('Merge complete'),
-      `应当报合并完成，实际输出：${stdout}`,
-    );
+    assert.ok(stdout.includes('空操作'), `应当明说这是空操作合并，实际输出：${stdout}`);
+    assert.ok(stdout.includes('Merge complete'), `应当报合并完成，实际输出：${stdout}`);
   });
 
   it('空操作合并仍写 merge.completed 事件（追溯链不断）', async () => {
@@ -179,10 +173,7 @@ describe('zelto merge —— 空操作合并（ADR-071 / D-32）', () => {
 
     const payload = completed.payload as Record<string, unknown>;
     assert.equal(payload.mode, 'noop', `事件应记 mode=noop，实际：${JSON.stringify(payload)}`);
-    assert.ok(
-      Array.isArray(payload.artifacts),
-      '事件应记下核实的产物路径',
-    );
+    assert.ok(Array.isArray(payload.artifacts), '事件应记下核实的产物路径');
   });
 
   it('产物不在目标分支 + 无 slice 分支 → 仍然拒绝（不能一律放行）', async () => {
@@ -245,16 +236,10 @@ describe('zelto merge —— 空操作合并（ADR-071 / D-32）', () => {
 
     const { stdout, code } = await runCommand('merge', 'branched-slice');
     assert.equal(code, 0, `正常合并应当成功，实际输出：${stdout}`);
-    assert.ok(
-      !stdout.includes('空操作'),
-      `有分支的切片不该走空操作路径，实际输出：${stdout}`,
-    );
+    assert.ok(!stdout.includes('空操作'), `有分支的切片不该走空操作路径，实际输出：${stdout}`);
 
     // 产物应当已合入 main
     const inMain = git('ls-tree', '-r', '--name-only', 'main', '--', 'src/branched.ts');
-    assert.ok(
-      inMain.includes('src/branched.ts'),
-      `产物应当已合入 main，实际：${inMain}`,
-    );
+    assert.ok(inMain.includes('src/branched.ts'), `产物应当已合入 main，实际：${inMain}`);
   });
 });

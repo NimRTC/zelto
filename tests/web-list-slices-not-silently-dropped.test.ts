@@ -29,11 +29,11 @@
 //
 // 同时钉住并发读的等价性：并发不改变「列出哪些片」这个结论。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-web-list-slices-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -46,7 +46,7 @@ async function writeSliceFile(id: string, body: Record<string, unknown>): Promis
     title: `切片 ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -59,7 +59,11 @@ async function writeSliceFile(id: string, body: Record<string, unknown>): Promis
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
-  await writeFile(join(SLICES_DIR, `${id}.json`), JSON.stringify({ ...base, ...body }, null, 2), 'utf-8');
+  await writeFile(
+    join(SLICES_DIR, `${id}.json`),
+    JSON.stringify({ ...base, ...body }, null, 2),
+    'utf-8',
+  );
 }
 
 describe('驾驶舱列表：切片不许静默消失', () => {
@@ -105,7 +109,7 @@ describe('驾驶舱列表：切片不许静默消失', () => {
 
     const original = console.error;
     console.error = () => {};
-    let summaries;
+    let summaries: Awaited<ReturnType<typeof api.listSlices>>;
     try {
       summaries = await api.listSlices();
     } finally {
@@ -128,7 +132,7 @@ describe('驾驶舱列表：切片不许静默消失', () => {
 
     const original = console.error;
     console.error = () => {};
-    let summaries;
+    let summaries: Awaited<ReturnType<typeof api.listSlices>>;
     try {
       summaries = await api.listSlices();
     } finally {

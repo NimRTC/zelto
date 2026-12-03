@@ -1,10 +1,9 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(
@@ -12,7 +11,7 @@ const TEST_DIR = join(
   `zelto-accept-events-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 );
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
-const EVENTS_DIR = join(TEST_DIR, '.zelto', 'events');
+const _EVENTS_DIR = join(TEST_DIR, '.zelto', 'events');
 
 function zelto(...args: string[]): { stdout: string; stderr: string; status: number | null } {
   const result = spawnSync('node', [CLI_SCRIPT, ...args], {
@@ -31,7 +30,14 @@ describe('zelto events (acceptance)', { concurrency: false }, () => {
     assert.equal(initResult.status, 0, `init failed: ${initResult.stderr}`);
 
     // Create a slice and generate events
-    const createResult = zelto('create', 'events-test-slice', '--title', 'Events Acceptance Test', '--requirement', 'REQ-1: 事件流要能按切片查出来');
+    const createResult = zelto(
+      'create',
+      'events-test-slice',
+      '--title',
+      'Events Acceptance Test',
+      '--requirement',
+      'REQ-1: 事件流要能按切片查出来',
+    );
     assert.equal(createResult.status, 0, `create failed: ${createResult.stderr}`);
 
     // Write a spec file so freeze works
@@ -52,7 +58,7 @@ describe('zelto events (acceptance)', { concurrency: false }, () => {
         title: 'No Events Slice',
         state: 'draft',
         spec: { path: 'specs/slices/no-events-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: '', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: '', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -77,7 +83,10 @@ describe('zelto events (acceptance)', { concurrency: false }, () => {
 
     assert.ok(result.stdout.includes('spec.drafted'), 'Should list spec.drafted event');
     assert.ok(result.stdout.includes('spec.frozen'), 'Should list spec.frozen event');
-    assert.ok(result.stdout.includes('zelto') || result.stdout.includes('cli'), 'Should show actor');
+    assert.ok(
+      result.stdout.includes('zelto') || result.stdout.includes('cli'),
+      'Should show actor',
+    );
   });
 
   it('supports --tail N to show only recent events', () => {

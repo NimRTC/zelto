@@ -8,26 +8,24 @@
 // 本模块把原始输出抽成 { test, message, location }[]，覆盖主流运行器。
 // C3：纯字符串计算，判定确定。抽不出时空清单 —— 空不等于通过。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { GateExecutor } from '../src/core/gate/executor.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
-import type { GateConfig } from '../src/core/gate/types.js';
-import { createCtestFixture, type CtestFixture } from './helpers/ctest-fixture.js';
-
 import {
-  extractGateFailures,
-  DIAGNOSTICS_LIMITS,
   buildCtestRerunFilter,
+  DIAGNOSTICS_LIMITS,
+  extractGateFailures,
   isCtestCommand,
-  narrowCtestCommand,
   narrowCommandsToFailedTests,
+  narrowCtestCommand,
 } from '../src/core/gate/diagnostics.js';
+import { GateExecutor } from '../src/core/gate/executor.js';
+import type { GateConfig } from '../src/core/gate/types.js';
+import { SliceStore } from '../src/core/slice/store.js';
+import { type CtestFixture, createCtestFixture } from './helpers/ctest-fixture.js';
 
 describe('extractGateFailures — CTest', () => {
   // 复刻 nimrtc-v14 的真实形态：前面一堆 Passed，中间一条 ***Failed，
@@ -102,11 +100,11 @@ describe('extractGateFailures — node --test TAP', () => {
     'not ok 2 - second test',
     '  ---',
     '  duration_ms: 1.2',
-    '  type: \'test\'',
-    '  location: \'/home/u/proj/tests/foo.test.js:12:3\'',
-    '  failureType: \'testCodeFailure\'',
-    '  error: \'expected 2 but got 1\'',
-    '  code: \'ERR_ASSERTION\'',
+    "  type: 'test'",
+    "  location: '/home/u/proj/tests/foo.test.js:12:3'",
+    "  failureType: 'testCodeFailure'",
+    "  error: 'expected 2 but got 1'",
+    "  code: 'ERR_ASSERTION'",
     '  ...',
     '# tests 2',
     '# pass 1',
@@ -230,12 +228,7 @@ describe('extractGateFailures — 边界', () => {
 
   it('超长断言消息会截断到上限并标注', () => {
     const longMsg = 'E'.repeat(DIAGNOSTICS_LIMITS.MAX_MESSAGE_CHARS + 100);
-    const tap = [
-      'not ok 1 - big',
-      '  ---',
-      `  error: '${longMsg}'`,
-      '  ...',
-    ].join('\n');
+    const tap = ['not ok 1 - big', '  ---', `  error: '${longMsg}'`, '  ...'].join('\n');
     const r = extractGateFailures(tap);
     assert.equal(r.failures.length, 1);
     assert.ok(r.failures[0].message.length <= DIAGNOSTICS_LIMITS.MAX_MESSAGE_CHARS + 20);
@@ -419,7 +412,8 @@ describe('GateExecutor — 失败诊断落进 gate.result（ZD-027）', () => {
     const evts = await events.read('zd027-gate-1');
     const gr = evts.find((e) => e.type === 'gate.result');
     assert.ok(gr);
-    const stored = (gr?.payload?.results as Array<Record<string, unknown>>)[0];
+    const stored = (gr.payload?.results as Array<Record<string, unknown>> | undefined)?.[0];
+    assert.ok(stored, 'gate.result 事件里应当带 results');
     const storedFailures = stored.failures as Array<{ test?: string }>;
     assert.ok(Array.isArray(storedFailures) && storedFailures.length === 1);
     assert.equal(storedFailures[0].test, 'Foo.B');

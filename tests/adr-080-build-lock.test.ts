@@ -21,11 +21,11 @@
 //   3. 陈旧锁（进程被强杀留下的）能**自愈**；
 //   4. 异常时也放锁 —— 锁漏了会把后面的构建永久卡住。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // 锁的实现是 `.mjs`（构建脚本不进 `src/`，也不进 `tsc` 的编译范围）。
@@ -48,8 +48,9 @@ const lockModulePath = join(repoRoot, 'scripts', 'build-lock.mjs');
 type LockApi = typeof import('../scripts/build-lock.mjs');
 
 // 动态 import —— 路径是运行时算出来的，TS 没法静态解析
-const { acquireBuildLock, releaseBuildLock, withBuildLock, LOCK_NAME } =
-  (await import(pathToFileURL(lockModulePath).href)) as LockApi;
+const { acquireBuildLock, releaseBuildLock, withBuildLock, LOCK_NAME } = (await import(
+  pathToFileURL(lockModulePath).href
+)) as LockApi;
 
 describe('ADR-080 · 构建锁', () => {
   it('第一次拿锁成功，锁是一个目录', () => {

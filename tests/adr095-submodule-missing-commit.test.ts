@@ -24,12 +24,12 @@
 //   4. 错误信息里有 submodule 的**路径**（人要知道是哪个 vendor）
 //   5. 错误信息说清「为什么在这里停下」（vendor 会是空的、门禁会失败）
 
-import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { afterEach, describe, it } from 'node:test';
 
 import { WorktreeManager } from '../src/core/worktree/manager.js';
 
@@ -125,11 +125,7 @@ function makeLayout(breakLocalModule: boolean): Layout {
     } catch {
       stillThere = false;
     }
-    assert.equal(
-      stillThere,
-      false,
-      '测试设置有问题：本地 module 仓库里不该有那个 pinned commit',
-    );
+    assert.equal(stillThere, false, '测试设置有问题：本地 module 仓库里不该有那个 pinned commit');
 
     // 主仓工作区里的 vendor **要留着**（`.git` 指向 module 目录）。
     //

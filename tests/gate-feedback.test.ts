@@ -12,17 +12,18 @@
 //
 // C3: 纯读取 + 纯文本加工
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { readGateFeedback, renderGateFeedback } from '../src/core/gate/feedback.js';
+import { describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { readGateFeedback, renderGateFeedback } from '../src/core/gate/feedback.js';
 
 /** 造一个事件流目录，并写入若干事件 */
-function makeEvents(events: Array<{ type: string; payload?: Record<string, unknown> }>): EventStream {
+function makeEvents(
+  events: Array<{ type: string; payload?: Record<string, unknown> }>,
+): EventStream {
   const dir = mkdtempSync(join(tmpdir(), 'zelto-feedback-'));
   mkdirSync(join(dir, 's1'), { recursive: true });
   const lines = events.map((e, i) =>
@@ -34,7 +35,7 @@ function makeEvents(events: Array<{ type: string; payload?: Record<string, unkno
       payload: e.payload ?? {},
     }),
   );
-  appendFileSync(join(dir, 's1', 'events.jsonl'), lines.join('\n') + '\n', 'utf-8');
+  appendFileSync(join(dir, 's1', 'events.jsonl'), `${lines.join('\n')}\n`, 'utf-8');
   return new EventStream(dir);
 }
 

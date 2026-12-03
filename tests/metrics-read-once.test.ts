@@ -17,14 +17,13 @@
 //   1. **结论没变** —— 优化前后同一份事件流算出**同样的**指标值；
 //   2. **确实只读一次** —— 读放大真的消失了（不是「看起来快了」）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { MetricsCollector } from '../src/core/metrics/collector.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { MetricsCollector } from '../src/core/metrics/collector.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-metrics-read-once-${Date.now()}`);
 const EVENTS_DIR = join(TEST_DIR, 'events');
@@ -130,11 +129,7 @@ describe('度量报告：读一次算三次', () => {
     const counting = new MetricsCollector(countingEvents);
     await counting.generateReport(['slice-a', 'slice-b']);
 
-    assert.equal(
-      reads,
-      2,
-      `两片的事件流应当各读一次，实际读了 ${reads} 次 —— 读放大没消除`,
-    );
+    assert.equal(reads, 2, `两片的事件流应当各读一次，实际读了 ${reads} 次 —— 读放大没消除`);
   });
 
   it('某片事件读不出来时不影响别的片（不因一片坏而全丢）', async () => {

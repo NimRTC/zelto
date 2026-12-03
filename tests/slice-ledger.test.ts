@@ -6,11 +6,12 @@
 //   - 已经 completed 的切片还留着 stall 分类
 //
 // 这里覆盖状态机这一层的记账行为（worktree 基点回写走真实 git，放集成测试）。
-import { describe, it, before, after } from 'node:test';
+
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-slice-ledger-test-${Date.now()}`);
@@ -159,9 +160,7 @@ describe('SliceStore — 终态清停机分类（ADR-041 §3.3）', () => {
     const slice = await store.read('legacy-terminal');
     assert.equal(slice.stall.class, null, '读出来就不该再带停机分类');
 
-    const onDisk = JSON.parse(
-      await readFile(join(SLICES_DIR, 'legacy-terminal.json'), 'utf-8'),
-    );
+    const onDisk = JSON.parse(await readFile(join(SLICES_DIR, 'legacy-terminal.json'), 'utf-8'));
     assert.equal(onDisk.stall.class, null, '文件里也要归正 —— 人是直接看文件的');
   });
 });

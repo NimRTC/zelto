@@ -1,4 +1,5 @@
 ﻿// ADR-126：产物证据 —— 「这片做完了」能不能在版本分支上**查证**
+
 //
 // 病灶（实测 nimrtc-v14，2026-11-26）：
 //
@@ -19,12 +20,12 @@
 //   2. trailer 的判据：一个片的**多个**提交都算它一个
 //   3. 归属错位要**暴露**（查的是所属版本分支，不是「哪儿有算哪儿」）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import {
   annotateArtifactEvidence,
@@ -35,7 +36,11 @@ import {
 const ROOT = join(tmpdir(), `zelto-adr126-${Date.now()}`);
 
 function git(...args: string[]): string {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 before(async () => {

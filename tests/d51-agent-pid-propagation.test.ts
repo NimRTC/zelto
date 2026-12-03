@@ -1,4 +1,5 @@
 ﻿// D-51：任务文件的活性记录必须带上 `agentPid`
+
 //
 // 病灶（实测于 nimrtc-zelto v2-input-binder，2026-11-17）：
 //
@@ -20,11 +21,10 @@
 // 这一组用例守的是：合并时必须把 `agentPid` 一起搬过来，
 // 且活性判据用的是 `agentPid ?? pid`。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-import { classifyLiveness } from '../src/core/activity/liveness.js';
+import { describe, it } from 'node:test';
 import { mergeSessionLiveness, type TaskInfo } from '../src/cli/commands/task-store.js';
+import { classifyLiveness } from '../src/core/activity/liveness.js';
 
 const T0 = Date.parse('2026-11-17T06:00:00.000Z');
 const iso = (offsetMs: number) => new Date(T0 + offsetMs).toISOString();

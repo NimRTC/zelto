@@ -14,12 +14,12 @@
  * 这些用例跑真实 CLI 进程（dist/cli/index.js），所以必须先 `npm run build`。
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-refreeze-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -32,14 +32,20 @@ function runCli(...args: string[]): Promise<{ stdout: string; stderr: string; co
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr += d; });
+    child.stdout.on('data', (d) => {
+      stdout += d;
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d;
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? -1 }));
     child.on('error', reject);
   });
 }
 
-async function readSlice(id: string): Promise<{ state: string; frozenHash: string | null; requirements: string[] }> {
+async function readSlice(
+  id: string,
+): Promise<{ state: string; frozenHash: string | null; requirements: string[] }> {
   const raw = await readFile(join(TEST_DIR, '.zelto', 'slices', `${id}.json`), 'utf-8');
   const parsed = JSON.parse(raw) as {
     state: string;
@@ -157,6 +163,10 @@ describe('acceptance: 规格改动后的重新冻结', { concurrency: false }, (
   it('refreeze 后追溯按新规格重新物化', async () => {
     const slice = await readSlice('adjustable');
     // 新规格有 2 条验收标准 —— 追溯应当按新规格重新物化
-    assert.equal(slice.requirements.length, 2, `追溯应重新物化为 2 条，实际 ${slice.requirements.length}`);
+    assert.equal(
+      slice.requirements.length,
+      2,
+      `追溯应重新物化为 2 条，实际 ${slice.requirements.length}`,
+    );
   });
 });

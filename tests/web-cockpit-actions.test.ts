@@ -10,11 +10,11 @@
 // 前端已经带对了，但**测试请求**容易漏。漏了会拿到 415，
 // 那不是 bug，是防线在起作用。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { WebServer } from '../src/adapters/web/server.js';
 
@@ -150,18 +150,14 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
       body: { scope: 'all', reason: '端到端测试拉闸' },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     const events = readEvents('batch');
-    const halted = events.find((e) => e['type'] === 'batch.halted');
+    const halted = events.find((e) => e.type === 'batch.halted');
     assert.ok(halted, '必须有 batch.halted 事件');
-    const payload = halted['payload'] as Record<string, unknown>;
-    assert.equal(payload['reason'], '端到端测试拉闸');
-    assert.equal(
-      payload['via'],
-      'web',
-      '事件里要记「在哪儿做的」—— actor 与 via 是两个维度',
-    );
+    const payload = halted.payload as Record<string, unknown>;
+    assert.equal(payload.reason, '端到端测试拉闸');
+    assert.equal(payload.via, 'web', '事件里要记「在哪儿做的」—— actor 与 via 是两个维度');
   });
 
   it('拉闸真的落盘了（.zelto/halts/ 下有请求）', async () => {
@@ -193,21 +189,17 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
       body: { answer: '用 SQLite' },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
     // 响应里必须明确告诉人下一步 —— 因为**驾驶舱不续跑**
-    assert.match(
-      String(res.body['nextStep']),
-      /zelto answer/,
-      '必须告知续跑要在终端里做',
-    );
+    assert.match(String(res.body.nextStep), /zelto answer/, '必须告知续跑要在终端里做');
 
     const events = readEvents('slice-a');
-    const answered = events.find((e) => e['type'] === 'question.answered');
+    const answered = events.find((e) => e.type === 'question.answered');
     assert.ok(answered, '必须有 question.answered 事件');
-    const payload = answered['payload'] as Record<string, unknown>;
-    assert.equal(payload['answer'], '用 SQLite');
-    assert.equal(payload['via'], 'web');
-    assert.equal(payload['answeredBy'], 'human');
+    const payload = answered.payload as Record<string, unknown>;
+    assert.equal(payload.answer, '用 SQLite');
+    assert.equal(payload.via, 'web');
+    assert.equal(payload.answeredBy, 'human');
   });
 
   it('答案为空被拒（400）', async () => {
@@ -242,12 +234,13 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
       body: { comment: '验收没过' },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     // 状态确实变成 rejected 了
-    const raw = JSON.parse(
-      readFileSync(join(ROOT, '.zelto', 'locks', 'sr1.json'), 'utf-8'),
-    ) as { status?: string; comment?: string | null };
+    const raw = JSON.parse(readFileSync(join(ROOT, '.zelto', 'locks', 'sr1.json'), 'utf-8')) as {
+      status?: string;
+      comment?: string | null;
+    };
     assert.equal(raw.status, 'rejected');
   });
 

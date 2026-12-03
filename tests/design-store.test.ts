@@ -1,10 +1,10 @@
 // Tests for DesignStore — file-based design persistence
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { DesignStore } from '../src/core/design/store.js';
 import type { DesignDoc } from '../src/core/design/types.js';
@@ -18,7 +18,12 @@ function makeSampleDesign(id: string, reqId: string): DesignDoc {
     title: `Design ${id}`,
     body: `# ${id}\n\n## Modules\n\n### Auth\n- **职责**: handles auth`,
     modules: [
-      { name: 'Auth', description: 'handles auth', filePatterns: ['src/auth/**'], dependencies: [] },
+      {
+        name: 'Auth',
+        description: 'handles auth',
+        filePatterns: ['src/auth/**'],
+        dependencies: [],
+      },
     ],
     status: 'draft',
     supersedes: null,
@@ -86,9 +91,24 @@ describe('DesignStore', () => {
       title: 'Multi Module',
       body: '...',
       modules: [
-        { name: 'Core', description: 'core module', filePatterns: ['src/core/**'], dependencies: [] },
-        { name: 'API', description: 'api module', filePatterns: ['src/api/**'], dependencies: ['Core'] },
-        { name: 'UI', description: 'ui module', filePatterns: ['src/ui/**'], dependencies: ['API'] },
+        {
+          name: 'Core',
+          description: 'core module',
+          filePatterns: ['src/core/**'],
+          dependencies: [],
+        },
+        {
+          name: 'API',
+          description: 'api module',
+          filePatterns: ['src/api/**'],
+          dependencies: ['Core'],
+        },
+        {
+          name: 'UI',
+          description: 'ui module',
+          filePatterns: ['src/ui/**'],
+          dependencies: ['API'],
+        },
       ],
       status: 'draft',
       supersedes: null,
@@ -109,9 +129,6 @@ describe('DesignStore', () => {
   });
 
   it('throws on reading nonexistent design', async () => {
-    await assert.rejects(
-      () => store.read('dsg-nonexistent'),
-      /not found/,
-    );
+    await assert.rejects(() => store.read('dsg-nonexistent'), /not found/);
   });
 });

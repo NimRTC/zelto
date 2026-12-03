@@ -5,13 +5,13 @@
 //
 // C3: 只读文件、比对作用域 —— 停不停是确定的，没有模型参与。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HaltStore } from '../src/core/halt/index.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { waitForExitOrHalt } from '../src/cli/commands/parallel-executor.js';
+import { HaltStore } from '../src/core/halt/index.js';
 
 /** 假 adapter：waitForExit 一直挂着，直到被 stop 或超时 */
 function fakeAdapter(opts: { exitAfterMs?: number } = {}) {

@@ -18,10 +18,10 @@
 //
 // 本文件保留并加强：判据从「剥模板」改为「直接验文件 + 验嵌入结果」。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
@@ -58,12 +58,9 @@ describe('前端资源守卫（ADR-093）', () => {
     const js = renderAppJs();
     assert.ok(js.length > 1000, '生成的脚本不该是空的');
     // 用一个**真实的 JS 解析器**判 —— 正则永远追不上语法。
-    assert.doesNotThrow(
-      () => {
-        new Function(js);
-      },
-      '嵌入的脚本有语法错误 —— 浏览器会整段拒绝执行，页面将永远停在「加载中…」',
-    );
+    assert.doesNotThrow(() => {
+      new Function(js);
+    }, '嵌入的脚本有语法错误 —— 浏览器会整段拒绝执行，页面将永远停在「加载中…」');
   });
 
   it('嵌入的脚本就是 app.js 文件本身（没有被二次加工）', () => {

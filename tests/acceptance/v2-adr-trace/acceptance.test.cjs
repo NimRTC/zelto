@@ -51,7 +51,6 @@ const WRITE_SET = [
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('v2-adr-trace', ROOT);
 
-
 // ─── 三份 ADR 的期望映射（ADR-102/103/104 ↔ 三批直推 main 的修复）────────
 const ADR_FILES = [
   {
@@ -216,17 +215,23 @@ test('ADR 单家检查：同号两处存在 + 副本不一致 → 脚本退出�
   assert.equal(runSandboxScript().exit, 0);
 
   // 扁平侧出现影子且缺「版本追溯」小节 → 必须报错
-  withFlatShadowInSandbox((t) => t.replace(/\n## 版本追溯[\s\S]*$/, '\n'), () => {
-    const r = runSandboxScript();
-    assert.notEqual(r.exit, 0, `同号两处存在时必须退出非零，输出：${r.out}`);
-    assert.ok(/adr-102/i.test(r.out), `必须报告是哪一号重复，输出：${r.out}`);
-  });
+  withFlatShadowInSandbox(
+    (t) => t.replace(/\n## 版本追溯[\s\S]*$/, '\n'),
+    () => {
+      const r = runSandboxScript();
+      assert.notEqual(r.exit, 0, `同号两处存在时必须退出非零，输出：${r.out}`);
+      assert.ok(/adr-102/i.test(r.out), `必须报告是哪一号重复，输出：${r.out}`);
+    },
+  );
   assert.equal(runSandboxScript().exit, 0, '删掉影子后必须恢复通过');
 
   // 扁平侧是完整逐字副本 → 允许（ADR-116 决策二：副本逐字一致即可）
-  withFlatShadowInSandbox((t) => t, () => {
-    assert.equal(runSandboxScript().exit, 0, '逐字副本不应报错');
-  });
+  withFlatShadowInSandbox(
+    (t) => t,
+    () => {
+      assert.equal(runSandboxScript().exit, 0, '逐字副本不应报错');
+    },
+  );
   assert.equal(runSandboxScript().exit, 0);
 
   // 断链引用（ADR-116 决策三）：文档里写了不存在的 docs/adr/…md 必须报错
@@ -302,11 +307,11 @@ test('三份 ADR 均有「版本追溯」小节，含所属版本号/关联 ADR 
       assert.ok(value && value.trim().length > 0, `${file} 的「${field}」必须存在且非空`);
     }
     // 格式统一：版本号 vX.Y.Z、ADR 编号 ADR-NNN、哈希 40 位十六进制、验证方式 [..]
-    assert.ok(/^v\d+\.\d+\.\d+$/.test(fields['所属版本号']), `${file} 版本号必须形如 v0.7.0`);
+    assert.ok(/^v\d+\.\d+\.\d+$/.test(fields.所属版本号), `${file} 版本号必须形如 v0.7.0`);
     assert.equal(fields['关联 ADR 编号'], num, `${file} 关联 ADR 编号必须等于自身编号`);
-    assert.ok(/^[0-9a-f]{40}$/.test(fields['提交哈希']), `${file} 提交哈希必须是 40 位十六进制`);
+    assert.ok(/^[0-9a-f]{40}$/.test(fields.提交哈希), `${file} 提交哈希必须是 40 位十六进制`);
     assert.ok(
-      fields['验证方式'].startsWith('[') && fields['验证方式'].includes(']'),
+      fields.验证方式.startsWith('[') && fields.验证方式.includes(']'),
       `${file} 验证方式必须非空且以 [ 开头并包含 ]`,
     );
   }
@@ -318,7 +323,7 @@ test('ADR-102/103/104 分别对应 agent 占位符剥离/submodule 离线同步/
     const text = readAdr(file);
     const fields = parseTrace(text);
     assert.equal(fields['关联 ADR 编号'], num, `${file} 关联 ADR 编号必须与文件名一致`);
-    assert.equal(fields['提交哈希'], hash, `${file} 提交哈希必须指向对应修复提交`);
+    assert.equal(fields.提交哈希, hash, `${file} 提交哈希必须指向对应修复提交`);
     // 正文描述的是对应修复
     for (const kw of bodyKws) {
       assert.ok(text.includes(kw), `${file} 正文必须提及「${kw}」（描述对应修复内容）`);
@@ -348,18 +353,25 @@ test('脚本输出每份 ADR 追溯字段状态；全部齐全退出 0，任一�
       `脚本输出必须逐份报告 ${path.basename(file)} 的状态，输出：${ok.out}`,
     );
   }
-  assert.ok(ok.out.includes('字段齐全') || ok.out.includes('通过'), '齐全态输出须有「字段齐全/通过」字样');
+  assert.ok(
+    ok.out.includes('字段齐全') || ok.out.includes('通过'),
+    '齐全态输出须有「字段齐全/通过」字样',
+  );
 
   // 缺失态：删掉一份 ADR 的追溯小节 → 非零退出 + 区分出是哪份、缺什么
-  withCorruptedAdrInSandbox(ADR_FILES[0].file, (t) => t.slice(0, t.search(/^## 版本追溯/m)), () => {
-    const bad = runSandboxScript();
-    assert.notEqual(bad.exit, 0, '存在缺失字段时必须退出非零');
-    assert.ok(bad.out.includes('adr-102'), `必须报告是哪份 ADR 缺失，输出：${bad.out}`);
-    assert.ok(
-      bad.out.includes('缺失') || bad.out.includes('缺少'),
-      `必须区分「字段缺失」状态，输出：${bad.out}`,
-    );
-  });
+  withCorruptedAdrInSandbox(
+    ADR_FILES[0].file,
+    (t) => t.slice(0, t.search(/^## 版本追溯/m)),
+    () => {
+      const bad = runSandboxScript();
+      assert.notEqual(bad.exit, 0, '存在缺失字段时必须退出非零');
+      assert.ok(bad.out.includes('adr-102'), `必须报告是哪份 ADR 缺失，输出：${bad.out}`);
+      assert.ok(
+        bad.out.includes('缺失') || bad.out.includes('缺少'),
+        `必须区分「字段缺失」状态，输出：${bad.out}`,
+      );
+    },
+  );
 
   // 恢复后回到齐全态
   assert.equal(runSandboxScript().exit, 0, '恢复后脚本必须重新通过');
@@ -389,7 +401,10 @@ test('版本号改为 abc / 哈希非 40 位十六进制 / 验证方式无括号
       const r = runSandboxScript();
       assert.notEqual(r.exit, 0, '哈希改为 deadbeef 必须退出非零');
       assert.ok(r.out.includes('deadbeef'), `必须报告哈希错误，输出：${r.out}`);
-      assert.ok(/40 位十六进制|十六进制|不符合/.test(r.out), `必须说明哈希格式错误，输出：${r.out}`);
+      assert.ok(
+        /40 位十六进制|十六进制|不符合/.test(r.out),
+        `必须说明哈希格式错误，输出：${r.out}`,
+      );
     },
   );
   assert.equal(runSandboxScript().exit, 0, '恢复正确哈希后必须通过');
@@ -424,7 +439,6 @@ test('docs 索引登记表中 ADR-102/103/104 均带「已回填」标记，且�
 
 // ═══ 验收标准 6：不修改写集之外的任何文件 ══════════════════════════════
 test('改动文件严格落在写集内（git status 越界检查 + 产物存在检查）', () => {
-
   const offenders = [];
   for (const p of changedPaths()) {
     for (const expanded of expandChangedPath(decodeGitPath(p))) {
@@ -433,16 +447,15 @@ test('改动文件严格落在写集内（git status 越界检查 + 产物存在
       offenders.push(expanded);
     }
   }
-  assert.deepEqual(
-    offenders,
-    [],
-    `写集之外存在改动：${offenders.join(', ')}`,
-  );
+  assert.deepEqual(offenders, [], `写集之外存在改动：${offenders.join(', ')}`);
 
   // 产物存在（状态检查，与合并策略无关）
   for (const { file } of ADR_FILES) {
     assert.ok(fs.existsSync(path.join(ROOT, file)), `${file} 必须在树上存在`);
   }
-  assert.ok(fs.existsSync(path.join(ROOT, 'scripts', 'adr-trace-check.mjs')), '校验脚本必须在树上存在');
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'scripts', 'adr-trace-check.mjs')),
+    '校验脚本必须在树上存在',
+  );
   assert.ok(fs.existsSync(path.join(ROOT, 'docs', 'adr-trace-index.md')), '索引文档必须在树上存在');
 });

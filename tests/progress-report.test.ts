@@ -21,14 +21,14 @@
 //      （实测 v3-chrome-waterfall：看门狗路径不走 finishRun，
 //        progress 整个漏掉，单元测试却全绿）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
-  parseCaseResults,
-  countTodoCases,
   buildProgressReport,
+  countTodoCases,
   formatProgressLines,
+  parseCaseResults,
 } from '../src/core/progress/report.js';
 
 describe('D-56 progress：逐条用例结果的解析', () => {
@@ -79,10 +79,7 @@ describe('D-56 progress：逐条用例结果的解析', () => {
     // 这条不是洁癖：node 的 TAP reporter 把 test.todo 报成 **ok**。
     // 不认 `# TODO` 后缀，一条根本没写的断言会被算成「验证通过」——
     // 而 ADR-034 恰恰要求 todo 不算验证。
-    const tap = [
-      'ok 1 - 一条 todo 用例 # TODO',
-      'ok 2 - 一条真用例',
-    ].join('\n');
+    const tap = ['ok 1 - 一条 todo 用例 # TODO', 'ok 2 - 一条真用例'].join('\n');
 
     const cases = parseCaseResults(tap);
     assert.equal(cases.length, 2);
@@ -296,10 +293,6 @@ describe('D-56 progress：看门狗路径也要说', () => {
     assert.notEqual(idx, -1, 'core-slice.ts 里应当有看门狗写 run.aborted 的地方');
 
     const window = source.slice(idx, idx + 800);
-    assert.match(
-      window,
-      /[Pp]rogress/,
-      '看门狗写的 run.aborted 必须带上 progress（D-56）',
-    );
+    assert.match(window, /[Pp]rogress/, '看门狗写的 run.aborted 必须带上 progress（D-56）');
   });
 });

@@ -29,12 +29,12 @@
 //   2. `--port 0` 起两个 → 拿到**两个不同**的端口（不撞）
 //   3. 端口占用仍然**明确报错退出**（不许偷偷换 —— ADR-072 §7）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-web-port0-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');

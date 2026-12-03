@@ -32,7 +32,12 @@ function baseCtx() {
     sliceId: 'v2-hook-write-guard',
     writes: ['src/**'],
     rules: [
-      { id: 'allow-src', match: { path: 'src/**', operation: 'write' }, action: 'allow', basis: 'test#allow-src' },
+      {
+        id: 'allow-src',
+        match: { path: 'src/**', operation: 'write' },
+        action: 'allow',
+        basis: 'test#allow-src',
+      },
     ],
     policyVersion: 'sha256:test',
   };

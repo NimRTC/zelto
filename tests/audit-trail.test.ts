@@ -1,11 +1,11 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { AuditTrail } from '../src/core/audit/trail.js';
-import { EventStream, EVENT_TYPES, type EventType } from '../src/core/events/stream.js';
+import { EVENT_TYPES, EventStream, type EventType } from '../src/core/events/stream.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-audit-test-${Date.now()}`);
 const EVENTS_DIR = join(TEST_DIR, 'events');
@@ -20,14 +20,23 @@ describe('AuditTrail', () => {
     audit = new AuditTrail(events);
 
     // Seed events
-    await events.append('slice-001', 'slice.state.changed', 'zelto', { from: 'draft', to: 'clarifying' });
+    await events.append('slice-001', 'slice.state.changed', 'zelto', {
+      from: 'draft',
+      to: 'clarifying',
+    });
     await events.append('slice-001', 'clarify.question', 'zelto', { text: 'Which requirements?' });
     await events.append('slice-001', 'clarify.answer', 'human', { answer: 'Feature spec' });
-    await events.append('slice-001', 'slice.state.changed', 'zelto', { from: 'clarifying', to: 'draft' });
+    await events.append('slice-001', 'slice.state.changed', 'zelto', {
+      from: 'clarifying',
+      to: 'draft',
+    });
     await events.append('slice-001', 'spec.frozen', 'zelto', {});
     await events.append('slice-001', 'run.started', 'zelto', {});
     await events.append('slice-001', 'gate.executed', 'zelto', { commandCount: 2 });
-    await events.append('slice-001', 'gate.result', 'zelto', { passed: true, totalDurationMs: 5000 });
+    await events.append('slice-001', 'gate.result', 'zelto', {
+      passed: true,
+      totalDurationMs: 5000,
+    });
     await events.append('slice-001', 'sign.requested', 'zelto', { requestedBy: 'zelto' });
     await events.append('slice-001', 'sign.approved', 'human', {});
   });

@@ -1,16 +1,16 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  validatePolicyConfig,
-  validateRule,
-  validateMatch,
-  validatePolicyYaml,
-  validateRuleResult,
-  isValidGlobPattern,
-  isValidAction,
-  isValidOperation,
-} from '../src/core/policy/validator.js';
+import { describe, it } from 'node:test';
 import type { PolicyConfig, PolicyRule } from '../src/core/policy/types.js';
+import {
+  isValidAction,
+  isValidGlobPattern,
+  isValidOperation,
+  validateMatch,
+  validatePolicyConfig,
+  validatePolicyYaml,
+  validateRule,
+  validateRuleResult,
+} from '../src/core/policy/validator.js';
 
 // ---------------------------------------------------------------------------
 // validatePolicyConfig
@@ -35,7 +35,12 @@ describe('validatePolicyConfig', () => {
   });
 
   it('accepts valid config with empty protected', () => {
-    const config = { rules: [{ id: 'r1', match: { path: '**', operation: 'read' }, action: 'allow', basis: 'test' }], protected: [] };
+    const config = {
+      rules: [
+        { id: 'r1', match: { path: '**', operation: 'read' }, action: 'allow', basis: 'test' },
+      ],
+      protected: [],
+    };
     const result = validatePolicyConfig(config);
     assert.equal(result.valid, true);
   });
@@ -164,22 +169,46 @@ describe('validateRule', () => {
   });
 
   it('rejects non-string guidance', () => {
-    const errors = validateRule({ id: 'r1', match: { path: '**' }, action: 'allow', basis: 'x', guidance: 123 });
+    const errors = validateRule({
+      id: 'r1',
+      match: { path: '**' },
+      action: 'allow',
+      basis: 'x',
+      guidance: 123,
+    });
     assert.ok(errors.some((e) => e.path === 'guidance'));
   });
 
   it('rejects negative priority', () => {
-    const errors = validateRule({ id: 'r1', match: { path: '**' }, action: 'allow', basis: 'x', priority: -1 });
+    const errors = validateRule({
+      id: 'r1',
+      match: { path: '**' },
+      action: 'allow',
+      basis: 'x',
+      priority: -1,
+    });
     assert.ok(errors.some((e) => e.path === 'priority'));
   });
 
   it('rejects non-integer priority', () => {
-    const errors = validateRule({ id: 'r1', match: { path: '**' }, action: 'allow', basis: 'x', priority: 1.5 });
+    const errors = validateRule({
+      id: 'r1',
+      match: { path: '**' },
+      action: 'allow',
+      basis: 'x',
+      priority: 1.5,
+    });
     assert.ok(errors.some((e) => e.path === 'priority'));
   });
 
   it('rejects non-string description', () => {
-    const errors = validateRule({ id: 'r1', match: { path: '**' }, action: 'allow', basis: 'x', description: 42 });
+    const errors = validateRule({
+      id: 'r1',
+      match: { path: '**' },
+      action: 'allow',
+      basis: 'x',
+      description: 42,
+    });
     assert.ok(errors.some((e) => e.path === 'description'));
   });
 });
@@ -283,7 +312,9 @@ describe('validatePolicyYaml', () => {
     const result = validatePolicyYaml(yaml);
     assert.equal(result.valid, false);
     assert.ok(
-      result.errors.some((e) => e.path.includes('id') || e.code === 'E_PARSE' || e.code === 'E_EMPTY'),
+      result.errors.some(
+        (e) => e.path.includes('id') || e.code === 'E_PARSE' || e.code === 'E_EMPTY',
+      ),
       `Expected id-related or parse error, got: ${JSON.stringify(result.errors)}`,
     );
   });
@@ -327,7 +358,12 @@ describe('validatePolicyYaml', () => {
 
 describe('validateRuleResult', () => {
   it('returns valid for a correct rule', () => {
-    const result = validateRuleResult({ id: 'r1', match: { path: '**' }, action: 'allow', basis: 'test' });
+    const result = validateRuleResult({
+      id: 'r1',
+      match: { path: '**' },
+      action: 'allow',
+      basis: 'test',
+    });
     assert.equal(result.valid, true);
   });
 

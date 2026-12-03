@@ -15,11 +15,10 @@
 //   作用域**不能**跨句号、**不能**跨列表项、**不能**跨反转措辞
 //   （「只读 `a.cpp`，但要改 `b.cpp`」—— `b.cpp` 是要改的）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-import { parseMentionedPaths } from '../src/core/spec/scope.js';
+import { describe, it } from 'node:test';
 import { parseReferencedPaths } from '../src/core/spec/reference.js';
+import { parseMentionedPaths } from '../src/core/spec/scope.js';
 
 /** 只读引用的路径 */
 function refs(spec: string): string[] {
@@ -193,7 +192,10 @@ describe('ZD-034：只读作用域（条目级多路径绑定）', () => {
       assert.ok(req.includes('src/modules/ice/src/tcp_socket.cpp'));
       assert.ok(req.includes('src/modules/ice/src/tcp_socket.hpp'));
       assert.ok(req.includes('src/modules/ice/src/udp_socket.cpp'));
-      assert.ok(!req.includes('src/third_party/libjuice/src/src/ice.c'), '只读参考不该进「要改」集合');
+      assert.ok(
+        !req.includes('src/third_party/libjuice/src/src/ice.c'),
+        '只读参考不该进「要改」集合',
+      );
       assert.ok(!req.includes('docs/adr/ADR-028-ice-over-tcp-nimrtc-side.md'));
     });
 

@@ -1,11 +1,12 @@
 // Tests for the timeline render module
-import { describe, it } from 'node:test';
+
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import type { TraceData } from '../src/cli/commands/trace/model.js';
 import {
+  renderCompactTimeline,
   renderTimeline,
   renderTimelineSummary,
-  renderCompactTimeline,
 } from '../src/cli/commands/trace/timeline_render.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -38,8 +39,18 @@ function makeSampleTraceData(): TraceData {
                 status: 'integrated',
                 description: 'Basic auth flow',
                 slices: [
-                  { id: 'v1-auth-login', title: 'Login endpoint', module: 'auth', state: 'completed' },
-                  { id: 'v1-auth-logout', title: 'Logout endpoint', module: 'auth', state: 'completed' },
+                  {
+                    id: 'v1-auth-login',
+                    title: 'Login endpoint',
+                    module: 'auth',
+                    state: 'completed',
+                  },
+                  {
+                    id: 'v1-auth-logout',
+                    title: 'Logout endpoint',
+                    module: 'auth',
+                    state: 'completed',
+                  },
                 ],
               },
               {
@@ -47,7 +58,12 @@ function makeSampleTraceData(): TraceData {
                 status: 'planned',
                 description: 'OAuth support',
                 slices: [
-                  { id: 'v2-auth-oauth', title: 'OAuth integration', module: 'auth', state: 'draft' },
+                  {
+                    id: 'v2-auth-oauth',
+                    title: 'OAuth integration',
+                    module: 'auth',
+                    state: 'draft',
+                  },
                 ],
               },
             ],

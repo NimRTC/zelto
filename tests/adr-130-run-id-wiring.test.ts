@@ -8,16 +8,16 @@
 //   2. `zelto answer` 的续跑身份判定：任务文件那轮「起跑过、停在提问上、
 //      没有结论」才沿用；有结论 / 没有证据 → 不沿用（不冒充别轮）。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
-import { makeRunId } from '../src/core/sched/run-id.js';
 // 内部函数不在 public 接口上 —— 用动态 import 取模块命名空间的导出。
 import * as questionMod from '../src/cli/commands/question.js';
+import { makeRunId } from '../src/core/sched/run-id.js';
 
 const ROOT = join(tmpdir(), `zelto-adr130-wire-${process.pid}-${Date.now()}`);
 const ORIG_CWD = process.cwd();
@@ -34,7 +34,11 @@ before(() => {
 });
 
 after(() => {
-  try { process.chdir(ORIG_CWD); } catch { /* ignore */ }
+  try {
+    process.chdir(ORIG_CWD);
+  } catch {
+    /* ignore */
+  }
   rmSync(ROOT, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
 });
 
@@ -59,7 +63,10 @@ describe('ADR-130 —— 适配器续跑沿用本轮的 runId', () => {
     // 落点相对**进程 cwd**（模块级常量），不是适配器的 `cwd` 选项 ——
     // 所以用例开始前把 cwd 切到 ROOT，文件才不会落进真的仓库。
     const sessionFile = join(ROOT, '.zelto', 'sessions', `${first.sessionId}.json`);
-    const saved = JSON.parse(readFileSync(sessionFile, 'utf-8')) as { runId?: string; agentSessionId?: string };
+    const saved = JSON.parse(readFileSync(sessionFile, 'utf-8')) as {
+      runId?: string;
+      agentSessionId?: string;
+    };
     assert.equal(saved.runId, runId);
 
     // 续跑：不显式传 runId，适配器自己从会话读回
@@ -79,7 +86,11 @@ describe('ADR-130 —— 适配器续跑沿用本轮的 runId', () => {
     const runId1 = makeRunId('adr130-continue', '2026-11-26T10:00:00.000Z', 0);
     const runId2 = makeRunId('adr130-continue', '2026-11-26T10:30:00.000Z', 0);
 
-    const first = await adapter.start({ sliceId: 'adr130-continue', prompt: 'bundle', runId: runId1 });
+    const first = await adapter.start({
+      sliceId: 'adr130-continue',
+      prompt: 'bundle',
+      runId: runId1,
+    });
     await adapter.waitForExit(first.sessionId);
 
     const cont = await adapter.continueSession(first.sessionId, '接着做', { runId: runId2 });
@@ -91,9 +102,11 @@ describe('ADR-130 —— 适配器续跑沿用本轮的 runId', () => {
 
 describe('ADR-130 —— zelto answer 续跑身份的判定', () => {
   // 判定函数单独导出（只为可测；`zelto answer` 是它唯一的调用方）。
-  const resolve = (questionMod as unknown as {
-    resumeRunIdForAnswer?: (sliceId: string, stream: ReadonlyArray<unknown>) => string | null;
-  }).resumeRunIdForAnswer;
+  const resolve = (
+    questionMod as unknown as {
+      resumeRunIdForAnswer?: (sliceId: string, stream: ReadonlyArray<unknown>) => string | null;
+    }
+  ).resumeRunIdForAnswer;
 
   function seedTask(sliceId: string, runId: string, writtenAt: string): void {
     mkdirSync(join(ROOT, '.zelto', 'tasks'), { recursive: true });

@@ -29,13 +29,12 @@
 //   3. 超时从 60 秒放宽到 3 分钟 —— 慢的那一次恰恰是**第一次**，
 //      而第一次恰恰决定后面所有审计的基线。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
 
 import { snapshotBaselineChanged } from '../src/cli/commands/runtime-guard.js';
 
@@ -55,7 +54,7 @@ function makeRepo(): string {
 
 describe('D-61 基线快照：读不到 ≠ 干净', () => {
   it('目录不存在时**抛错**，不返回空数组', () => {
-    const missing = join(tmpdir(), 'zelto-d61-does-not-exist-' + Date.now());
+    const missing = join(tmpdir(), `zelto-d61-does-not-exist-${Date.now()}`);
     assert.throws(
       () => snapshotBaselineChanged(missing),
       (err: Error) => {
@@ -68,7 +67,7 @@ describe('D-61 基线快照：读不到 ≠ 干净', () => {
   });
 
   it('报错信息里带 worktree 路径（人要知道去哪儿查）', () => {
-    const missing = join(tmpdir(), 'zelto-d61-missing-path-' + Date.now());
+    const missing = join(tmpdir(), `zelto-d61-missing-path-${Date.now()}`);
     assert.throws(
       () => snapshotBaselineChanged(missing),
       (err: Error) => {
@@ -157,10 +156,6 @@ describe('D-61 源码级锁定：快照在取预约之前拍', () => {
       /--untracked-files=all/,
       '快照不能用 --untracked-files=all —— 实测冷 worktree 上要 224 秒（D-63）',
     );
-    assert.match(
-      code,
-      /listChangedPaths\(/,
-      '快照应改用 listChangedPaths（语义等价、快 17 倍）',
-    );
+    assert.match(code, /listChangedPaths\(/, '快照应改用 listChangedPaths（语义等价、快 17 倍）');
   });
 });

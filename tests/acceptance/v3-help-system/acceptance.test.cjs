@@ -34,7 +34,9 @@ const CATALOG_SRC = path.join(REPO, 'src', 'cli', 'commands', 'catalog.ts');
 function runCli(args) {
   try {
     const out = execFileSync(process.execPath, [CLI, ...args], {
-      cwd: REPO, encoding: 'utf8', timeout: 30000,
+      cwd: REPO,
+      encoding: 'utf8',
+      timeout: 30000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     return { exit: 0, out };
@@ -140,7 +142,11 @@ test('--help/-h 与当前层级自适应（L1/L2/L3 输出相等）', () => {
   assert.equal(runCli(['help', 'run', '-h']).out, l2, 'L2 传 -h 应等于命令说明');
 
   const l3 = runCli(['help', 'run', '--dry-run']).out;
-  assert.equal(runCli(['help', 'run', '--dry-run', '--help']).out, l3, 'L3 传 --help 应等于参数详解');
+  assert.equal(
+    runCli(['help', 'run', '--dry-run', '--help']).out,
+    l3,
+    'L3 传 --help 应等于参数详解',
+  );
   assert.equal(runCli(['help', 'run', '--dry-run', '-h']).out, l3, 'L3 传 -h 应等于参数详解');
 
   const src = fs.readFileSync(HELP_SRC, 'utf8');

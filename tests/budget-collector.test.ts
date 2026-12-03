@@ -1,12 +1,10 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { EventStream } from '../src/core/events/stream.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { BudgetCollector } from '../src/core/budget/collector.js';
+import { EventStream } from '../src/core/events/stream.js';
 
 const TEST_DIR = join(
   tmpdir(),
@@ -47,7 +45,7 @@ describe('BudgetCollector', { concurrency: false }, () => {
 
   it('sums budget.spent events', async () => {
     await events.append('budget-slice', 'budget.spent', 'system', {
-      amount: 0.50,
+      amount: 0.5,
     });
     await events.append('budget-slice', 'budget.spent', 'system', {
       amount: 0.25,
@@ -58,8 +56,8 @@ describe('BudgetCollector', { concurrency: false }, () => {
   });
 
   it('combines multiple budget.spent events', async () => {
-    await events.append('combined-slice', 'budget.spent', 'system', { amount: 0.10 });
-    await events.append('combined-slice', 'budget.spent', 'system', { amount: 0.20 });
+    await events.append('combined-slice', 'budget.spent', 'system', { amount: 0.1 });
+    await events.append('combined-slice', 'budget.spent', 'system', { amount: 0.2 });
 
     const spent = await budget.getSpent('combined-slice');
     assert.equal(Math.round(spent * 100), 30);

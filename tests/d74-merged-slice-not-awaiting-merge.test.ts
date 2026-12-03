@@ -57,12 +57,12 @@
 // 目标要一起对齐：合进 `version/v1` ≠ 合进 `main`。
 // `merge.completed` 事件补记 `target` 字段。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-d74-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -103,7 +103,7 @@ async function writeSlice(id: string, writes: string[]): Promise<void> {
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -199,11 +199,7 @@ async function writeMergeCompleted(
       ...payload,
     },
   };
-  await writeFile(
-    join(dir, 'events.jsonl'),
-    JSON.stringify(event) + '\n',
-    'utf-8',
-  );
+  await writeFile(join(dir, 'events.jsonl'), `${JSON.stringify(event)}\n`, 'utf-8');
 }
 
 /** 读某个切片的事件流 */

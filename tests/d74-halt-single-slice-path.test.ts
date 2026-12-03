@@ -23,14 +23,13 @@
 //
 // C3: 只读文件、比对作用域 —— 停不停是确定的，没有模型参与。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { HaltStore } from '../src/core/halt/index.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { waitForExitWithWatchdog } from '../src/cli/commands/core-slice.js';
+import { HaltStore } from '../src/core/halt/index.js';
 
 /**
  * 假 adapter：waitForExit 一直挂着，直到被 stop 或超时。
@@ -185,9 +184,6 @@ describe('D-74：拉闸在单片前台路径上也生效', () => {
     const haltIdx = src.indexOf('isBlockingNewWork');
     const retryIdx = src.indexOf('isAutoResolvable');
     assert.ok(haltIdx > 0, '监督进程里必须有拉闸检查');
-    assert.ok(
-      haltIdx < retryIdx,
-      '拉闸检查必须在重试判断之前 —— 否则人喊停后还会重启 agent',
-    );
+    assert.ok(haltIdx < retryIdx, '拉闸检查必须在重试判断之前 —— 否则人喊停后还会重启 agent');
   });
 });

@@ -27,23 +27,19 @@
 // 端到端跑一次要起真 agent，太重；而这个 bug 的本质就是
 // 「一条路径传了、另一条路径没传」，源码扫描正好对着这个判据。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { auditWorktreeWrites } from '../src/core/sched/audit.js';
+import { describe, it } from 'node:test';
 import { zeltoOwnedPaths } from '../src/cli/commands/parallel-executor.js';
 import { buildSpecIntegrity } from '../src/cli/commands/shared.js';
+import { auditWorktreeWrites } from '../src/core/sched/audit.js';
 import type { SliceData } from '../src/core/slice/store.js';
 
 const SPEC_REL = 'specs/slices/v3-weaknet-verdict.md';
-const WRITE_SET = [
-  'tools/rd_lan.py',
-  'tests/acceptance/v3-weaknet-verdict/acceptance.test.cjs',
-];
+const WRITE_SET = ['tools/rd_lan.py', 'tests/acceptance/v3-weaknet-verdict/acceptance.test.cjs'];
 
 function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
   return {
@@ -51,7 +47,7 @@ function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
     title: '弱网判定',
     state: 'frozen',
     spec: { path: SPEC_REL, frozenHash: 'sha256:x', frozenAt: null },
-    acceptance: { dir: 'tests/acceptance/v3-weaknet-verdict/', frozenHash: null, oracleSrc: null },
+    acceptance: { dir: 'tests/acceptance/v3-weaknet-verdict/', oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -85,10 +81,7 @@ function makeRepo(): string {
 describe('D-60 托管文件清单：规格副本归 zelto，不归 agent', () => {
   it('规格副本进托管清单', () => {
     const owned = zeltoOwnedPaths('D:/wt', makeSlice());
-    assert.ok(
-      owned.includes(SPEC_REL),
-      `规格副本必须在托管清单里，实际：${JSON.stringify(owned)}`,
-    );
+    assert.ok(owned.includes(SPEC_REL), `规格副本必须在托管清单里，实际：${JSON.stringify(owned)}`);
   });
 
   it('写集里的验收文件**不**进托管清单（ADR-046：那是 agent 该改的）', () => {
@@ -153,12 +146,7 @@ describe('ADR-106 托管文件清单：规格按写集判（与验收目录同�
   //   正是 ADR-106 要修的那个矛盾，只是换了种写法没修掉。
   //
   // **同一件事两套判据**是 D-11 的老教训（合并的两条路径判据不一致）。
-  for (const writeForm of [
-    'specs/slices/*.md',
-    'specs/',
-    'specs',
-    'specs/slices/',
-  ]) {
+  for (const writeForm of ['specs/slices/*.md', 'specs/', 'specs', 'specs/slices/']) {
     it(`写集用「${writeForm}」覆盖规格 → 不进托管清单（与 C9 口径一致）`, () => {
       const slice = makeSlice({ writes: [...WRITE_SET, writeForm] });
       const owned = zeltoOwnedPaths('D:/wt', slice);
@@ -227,10 +215,7 @@ describe('ADR-106 规格完整性锚：豁免「托管」，不豁免「改验�
         !result.tampered.includes(SPEC_REL),
         `冻结需求全在就不该判篡改 —— 篡改清单：${JSON.stringify(result.tampered)}`,
       );
-      assert.ok(
-        !result.violations.includes(SPEC_REL),
-        '规格在写集里 → 也不算越界',
-      );
+      assert.ok(!result.violations.includes(SPEC_REL), '规格在写集里 → 也不算越界');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -296,10 +281,7 @@ describe('ADR-106 规格完整性锚：豁免「托管」，不豁免「改验�
   it('规格被改但**新增**了一条验收标准 → 不判篡改（新增只会更严）', () => {
     const dir = makeSpecRepo(SPEC_WITH_CRITERIA);
     try {
-      const stricter = SPEC_WITH_CRITERIA.replace(
-        '## 验收标准',
-        '## 验收标准\n\n0. 前提条款。',
-      );
+      const stricter = SPEC_WITH_CRITERIA.replace('## 验收标准', '## 验收标准\n\n0. 前提条款。');
       writeFileSync(join(dir, SPEC_REL), stricter, 'utf-8');
 
       const result = auditWorktreeWrites(dir, [SPEC_REL], {
@@ -313,10 +295,7 @@ describe('ADR-106 规格完整性锚：豁免「托管」，不豁免「改验�
         },
       });
 
-      assert.ok(
-        !result.tampered.includes(SPEC_REL),
-        '新增验收标准不削弱判据，不该拦',
-      );
+      assert.ok(!result.tampered.includes(SPEC_REL), '新增验收标准不削弱判据，不该拦');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -331,10 +310,7 @@ describe('ADR-106 规格完整性锚：豁免「托管」，不豁免「改验�
         specIntegrity: { specPath: SPEC_REL, requirements: [] },
       });
 
-      assert.ok(
-        !result.tampered.includes(SPEC_REL),
-        '锚为空 = 没有判据 = 不判篡改',
-      );
+      assert.ok(!result.tampered.includes(SPEC_REL), '锚为空 = 没有判据 = 不判篡改');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -346,8 +322,11 @@ describe('ADR-106 规格完整性锚：豁免「托管」，不豁免「改验�
       // 先提交（规格本来就在版本控制里 —— 它是 zelto 复制进 worktree 的真源），
       // 再删掉 —— 这才是「agent 把规格删了」的真实场景。
       execFileSync('git', ['add', SPEC_REL], { cwd: dir, stdio: 'ignore' });
-      execFileSync('git', ['-c', 'user.email=t@t.z', '-c', 'user.name=t', 'commit', '-q', '-m', 'spec'],
-        { cwd: dir, stdio: 'ignore' });
+      execFileSync(
+        'git',
+        ['-c', 'user.email=t@t.z', '-c', 'user.name=t', 'commit', '-q', '-m', 'spec'],
+        { cwd: dir, stdio: 'ignore' },
+      );
       rmSync(join(dir, SPEC_REL), { force: true });
 
       const result = auditWorktreeWrites(dir, [SPEC_REL], {
@@ -438,17 +417,15 @@ describe('D-60 写集审计：托管文件不算越界，但被改算篡改', ()
 
       const result = auditWorktreeWrites(dir, WRITE_SET, {});
 
-      assert.ok(
-        !result.violations.includes('tools/rd_lan.py'),
-        '写集里的文件不能算越界',
-      );
+      assert.ok(!result.violations.includes('tools/rd_lan.py'), '写集里的文件不能算越界');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 });
 
-describe('D-60 监督进程路径：managedPaths 必须传（源码级锁定）', () => {  it('supervisor.ts 的 installRuntimeGuard 调用带 managedPaths', () => {
+describe('D-60 监督进程路径：managedPaths 必须传（源码级锁定）', () => {
+  it('supervisor.ts 的 installRuntimeGuard 调用带 managedPaths', () => {
     // 源码在仓库里，不在 dist-test 里 —— 从仓库根找。
     const repoRoot = process.cwd();
     const srcPath = join(repoRoot, 'src', 'cli', 'commands', 'supervisor.ts');
@@ -516,12 +493,7 @@ describe('ADR-106：规格完整性锚的写集判据与 C9 一致', () => {
     return dir;
   }
 
-  for (const writeForm of [
-    'specs/slices/*.md',
-    'specs/',
-    'specs',
-    'specs/slices/',
-  ]) {
+  for (const writeForm of ['specs/slices/*.md', 'specs/', 'specs', 'specs/slices/']) {
     it(`写集用「${writeForm}」覆盖规格 → 要给锚（否则校验形同虚设）`, () => {
       const dir = makeSpecWorktree();
       try {

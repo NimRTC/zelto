@@ -27,12 +27,14 @@ const CLI = path.join(REPO, 'dist', 'cli', 'index.js');
 const WHY_SRC = path.join(REPO, 'src', 'cli', 'commands', 'policy-why.ts');
 const CATALOG_SRC = path.join(REPO, 'src', 'cli', 'commands', 'catalog.ts');
 const SPEC_PATH = path.join(REPO, 'specs', 'slices', 'v3-why-command.md');
-const SLICE_JSON = path.join(REPO, '.zelto', 'slices', 'v3-why-command.json');
+const _SLICE_JSON = path.join(REPO, '.zelto', 'slices', 'v3-why-command.json');
 
 function runCli(args) {
   try {
     const out = execFileSync(process.execPath, [CLI, ...args], {
-      cwd: REPO, encoding: 'utf8', timeout: 30000,
+      cwd: REPO,
+      encoding: 'utf8',
+      timeout: 30000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     return { exit: 0, out };

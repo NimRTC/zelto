@@ -16,29 +16,27 @@
 //
 // C3：被测逻辑全是纯字符串计算 + 确定性 IO，判定可复现。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import {
-  parseScopeConfig,
-  matchScopeLabels,
-  selectScopedTestNames,
-  buildCtestEnumerateCommand,
-  scopeManifestFile,
-  buildScopeManifestContent,
-  sanitizeForFilename,
-  type ScopeRule,
-} from '../src/core/gate/scope.js';
-import { pathMatches } from '../src/core/pathspec/index.js';
-import { GateExecutor } from '../src/core/gate/executor.js';
-import { runGate } from '../src/core/lifecycle/gate.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { GateExecutor } from '../src/core/gate/executor.js';
+import {
+  buildCtestEnumerateCommand,
+  buildScopeManifestContent,
+  matchScopeLabels,
+  parseScopeConfig,
+  type ScopeRule,
+  scopeManifestFile,
+  selectScopedTestNames,
+} from '../src/core/gate/scope.js';
 import type { GateConfig } from '../src/core/gate/types.js';
-import { createCtestFixture, type CtestFixture } from './helpers/ctest-fixture.js';
+import { runGate } from '../src/core/lifecycle/gate.js';
+import { pathMatches } from '../src/core/pathspec/index.js';
+import { SliceStore } from '../src/core/slice/store.js';
+import { type CtestFixture, createCtestFixture } from './helpers/ctest-fixture.js';
 
 // ─── 规则解析 ───────────────────────────────────────────────────────────────
 
@@ -77,7 +75,10 @@ describe('ADR-097 · gate.scope 规则解析', () => {
   it('fallback 只认 full —— 其它值报错，不猜', () => {
     // 静默当 full 会掩盖配置错误；静默当 none 就是假绿门禁。
     assert.throws(
-      () => parseScopeConfig(['rules:', '  - match: "a"', '    labels: x', 'fallback: none'].join('\n')),
+      () =>
+        parseScopeConfig(
+          ['rules:', '  - match: "a"', '    labels: x', 'fallback: none'].join('\n'),
+        ),
       /fallback/,
     );
   });
@@ -255,13 +256,13 @@ describe('ADR-097 · 作用域收窄端到端', () => {
         "const fs = require('fs');",
         'const args = process.argv.slice(2);',
         "const showIdx = args.findIndex(a => a.startsWith('--show-only'));",
-        "if (showIdx >= 0) {",
-        "  const payload = { tests: [",
+        'if (showIdx >= 0) {',
+        '  const payload = { tests: [',
         "    { name: 'Ice.CandidateBuild', properties: [{ name: 'LABELS', value: ['ice'] }] },",
         "    { name: 'Ice.SdpCheck', properties: [{ name: 'LABELS', value: ['ice'] }] },",
         "    { name: 'Audio.TurnTaken', properties: [{ name: 'LABELS', value: ['audio'] }] },",
         '  ] };',
-        "  console.log(JSON.stringify(payload));",
+        '  console.log(JSON.stringify(payload));',
         '  process.exit(0);',
         '}',
         "const fileIdx = args.indexOf('--tests-from-file');",

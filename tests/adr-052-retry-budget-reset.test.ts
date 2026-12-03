@@ -13,16 +13,15 @@
 // 决策：重置是**显式动作**（`zelto resume <id> --reset-retry`）。
 // 悄悄清 = 「重跑一次预算就无限」，那才是真问题。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { Scheduler } from '../src/core/sched/engine.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { Scheduler } from '../src/core/sched/engine.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr048-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -114,7 +113,7 @@ describe('ADR-052 · 自动重试预算的显式重置', () => {
       (e) => (e.payload as Record<string, unknown>).resolution === 'retry_budget_reset',
     );
     assert.ok(reset, '重置预算必须留痕');
-    assert.equal((reset?.payload as Record<string, unknown>).previousAutoResolved, 2);
+    assert.equal((reset.payload as Record<string, unknown>).previousAutoResolved, 2);
   });
 
   it('--abandon 不受重置影响（直接作废，预算清零无意义）', async () => {

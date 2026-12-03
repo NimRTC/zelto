@@ -19,14 +19,14 @@
 // zelto 不自动去读 PEB 定位持有者 —— 那是特权操作，且超出 core/ 的
 // 「纯判定」边界（C3）。
 
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
 
-import { WorktreeManager, WorktreeError } from '../src/core/worktree/manager.js';
+import { WorktreeError, WorktreeManager } from '../src/core/worktree/manager.js';
 
 /** 造一个带初始提交的临时仓库 */
 function makeRepo(): string {
@@ -59,16 +59,18 @@ function stageUndeletable(manager: WorktreeManager, empty: boolean): void {
   mkdirSync(wt, { recursive: true });
   if (!empty) writeFileSync(join(wt, 'artifact.bin'), 'x');
 
-  const original = (manager as unknown as { git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string })
-    .git;
+  const original = (
+    manager as unknown as {
+      git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string;
+    }
+  ).git;
   // 移除开始后，git 侧就「不认」这个目录了（= 已摘登记）
   let deregistered = false;
-  (manager as unknown as { git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string }).git = (
-    args: string[],
-    errorMessage?: string,
-    soft?: boolean,
-    cwd?: string,
-  ) => {
+  (
+    manager as unknown as {
+      git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string;
+    }
+  ).git = (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => {
     if (args[0] === 'worktree' && args[1] === 'list') {
       // 已摘登记 → list 里查不到；未摘 → 报出这个路径（= 事前登记着）
       if (deregistered) return '';
@@ -87,8 +89,9 @@ function stageUndeletable(manager: WorktreeManager, empty: boolean): void {
   };
 
   // 直接删目录也失败 —— 模拟 Windows 的 cwd 锁（rmSync 删不掉）
-  (manager as unknown as { deleteDirectoryDirectly: (t: string) => boolean }).deleteDirectoryDirectly =
-    () => false;
+  (
+    manager as unknown as { deleteDirectoryDirectly: (t: string) => boolean }
+  ).deleteDirectoryDirectly = () => false;
 }
 
 test('ZD-017：目录为空且删不掉 → 报「cwd 锁」并给出 PEB 排查步骤', async () => {
@@ -147,15 +150,17 @@ test('ZD-017：占用类失败 + 登记已摘 + 目录能删 → 兜底删目录
     mkdirSync(wt, { recursive: true });
     writeFileSync(join(wt, 'artifact.bin'), 'x');
 
-    const original = (manager as unknown as { git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string })
-      .git;
+    const original = (
+      manager as unknown as {
+        git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string;
+      }
+    ).git;
     let deregistered = false;
-    (manager as unknown as { git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string }).git = (
-      args: string[],
-      errorMessage?: string,
-      soft?: boolean,
-      cwd?: string,
-    ) => {
+    (
+      manager as unknown as {
+        git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string;
+      }
+    ).git = (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => {
       if (args[0] === 'worktree' && args[1] === 'list') {
         if (deregistered) return '';
         const real = original.call(manager, args, errorMessage, soft, cwd);
@@ -188,18 +193,24 @@ test('ZD-017：非占用类失败仍立刻抛出，不被兜底吞掉（D-67 契
     mkdirSync(wt, { recursive: true });
     writeFileSync(join(wt, 'artifact.bin'), 'x');
 
-    const original = (manager as unknown as { git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string })
-      .git;
+    const original = (
+      manager as unknown as {
+        git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string;
+      }
+    ).git;
     let calls = 0;
-    (manager as unknown as { git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string }).git = (
-      args: string[],
-      errorMessage?: string,
-      soft?: boolean,
-      cwd?: string,
-    ) => {
+    (
+      manager as unknown as {
+        git: (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => string;
+      }
+    ).git = (args: string[], errorMessage?: string, soft?: boolean, cwd?: string) => {
       if (args[0] === 'worktree' && args[1] === 'remove') {
         calls++;
-        throw new WorktreeError('remove failed', 'git worktree remove', 'fatal: not a working tree');
+        throw new WorktreeError(
+          'remove failed',
+          'git worktree remove',
+          'fatal: not a working tree',
+        );
       }
       return original.call(manager, args, errorMessage, soft, cwd);
     };

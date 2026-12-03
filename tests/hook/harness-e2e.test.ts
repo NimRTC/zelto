@@ -15,12 +15,12 @@
 //
 // 所以这里断言的是**判决内容的一致性**，不是「某个信封长什么样」。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = (() => {
@@ -65,9 +65,9 @@ function callHook(harness: string, payload: unknown): Record<string, unknown> {
 
 /** 从任意 harness 的信封里取出判决。 */
 function decisionOf(out: Record<string, unknown>): string {
-  const permission = out['permission'];
+  const permission = out.permission;
   if (typeof permission === 'string') return permission;
-  const hso = out['hookSpecificOutput'] as { permissionDecision?: string } | undefined;
+  const hso = out.hookSpecificOutput as { permissionDecision?: string } | undefined;
   return hso?.permissionDecision ?? '(none)';
 }
 
@@ -79,7 +79,9 @@ describe('端到端：三种 harness 的判定结论必须一致', () => {
     // 兜底，写集内的文件也会被拒 —— 那是正确行为，但那样测不出「写集内放行」。
     writeFileSync(
       join(ROOT, 'policy', 'policy.yaml'),
-      ['rules:', '  - id: allow-src', '    match: {path: "src/**"}', '    action: allow', ''].join('\n'),
+      ['rules:', '  - id: allow-src', '    match: {path: "src/**"}', '    action: allow', ''].join(
+        '\n',
+      ),
       'utf-8',
     );
     writeFileSync(
@@ -152,7 +154,9 @@ describe('端到端：三种 harness 的判定结论必须一致', () => {
   it('**三种 harness 对同一个越界写入的结论完全一致**', () => {
     const target = join(ROOT, 'other', 'same.ts');
     const verdicts = [
-      decisionOf(callHook('claude-code', { tool_name: 'Write', tool_input: { file_path: target } })),
+      decisionOf(
+        callHook('claude-code', { tool_name: 'Write', tool_input: { file_path: target } }),
+      ),
       decisionOf(callHook('cursor', { tool_name: 'edit_file', tool_input: { path: target } })),
       decisionOf(callHook('codex', { tool_name: 'apply_patch', tool_input: { path: target } })),
     ];
@@ -175,7 +179,10 @@ describe('端到端：三种 harness 的判定结论必须一致', () => {
     assert.ok(existsSync(eventsPath), '应当有事件落盘');
 
     const lines = readFileSync(eventsPath, 'utf-8').trim().split('\n');
-    const last = JSON.parse(lines[lines.length - 1]) as { type: string; payload: { harness?: string } };
+    const last = JSON.parse(lines[lines.length - 1]) as {
+      type: string;
+      payload: { harness?: string };
+    };
     assert.equal(last.type, 'policy.decision');
     assert.equal(
       last.payload.harness,

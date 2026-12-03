@@ -21,11 +21,11 @@
 //   3. 事件流为空 / 读不到时返回 null（不编造进展）；
 //   4. `lastOutputLine` 对空输出返回 null（原有的诚实行为，不能被改坏）。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import {
   lastOutputLine,
@@ -42,11 +42,7 @@ async function appendEvent(
   const dir = join(eventsDir, sliceId);
   await mkdir(dir, { recursive: true });
   const { appendFile } = await import('node:fs/promises');
-  await appendFile(
-    join(dir, 'events.jsonl'),
-    `${JSON.stringify(event)}\n`,
-    'utf-8',
-  );
+  await appendFile(join(dir, 'events.jsonl'), `${JSON.stringify(event)}\n`, 'utf-8');
 }
 
 describe('ZD-025 · 运行中看不到 agent 的进展', () => {
@@ -117,11 +113,7 @@ describe('ZD-025 · 运行中看不到 agent 的进展', () => {
       },
     });
 
-    assert.equal(
-      readEventProgress(eventsDir, 's1'),
-      null,
-      '纯噪声不该被当成进展',
-    );
+    assert.equal(readEventProgress(eventsDir, 's1'), null, '纯噪声不该被当成进展');
   });
 
   it('噪声之后有真事件 → 取真事件', async () => {

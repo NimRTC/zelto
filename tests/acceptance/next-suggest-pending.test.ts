@@ -11,12 +11,12 @@
  * 这些用例跑真实 CLI 进程（dist/cli/index.js），所以必须先 `npm run build`。
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-next-suggest-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -29,8 +29,12 @@ function runCli(...args: string[]): Promise<{ stdout: string; stderr: string; co
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr += d; });
+    child.stdout.on('data', (d) => {
+      stdout += d;
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d;
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? -1 }));
     child.on('error', reject);
   });
@@ -54,7 +58,7 @@ async function writeSliceWithState(id: string, title: string, state: string): Pr
     title,
     state,
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -134,7 +138,10 @@ describe('next / suggest 的待办判据', () => {
     );
 
     const suggest = await runCli('suggest');
-    assert.ok(suggest.stdout.includes('awaiting-sign'), `suggest 应提到待签字切片：\n${suggest.stdout}`);
+    assert.ok(
+      suggest.stdout.includes('awaiting-sign'),
+      `suggest 应提到待签字切片：\n${suggest.stdout}`,
+    );
   });
 
   it('没有签字请求的历史切片不该被报成待办', async () => {

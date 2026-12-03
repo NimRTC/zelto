@@ -23,11 +23,11 @@
 // 更糟的是：从 zelto 的视角看，慢启动与真卡住**在信号上完全一样**
 // （都是 0 条 tool_call、静默）—— zelto 区分不了。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { AcpAdapter } from '../src/adapters/acp/index.js';
@@ -36,7 +36,6 @@ import {
   clearPhaseOnFirstOutput,
   describeStartupPhase,
   shouldExemptIdleTimeout,
-  type AcpStartupPhase,
 } from '../src/adapters/acp/startup-phase.js';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
 
@@ -127,10 +126,12 @@ function readSession(sessionId: string): {
 
 describe('阶段值是封闭集合（ADR-143 验收 2）', () => {
   it('只有四个阶段', () => {
-    assert.deepEqual(
-      [...ACP_STARTUP_PHASES].sort(),
-      ['authenticating', 'initialize', 'launch', 'session'],
-    );
+    assert.deepEqual([...ACP_STARTUP_PHASES].sort(), [
+      'authenticating',
+      'initialize',
+      'launch',
+      'session',
+    ]);
   });
 
   it('每个阶段都有人话说明', () => {

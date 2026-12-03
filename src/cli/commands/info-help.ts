@@ -15,6 +15,7 @@ import { AuditTrail } from '../../core/audit/trail.js';
 import { resumeSlice } from '../../core/lifecycle/resume.js';
 import { MetricsCollector } from '../../core/metrics/collector.js';
 import { PENDING_SECTION_TITLE } from '../../core/pending/index.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
 import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
 import type { SliceData } from '../../core/slice/store.js';
@@ -1256,7 +1257,7 @@ register('resume', async (args) => {
     // CLI 与 Web 调**同一份**（判定不许分叉，C3）。
     const outcome = await resumeSlice(
       {
-        repoRoot: process.cwd(),
+        repoRoot: resolveRepoRoot(),
         store,
         events,
         actor: 'cli',

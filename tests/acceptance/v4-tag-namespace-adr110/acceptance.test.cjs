@@ -109,7 +109,10 @@ for (const rel of AFTER_V4_MUST_EXIST) {
   }
 }
 
-/** 跑 tag-namespace.mjs（argv 传参，非交互），返回 { status, output }。 */function runTagScript(args, input) {
+/** 跑 tag-namespace.mjs（argv 传参，非交互），返回 { status, output }。 */ function runTagScript(
+  args,
+  input,
+) {
   const res = spawnSync(process.execPath, [TAG_SCRIPT, ...args], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -247,7 +250,10 @@ test('验收标准 6：台账记的 commit 与 git 实际指向必须一致', ()
 
   for (const [oldName, entry] of Object.entries(map)) {
     assert.ok(
-      entry && typeof entry === 'object' && typeof entry.new === 'string' && typeof entry.commit === 'string',
+      entry &&
+        typeof entry === 'object' &&
+        typeof entry.new === 'string' &&
+        typeof entry.commit === 'string',
       `台账条目 ${oldName} 必须是 { new, commit } 形状（旧扁平格式不被接受）`,
     );
     assert.match(
@@ -339,10 +345,7 @@ test('验收标准 7：build.mjs 的 tag 段带 --published-only', () => {
     "build.mjs 的 tag-namespace 段必须带 args: ['--published-only']",
   );
   // 且它必须**真的**传给脚本（不只是写在配置里）。
-  assert.ok(
-    src.includes('...(stage.args ?? [])'),
-    'build.mjs 必须把 stage.args 传给脚本进程',
-  );
+  assert.ok(src.includes('...(stage.args ?? [])'), 'build.mjs 必须把 stage.args 传给脚本进程');
 });
 
 test('验收标准 7b：历史批次的非法 tag 不阻断发布', () => {
@@ -420,40 +423,21 @@ test('验收标准 8c：真实仓库的 version-check 通过', () => {
 
 test('验收标准 9：store 双写跟踪副本', () => {
   const src = readText(STORE);
-  assert.ok(
-    src.includes('TRACKED_VERSIONS_DIR'),
-    'store.ts 必须导出跟踪副本目录常量',
-  );
-  assert.ok(
-    src.includes('trackedPathFor'),
-    'store.ts 必须提供 trackedPathFor()',
-  );
+  assert.ok(src.includes('TRACKED_VERSIONS_DIR'), 'store.ts 必须导出跟踪副本目录常量');
+  assert.ok(src.includes('trackedPathFor'), 'store.ts 必须提供 trackedPathFor()');
   // 双写必须**同步**（同一函数内），且副本写失败**不抛**（真源已落盘）。
   const saveBody = src.slice(src.indexOf('async save('), src.indexOf('async read('));
-  assert.ok(
-    saveBody.includes('trackedPathFor'),
-    'save() 里必须写跟踪副本',
-  );
+  assert.ok(saveBody.includes('trackedPathFor'), 'save() 里必须写跟踪副本');
 });
 
 test('验收标准 9b：policy 放行 versions/*.json 的写', () => {
   // 版本计划副本是**规格**（人批准的产物），必须被跟踪 → 必须能写。
-  const { evaluatePolicy, hashPolicy } = require(path.join(
-    ROOT,
-    'dist-test',
-    'src',
-    'core',
-    'policy',
-    'index.js',
-  ));
-  const { parsePolicyYaml } = require(path.join(
-    ROOT,
-    'dist-test',
-    'src',
-    'core',
-    'policy',
-    'yaml.js',
-  ));
+  const { evaluatePolicy, hashPolicy } = require(
+    path.join(ROOT, 'dist-test', 'src', 'core', 'policy', 'index.js'),
+  );
+  const { parsePolicyYaml } = require(
+    path.join(ROOT, 'dist-test', 'src', 'core', 'policy', 'yaml.js'),
+  );
   const raw = readText(path.join(ROOT, 'policy', 'policy.yaml'));
   const decision = evaluatePolicy(
     parsePolicyYaml(raw),
@@ -589,17 +573,15 @@ test('验收标准 12：改动不越写集，ADR 与缺陷记录未被改动', (
   // 路径先统一还原成字面路径（`core.quotepath` 下非 ASCII 路径是八进制转义），
   // 否则中文名文件在白名单里永远匹配不上。
   const writeSetFiles = new Set(WRITE_SET);
-  const outside = changed
-    .map(decodePorcelainPath)
-    .filter(
-      (p) =>
-        !writeSetFiles.has(p) &&
-        ![...writeSetFiles].some((w) => w.startsWith(p + '/')) &&
-        // 规格文件由流程落盘，不算越界。
-        p !== 'specs/slices/v4-tag-namespace-adr110.md' &&
-        // 主仓既有脏状态（并行会话）/ 后续切片产物 / 后来的 ADR ——
-        // 全部归「已落地产物登记表」管（ADR-144）。
-        !EXEMPT.isExempt(p),
-    );
+  const outside = changed.map(decodePorcelainPath).filter(
+    (p) =>
+      !writeSetFiles.has(p) &&
+      ![...writeSetFiles].some((w) => w.startsWith(`${p}/`)) &&
+      // 规格文件由流程落盘，不算越界。
+      p !== 'specs/slices/v4-tag-namespace-adr110.md' &&
+      // 主仓既有脏状态（并行会话）/ 后续切片产物 / 后来的 ADR ——
+      // 全部归「已落地产物登记表」管（ADR-144）。
+      !EXEMPT.isExempt(p),
+  );
   assert.deepEqual(outside, [], `改动不得越过写集：${outside.join(', ')}`);
 });

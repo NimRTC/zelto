@@ -19,13 +19,12 @@
 // 一次同样的墙，还要重新起一个 agent 会话重新烧 token，
 // 并把重试预算烧光（真需要重试的机会也没了）。
 
-import { describe, it, mock } from 'node:test';
 import { strict as assert } from 'node:assert';
-
+import { describe, it, mock } from 'node:test';
+import { handleAgentFailure } from '../src/cli/commands/run-support.js';
+import { events, store } from '../src/cli/commands/shared.js';
 import { classifyStall, isAutoResolvable } from '../src/core/stall/classifier.js';
 import { detectUsageLimit } from '../src/core/stall/usage-limit.js';
-import { store, events } from '../src/cli/commands/shared.js';
-import { handleAgentFailure } from '../src/cli/commands/run-support.js';
 
 // ─── 识别（纯函数）─────────────────────────────────────────────────────────
 
@@ -85,9 +84,7 @@ describe('配额识别（ADR-142 决策二）', () => {
 
 describe('reset time 提取（ADR-142 决策四）', () => {
   it('绝对时间 → resetAt', () => {
-    const r = detectUsageLimit(
-      'Usage limit reached. Your limit resets at 2026-11-28T17:30:00Z',
-    );
+    const r = detectUsageLimit('Usage limit reached. Your limit resets at 2026-11-28T17:30:00Z');
     assert.equal(r.isUsageLimit, true);
     assert.equal(r.resetAt, '2026-11-28T17:30:00Z');
   });
@@ -134,10 +131,7 @@ describe('分类（ADR-142 决策一 / 决策六）', () => {
 
   it('usage_limit 的分类**不吃**「重试次数够了」的兜底规则', () => {
     // attempts=5 时，若规则顺序错了会落进 cognitive_stuck。
-    assert.equal(
-      classifyStall({ type: 'usage_limit', message: 'x', attempts: 5 }),
-      'usage_limit',
-    );
+    assert.equal(classifyStall({ type: 'usage_limit', message: 'x', attempts: 5 }), 'usage_limit');
   });
 
   it('既有分类的行为不变', () => {
@@ -169,7 +163,7 @@ function makeSliceData(id: string, autoResolved = 0) {
     title: 'test-slice',
     state: 'running' as const,
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -198,17 +192,11 @@ describe('处置：识别 → 分类 → 不重试（ADR-142 验收 5）', () =>
     assert.equal(result.action, 'stall', '配额耗尽不可自动恢复 → 直接停机');
 
     // **没有**走重试分支 —— 重试预算不能被烧掉。
-    const stallEvent = appendMock.mock.calls.find(
-      (c) => c.arguments[1] === 'stall.classified',
-    );
+    const stallEvent = appendMock.mock.calls.find((c) => c.arguments[1] === 'stall.classified');
     assert.ok(stallEvent, '要写停机分类事件');
     const payload = stallEvent.arguments[3] as Record<string, unknown>;
     assert.equal(payload.class, 'usage_limit');
-    assert.equal(
-      payload.autoRetry,
-      undefined,
-      '配额耗尽**不自动重试** —— 事件里不能有 autoRetry',
-    );
+    assert.equal(payload.autoRetry, undefined, '配额耗尽**不自动重试** —— 事件里不能有 autoRetry');
 
     appendMock.mock.restore();
     readMock.mock.restore();
@@ -225,9 +213,7 @@ describe('处置：识别 → 分类 → 不重试（ADR-142 验收 5）', () =>
       agentOutput: 'Usage limit reached. Your limit resets at 2026-11-28T17:30:00Z',
     });
 
-    const stallEvent = appendMock.mock.calls.find(
-      (c) => c.arguments[1] === 'stall.classified',
-    );
+    const stallEvent = appendMock.mock.calls.find((c) => c.arguments[1] === 'stall.classified');
     assert.ok(stallEvent);
     const payload = stallEvent.arguments[3] as Record<string, unknown>;
     assert.equal(payload.resetAt, '2026-11-28T17:30:00Z');
@@ -247,9 +233,7 @@ describe('处置：识别 → 分类 → 不重试（ADR-142 验收 5）', () =>
       agentOutput: 'Error: 429 rate limit reached',
     });
 
-    const stallEvent = appendMock.mock.calls.find(
-      (c) => c.arguments[1] === 'stall.classified',
-    );
+    const stallEvent = appendMock.mock.calls.find((c) => c.arguments[1] === 'stall.classified');
     assert.ok(stallEvent);
     const payload = stallEvent.arguments[3] as Record<string, unknown>;
     assert.equal(payload.resetAt, null);

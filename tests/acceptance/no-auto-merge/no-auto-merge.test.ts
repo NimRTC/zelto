@@ -9,13 +9,13 @@
 //
 // 跑的是真实 CLI 进程（dist/cli/index.js），所以先 `npm run build` 再跑。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 const ZELTO_CLI = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(tmpdir(), `zelto-accept-nomerge-${Date.now()}`);
@@ -59,7 +59,10 @@ function branches(): string[] {
     cwd: TEST_DIR,
     encoding: 'utf-8',
   });
-  return result.stdout.split('\n').map((b) => b.trim()).filter(Boolean);
+  return result.stdout
+    .split('\n')
+    .map((b) => b.trim())
+    .filter(Boolean);
 }
 
 /**
@@ -74,8 +77,12 @@ async function setupSignedSlice(id: string, file: string, content: string) {
     id,
     title: `Slice ${id}`,
     state: 'completed',
-    spec: { path: `specs/slices/${id}.md`, frozenHash: 'sha256:test', frozenAt: new Date().toISOString() },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    spec: {
+      path: `specs/slices/${id}.md`,
+      frozenHash: 'sha256:test',
+      frozenAt: new Date().toISOString(),
+    },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     // 追溯要齐 —— 签字前确认项①的判据（ADR-060/032）
@@ -216,10 +223,7 @@ describe('验收：签字不自动合并（ADR-018）', { concurrency: false }, 
 
     const merge = zelto('merge', 'nomerge-c');
     assert.equal(merge.status, 0, `merge should exit 0: ${merge.stdout} ${merge.stderr}`);
-    assert.ok(
-      inHead('src/c.ts'),
-      `合并后产物应进主分支：\n${git('log', '--oneline', '-5')}`,
-    );
+    assert.ok(inHead('src/c.ts'), `合并后产物应进主分支：\n${git('log', '--oneline', '-5')}`);
   });
 
   it('zelto merge 不带 id 时合并全部已批准待合的切片', async () => {

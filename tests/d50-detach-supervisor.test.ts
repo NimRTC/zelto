@@ -16,15 +16,15 @@
 //   3. 任务文件里记着监督进程的 pid 与日志路径 ——
 //      「谁在管这一轮」必须能被后来的 zelto 调用回答。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import {
-  SUPERVISOR_LOG_DIR,
   parseSupervisorArgs,
+  SUPERVISOR_LOG_DIR,
   spawnSupervisor,
   supervisorEntryPath,
   supervisorLogPath,
@@ -33,13 +33,20 @@ import {
 describe('D-50 监督进程：参数解析', () => {
   it('完整参数能被解析出来', () => {
     const args = parseSupervisorArgs([
-      '--project-root', 'D:/proj',
-      '--task-id', 'task-s1-123',
-      '--slice-id', 's1',
-      '--session-id', 'claude-agent-s1-1',
-      '--agent-command', 'npx @anthropic-ai/claude-code',
-      '--work-dir', 'D:/proj/.zelto/worktrees/s1',
-      '--timeout-ms', '1800000',
+      '--project-root',
+      'D:/proj',
+      '--task-id',
+      'task-s1-123',
+      '--slice-id',
+      's1',
+      '--session-id',
+      'claude-agent-s1-1',
+      '--agent-command',
+      'npx @anthropic-ai/claude-code',
+      '--work-dir',
+      'D:/proj/.zelto/worktrees/s1',
+      '--timeout-ms',
+      '1800000',
     ]);
     assert.ok(args);
     assert.equal(args.taskId, 'task-s1-123');
@@ -52,12 +59,18 @@ describe('D-50 监督进程：参数解析', () => {
 
   it('--hotfix 会被认出来', () => {
     const args = parseSupervisorArgs([
-      '--project-root', 'D:/proj',
-      '--task-id', 'task-s1-1',
-      '--slice-id', 's1',
-      '--session-id', 'sess',
-      '--agent-command', 'agent',
-      '--work-dir', 'D:/wt',
+      '--project-root',
+      'D:/proj',
+      '--task-id',
+      'task-s1-1',
+      '--slice-id',
+      's1',
+      '--session-id',
+      'sess',
+      '--agent-command',
+      'agent',
+      '--work-dir',
+      'D:/wt',
       '--hotfix',
     ]);
     assert.ok(args);
@@ -96,8 +109,8 @@ describe('D-50 监督进程：detached 拉起', () => {
     writeFileSync(
       script,
       `import { writeFileSync } from 'node:fs';\n` +
-      `writeFileSync(${JSON.stringify(marker)}, 'alive');\n` +
-      `setTimeout(() => {}, 5000);\n`,
+        `writeFileSync(${JSON.stringify(marker)}, 'alive');\n` +
+        `setTimeout(() => {}, 5000);\n`,
       'utf-8',
     );
 
@@ -118,7 +131,11 @@ describe('D-50 监督进程：detached 拉起', () => {
     assert.ok(existsSync(marker), 'detached 子进程应写出标记文件');
 
     // 清场：先杀掉 worker 再删目录（Windows 上还活着的进程会锁住目录）
-    try { process.kill(pid!, 'SIGKILL'); } catch { /* 已经退了 */ }
+    try {
+      process.kill(pid!, 'SIGKILL');
+    } catch {
+      /* 已经退了 */
+    }
     await new Promise((r) => setTimeout(r, 300));
     try {
       rmSync(projectRoot, { recursive: true, force: true, maxRetries: 3 });
@@ -143,7 +160,11 @@ describe('D-50 监督进程：detached 拉起', () => {
       // 入口存在 → 必须拿到 pid（拿不到就是「没在后台跑」）
       assert.ok(launch.ok, launch.ok ? '' : launch.reason);
       assert.equal(typeof launch.pid, 'number');
-      try { process.kill(launch.pid, 'SIGKILL'); } catch { /* 已经退了 */ }
+      try {
+        process.kill(launch.pid, 'SIGKILL');
+      } catch {
+        /* 已经退了 */
+      }
       // 日志文件应当被创建（detached 进程没人接 stdout，不落盘就没线索）
       const log = supervisorLogPath(projectRoot, 'task-x-1');
       assert.ok(existsSync(log), '监督进程日志应当落盘');
@@ -164,12 +185,18 @@ describe('D-50 监督进程：detached 拉起', () => {
 describe('D-53 监督进程：空会话 id 是合法占位', () => {
   it('--session-id 为空串时仍然能解析', () => {
     const args = parseSupervisorArgs([
-      '--project-root', 'D:/proj',
-      '--task-id', 'task-s1-1',
-      '--slice-id', 's1',
-      '--session-id', '',
-      '--agent-command', 'agent',
-      '--work-dir', 'D:/wt',
+      '--project-root',
+      'D:/proj',
+      '--task-id',
+      'task-s1-1',
+      '--slice-id',
+      's1',
+      '--session-id',
+      '',
+      '--agent-command',
+      'agent',
+      '--work-dir',
+      'D:/wt',
     ]);
     assert.ok(args, '空会话 id 是合法值 —— 监督进程自己起 agent');
     assert.equal(args.sessionId, '');
@@ -177,11 +204,16 @@ describe('D-53 监督进程：空会话 id 是合法占位', () => {
 
   it('--session-id 整个没给时才算参数不完整', () => {
     const args = parseSupervisorArgs([
-      '--project-root', 'D:/proj',
-      '--task-id', 'task-s1-1',
-      '--slice-id', 's1',
-      '--agent-command', 'agent',
-      '--work-dir', 'D:/wt',
+      '--project-root',
+      'D:/proj',
+      '--task-id',
+      'task-s1-1',
+      '--slice-id',
+      's1',
+      '--agent-command',
+      'agent',
+      '--work-dir',
+      'D:/wt',
     ]);
     assert.equal(args, null);
   });

@@ -1,9 +1,9 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 // ── 已落地产物登记表的守门测试（ADR-144）────────────────────────────────
 //
@@ -101,8 +101,7 @@ function writeSetOf(source: string): string[] {
 function inlinePathTables(source: string): string[] {
   const tables: string[] = [];
   const re = /new Set\(\[(.*?)\]\)/gs;
-  let m;
-  while ((m = re.exec(source)) !== null) {
+  for (let m = re.exec(source); m !== null; m = re.exec(source)) {
     const quoted = [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
     // 路径表的特征：条目里带 `/` 或带已知扩展名
     const paths = quoted.filter((q) => q.includes('/') || /\.[a-z0-9]+$/i.test(q));
@@ -143,7 +142,11 @@ test('登记表：有排除表的套件都改为读登记表', () => {
       offenders.push(name);
     }
   }
-  assert.deepEqual(offenders, [], `这些套件在登记表里有豁免，却没读登记表：\n${offenders.join('\n')}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些套件在登记表里有豁免，却没读登记表：\n${offenders.join('\n')}`,
+  );
 });
 
 // ── ② 登记表自洽 ─────────────────────────────────────────────────────
@@ -251,10 +254,15 @@ test('解码：git 的八进制转义形态还原成字面路径', () => {
   //
   // 这条测试守的就是那个假阴性。
   assert.equal(
-    decodeGitPath('"docs/zelto-\\345\\234\\272\\346\\231\\257\\345\\212\\237\\350\\203\\275\\345\\234\\260\\345\\233\\276.md"'),
+    decodeGitPath(
+      '"docs/zelto-\\345\\234\\272\\346\\231\\257\\345\\212\\237\\350\\203\\275\\345\\234\\260\\345\\233\\276.md"',
+    ),
     'docs/zelto-场景功能地图.md',
   );
-  assert.equal(decodeGitPath('"docs/zelto-\\351\\241\\271\\347\\233\\256\\347\\233\\256\\346\\240\\207.md"'), 'docs/zelto-项目目标.md');
+  assert.equal(
+    decodeGitPath('"docs/zelto-\\351\\241\\271\\347\\233\\256\\347\\233\\256\\346\\240\\207.md"'),
+    'docs/zelto-项目目标.md',
+  );
 });
 
 test('解码：被 Windows 分隔符归一化过的转义形态也能还原', () => {
@@ -262,7 +270,9 @@ test('解码：被 Windows 分隔符归一化过的转义形态也能还原', ()
   // 这一步**顺手把 git 的转义符也换掉了**：`\345` → `/345`。
   // 于是同一份 git 输出有**两种**形态，登记表必须两种都认。
   assert.equal(
-    decodeGitPath('"docs/zelto-/345/234/272/346/231/257/345/212/237/350/203/275/345/234/260/345/233/276.md"'),
+    decodeGitPath(
+      '"docs/zelto-/345/234/272/346/231/257/345/212/237/350/203/275/345/234/260/345/233/276.md"',
+    ),
     'docs/zelto-场景功能地图.md',
   );
 });
@@ -271,7 +281,10 @@ test('解码：普通 ASCII 路径原样返回（不误伤）', () => {
   // 解码器不得把正常路径改坏 —— 改坏了就是把「豁免」变成「不豁免」，
   // 于是所有历史套件一起红。
   assert.equal(decodeGitPath('src/core/events/stream.ts'), 'src/core/events/stream.ts');
-  assert.equal(decodeGitPath('docs/adr/adr-146-planning-draft-discarded.md'), 'docs/adr/adr-146-planning-draft-discarded.md');
+  assert.equal(
+    decodeGitPath('docs/adr/adr-146-planning-draft-discarded.md'),
+    'docs/adr/adr-146-planning-draft-discarded.md',
+  );
   // 路径里带 3 位数字的目录名不该被当成转义串
   assert.equal(decodeGitPath('src/a/345/b.ts'), 'src/a/345/b.ts');
 });
@@ -279,16 +292,23 @@ test('解码：普通 ASCII 路径原样返回（不误伤）', () => {
 test('豁免：非 ASCII 路径的转义形态也能命中登记表', () => {
   // 端到端：把 git 的原始输出喂给 `isExempt`，必须命中。
   // 这条是本次缺陷的直接回归 —— 修之前它返回 false。
-  const chinese = registry.entries.find((e) => /[^\x00-\x7F]/.test(e.path));
+  // 找非 ASCII 字符。
+  //
+  // 不用 `\x00-\x7F` 这样的控制字符范围（会被 biome 的
+  // `noControlCharactersInRegex` 判为误报）：用码点范围 `[^\u{0}-\u{7F}]`
+  // 加 `u` 标志 —— 语义相同，但 biome 仍会告警，所以改成
+  // 直接比较码点，避开正则里的控制字符。
+  const chinese = registry.entries.find((e) =>
+    [...e.path].some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f),
+  );
   assert.ok(chinese, '登记表里应有非 ASCII 路径（否则这条测试没意义）');
 
   // git 的转义规则：**逐字节**，非 ASCII 字节写成 `\NNN`（三位八进制），
   // ASCII 字节原样保留。
-  const escaped =
-    `"${[...chinese.path]
-      .flatMap((ch) => [...Buffer.from(ch, 'utf8')].map((b) => b))
-      .map((b) => (b < 0x80 ? String.fromCharCode(b) : `\\${b.toString(8).padStart(3, '0')}`))
-      .join('')}"`;
+  const escaped = `"${[...chinese.path]
+    .flatMap((ch) => [...Buffer.from(ch, 'utf8')].map((b) => b))
+    .map((b) => (b < 0x80 ? String.fromCharCode(b) : `\\${b.toString(8).padStart(3, '0')}`))
+    .join('')}"`;
 
   const suite = Object.keys(chinese.exempt)[0];
   assert.ok(

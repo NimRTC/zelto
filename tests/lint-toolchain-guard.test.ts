@@ -16,15 +16,15 @@
 //
 // A regression to any look-alike package fails #2 or #3 immediately.
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const _ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 function findRepoRoot(from: string): string {
   let dir = from;
@@ -70,10 +70,7 @@ describe('lint 工具链是真的（ZD-063 之后的第 N 次假绿事故防线�
   it('package.json 声明的是 @biomejs/biome', () => {
     const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf-8'));
     const dev = pkg.devDependencies ?? {};
-    assert.ok(
-      dev['@biomejs/biome'],
-      'package.json 的 devDependencies 里没有 @biomejs/biome',
-    );
+    assert.ok(dev['@biomejs/biome'], 'package.json 的 devDependencies 里没有 @biomejs/biome');
     // 那个冒牌包不该再出现 —— 它会劫持 `biome` 这个 bin 名。
     assert.equal(
       dev.biome,
@@ -98,7 +95,11 @@ describe('lint 工具链是真的（ZD-063 之后的第 N 次假绿事故防线�
     try {
       // 一个真正违反规则的目录：未使用的 import + 未使用的变量。
       const badFile = join(dir, 'bad.ts');
-      writeFileSync(badFile, 'import { readFileSync } from "node:fs";\nconst unusedThing = 1;\n', 'utf-8');
+      writeFileSync(
+        badFile,
+        'import { readFileSync } from "node:fs";\nconst unusedThing = 1;\n',
+        'utf-8',
+      );
 
       const result = runBiome(['lint', badFile]);
       assert.notEqual(

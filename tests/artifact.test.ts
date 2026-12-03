@@ -1,11 +1,11 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { ArtifactMapping } from '../src/core/sched/artifact.js';
 import {
   BUILTIN_MAPPINGS,
   detectArtifactConflicts,
   mapPathToArtifacts,
 } from '../src/core/sched/artifact.js';
-import type { ArtifactMapping } from '../src/core/sched/artifact.js';
 
 describe('mapPathToArtifacts', () => {
   it('maps types.ts to type-definitions', () => {
@@ -118,10 +118,13 @@ describe('detectArtifactConflicts', () => {
     const custom: ArtifactMapping[] = [
       { pattern: 'src/features/**', artifact: 'features', category: 'api_contract' },
     ];
-    const conflicts = detectArtifactConflicts([
-      ['slice-a', ['src/features/api.ts']],
-      ['slice-b', ['src/features/routes.ts']],
-    ], custom);
+    const conflicts = detectArtifactConflicts(
+      [
+        ['slice-a', ['src/features/api.ts']],
+        ['slice-b', ['src/features/routes.ts']],
+      ],
+      custom,
+    );
     assert.ok(conflicts.length > 0);
     const featureConflict = conflicts.find((c) => c.artifact === 'features');
     assert.ok(featureConflict);
@@ -129,9 +132,7 @@ describe('detectArtifactConflicts', () => {
   });
 
   it('handles single slice (no conflicts)', () => {
-    const conflicts = detectArtifactConflicts([
-      ['slice-a', ['src/core/types.ts']],
-    ]);
+    const conflicts = detectArtifactConflicts([['slice-a', ['src/core/types.ts']]]);
     assert.equal(conflicts.length, 0);
   });
 

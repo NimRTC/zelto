@@ -11,13 +11,13 @@
 //
 // 决策：vendor 目录**不参与依赖图**，但**计入覆盖率**并单独报出来。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanArchitecture, discoverVendorDirs, isVendorPath } from '../src/core/arch/scan.js';
+import { after, before, describe, it } from 'node:test';
 import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { discoverVendorDirs, isVendorPath, scanArchitecture } from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 describe('ADR-065：vendor 目录是外部边界', () => {
@@ -174,11 +174,20 @@ describe('ADR-065：vendor 目录是外部边界', () => {
         writeFileSync(rsFile, 'pub fn f() {}\n', 'utf-8');
 
         const scan = scanArchitecture(VENDOR_RUST_DIR, [
-          { name: 'src/core', description: '核心', filePatterns: ['src/core/**/*'], dependencies: [] },
+          {
+            name: 'src/core',
+            description: '核心',
+            filePatterns: ['src/core/**/*'],
+            dependencies: [],
+          },
         ]);
 
         assert.equal(scan.coverage.counts.rust, 0, 'vendor 的 Rust 不该进语言类别计数');
-        assert.equal(scan.coverage.unverifiableCodeFiles, 0, 'vendor 的 Rust 不该算「没验证的代码」');
+        assert.equal(
+          scan.coverage.unverifiableCodeFiles,
+          0,
+          'vendor 的 Rust 不该算「没验证的代码」',
+        );
         assert.equal(scan.coverage.vendorFiles, 1);
       } finally {
         rmSync(VENDOR_RUST_DIR, { recursive: true, force: true });
@@ -206,7 +215,12 @@ describe('ADR-065：vendor 目录是外部边界', () => {
 
     it('vendor 模块列表为空', () => {
       const scan = scanArchitecture(PLAIN_DIR, [
-        { name: 'src/core', description: '核心', filePatterns: ['src/core/**/*'], dependencies: [] },
+        {
+          name: 'src/core',
+          description: '核心',
+          filePatterns: ['src/core/**/*'],
+          dependencies: [],
+        },
       ]);
       assert.deepEqual(scan.vendorModules, []);
       assert.equal(scan.coverage.vendorFiles, 0);

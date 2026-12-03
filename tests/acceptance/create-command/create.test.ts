@@ -1,12 +1,15 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
-const BASE_DIR = join(tmpdir(), `zelto-acceptance-create-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const BASE_DIR = join(
+  tmpdir(),
+  `zelto-acceptance-create-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function runCreate(...args: string[]): Promise<{ stdout: string; code: number }> {
@@ -17,8 +20,12 @@ function runCreate(...args: string[]): Promise<{ stdout: string; code: number }>
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout: stdout || stderr, code: code ?? 1 }));
     child.on('error', reject);
   });

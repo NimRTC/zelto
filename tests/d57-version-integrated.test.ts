@@ -25,12 +25,12 @@
 //   4. 切片状态文件读不出来 → 当作没做完（「不知道」不等于「做完了」）；
 //   5. 计划里的状态本来就不是 integrated → 不复核、不改判。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), 'zelto-d57-'));
 const REPO = join(TEST_DIR, 'repo');
@@ -51,7 +51,7 @@ function writeSliceState(id: string, state: string): void {
         title: id,
         state,
         spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-        acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+        acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
         runs: [],
         clarifyRounds: 0,
         stall: { class: null, autoResolved: 0, gateRetries: 0 },
@@ -66,8 +66,20 @@ function writeSliceState(id: string, state: string): void {
 }
 
 /** 版本计划里的一片（只要 id 就够判 completed，但类型要全）。 */
-const SLICE_A = { id: 'v3-a', module: 'm', title: 't', writes: ['a.txt'], specPath: 'specs/slices/v3-a.md' };
-const SLICE_B = { id: 'v3-b', module: 'm', title: 't', writes: ['b.txt'], specPath: 'specs/slices/v3-b.md' };
+const SLICE_A = {
+  id: 'v3-a',
+  module: 'm',
+  title: 't',
+  writes: ['a.txt'],
+  specPath: 'specs/slices/v3-a.md',
+};
+const SLICE_B = {
+  id: 'v3-b',
+  module: 'm',
+  title: 't',
+  writes: ['b.txt'],
+  specPath: 'specs/slices/v3-b.md',
+};
 
 describe('D-57：版本 integrated 的判据是「每片都 completed」', () => {
   before(() => {
@@ -122,11 +134,7 @@ describe('D-57：版本 integrated 的判据是「每片都 completed」', () =>
     rmSync(join(REPO, '.zelto', 'slices', 'v3-b.json'), { force: true });
 
     const { allSlicesCompleted } = await import('../src/cli/commands/merge-executor.js');
-    assert.equal(
-      await allSlicesCompleted([SLICE_A, SLICE_B], REPO),
-      false,
-      '读不到状态 ≠ 做完了',
-    );
+    assert.equal(await allSlicesCompleted([SLICE_A, SLICE_B], REPO), false, '读不到状态 ≠ 做完了');
   });
 
   it('version status 显示的是事实：有一片没跑就不能显示 integrated', async () => {

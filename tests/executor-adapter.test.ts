@@ -1,13 +1,16 @@
 // Unit tests for ClaudeAgentAdapter
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-adapter-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-adapter-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 
 describe('ClaudeAgentAdapter', () => {
   before(async () => {
@@ -38,7 +41,10 @@ describe('ClaudeAgentAdapter', () => {
       prompt: 'hello world',
     });
 
-    assert.ok(sessionId.startsWith('claude-agent-test-slice-1-'), 'sessionId should have correct prefix');
+    assert.ok(
+      sessionId.startsWith('claude-agent-test-slice-1-'),
+      'sessionId should have correct prefix',
+    );
 
     // Wait for exit
     const exitCode = await adapter.waitForExit(sessionId);
@@ -93,10 +99,7 @@ describe('ClaudeAgentAdapter', () => {
 
   it('resume() throws for an unknown session', async () => {
     const adapter = new ClaudeAgentAdapter();
-    await assert.rejects(
-      () => adapter.resume('any', 'patch'),
-      /Session "any" not found/,
-    );
+    await assert.rejects(() => adapter.resume('any', 'patch'), /Session "any" not found/);
   });
 
   it('resume() continues the same agent-side session', async () => {
@@ -127,18 +130,12 @@ describe('ClaudeAgentAdapter', () => {
 
   it('events() throws not supported', async () => {
     const adapter = new ClaudeAgentAdapter();
-    await assert.rejects(
-      () => adapter.events('any'),
-      /events streaming not supported/,
-    );
+    await assert.rejects(() => adapter.events('any'), /events streaming not supported/);
   });
 
   it('stop() on unknown session throws', async () => {
     const adapter = new ClaudeAgentAdapter();
-    await assert.rejects(
-      () => adapter.stop('nonexistent'),
-      /Session "nonexistent" not found/,
-    );
+    await assert.rejects(() => adapter.stop('nonexistent'), /Session "nonexistent" not found/);
   });
 
   it('isSessionAlive returns true during execution', async () => {
@@ -191,7 +188,9 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo "hello from agent"',
       cwd: TEST_DIR,
-      onOutput: (_sessionId, text) => { lines.push(text); },
+      onOutput: (_sessionId, text) => {
+        lines.push(text);
+      },
     });
 
     const { sessionId } = await adapter.start({

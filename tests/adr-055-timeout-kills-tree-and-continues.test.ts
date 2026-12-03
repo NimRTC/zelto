@@ -27,15 +27,13 @@
 //      worktree 里了，从头再跑等于把那些工作重做一遍，还把 agent 的
 //      上下文清零。重试改为续跑同一个 agent 会话（`continueSession`）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { execFile } from 'node:child_process';
-
-import { killProcessTree, killProcessTreeGracefully } from '../src/adapters/process-tree.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
+import { killProcessTree, killProcessTreeGracefully } from '../src/adapters/process-tree.js';
 import { readSessionLiveness } from '../src/core/activity/liveness.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr055-test-${Date.now()}`);
@@ -58,7 +56,9 @@ async function rmTestDir(): Promise<void> {
 }
 
 /** 起一个会自己退出的子进程，返回 pid 与 child 句柄。 */
-async function spawnSleeping(seconds: number): Promise<{ pid: number; child: import('node:child_process').ChildProcess }> {
+async function spawnSleeping(
+  seconds: number,
+): Promise<{ pid: number; child: import('node:child_process').ChildProcess }> {
   const { spawn } = await import('node:child_process');
   const child = spawn(process.execPath, ['-e', `setTimeout(()=>{}, ${seconds * 1000})`], {
     stdio: 'ignore',
@@ -73,7 +73,10 @@ async function spawnSleeping(seconds: number): Promise<{ pid: number; child: imp
  * 不能只轮询 pid：Windows 上被杀的进程在被 Node 回收之前，
  * `process.kill(pid, 0)` 仍然报「活着」。等 'exit' 事件才是确据。
  */
-function waitForExit(child: import('node:child_process').ChildProcess, timeoutMs = 5000): Promise<boolean> {
+function waitForExit(
+  child: import('node:child_process').ChildProcess,
+  timeoutMs = 5000,
+): Promise<boolean> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), timeoutMs);
@@ -296,10 +299,7 @@ describe('ADR-055 · 重试接着同一个 agent 会话跑', () => {
 
   it('对不存在的会话续跑会抛错（不静默换成新会话）', async () => {
     const adapter = new ClaudeAgentAdapter({ agentCommand: 'echo done', cwd: TEST_DIR });
-    await assert.rejects(
-      () => adapter.continueSession('nonexistent-session', '继续'),
-      /not found/,
-    );
+    await assert.rejects(() => adapter.continueSession('nonexistent-session', '继续'), /not found/);
   });
 });
 
@@ -415,7 +415,10 @@ describe('D-25 · 超时不触发适配器内部的从头重试', () => {
     assert.ok(agentSessionId, '超时前应该已经产生了 agent 会话 id');
 
     // 续跑：复用同一个 agent 会话 id —— 这才是「接着跑」而不是「重跑」
-    const { sessionId: continuedId } = await adapter.continueSession(sessionId, '继续完成这个切片。');
+    const { sessionId: continuedId } = await adapter.continueSession(
+      sessionId,
+      '继续完成这个切片。',
+    );
     assert.equal(
       adapter.getAgentSessionId(continuedId),
       agentSessionId,

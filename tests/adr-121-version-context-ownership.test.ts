@@ -1,4 +1,5 @@
 ﻿// ADR-121：版本工作目录里的归属解析不许兜底合主干
+
 //
 // 测的是**确定性判定**（C3）：归属解析在「版本上下文」与「非版本上下文」
 // 两种口径下的行为差异，以及显式 `--target` 的优先级。
@@ -7,17 +8,17 @@
 // 版本工作目录里 `.zelto/versions/` 是空的 → 归属解析落空 →
 // 兜底合主干 → 13 个切片绕过版本分支直接进了主干。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import {
-  resolveSliceOwnership,
   AmbiguousOwnershipError,
-  UnresolvedOwnershipError,
   readVersionPlans,
+  resolveSliceOwnership,
+  UnresolvedOwnershipError,
 } from '../src/core/version/branch.js';
 import type { VersionPlan } from '../src/core/version/types.js';
 

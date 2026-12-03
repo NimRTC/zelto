@@ -20,10 +20,10 @@
 //   3. 监督进程遇到「结果不明」→ **不重试**（重试是赌，赌错代价大）；
 //   4. 但「结果不明」≠「成功」—— 收尾要如实说，别假装过了。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 describe('D-59：退出码记在 exit 事件上（不是只等 close）', () => {
   it('适配器源码里 exit 与 close 都挂了 handleExit', () => {
@@ -36,22 +36,17 @@ describe('D-59：退出码记在 exit 事件上（不是只等 close）', () => 
       /child\.on\('exit',\s*onExit\)/,
       '退出码必须挂在 exit 上 —— close 要等 stdio EOF，后台进程会拖住它',
     );
-    assert.match(
-      src,
-      /child\.on\('close',\s*onExit\)/,
-      'close 仍要挂上作为兜底',
-    );
-    assert.match(
-      src,
-      /let exitHandled = false/,
-      '两个事件都来时只能处理一次',
-    );
+    assert.match(src, /child\.on\('close',\s*onExit\)/, 'close 仍要挂上作为兜底');
+    assert.match(src, /let exitHandled = false/, '两个事件都来时只能处理一次');
   });
 });
 
 describe('D-59：监督进程遇到「结果不明」不重试', () => {
   it('waitForAgentExit 返回结构里带 processAlive', () => {
-    const src = readFileSync(join(process.cwd(), 'src', 'cli', 'commands', 'supervisor.ts'), 'utf-8');
+    const src = readFileSync(
+      join(process.cwd(), 'src', 'cli', 'commands', 'supervisor.ts'),
+      'utf-8',
+    );
     assert.match(
       src,
       /Promise<\{ exitCode: number \| null; processAlive: boolean \}>/,
@@ -60,7 +55,10 @@ describe('D-59：监督进程遇到「结果不明」不重试', () => {
   });
 
   it('结果不明（exitCode 为 null 且进程已不在）→ break，不进重试', () => {
-    const src = readFileSync(join(process.cwd(), 'src', 'cli', 'commands', 'supervisor.ts'), 'utf-8');
+    const src = readFileSync(
+      join(process.cwd(), 'src', 'cli', 'commands', 'supervisor.ts'),
+      'utf-8',
+    );
     assert.match(
       src,
       /if \(exitCode === null && !processAlive\)[\s\S]{0,400}break;/,
@@ -69,11 +67,10 @@ describe('D-59：监督进程遇到「结果不明」不重试', () => {
   });
 
   it('结果不明不等于成功 —— 收尾要如实说', () => {
-    const src = readFileSync(join(process.cwd(), 'src', 'cli', 'commands', 'supervisor.ts'), 'utf-8');
-    assert.match(
-      src,
-      /结果不明/,
-      '「结果不明」必须出现在日志/收尾里 —— 人要知道现场是哪种情况',
+    const src = readFileSync(
+      join(process.cwd(), 'src', 'cli', 'commands', 'supervisor.ts'),
+      'utf-8',
     );
+    assert.match(src, /结果不明/, '「结果不明」必须出现在日志/收尾里 —— 人要知道现场是哪种情况');
   });
 });

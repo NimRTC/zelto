@@ -29,12 +29,12 @@
 //   4. ref 上没有那个文件 → 不用管（合并不会覆盖它）；
 //   5. 真的能解开 git 的硬拦：清理完 git merge 确实能过。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import { clearUntrackedManagedSpecs } from '../src/core/project/untracked-specs.js';
 
@@ -78,7 +78,11 @@ describe('D-62：未跟踪的规格文件副本不能挡住合并', () => {
 
   it('内容一致（只差行尾）→ 删掉未跟踪副本', () => {
     // 工作区里的副本是 CRLF 的（Windows 上 zelto 写的），ref 上是 LF 的
-    writeFileSync(join(repo, 'specs', 'slices', 'v3-x.md'), SPEC_TEXT.replace(/\n/g, '\r\n'), 'utf-8');
+    writeFileSync(
+      join(repo, 'specs', 'slices', 'v3-x.md'),
+      SPEC_TEXT.replace(/\n/g, '\r\n'),
+      'utf-8',
+    );
 
     const res = clearUntrackedManagedSpecs(repo, 'refs/heads/slice/v3-x');
     assert.deepEqual(res.removed, ['specs/slices/v3-x.md']);
@@ -126,7 +130,10 @@ describe('D-62：未跟踪的规格文件副本不能挡住合并', () => {
     writeFileSync(join(repo, 'specs', 'slices', 'v3-x.md'), '# 旧版\n', 'utf-8');
     const res = clearUntrackedManagedSpecs(repo, 'refs/heads/slice/v3-x');
     assert.equal(res.backups.length, 1);
-    assert.ok(res.backups[0].backup.startsWith(join(repo, '.zelto', 'backups', 'specs')), res.backups[0].backup);
+    assert.ok(
+      res.backups[0].backup.startsWith(join(repo, '.zelto', 'backups', 'specs')),
+      res.backups[0].backup,
+    );
   });
 
   it('ref 上没有那个文件 → 不用管（合并不会覆盖它）', () => {
@@ -139,7 +146,11 @@ describe('D-62：未跟踪的规格文件副本不能挡住合并', () => {
   });
 
   it('清理完 git merge 真的能过（原来被硬拦）', () => {
-    writeFileSync(join(repo, 'specs', 'slices', 'v3-x.md'), SPEC_TEXT.replace(/\n/g, '\r\n'), 'utf-8');
+    writeFileSync(
+      join(repo, 'specs', 'slices', 'v3-x.md'),
+      SPEC_TEXT.replace(/\n/g, '\r\n'),
+      'utf-8',
+    );
 
     // 先确认「不清理就合不了」
     assert.throws(() => git(['merge', 'slice/v3-x'], repo), /would be overwritten by merge/);

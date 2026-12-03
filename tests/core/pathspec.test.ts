@@ -1,8 +1,8 @@
 // Tests for write-set path matching — the single implementation used by
 // admission, merge conflict detection and runtime enforcement.
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
 import {
   pathInWriteSet,
   pathMatches,

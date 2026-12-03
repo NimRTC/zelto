@@ -6,16 +6,13 @@
 // 验不到的：命令接上去之后的行为（参数解析、退出码、状态转移）——
 // 那是验收测试（tests/acceptance/sign-revise-command/）的事。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EventStream, type EventEnvelope } from '../../../src/core/events/stream.js';
-import {
-  readHumanFeedback,
-  renderHumanFeedback,
-} from '../../../src/core/review/human-feedback.js';
+import { describe, it } from 'node:test';
+import { EventStream } from '../../../src/core/events/stream.js';
+import { readHumanFeedback, renderHumanFeedback } from '../../../src/core/review/human-feedback.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-human-fb-${Date.now()}`);
 
@@ -35,9 +32,7 @@ function nextSliceId(): string {
   return `s${sliceCounter}`;
 }
 
-async function withStream(
-  fn: (events: EventStream) => Promise<void>,
-): Promise<void> {
+async function withStream(fn: (events: EventStream) => Promise<void>): Promise<void> {
   const events = new EventStream(join(TEST_DIR, 'events'));
   await fn(events);
 }

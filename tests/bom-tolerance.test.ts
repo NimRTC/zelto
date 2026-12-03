@@ -1,8 +1,8 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 // BOM 容错回归（D-34）
 //
@@ -61,7 +61,7 @@ describe('BOM 容错：读时容错、写时不动（D-34）', () => {
     // 首行带 BOM —— 这是外部工具 / PowerShell 追加的典型痕迹
     await writeFile(
       join(dir, 'events.jsonl'),
-      BOM + JSON.stringify(ev1) + '\n' + JSON.stringify(ev2) + '\n',
+      `${BOM + JSON.stringify(ev1)}\n${JSON.stringify(ev2)}\n`,
       'utf-8',
     );
 
@@ -93,7 +93,7 @@ describe('BOM 容错：读时容错、写时不动（D-34）', () => {
 
     await writeFile(
       join(dir, 'events.jsonl'),
-      mk(1, 'run.started') + '\n' + BOM + mk(2, 'run.finished') + '\n',
+      `${mk(1, 'run.started')}\n${BOM}${mk(2, 'run.finished')}\n`,
       'utf-8',
     );
 
@@ -134,10 +134,7 @@ describe('BOM 容错：读时容错、写时不动（D-34）', () => {
     // 关键：runSeq 必须**大于**既有的 41 —— 撞号意味着追溯链乱了。
     // 断言不能写死具体数字（全局序号会被别的用例推进），
     // 只能断言「比既有的最大值更大」。
-    assert.ok(
-      next.runSeq > 41,
-      `新事件的 runSeq 必须大于既有最大值 41，实际 ${next.runSeq}`,
-    );
+    assert.ok(next.runSeq > 41, `新事件的 runSeq 必须大于既有最大值 41，实际 ${next.runSeq}`);
   });
 
   it('事件流：写出去的文件不该带 BOM（写时不动 = 不主动加，也不主动抹）', async () => {
@@ -164,8 +161,12 @@ describe('BOM 容错：读时容错、写时不动（D-34）', () => {
       id,
       title: 'BOM 切片',
       state: 'completed',
-      spec: { path: `specs/slices/${id}.md`, frozenHash: 'h', frozenAt: '2026-11-16T00:00:00.000Z' },
-      acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+      spec: {
+        path: `specs/slices/${id}.md`,
+        frozenHash: 'h',
+        frozenAt: '2026-11-16T00:00:00.000Z',
+      },
+      acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: ['REQ-1'], contracts: [], tests: ['T-1'] },
@@ -177,7 +178,11 @@ describe('BOM 容错：读时容错、写时不动（D-34）', () => {
       createdAt: '2026-11-16T00:00:00.000Z',
       updatedAt: '2026-11-16T00:00:00.000Z',
     };
-    await writeFile(join(TEST_DIR, '.zelto', 'slices', `${id}.json`), BOM + JSON.stringify(slice), 'utf-8');
+    await writeFile(
+      join(TEST_DIR, '.zelto', 'slices', `${id}.json`),
+      BOM + JSON.stringify(slice),
+      'utf-8',
+    );
 
     const read = await store.read(id);
     assert.equal(read.id, id, '带 BOM 的切片文件必须读得到');

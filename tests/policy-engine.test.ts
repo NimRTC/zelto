@@ -1,6 +1,12 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluatePolicy, matchPath, isProtectedPath, checkAnchor, hashPolicy } from '../src/core/policy/engine.js';
+import { describe, it } from 'node:test';
+import {
+  checkAnchor,
+  evaluatePolicy,
+  hashPolicy,
+  isProtectedPath,
+  matchPath,
+} from '../src/core/policy/engine.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
 
 const sampleConfig: PolicyConfig = {

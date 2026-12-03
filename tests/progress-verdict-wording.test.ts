@@ -22,8 +22,8 @@
 // 这条测试直接锁 `summarizeProgress` 的输出 ——
 // 它是通过 `buildProgressReport` 暴露的（公开入口）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { buildProgressReport } from '../src/core/progress/report.js';
 
@@ -45,10 +45,7 @@ describe('「未跑验收」与「进展不明」是两件事', () => {
       !report.summary.includes('进展不明'),
       `不能说「进展不明」—— 都说改了 ${report.changedFiles.length} 个文件了`,
     );
-    assert.ok(
-      report.summary.includes('改动 2 个文件'),
-      `改动数量要保留，实际：${report.summary}`,
-    );
+    assert.ok(report.summary.includes('改动 2 个文件'), `改动数量要保留，实际：${report.summary}`);
   });
 
   it('什么都没留下 → 「进展不明」', () => {
@@ -77,10 +74,7 @@ describe('「未跑验收」与「进展不明」是两件事', () => {
     });
 
     assert.equal(report.verdict, 'verified');
-    assert.ok(
-      report.summary.startsWith('已全部验证：'),
-      `实际：${report.summary}`,
-    );
+    assert.ok(report.summary.startsWith('已全部验证：'), `实际：${report.summary}`);
   });
 
   it('跑过验收但有失败 → 「部分完成」/「未验证」（不受这条改动影响）', () => {

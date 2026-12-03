@@ -1,5 +1,5 @@
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
 import {
   extractAcceptanceCriteria,
   extractRequirements,
@@ -10,7 +10,10 @@ describe('extractAcceptanceCriteria', () => {
   it('extracts numbered items from the acceptance section', () => {
     const spec = ['## 验收标准', '', '1. 第一条', '2. 第二条'].join('\n');
     const items = extractAcceptanceCriteria(spec);
-    assert.deepEqual(items.map((i) => i.text), ['第一条', '第二条']);
+    assert.deepEqual(
+      items.map((i) => i.text),
+      ['第一条', '第二条'],
+    );
     assert.ok(items.every((i) => i.source === 'acceptance'));
   });
 
@@ -38,14 +41,7 @@ describe('extractAcceptanceCriteria', () => {
   });
 
   it('does not swallow the next item after a continuation', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. 第一条',
-      '   续行。',
-      '2. 第二条',
-      '   续行。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. 第一条', '   续行。', '2. 第二条', '   续行。'].join('\n');
 
     assert.deepEqual(
       extractAcceptanceCriteria(spec).map((i) => i.text),

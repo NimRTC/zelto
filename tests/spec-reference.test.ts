@@ -18,8 +18,8 @@
 // （D-4 的原始案例：`src/engine/CMakeLists.txt` 如需登记新 `.cpp` 文件），
 // 豁免范围放宽到源码 = 漏报，那比误报更糟。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { parseReferencedPaths } from '../src/core/spec/reference.js';
 import { parseMentionedPaths } from '../src/core/spec/scope.js';
 
@@ -93,12 +93,16 @@ describe('规格里的只读引用识别', () => {
   describe('只读标记', () => {
     it('「不改动 X」豁免源码路径', () => {
       const spec = '1. **不改动** `examples/demo-agent-gateway/demo-agent-gateway.cpp` 的行为。';
-      assert.ok(parseReferencedPaths(spec).includes('examples/demo-agent-gateway/demo-agent-gateway.cpp'));
+      assert.ok(
+        parseReferencedPaths(spec).includes('examples/demo-agent-gateway/demo-agent-gateway.cpp'),
+      );
     });
 
     it('「fork X 出 Y」豁免被复制的源文件', () => {
       const spec = 'fork `examples/demo-agent-gateway/demo-agent-gateway.cpp` 出新目录。';
-      assert.ok(parseReferencedPaths(spec).includes('examples/demo-agent-gateway/demo-agent-gateway.cpp'));
+      assert.ok(
+        parseReferencedPaths(spec).includes('examples/demo-agent-gateway/demo-agent-gateway.cpp'),
+      );
     });
 
     it('只读标记不限扩展名（源码也可以是只读的）', () => {

@@ -69,7 +69,7 @@ function mobileBlock(css: string): string {
 
 /** 在一段 CSS 里找某个选择器的声明块。 */
 function rule(css: string, selector: string): string {
-  const idx = css.indexOf(selector + ' {');
+  const idx = css.indexOf(`${selector} {`);
   if (idx === -1) return '';
   const end = css.indexOf('}', idx);
   return css.slice(idx, end);
@@ -112,7 +112,7 @@ describe('驾驶舱 · 移动端可用性', () => {
       const fs = r.match(/font-size:\s*(\d+)px/);
       assert.ok(fs, '输入框必须设字号');
       assert.ok(
-        parseInt(fs[1]) >= 16,
+        parseInt(fs[1], 10) >= 16,
         `输入框字号应 ≥16px（小于会触发 iOS 自动放大），实际 ${fs[1]}px`,
       );
     });

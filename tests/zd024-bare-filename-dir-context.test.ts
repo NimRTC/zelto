@@ -24,14 +24,13 @@
 //   ZD-019/020 关心的是**判定层**，本条关心的是**解析层**。
 //   两层的修法不同、回归判据不同，混在一起会让人搞不清哪条修的是哪条。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-
-import { evaluateWriteSetCoverage } from '../src/core/spec/write-set.js';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import { parseMentionedPaths } from '../src/core/spec/scope.js';
+import { evaluateWriteSetCoverage } from '../src/core/spec/write-set.js';
 
 describe('ZD-024 裸文件名带上行内目录上下文', () => {
   const root = mkdtempSync(join(tmpdir(), 'zelto-zd024-'));
@@ -64,11 +63,7 @@ describe('ZD-024 裸文件名带上行内目录上下文', () => {
       '| `src/modules/ice/src/tcp_socket.hpp` + `tcp_socket.cpp` | 跨平台 TCP socket |',
     ].join('\n');
     const coverage = evaluateWriteSetCoverage(parseMentionedPaths(spec), WRITES, root);
-    assert.deepEqual(
-      coverage.uncovered,
-      [],
-      `误报未覆盖：${JSON.stringify(coverage.uncovered)}`,
-    );
+    assert.deepEqual(coverage.uncovered, [], `误报未覆盖：${JSON.stringify(coverage.uncovered)}`);
   });
 
   it('D-4 覆盖判据：跨行写法也不再误报（新建文件）', () => {
@@ -85,9 +80,7 @@ describe('ZD-024 裸文件名带上行内目录上下文', () => {
   });
 
   it('反向：不同名的裸文件名不借目录（那是另一个文件，规格没说它在哪）', () => {
-    const spec = [
-      '| `src/modules/ice/src/tcp_socket.hpp` + `other.cpp` | 别的文件 |',
-    ].join('\n');
+    const spec = ['| `src/modules/ice/src/tcp_socket.hpp` + `other.cpp` | 别的文件 |'].join('\n');
     const mentioned = parseMentionedPaths(spec);
     assert.ok(
       !mentioned.includes('src/modules/ice/src/other.cpp'),
@@ -130,14 +123,9 @@ describe('ZD-024 裸文件名带上行内目录上下文', () => {
   });
 
   it('反向：glob 覆盖范围外的路径仍然报未覆盖', () => {
-    const spec = [
-      '| `src/engine/src/engine_media.hpp` + `engine_media.cpp` | 引擎 |',
-    ].join('\n');
+    const spec = ['| `src/engine/src/engine_media.hpp` + `engine_media.cpp` | 引擎 |'].join('\n');
     const coverage = evaluateWriteSetCoverage(parseMentionedPaths(spec), WRITES, root);
-    assert.ok(
-      coverage.uncovered.length > 0,
-      'glob 外的文件仍然必须报未覆盖（补齐不得越界）',
-    );
+    assert.ok(coverage.uncovered.length > 0, 'glob 外的文件仍然必须报未覆盖（补齐不得越界）');
   });
 
   it('反向：同一个裸名出现在两行、目录不同时，各自补到各自的目录', () => {

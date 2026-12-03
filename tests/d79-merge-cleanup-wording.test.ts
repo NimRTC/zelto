@@ -20,12 +20,12 @@
 //   - 两者**能区分**（提示文本不同）
 //   - 输出是中文（项目其它地方都是中文）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { cleanupMergedSlices } from '../src/cli/commands/merge-runner.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-merge-cleanup-wording-${Date.now()}`);
@@ -98,14 +98,8 @@ describe('D-79：合并清理的两种失败分开措辞', () => {
       after.includes('slice/d79-unmerged'),
       `未合入的分支不该被删，实际分支：${after.join(', ')}`,
     );
-    assert.ok(
-      out.includes('未合入'),
-      `应如实说「还有未合入的内容」，实际输出：${out}`,
-    );
-    assert.ok(
-      !out.includes('merged elsewhere'),
-      `不该报「已合到别处」，实际输出：${out}`,
-    );
+    assert.ok(out.includes('未合入'), `应如实说「还有未合入的内容」，实际输出：${out}`);
+    assert.ok(!out.includes('merged elsewhere'), `不该报「已合到别处」，实际输出：${out}`);
     // 旧措辞里那句「it still has changes not merged into」不该再出现
     assert.ok(
       !out.includes('it still has changes not merged'),
@@ -167,11 +161,7 @@ describe('D-79：合并清理的两种失败分开措辞', () => {
     const locked = await captureCleanup(['d79-cmp-locked'], null, TEST_DIR);
     git(TEST_DIR, 'worktree', 'remove', '--force', wtDir2);
 
-    assert.notEqual(
-      unmerged.out.trim(),
-      locked.out.trim(),
-      '两种失败的提示必须能区分',
-    );
+    assert.notEqual(unmerged.out.trim(), locked.out.trim(), '两种失败的提示必须能区分');
     assert.ok(unmerged.out.includes('未合入'));
     assert.ok(locked.out.includes('拒绝删除'));
   });

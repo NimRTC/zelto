@@ -12,14 +12,13 @@
 //   - 提问回路（agent_question）不算死切片 —— 那个 agent 还活着，只是等人数码
 //   - 停机分类**保留** —— 停机这件事本身仍然成立，人还没看过现场
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { SliceStore } from '../src/core/slice/store.js';
 import { findDeadSlices, findOrphanShells, reapDeadSlices } from '../src/core/stall/index.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr053-test-${Date.now()}`);
@@ -127,7 +126,8 @@ describe('ADR-053 · 死切片的批量清理', () => {
 
     const evts = await events.read('reap-trace');
     const changed = evts.find(
-      (e) => e.type === 'slice.state.changed' && (e.payload as Record<string, unknown>).reaped === true,
+      (e) =>
+        e.type === 'slice.state.changed' && (e.payload as Record<string, unknown>).reaped === true,
     );
     assert.ok(changed, '批量清理必须留痕');
     const payload = changed?.payload as Record<string, unknown>;
@@ -211,7 +211,9 @@ describe('D-30 · 空壳切片（running 但无停机分类、现场无人在管
     const slice = makeSlice(store, 'shell-legacy', 'running', null);
     await store.write(slice);
     await writeSession('shell-legacy', {
-      sliceId: 'shell-legacy', status: 'running', output: [],
+      sliceId: 'shell-legacy',
+      status: 'running',
+      output: [],
     });
 
     const shells = findOrphanShells([slice], ROOT, () => true);
@@ -223,7 +225,9 @@ describe('D-30 · 空壳切片（running 但无停机分类、现场无人在管
     const slice = makeSlice(store, 'shell-dead', 'running', null);
     await store.write(slice);
     await writeSession('shell-dead', {
-      sliceId: 'shell-dead', status: 'running', pid: 999999,
+      sliceId: 'shell-dead',
+      status: 'running',
+      pid: 999999,
       lastActivityAt: new Date().toISOString(),
     });
 
@@ -236,7 +240,9 @@ describe('D-30 · 空壳切片（running 但无停机分类、现场无人在管
     const slice = makeSlice(store, 'shell-alive', 'running', null);
     await store.write(slice);
     await writeSession('shell-alive', {
-      sliceId: 'shell-alive', status: 'running', pid: 4242,
+      sliceId: 'shell-alive',
+      status: 'running',
+      pid: 4242,
       lastActivityAt: new Date().toISOString(),
     });
 
@@ -272,7 +278,9 @@ describe('D-30 · 空壳切片（running 但无停机分类、现场无人在管
     assert.equal(results[0].stallClass, 'orphan_shell');
     assert.equal((await store.read('shell-reap')).state, 'frozen');
     const evt = (await events.read('shell-reap')).find(
-      (e) => e.type === 'slice.state.changed' && (e.payload as Record<string, unknown>).orphanShell === true,
+      (e) =>
+        e.type === 'slice.state.changed' &&
+        (e.payload as Record<string, unknown>).orphanShell === true,
     );
     assert.ok(evt, '空壳清理必须留痕');
   });
@@ -280,7 +288,9 @@ describe('D-30 · 空壳切片（running 但无停机分类、现场无人在管
   it('opt-in 也不能误伤真正在跑的切片（判据在清理时重算，不信列表）', async () => {
     await store.write(makeSlice(store, 'shell-live-2', 'running', null));
     await writeSession('shell-live-2', {
-      sliceId: 'shell-live-2', status: 'running', pid: 4242,
+      sliceId: 'shell-live-2',
+      status: 'running',
+      pid: 4242,
       lastActivityAt: new Date().toISOString(),
     });
 
@@ -332,7 +342,9 @@ describe('D-30 · 空壳切片（running 但无停机分类、现场无人在管
     const slice = makeSlice(store, 'shell-mixed', 'running', null);
     await store.write(slice);
     await writeSession('shell-mixed', {
-      sliceId: 'shell-mixed', status: 'running', pid: 999999,
+      sliceId: 'shell-mixed',
+      status: 'running',
+      pid: 999999,
       lastActivityAt: new Date().toISOString(),
     });
     await writeFile(

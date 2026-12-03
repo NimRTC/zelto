@@ -5,17 +5,17 @@
 // 这一组测试钉住 canonicalizeForContainment / canonicalContainment 的行为，
 // 以及 judgeWriteTargets 的三条 containment 检查统一走 canonical 路径。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import {
+  type AncestorRealpathCache,
   canonicalContainment,
   canonicalizeForContainment,
   createAncestorRealpathCache,
   isCheckablePath,
-  type AncestorRealpathCache,
 } from '../../src/hook/paths.js';
 import { judgeWriteTargets, type PreToolContext } from '../../src/hook/pretool.js';
 
@@ -179,7 +179,10 @@ describe('judgeWriteTargets —— containment 统一走 canonical 路径', () =
       writeFileSync(join(outside, 'secret.txt'), 's', 'utf-8');
       makeLinkToDir(outside, join(wt, 'escape'));
       const target = join(wt, 'escape', 'secret.txt');
-      const verdict = judgeWriteTargets([target], ctx({ projectRoot: base, worktreeRoot: wt, writes: ['**'] }));
+      const verdict = judgeWriteTargets(
+        [target],
+        ctx({ projectRoot: base, worktreeRoot: wt, writes: ['**'] }),
+      );
       assert.equal(verdict.decision, 'deny');
       assert.equal(verdict.ruleId, 'protected:0a');
     } finally {
@@ -250,7 +253,7 @@ describe('judgeWriteTargets —— containment 统一走 canonical 路径', () =
       writeFileSync(join(outside, 'secret.txt'), 's', 'utf-8');
       makeLinkToDir(outside, join(wt, 'escape'));
       makeLoop(wt);
-      const escape = judgeWriteTargets(
+      const escaped = judgeWriteTargets(
         [join(wt, 'escape', 'secret.txt')],
         ctx({ projectRoot: base, worktreeRoot: wt }),
       );
@@ -258,9 +261,9 @@ describe('judgeWriteTargets —— containment 统一走 canonical 路径', () =
         [join(wt, 'loopA', 'x.ts')],
         ctx({ projectRoot: base, worktreeRoot: wt }),
       );
-      assert.equal(escape.decision, 'deny');
-      assert.equal(escape.ruleId, 'protected:0a');
-      assert.doesNotMatch(escape.reason, /无法解析真实路径/);
+      assert.equal(escaped.decision, 'deny');
+      assert.equal(escaped.ruleId, 'protected:0a');
+      assert.doesNotMatch(escaped.reason, /无法解析真实路径/);
       assert.equal(unresolvable.decision, 'deny');
       assert.equal(unresolvable.ruleId, 'protected:0a');
       assert.match(unresolvable.reason, /无法解析真实路径/);

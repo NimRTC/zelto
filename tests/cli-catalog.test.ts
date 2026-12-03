@@ -11,10 +11,16 @@
 // 根因是同一个：命令清单写了三份。现在三份都从 catalog.ts 出，
 // 这个测试守住「注册了的必须在目录里，目录里的必须真的注册了」。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
-import { COMMAND_CATALOG, COMMAND_GROUPS, commandsByGroup, findCommand, usageOf } from '../src/cli/commands/catalog.js';
+import {
+  COMMAND_CATALOG,
+  COMMAND_GROUPS,
+  commandsByGroup,
+  findCommand,
+  usageOf,
+} from '../src/cli/commands/catalog.js';
 // 副作用导入：把所有命令文件注册进 commands 表
 import '../src/cli/commands/index.js';
 import { commands } from '../src/cli/commands/shared.js';
@@ -24,7 +30,11 @@ describe('命令目录', () => {
     const registered = Object.keys(commands).sort();
     const cataloged = COMMAND_CATALOG.map((c) => c.name).sort();
     const missing = registered.filter((n) => !cataloged.includes(n));
-    assert.deepEqual(missing, [], `这些命令注册了但没进命令目录，zelto help 会漏掉它们：${missing.join(', ')}`);
+    assert.deepEqual(
+      missing,
+      [],
+      `这些命令注册了但没进命令目录，zelto help 会漏掉它们：${missing.join(', ')}`,
+    );
   });
 
   it('目录里的每个命令都真的注册了', () => {
@@ -62,6 +72,9 @@ describe('命令目录', () => {
     const total = grouped.reduce((sum, g) => sum + g.commands.length, 0);
     assert.equal(total, COMMAND_CATALOG.length);
     // 分组顺序按 COMMAND_GROUPS 走
-    assert.deepEqual(grouped.map((g) => g.group), COMMAND_GROUPS.filter((g) => COMMAND_CATALOG.some((c) => c.group === g)));
+    assert.deepEqual(
+      grouped.map((g) => g.group),
+      COMMAND_GROUPS.filter((g) => COMMAND_CATALOG.some((c) => c.group === g)),
+    );
   });
 });

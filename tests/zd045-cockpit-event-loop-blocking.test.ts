@@ -26,11 +26,11 @@
 //   1. 一个「git 永远不返回」的仓库里，/api/health 仍然能在几百毫秒内应答；
 //   2. 与此同时 /api/slices 最终返回 —— 数据正确，只是慢（慢可以等，卡死不行）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { WebServer } from '../src/adapters/web/server.js';
 
 const REPO = join(tmpdir(), `zelto-zd045-${Date.now()}`);
@@ -44,7 +44,7 @@ async function writeSlice(id: string, state: string): Promise<void> {
     title: `切片 ${id}`,
     state,
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },

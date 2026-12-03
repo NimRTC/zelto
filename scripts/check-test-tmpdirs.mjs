@@ -44,7 +44,7 @@ for (const file of walk(testsRoot)) {
 
 if (offenders.length > 0) {
   console.error('[zelto] 临时目录必须带进程隔离后缀（${process.pid}-${Date.now()}-随机）：');
-  offenders.forEach((o) => console.error('  ' + o));
+  for (const o of offenders) console.error(`  ${o}`);
   process.exitCode = 1;
 } else {
   console.log('[zelto] 临时目录隔离检查通过');

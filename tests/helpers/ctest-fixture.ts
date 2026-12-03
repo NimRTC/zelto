@@ -62,11 +62,7 @@ export interface CtestFixture {
  * @param workerName worker 脚本文件名（内容由调用方自己写）
  * @param args      跟在工具后面的参数（原样拼进命令）
  */
-export function createCtestFixture(
-  dir: string,
-  workerName: string,
-  args: string,
-): CtestFixture {
+export function createCtestFixture(dir: string, workerName: string, args: string): CtestFixture {
   const isWindows = process.platform === 'win32';
   const workerPath = join(dir, workerName);
 
@@ -80,16 +76,18 @@ export function createCtestFixture(
     // 换行必须是 CRLF —— cmd 对 LF-only 的批处理会解析异常。
     writeFileSync(toolPath, ['@echo off', `node "${workerPath}" %*`, ''].join('\r\n'), 'utf-8');
   } else {
-    writeFileSync(toolPath, ['#!/bin/sh', `exec node "${workerPath}" "$@"`, ''].join('\n'), 'utf-8');
+    writeFileSync(
+      toolPath,
+      ['#!/bin/sh', `exec node "${workerPath}" "$@"`, ''].join('\n'),
+      'utf-8',
+    );
     // POSIX 上没有「.sh 就自动可执行」这回事 —— 必须显式给执行位。
     chmodSync(toolPath, 0o755);
   }
 
   // 命令形态：Windows 用 `cmd /c "..."`（复刻 nimrtc-v14 的真实形态），
   // POSIX 直接执行工具路径。
-  const command = isWindows
-    ? `cmd /c "${toolPath} ${args}"`
-    : `"${toolPath}" ${args}`;
+  const command = isWindows ? `cmd /c "${toolPath} ${args}"` : `"${toolPath}" ${args}`;
 
   return {
     dir,
@@ -108,17 +106,13 @@ export function createCtestFixture(
         const openQuote = rewritten.indexOf('"');
         const closeQuote = rewritten.lastIndexOf('"');
         if (!(openQuote >= 0 && argIdx > openQuote && argIdx < closeQuote)) {
-          throw new Error(
-            `收窄参数必须落在 cmd /c 的引号内，实际：${rewritten}`,
-          );
+          throw new Error(`收窄参数必须落在 cmd /c 的引号内，实际：${rewritten}`);
         }
       } else {
         // POSIX：必须插在 ctest 词元**之后** —— 插在前面命令就跑不成。
         const toolIdx = rewritten.indexOf(toolPath);
         if (!(toolIdx >= 0 && argIdx > toolIdx)) {
-          throw new Error(
-            `收窄参数必须落在 ctest 词元之后，实际：${rewritten}`,
-          );
+          throw new Error(`收窄参数必须落在 ctest 词元之后，实际：${rewritten}`);
         }
       }
 

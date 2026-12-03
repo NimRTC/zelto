@@ -10,13 +10,13 @@
 //
 // 真 Git 仓库是必要的 —— 约束包的组装要读切片文件与事件流。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(
@@ -63,7 +63,9 @@ async function readSlice(id: string): Promise<SliceFile> {
   return JSON.parse(raw) as SliceFile;
 }
 
-async function readEvents(id: string): Promise<Array<{ type: string; payload: Record<string, unknown> }>> {
+async function readEvents(
+  id: string,
+): Promise<Array<{ type: string; payload: Record<string, unknown> }>> {
   const path = join(TEST_DIR, '.zelto', 'events', id, 'events.jsonl');
   // 事件文件可能**根本不存在** —— 那意味着一个事件都没写。
   // 「什么都没发生」是一个合法的观测结果，不是错误。
@@ -101,7 +103,7 @@ async function seedCompletedSlice(id: string): Promise<void> {
     title: `${id} 的标题`,
     state: 'completed',
     spec: { path: specPath, frozenHash: 'sha256:fakehash', frozenAt: now, boundaryHash: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['r1'], contracts: [], tests: [] },
@@ -162,10 +164,7 @@ describe('zelto sign --revise (acceptance)', { concurrency: false }, () => {
   it('sign --revise without a comment is rejected', () => {
     const result = zelto('sign', SLICE_ID, '--revise');
     assert.equal(result.status, 1, 'revise without comment should exit 1');
-    assert.ok(
-      result.stderr.includes('必须带意见'),
-      `Expected "必须带意见", got: ${result.stderr}`,
-    );
+    assert.ok(result.stderr.includes('必须带意见'), `Expected "必须带意见", got: ${result.stderr}`);
   });
 
   it('sign --revise sends the slice back to frozen', async () => {
@@ -233,10 +232,7 @@ describe('zelto sign --revise (acceptance)', { concurrency: false }, () => {
       result.stderr.includes('退回重跑失败'),
       `Expected a failure message, got: ${result.stderr}`,
     );
-    assert.ok(
-      result.stderr.includes('没有退回'),
-      `Expected "没有退回", got: ${result.stderr}`,
-    );
+    assert.ok(result.stderr.includes('没有退回'), `Expected "没有退回", got: ${result.stderr}`);
   });
 
   it('a failed sign --revise leaves the sign request usable', async () => {
@@ -303,14 +299,8 @@ describe('zelto sign --revise (acceptance)', { concurrency: false }, () => {
       const raw = JSON.parse(await readFile(join(locks, f), 'utf-8')) as { status: string };
       statuses.push(raw.status);
     }
-    assert.ok(
-      !statuses.includes('approved'),
-      `no approved sign may remain, got ${statuses}`,
-    );
-    assert.ok(
-      statuses.includes('revised'),
-      `the request must be marked revised, got ${statuses}`,
-    );
+    assert.ok(!statuses.includes('approved'), `no approved sign may remain, got ${statuses}`);
+    assert.ok(statuses.includes('revised'), `the request must be marked revised, got ${statuses}`);
   });
 
   it('sign --revise says it voided the approval', () => {
@@ -329,9 +319,9 @@ describe('zelto sign --revise (acceptance)', { concurrency: false }, () => {
     zelto('sign', SLICE_ID, '--revise', '--comment', comment);
 
     // 约束包是 zelto 给 agent 的唯一上下文入口 —— 意见必须在那里。
-    const bundle = await import('node:fs/promises').then((fs) =>
-      fs.readFile(join(TEST_DIR, '.zelto', `${SLICE_ID}-bundle.json`), 'utf-8'),
-    ).catch(() => null);
+    const bundle = await import('node:fs/promises')
+      .then((fs) => fs.readFile(join(TEST_DIR, '.zelto', `${SLICE_ID}-bundle.json`), 'utf-8'))
+      .catch(() => null);
 
     // 没有跑过 run 就没有 bundle —— 那就只验事件流里有原文
     if (bundle !== null) {
@@ -371,10 +361,7 @@ describe('zelto spec revise (acceptance)', { concurrency: false }, () => {
   it('spec revise without a comment is rejected', () => {
     const result = zelto('spec', 'revise', SLICE_ID);
     assert.equal(result.status, 1, 'revise without comment should exit 1');
-    assert.ok(
-      result.stderr.includes('必须带意见'),
-      `Expected "必须带意见", got: ${result.stderr}`,
-    );
+    assert.ok(result.stderr.includes('必须带意见'), `Expected "必须带意见", got: ${result.stderr}`);
   });
 
   it('spec revise sends the slice back to draft', async () => {

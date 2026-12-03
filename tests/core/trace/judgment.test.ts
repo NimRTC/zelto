@@ -5,8 +5,8 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { judgeTrace, traceCountsOf } from '../../../src/core/trace/index.js';
 
@@ -23,22 +23,34 @@ describe('judgeTrace — 追溯判据', () => {
   it('缺需求时不合格', () => {
     const j = judgeTrace({ trace: { ...FULL, requirements: 0 }, waiver: null });
     assert.equal(j.ok, false);
-    assert.deepEqual(j.violations.map((v) => v.code), ['no_requirements']);
+    assert.deepEqual(
+      j.violations.map((v) => v.code),
+      ['no_requirements'],
+    );
   });
 
   it('缺契约时不合格', () => {
     const j = judgeTrace({ trace: { ...FULL, contracts: 0 }, waiver: null });
-    assert.deepEqual(j.violations.map((v) => v.code), ['no_contracts']);
+    assert.deepEqual(
+      j.violations.map((v) => v.code),
+      ['no_contracts'],
+    );
   });
 
   it('缺测试时不合格', () => {
     const j = judgeTrace({ trace: { ...FULL, tests: 0 }, waiver: null });
-    assert.deepEqual(j.violations.map((v) => v.code), ['no_tests']);
+    assert.deepEqual(
+      j.violations.map((v) => v.code),
+      ['no_tests'],
+    );
   });
 
   it('三条都缺时按需求→契约→测试的固定顺序报出', () => {
     const j = judgeTrace({ trace: { requirements: 0, contracts: 0, tests: 0 }, waiver: null });
-    assert.deepEqual(j.violations.map((v) => v.code), ['no_requirements', 'no_contracts', 'no_tests']);
+    assert.deepEqual(
+      j.violations.map((v) => v.code),
+      ['no_requirements', 'no_contracts', 'no_tests'],
+    );
   });
 
   it('有豁免理由时整体豁免三条', () => {
@@ -55,7 +67,10 @@ describe('judgeTrace — 追溯判据', () => {
   it('豁免理由为空串时不生效', () => {
     const j = judgeTrace({ trace: { requirements: 0, contracts: 1, tests: 1 }, waiver: '' });
     assert.equal(j.waived, false);
-    assert.deepEqual(j.violations.map((v) => v.code), ['no_requirements']);
+    assert.deepEqual(
+      j.violations.map((v) => v.code),
+      ['no_requirements'],
+    );
   });
 
   it('豁免理由只有空白时也不生效', () => {

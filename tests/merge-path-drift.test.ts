@@ -9,12 +9,12 @@
 //
 // 每条用例都用真实 git 仓库 + 真实 CLI 进程，因为这些判据都依赖 git 的真实状态。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-merge-drift-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -54,7 +54,7 @@ async function writeSlice(id: string, writes: string[] = ['src/feature.ts']): Pr
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -125,10 +125,7 @@ describe('合并的两条路径 —— 判据漂移探查', () => {
       allOut.includes('没有待合并的切片'),
       `不带 id 的路径应跳过合不了的切片，实际：${allOut}`,
     );
-    assert.ok(
-      !allOut.includes('no-branch-slice'),
-      `合不了的切片不该被列进待合并，实际：${allOut}`,
-    );
+    assert.ok(!allOut.includes('no-branch-slice'), `合不了的切片不该被列进待合并，实际：${allOut}`);
   });
 
   it('漂移 1b：带 id 的路径对「分支不存在」要有明确处置（不能静默成功）', async () => {
@@ -140,10 +137,7 @@ describe('合并的两条路径 —— 判据漂移探查', () => {
 
     // 分支不存在 + 产物不在目标分支 → 合并无从下手，不能静默成功
     assert.notEqual(code, 0, `合不了的切片不该成功，实际输出：${out}`);
-    assert.ok(
-      !out.includes('没有已批准的签字'),
-      `它已签字，不该被签字门拦下，实际输出：${out}`,
-    );
+    assert.ok(!out.includes('没有已批准的签字'), `它已签字，不该被签字门拦下，实际输出：${out}`);
   });
 
   it('漂移 1c：无分支但产物已在目标分支 —— 走空操作合并（ADR-071 / D-32）', async () => {
@@ -155,10 +149,7 @@ describe('合并的两条路径 —— 判据漂移探查', () => {
     const out = stdout + stderr;
 
     assert.equal(code, 0, `产物已在目标分支时应当成功（空操作），实际输出：${out}`);
-    assert.ok(
-      out.includes('空操作'),
-      `应当明说这是空操作合并，实际输出：${out}`,
-    );
+    assert.ok(out.includes('空操作'), `应当明说这是空操作合并，实际输出：${out}`);
   });
 
   it('漂移 2：已签字但已合入目标的切片 —— 不带 id 的路径应跳过', async () => {

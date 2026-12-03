@@ -28,12 +28,12 @@
 //   3. D-70 的真场景（主干被 squash 成新根）+ 多版本链 baseCommit
 //      → 仍然报分叉（不能为了修误报而漏掉真分叉）。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -130,7 +130,7 @@ function makeChainProject(dir: string): { v2Tip: string; forkPoint: string } {
         title: '片',
         state: 'completed',
         spec: { path: 'specs/slices/vx-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: 'tests/acceptance/vx-slice/', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: 'tests/acceptance/vx-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -175,10 +175,7 @@ describe('ZD-040：多版本链里 baseCommit ≠ 分叉点 —— ship 不许�
     makeChainProject(repo);
 
     const res = runShip(repo);
-    assert.ok(
-      !res.stdout.includes('已分叉'),
-      `多版本链不该报「已分叉」：\n${res.stdout}`,
-    );
+    assert.ok(!res.stdout.includes('已分叉'), `多版本链不该报「已分叉」：\n${res.stdout}`);
     // 主干只是前进 → 要么 fast-forward，要么 --no-ff，
     // 但**绝不能**把人引去 rebase
     assert.ok(
@@ -249,9 +246,6 @@ describe('ZD-040：多版本链里 baseCommit ≠ 分叉点 —— ship 不许�
     git(['branch', '-D', 'squashed-main'], repo);
 
     const res = runShip(repo);
-    assert.ok(
-      res.stdout.includes('已分叉'),
-      `主干被改写成新根后必须报「已分叉」：\n${res.stdout}`,
-    );
+    assert.ok(res.stdout.includes('已分叉'), `主干被改写成新根后必须报「已分叉」：\n${res.stdout}`);
   });
 });

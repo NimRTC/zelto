@@ -34,14 +34,13 @@
 //   4. 退回**不写停机分类** —— agent 没跑过，不是「跑挂了」，
 //      写分类会让 `zelto next` 把人往一片没开工的切片上引。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { findOrphanShells } from '../src/core/stall/reap.js';
+import { describe, it } from 'node:test';
 import type { SliceData } from '../src/core/slice/store.js';
+import { findOrphanShells } from '../src/core/stall/reap.js';
 
 function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
   return {
@@ -49,7 +48,7 @@ function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
     title: 'AI 队友',
     state: 'running',
     spec: { path: 'specs/slices/v4-ai-teammate.md', frozenHash: 'sha256:x', frozenAt: null },
-    acceptance: { dir: 'tests/acceptance/v4-ai-teammate/', frozenHash: null, oracleSrc: null },
+    acceptance: { dir: 'tests/acceptance/v4-ai-teammate/', oracleSrc: null },
     baseCommit: 'abc123',
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -186,11 +185,7 @@ describe('D-64：中止路径必须把切片退回 frozen', () => {
     const body = src.slice(start, start + 4000);
     // 助手只走 rollbackStalledSlice（退状态），不走 markSliceStalled（写分类）
     assert.match(body, /rollbackStalledSlice\(/, '退回助手应复用 rollbackStalledSlice');
-    assert.doesNotMatch(
-      body,
-      /markSliceStalled\(/,
-      '退回助手不该写停机分类 —— agent 压根没跑过',
-    );
+    assert.doesNotMatch(body, /markSliceStalled\(/, '退回助手不该写停机分类 —— agent 压根没跑过');
   });
 
   it('退回助手写了 run.aborted 事件且标明 agentStarted=false', () => {

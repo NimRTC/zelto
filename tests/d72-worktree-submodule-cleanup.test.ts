@@ -25,12 +25,12 @@
 //   4. 移除后主仓的 submodule 登记与内容不受影响
 //   5. 分支保留（追溯锚点由人决定，见 D6-C）
 
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
 
 import { WorktreeManager } from '../src/core/worktree/manager.js';
 
@@ -171,11 +171,7 @@ test('D-72：没有 .gitmodules 的 worktree 不加 --force（不越权）', asy
 
     const removeCall = calls.find((a) => a[0] === 'worktree' && a[1] === 'remove');
     assert.ok(removeCall, '应调用 worktree remove');
-    assert.equal(
-      removeCall?.includes('--force'),
-      false,
-      '无 submodule 时不该擅自加 --force',
-    );
+    assert.equal(removeCall?.includes('--force'), false, '无 submodule 时不该擅自加 --force');
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
@@ -209,15 +205,8 @@ test('D-72：移除后主仓的 submodule 登记与内容不受影响', async ()
       '^submodule\\..*\\.path$',
     );
     assert.equal(after, before, '主仓的 .gitmodules 不应被改动');
-    assert.ok(
-      existsSync(join(repo, 'vendor', 'sub', 'sub.txt')),
-      '主仓里 submodule 的内容应还在',
-    );
-    assert.equal(
-      gitAt(repo, 'status', '--short').trim(),
-      '',
-      '主仓工作区应保持干净',
-    );
+    assert.ok(existsSync(join(repo, 'vendor', 'sub', 'sub.txt')), '主仓里 submodule 的内容应还在');
+    assert.equal(gitAt(repo, 'status', '--short').trim(), '', '主仓工作区应保持干净');
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(sub, { recursive: true, force: true });

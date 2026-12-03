@@ -6,12 +6,12 @@
  * not be modified without updating the spec and re-freezing.
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-diff-highlight-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -30,8 +30,12 @@ function runCliWithStdin(
       });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
-      child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+      child.stdout.on('data', (d: Buffer) => {
+        stdout += d.toString();
+      });
+      child.stderr.on('data', (d: Buffer) => {
+        stderr += d.toString();
+      });
       child.on('close', (code) => resolve({ stdout, stderr, code: code ?? -1 }));
       child.on('error', reject);
       // Write stdin and close it
@@ -123,8 +127,10 @@ void describe('zelto diff-highlight', () => {
     const { stdout, code } = await run(SAMPLE_DIFF);
     assert.equal(code, 0);
     // Bold yellow combined ANSI code (\x1b[1;33m)
-    assert.ok(stdout.includes('\x1b[1;33m'),
-      'output should contain bold yellow ANSI code for headers');
+    assert.ok(
+      stdout.includes('\x1b[1;33m'),
+      'output should contain bold yellow ANSI code for headers',
+    );
     assert.ok(stdout.includes('diff --git a/src/hello.ts b/src/hello.ts'));
     assert.ok(stdout.includes('--- a/src/hello.ts'));
     assert.ok(stdout.includes('+++ b/src/hello.ts'));

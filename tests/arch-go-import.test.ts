@@ -7,15 +7,14 @@
 //     （宁可漏，不猜）
 //   - 条件编译：`//go:build` 在文件顶部，覆盖整个文件
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { scanArchitecture, findGoModulePath, resolveGoImport } from '../src/core/arch/scan.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { classifyGoSpecifier, findGoBuildTag, parseImports } from '../src/core/arch/imports.js';
 import { buildArchitectureReport } from '../src/core/arch/report.js';
-import { parseImports, classifyGoSpecifier, findGoBuildTag } from '../src/core/arch/imports.js';
+import { findGoModulePath, resolveGoImport, scanArchitecture } from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-go-import-${Date.now()}`);
@@ -73,7 +72,10 @@ describe('ADR-069：Go 的 import 解析', () => {
     it('import 块里的多条 import', () => {
       const refs = parseImports('import (\n\t"fmt"\n\t"net/http"\n)\n', 'go');
       assert.equal(refs.length, 2);
-      assert.deepEqual(refs.map((r) => r.specifier), ['fmt', 'net/http']);
+      assert.deepEqual(
+        refs.map((r) => r.specifier),
+        ['fmt', 'net/http'],
+      );
     });
 
     it('带别名的 import —— 说明符是路径，不是别名', () => {
@@ -121,7 +123,15 @@ describe('ADR-069：Go 的 import 解析', () => {
     });
 
     it('条件文件里的所有 import 都带条件标记', () => {
-      const source = ['//go:build linux', '', 'package x', '', 'import "fmt"', 'import "os"', ''].join('\n');
+      const source = [
+        '//go:build linux',
+        '',
+        'package x',
+        '',
+        'import "fmt"',
+        'import "os"',
+        '',
+      ].join('\n');
       const refs = parseImports(source, 'go');
       assert.equal(refs.length, 2);
       for (const ref of refs) {
@@ -175,7 +185,10 @@ describe('ADR-069：Go 的 import 解析', () => {
     it('项目内部的 import 产生跨模块边', () => {
       const scan = scanArchitecture(TEST_DIR, MODULES);
       const edge = scan.edges.find((e) => e.from === 'internal/engine' && e.to === 'internal/core');
-      assert.ok(edge, `应产生 internal/engine → internal/core 的边，实际：${JSON.stringify(scan.edges)}`);
+      assert.ok(
+        edge,
+        `应产生 internal/engine → internal/core 的边，实际：${JSON.stringify(scan.edges)}`,
+      );
       assert.ok(edge.specifiers.includes('github.com/foo/bar/internal/core'));
     });
 

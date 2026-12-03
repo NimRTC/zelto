@@ -1,9 +1,9 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-abandon-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -29,8 +29,12 @@ describe('zelto abandon', () => {
       });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
       child.on('close', (code) => resolve({ stdout: stdout || stderr, code: code ?? 1 }));
       child.on('error', reject);
     });
@@ -43,7 +47,7 @@ describe('zelto abandon', () => {
   });
 
   it('rejects non-existent slice', async () => {
-    const { stdout, code } = await runCommand('abandon', 'no-such-slice');
+    const { code } = await runCommand('abandon', 'no-such-slice');
     assert.notEqual(code, 0);
   });
 
@@ -53,7 +57,9 @@ describe('zelto abandon', () => {
     assert.equal(code, 0);
     assert.ok(stdout.includes('abandoned'));
 
-    const content = JSON.parse(await readFile(join(TEST_DIR, '.zelto', 'slices', 'abandon-draft.json'), 'utf-8'));
+    const content = JSON.parse(
+      await readFile(join(TEST_DIR, '.zelto', 'slices', 'abandon-draft.json'), 'utf-8'),
+    );
     assert.equal(content.state, 'abandoned');
   });
 
@@ -70,7 +76,9 @@ describe('zelto abandon', () => {
     assert.equal(code, 0);
     assert.ok(stdout.includes('draft'));
 
-    const content = JSON.parse(await readFile(join(TEST_DIR, '.zelto', 'slices', 'abandon-frozen.json'), 'utf-8'));
+    const content = JSON.parse(
+      await readFile(join(TEST_DIR, '.zelto', 'slices', 'abandon-frozen.json'), 'utf-8'),
+    );
     assert.equal(content.state, 'abandoned');
   });
 
@@ -78,7 +86,7 @@ describe('zelto abandon', () => {
     await runCommand('create', 'abandon-event', '--title', 'Event Check');
     await runCommand('abandon', 'abandon-event');
 
-    const { stdout, code } = await runCommand('slices');
+    const { code } = await runCommand('slices');
     assert.equal(code, 0);
     // Just verify no crash
   });

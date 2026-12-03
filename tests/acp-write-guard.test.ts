@@ -14,12 +14,12 @@
 // 另外还钉住：**预约照取不误** —— permission 回调读的正是那份预约，
 // 「谁来问」不同不等于「有没有判据」。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { installRuntimeGuard } from '../src/cli/commands/runtime-guard.js';
 
@@ -46,7 +46,7 @@ after(() => {
   rmSync(projectRoot, { recursive: true, force: true });
 });
 
-describe("守卫 —— permission 路线**不装任何 hook 配置**（ADR-133 验收 2）", () => {
+describe('守卫 —— permission 路线**不装任何 hook 配置**（ADR-133 验收 2）', () => {
   it('三个 hook 配置文件都不被创建', async () => {
     const guard = await installRuntimeGuard({
       sliceId: 'slice-acp',

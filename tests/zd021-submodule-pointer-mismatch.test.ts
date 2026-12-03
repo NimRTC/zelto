@@ -41,12 +41,12 @@
 //   3. 非 submodule 路径（普通文件）→ 判成「不是错位」（不豁免）
 //   4. 读不出来 → 判成「不是错位」（保守，维持拦截）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { isSubmodulePointerMismatch } from '../src/core/sched/audit.js';
 

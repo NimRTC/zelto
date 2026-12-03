@@ -1,13 +1,13 @@
 // Phase 2 tests: auto sign-request creation and auto-pilot flow
 // Tests the automation features without spawning real agents
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, readFile, appendFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { hashSpecFile } from '../src/core/lifecycle/freeze.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-auto-flow-test-${Date.now()}`);
@@ -22,11 +22,18 @@ function runCli(...args: string[]): Promise<{ stdout: string; stderr: string; co
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
-    setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 15000).unref();
+    setTimeout(() => {
+      child.kill();
+      reject(new Error('timeout'));
+    }, 15000).unref();
   });
 }
 
@@ -39,17 +46,23 @@ describe('Phase 2 — Auto sign-request & pipeline automation', () => {
     await mkdir(join(TEST_DIR, 'policy'), { recursive: true });
 
     // Create a minimal package.json so gate commands (pnpm test, pnpm lint) work
-    await writeFile(join(TEST_DIR, 'package.json'), JSON.stringify({
-      name: 'test-project',
-      scripts: { test: 'echo ok', lint: 'echo ok' },
-    }), 'utf-8');
+    await writeFile(
+      join(TEST_DIR, 'package.json'),
+      JSON.stringify({
+        name: 'test-project',
+        scripts: { test: 'echo ok', lint: 'echo ok' },
+      }),
+      'utf-8',
+    );
 
     // Init zelto
     const { code } = await runCli('init');
     assert.equal(code, 0);
 
     // Override gate config to use simple commands for test environment
-    await writeFile(join(TEST_DIR, '.zelto', 'config.yaml'), `# zelto project configuration
+    await writeFile(
+      join(TEST_DIR, '.zelto', 'config.yaml'),
+      `# zelto project configuration
 gate:
   commands:
     - { name: test, run: "node -e process.exitCode=0" }
@@ -59,7 +72,9 @@ gate:
     max: 1
 agent:
   command: npx claude-code
-`, 'utf-8');
+`,
+      'utf-8',
+    );
   });
 
   after(async () => {
@@ -69,7 +84,7 @@ agent:
   it('gate auto-creates sign request on pass', async () => {
     // Create a slice, freeze it (skip gate① by setting minimal data)
     const sliceId = 'test-auto-sign';
-    let { code } = await runCli('create', sliceId, '--title', 'Auto sign test');
+    const { code } = await runCli('create', sliceId, '--title', 'Auto sign test');
     assert.equal(code, 0);
 
     // Manually set it to frozen by writing frozen state
@@ -100,7 +115,10 @@ agent:
     assert.ok(existsSync(locksDir), 'locks directory should exist');
     const lockFiles = await readdir(locksDir);
     const signFiles = lockFiles.filter((f) => f.startsWith(`sign-${sliceId}`));
-    assert.ok(signFiles.length > 0, `sign request should exist for ${sliceId}: ${lockFiles.join(', ')}`);
+    assert.ok(
+      signFiles.length > 0,
+      `sign request should exist for ${sliceId}: ${lockFiles.join(', ')}`,
+    );
 
     // Verify the sign request content
     const signReq = JSON.parse(await readFile(join(locksDir, signFiles[0]), 'utf-8'));
@@ -129,16 +147,20 @@ agent:
     const locksDir = join(TEST_DIR, '.zelto', 'locks');
     const signReqPath = join(locksDir, `sign-test-auto-sign-test.json`);
     if (!existsSync(signReqPath)) {
-      await writeFile(signReqPath, JSON.stringify({
-        id: 'sign-test-auto-sign-test',
-        sliceId: 'test-auto-sign',
-        requestedAt: new Date().toISOString(),
-        requestedBy: 'zelto',
-        status: 'pending',
-        decidedAt: null,
-        decidedBy: null,
-        comment: null,
-      }), 'utf-8');
+      await writeFile(
+        signReqPath,
+        JSON.stringify({
+          id: 'sign-test-auto-sign-test',
+          sliceId: 'test-auto-sign',
+          requestedAt: new Date().toISOString(),
+          requestedBy: 'zelto',
+          status: 'pending',
+          decidedAt: null,
+          decidedBy: null,
+          comment: null,
+        }),
+        'utf-8',
+      );
     }
 
     // 补「验收真跑过」的证据 —— 签字前确认项②的判据（ADR-033/051，D-48）。

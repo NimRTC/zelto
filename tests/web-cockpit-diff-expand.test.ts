@@ -30,10 +30,10 @@
 // 重写一遍 = 测的是测试自己的副本，不是产品代码。
 // 那种测试永远绿，也永远抓不到真 bug。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
@@ -144,9 +144,7 @@ function makeNode(tagName: string): ShimNode {
       const out: ShimNode[] = [];
       const walk = (n: ShimNode) => {
         for (const c of n.children) {
-          const hit = isTag
-            ? c.tagName === sel
-            : c.className.split(/\s+/).includes(cls);
+          const hit = isTag ? c.tagName === sel : c.className.split(/\s+/).includes(cls);
           if (hit) out.push(c);
           walk(c);
         }
@@ -254,7 +252,7 @@ describe('驾驶舱「改了什么」段（前端行为）', () => {
   it('app.js 暴露了 renderDiffSection（否则这一段没法测）', () => {
     const sandbox = loadAppJs();
     assert.equal(
-      typeof sandbox['renderDiffSection'],
+      typeof sandbox.renderDiffSection,
       'function',
       'app.js 里的 renderDiffSection 必须在全局可见 —— 否则下面的断言测的是空气',
     );
@@ -263,10 +261,7 @@ describe('驾驶舱「改了什么」段（前端行为）', () => {
   it('文件少时直接全列，不出现「展开全部」', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     renderDiffSection(target, makeDiff(5));
 
@@ -279,36 +274,25 @@ describe('驾驶舱「改了什么」段（前端行为）', () => {
   it('文件多时封顶到前 N 个，并给出「还有 M 个」', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     renderDiffSection(target, makeDiff(500));
 
     const rows = target.querySelectorAll('.diff-file');
     assert.ok(rows.length > 0 && rows.length < 500, '不该全渲染出来');
-    assert.ok(
-      target.text().includes('还有'),
-      '必须告诉人「还有多少个」—— 不说就是藏起来了',
-    );
+    assert.ok(target.text().includes('还有'), '必须告诉人「还有多少个」—— 不说就是藏起来了');
     assert.ok(target.text().includes('展开全部'), '必须给展开的出口');
   });
 
   it('点「展开全部」后列出全部文件', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     renderDiffSection(target, makeDiff(500));
 
     const before = target.querySelectorAll('.diff-file').length;
-    const toggle = target.querySelectorAll('button').find(
-      (b) => b.text() === '展开全部',
-    );
+    const toggle = target.querySelectorAll('button').find((b) => b.text() === '展开全部');
     assert.ok(toggle, '必须有「展开全部」按钮');
 
     toggle.click();
@@ -321,45 +305,29 @@ describe('驾驶舱「改了什么」段（前端行为）', () => {
   it('展开后能收起，回到封顶视图', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     renderDiffSection(target, makeDiff(500));
 
     const capped = target.querySelectorAll('.diff-file').length;
-    const expandBtn = target.querySelectorAll('button').find(
-      (b) => b.text() === '展开全部',
-    );
+    const expandBtn = target.querySelectorAll('button').find((b) => b.text() === '展开全部');
     assert.ok(expandBtn);
     expandBtn.click();
     assert.equal(target.querySelectorAll('.diff-file').length, 500);
 
-    const collapseBtn = target.querySelectorAll('button').find(
-      (b) => b.text() === '收起',
-    );
+    const collapseBtn = target.querySelectorAll('button').find((b) => b.text() === '收起');
     assert.ok(collapseBtn, '展开后按钮应当变成「收起」');
     collapseBtn.click();
 
-    assert.equal(
-      target.querySelectorAll('.diff-file').length,
-      capped,
-      '收起后应当回到封顶的行数',
-    );
-    const expandAgain = target.querySelectorAll('button').find(
-      (b) => b.text() === '展开全部',
-    );
+    assert.equal(target.querySelectorAll('.diff-file').length, capped, '收起后应当回到封顶的行数');
+    const expandAgain = target.querySelectorAll('button').find((b) => b.text() === '展开全部');
     assert.ok(expandAgain, '收起后按钮应当变回「展开全部」');
   });
 
   it('展开 → 收起 → 再展开，结论一致（不是单向的一次性）', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     renderDiffSection(target, makeDiff(120));
 
@@ -381,10 +349,7 @@ describe('驾驶舱「改了什么」段（前端行为）', () => {
   it('展开出来的行内容正确（不是空壳）', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     const diff = makeDiff(30);
     renderDiffSection(target, diff);
@@ -397,19 +362,13 @@ describe('驾驶舱「改了什么」段（前端行为）', () => {
     assert.equal(rows.length, 30);
     // 最后一行（展开后才出现的）必须是真内容
     const last = rows[rows.length - 1];
-    assert.ok(
-      last.text().includes(diff.files[29].path),
-      '展开出来的行必须带上正确的路径',
-    );
+    assert.ok(last.text().includes(diff.files[29].path), '展开出来的行必须带上正确的路径');
   });
 
   it('没有文件改动时不给「展开全部」（没有东西可展开）', () => {
     const sandbox = loadAppJs();
     const target = makeNode('div');
-    const renderDiffSection = sandbox['renderDiffSection'] as (
-      t: ShimNode,
-      d: unknown,
-    ) => void;
+    const renderDiffSection = sandbox.renderDiffSection as (t: ShimNode, d: unknown) => void;
 
     renderDiffSection(target, {
       baseRef: null,

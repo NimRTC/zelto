@@ -9,14 +9,13 @@
 // 3. **没测到 ≠ 零**：适配器不报用量时不判定超支 —— 没有数据不等于超支
 //    （拦一个可能没超预算的切片，比放过一个真超支的更糟）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { EventStream } from '../src/core/events/stream.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { BudgetCollector, UNLIMITED_BUDGET } from '../src/core/budget/collector.js';
+import { EventStream } from '../src/core/events/stream.js';
 
 const TEST_DIR = join(
   tmpdir(),
@@ -59,7 +58,10 @@ describe('ADR-035 · 预算上限语义', { concurrency: false }, () => {
   it('不限时永远不判定超支 —— 花多少都不拦', async () => {
     await writeLimit('0');
     await events.append('unlimited-slice', 'budget.spent', 'zelto', {
-      amount: 999, source: 'agent', adapter: 'claude-agent', sessionId: 's1',
+      amount: 999,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's1',
     });
 
     const exhausted = await budget.isExhausted('unlimited-slice');
@@ -94,10 +96,16 @@ describe('ADR-035 · 记账与判定', { concurrency: false }, () => {
 
   it('agent 侧记账累加进总额', async () => {
     await events.append('agent-slice', 'budget.spent', 'zelto', {
-      amount: 0.4, source: 'agent', adapter: 'claude-agent', sessionId: 's1',
+      amount: 0.4,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's1',
     });
     await events.append('agent-slice', 'budget.spent', 'zelto', {
-      amount: 0.3, source: 'agent', adapter: 'claude-agent', sessionId: 's2',
+      amount: 0.3,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's2',
     });
 
     const spent = await budget.getSpent('agent-slice');
@@ -106,10 +114,14 @@ describe('ADR-035 · 记账与判定', { concurrency: false }, () => {
 
   it('llm 侧与 agent 侧的花费算在一起（都是这一片花的钱）', async () => {
     await events.append('mixed-slice', 'budget.spent', 'zelto', {
-      amount: 0.2, reason: 'llm:deepseek-chat',
+      amount: 0.2,
+      reason: 'llm:deepseek-chat',
     });
     await events.append('mixed-slice', 'budget.spent', 'zelto', {
-      amount: 0.9, source: 'agent', adapter: 'claude-agent', sessionId: 's1',
+      amount: 0.9,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's1',
     });
 
     const spent = await budget.getSpent('mixed-slice');
@@ -118,19 +130,28 @@ describe('ADR-035 · 记账与判定', { concurrency: false }, () => {
 
   it('达到上限后判定为耗尽', async () => {
     await events.append('exhaust-slice', 'budget.spent', 'zelto', {
-      amount: 0.6, source: 'agent', adapter: 'claude-agent', sessionId: 's1',
+      amount: 0.6,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's1',
     });
     assert.equal(await budget.isExhausted('exhaust-slice'), false);
 
     await events.append('exhaust-slice', 'budget.spent', 'zelto', {
-      amount: 0.4, source: 'agent', adapter: 'claude-agent', sessionId: 's2',
+      amount: 0.4,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's2',
     });
     assert.equal(await budget.isExhausted('exhaust-slice'), true);
   });
 
   it('零花费是有效数据，不是「没测到」', async () => {
     await events.append('zero-slice', 'budget.spent', 'zelto', {
-      amount: 0, source: 'agent', adapter: 'claude-agent', sessionId: 's1',
+      amount: 0,
+      source: 'agent',
+      adapter: 'claude-agent',
+      sessionId: 's1',
     });
 
     const spent = await budget.getSpent('zero-slice');

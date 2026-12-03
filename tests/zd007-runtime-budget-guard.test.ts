@@ -23,18 +23,17 @@
 // 为什么要分开：第 2 层必须挂一个**假 adapter** 才能验
 // （源码 grep 只能证明代码在，不能证明它真的会让等待方停下来）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import {
-  RuntimeBudgetGuard,
-  isOverBudget,
-  budgetInterceptionMessage,
-} from '../src/core/budget/runtime-guard.js';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import { waitForExitWithWatchdog } from '../src/cli/commands/core-slice.js';
+import {
+  budgetInterceptionMessage,
+  isOverBudget,
+  RuntimeBudgetGuard,
+} from '../src/core/budget/runtime-guard.js';
 import type { ExecutorAdapter } from '../src/core/ports/executor.js';
 
 // ─── 1. 纯逻辑层：判定口径 ─────────────────────────────────────────────────
@@ -353,15 +352,15 @@ describe('ZD-007 适配器层：运行中用量', () => {
     assert.equal(adapter.getLiveUsage('s1'), null, '还没收到消息 → 测不到');
 
     // 两条 assistant 消息，第二条故意跨 chunk 切开（验证跨块拼行）。
-    const line1 = JSON.stringify({
+    const line1 = `${JSON.stringify({
       type: 'assistant',
       message: { usage: { input_tokens: 1000, output_tokens: 500 } },
       model: 'deepseek-chat',
-    }) + '\n';
-    const line2 = JSON.stringify({
+    })}\n`;
+    const line2 = `${JSON.stringify({
       type: 'assistant',
       message: { usage: { input_tokens: 2000, output_tokens: 1000 } },
-    }) + '\n';
+    })}\n`;
     internals.consumeNdjson('s1', line1 + line2.slice(0, 10));
     internals.consumeNdjson('s1', line2.slice(10));
 
@@ -384,16 +383,22 @@ describe('ZD-007 适配器层：运行中用量', () => {
     type Internals = { consumeNdjson(sessionId: string, chunk: string): void };
     const internals = adapter as unknown as Internals;
 
-    internals.consumeNdjson('s2', JSON.stringify({
-      type: 'assistant',
-      message: { usage: { input_tokens: 1000, output_tokens: 500 } },
-    }) + '\n');
+    internals.consumeNdjson(
+      's2',
+      `${JSON.stringify({
+        type: 'assistant',
+        message: { usage: { input_tokens: 1000, output_tokens: 500 } },
+      })}\n`,
+    );
     // result 消息自带精确金额
-    internals.consumeNdjson('s2', JSON.stringify({
-      type: 'result',
-      total_cost_usd: 0.123,
-      usage: { input_tokens: 9999, output_tokens: 9999 },
-    }) + '\n');
+    internals.consumeNdjson(
+      's2',
+      `${JSON.stringify({
+        type: 'result',
+        total_cost_usd: 0.123,
+        usage: { input_tokens: 9999, output_tokens: 9999 },
+      })}\n`,
+    );
 
     const usage = adapter.getLiveUsage('s2');
     assert.ok(usage);
@@ -405,10 +410,13 @@ describe('ZD-007 适配器层：运行中用量', () => {
     const adapter = new ClaudeAgentAdapter({ agentCommand: 'echo', streamJson: true });
     type Internals = { consumeNdjson(sessionId: string, chunk: string): void };
     const internals = adapter as unknown as Internals;
-    internals.consumeNdjson('s3', JSON.stringify({
-      type: 'assistant',
-      message: { usage: { input_tokens: 1000, output_tokens: 500 } },
-    }) + '\n');
+    internals.consumeNdjson(
+      's3',
+      `${JSON.stringify({
+        type: 'assistant',
+        message: { usage: { input_tokens: 1000, output_tokens: 500 } },
+      })}\n`,
+    );
     assert.equal(adapter.getLiveUsage('s3'), null, '没有单价 → null');
   });
 
@@ -461,9 +469,8 @@ describe('ZD-007 预算上限：三处读法必须一致', () => {
         assert.ok(parsed, `应能解析 ${raw}`);
 
         // ③ 对齐口径：collector 的 0 = Infinity，解析器的 0 = 0（不限的标记）
-        const parsedLimit = parsed.budgetLimitUsd === 0
-          ? Number.POSITIVE_INFINITY
-          : parsed.budgetLimitUsd;
+        const parsedLimit =
+          parsed.budgetLimitUsd === 0 ? Number.POSITIVE_INFINITY : parsed.budgetLimitUsd;
 
         assert.equal(
           parsedLimit,

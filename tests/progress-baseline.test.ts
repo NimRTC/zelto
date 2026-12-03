@@ -23,12 +23,12 @@
 //
 // 陈述不该受判据影响。判据该影响的是「哪些算越界」那一栏。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { collectSliceProgress } from '../src/cli/commands/progress-collect.js';
 
@@ -37,7 +37,7 @@ const SLICE_JSON = JSON.stringify({
   title: '一片',
   state: 'running',
   spec: { path: 'specs/slices/s1.md', frozenHash: null, frozenAt: null },
-  acceptance: { dir: 'tests/acceptance/s1/', frozenHash: null, oracleSrc: null },
+  acceptance: { dir: 'tests/acceptance/s1/', oracleSrc: null },
   runs: [],
   clarifyRounds: 0,
   stall: { class: null, autoResolved: 0, gateRetries: 0 },
@@ -59,7 +59,11 @@ function makeProject(files: Record<string, string>): string {
 }
 
 function rm(root: string): void {
-  try { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 残留不致命 */ }
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    /* 残留不致命 */
+  }
 }
 
 async function inProject<T>(root: string, fn: () => Promise<T>): Promise<T> {
@@ -161,10 +165,7 @@ describe('D-56 预置脏：判定 ≠ 陈述', () => {
       );
 
       assert.ok(report);
-      assert.ok(
-        !report.changedFiles.includes('specs/slices/s1.md'),
-        '托管文件不该算 agent 改的',
-      );
+      assert.ok(!report.changedFiles.includes('specs/slices/s1.md'), '托管文件不该算 agent 改的');
     } finally {
       rm(root);
     }

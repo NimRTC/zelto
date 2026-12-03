@@ -13,14 +13,18 @@
 // 第 2 条才是实战里真正咬人的那条 —— 单元测试绿了不算，
 // 命令报告「✅ 已修改」而文件没动，才是 D-31。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
-import { atomicWriteText, hashContent, WriteVerificationError } from '../src/core/io/atomic-write.js';
+import {
+  atomicWriteText,
+  hashContent,
+  WriteVerificationError,
+} from '../src/core/io/atomic-write.js';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
@@ -128,7 +132,14 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
     );
     writeFileSync(
       join(workDir, '.zelto', 'config.yaml'),
-      ['gate:', '  timeoutSec: 120', '  commands:', '    - name: build', '      run: "make"', ''].join('\n'),
+      [
+        'gate:',
+        '  timeoutSec: 120',
+        '  commands:',
+        '    - name: build',
+        '      run: "make"',
+        '',
+      ].join('\n'),
       'utf-8',
     );
   });
@@ -147,7 +158,11 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
       out.includes('nothing') || out.includes('没有') || out.includes('没有变化'),
       `提示应说清「没有任何改动」，实际输出：${out}`,
     );
-    assert.equal(readFileSync(join(workDir, '.zelto', 'config.yaml'), 'utf-8'), before, '文件不该被改动');
+    assert.equal(
+      readFileSync(join(workDir, '.zelto', 'config.yaml'), 'utf-8'),
+      before,
+      '文件不该被改动',
+    );
   });
 
   it('config set：真正改值 → 退出码 0，且文件确实变了', async () => {
@@ -159,15 +174,31 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
 
   it('policy edit：改成同样的值 → 退出码 ≠ 0，文件没变', async () => {
     const before = readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8');
-    const { code, stdout, stderr } = await runCommand('policy', 'edit', 'keep-me', '--action', 'allow');
+    const { code, stdout, stderr } = await runCommand(
+      'policy',
+      'edit',
+      'keep-me',
+      '--action',
+      'allow',
+    );
     const out = stdout + stderr;
 
     assert.notEqual(code, 0, `内容没变时不该报成功，实际输出：${out}`);
-    assert.equal(readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8'), before, '文件不该被改动');
+    assert.equal(
+      readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8'),
+      before,
+      '文件不该被改动',
+    );
   });
 
   it('policy edit：真正改值 → 退出码 0，且文件确实变了', async () => {
-    const { code, stdout, stderr } = await runCommand('policy', 'edit', 'keep-me', '--action', 'deny');
+    const { code, stdout, stderr } = await runCommand(
+      'policy',
+      'edit',
+      'keep-me',
+      '--action',
+      'deny',
+    );
     assert.equal(code, 0, `改值应成功，实际输出：${stdout}${stderr}`);
     const content = readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8');
     assert.ok(content.includes('action: deny'), `文件没被改成期望值，实际：${content}`);
@@ -177,11 +208,22 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
 
   it('policy arch edit：改成同样的值 → 退出码 ≠ 0', async () => {
     const before = readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8');
-    const { code, stdout, stderr } = await runCommand('policy', 'arch', 'edit', 'cycle', '--action', 'ask');
+    const { code, stdout, stderr } = await runCommand(
+      'policy',
+      'arch',
+      'edit',
+      'cycle',
+      '--action',
+      'ask',
+    );
     const out = stdout + stderr;
 
     assert.notEqual(code, 0, `内容没变时不该报成功，实际输出：${out}`);
-    assert.equal(readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8'), before, '文件不该被改动');
+    assert.equal(
+      readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8'),
+      before,
+      '文件不该被改动',
+    );
   });
 
   it('policy remove：不存在的规则 → 退出码 ≠ 0，文件没变', async () => {
@@ -190,7 +232,11 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
     const out = stdout + stderr;
 
     assert.notEqual(code, 0, `规则不存在时不该报成功，实际输出：${out}`);
-    assert.equal(readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8'), before, '文件不该被改动');
+    assert.equal(
+      readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8'),
+      before,
+      '文件不该被改动',
+    );
   });
 
   it('slice create：规格文件已存在 → 退出码 ≠ 0，文件没变', async () => {
@@ -201,7 +247,11 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
     const out = stdout + stderr;
 
     assert.notEqual(code, 0, `文件已存在时不该报成功，实际输出：${out}`);
-    assert.equal(readFileSync(specPath, 'utf-8'), '# Slice: s1\n\n## 目的\n原内容\n', '文件不该被改动');
+    assert.equal(
+      readFileSync(specPath, 'utf-8'),
+      '# Slice: s1\n\n## 目的\n原内容\n',
+      '文件不该被改动',
+    );
   });
 });
 
@@ -222,7 +272,7 @@ describe('ADR-082：zelto set 在「没改动」时必须报错', () => {
           title: '原标题',
           state: 'frozen',
           spec: { path: 'specs/slices/s1.md', frozenHash: 'h', frozenAt: now },
-          acceptance: { dir: 'tests/acceptance/s1/', frozenHash: null, oracleSrc: null },
+          acceptance: { dir: 'tests/acceptance/s1/', oracleSrc: null },
           baseCommit: null,
           drift: { detected: false, reason: null, at: null },
           trace: { requirements: [], contracts: [], tests: [] },
@@ -246,7 +296,14 @@ describe('ADR-082：zelto set 在「没改动」时必须报错', () => {
   });
 
   it('set 成同一个值 → 退出码 ≠ 0', async () => {
-    const { code, stdout, stderr } = await runCommand('set', 's1', '--field', 'title', '--value', '原标题');
+    const { code, stdout, stderr } = await runCommand(
+      'set',
+      's1',
+      '--field',
+      'title',
+      '--value',
+      '原标题',
+    );
     const out = stdout + stderr;
 
     assert.notEqual(code, 0, `内容没变时不该报成功，实际输出：${out}`);
@@ -257,7 +314,14 @@ describe('ADR-082：zelto set 在「没改动」时必须报错', () => {
   });
 
   it('set 成新值 → 退出码 0，且状态文件确实变了', async () => {
-    const { code, stdout, stderr } = await runCommand('set', 's1', '--field', 'title', '--value', '新标题');
+    const { code, stdout, stderr } = await runCommand(
+      'set',
+      's1',
+      '--field',
+      'title',
+      '--value',
+      '新标题',
+    );
     assert.equal(code, 0, `改值应成功，实际输出：${stdout}${stderr}`);
     const content = readFileSync(join(workDir, '.zelto', 'slices', 's1.json'), 'utf-8');
     assert.ok(content.includes('新标题'), '状态文件没被改成期望值');
@@ -283,7 +347,7 @@ describe('ADR-082：zelto spec confirm 在「没改动」时必须报错', () =>
           title: '一片',
           state: 'draft',
           spec: { path: 'specs/slices/s1.md', frozenHash: null, frozenAt: null },
-          acceptance: { dir: 'tests/acceptance/s1/', frozenHash: null, oracleSrc: null },
+          acceptance: { dir: 'tests/acceptance/s1/', oracleSrc: null },
           baseCommit: null,
           drift: { detected: false, reason: null, at: null },
           trace: { requirements: [], contracts: [], tests: [] },

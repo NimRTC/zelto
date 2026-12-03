@@ -1,22 +1,21 @@
 // Tests for planning-drafts — read-only draft collection for next/suggest
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { RequirementStore } from '../src/core/requirements/store.js';
-import type { RequirementDoc } from '../src/core/requirements/types.js';
-import { DesignStore } from '../src/core/design/store.js';
-import type { DesignDoc } from '../src/core/design/types.js';
-import { VersionStore } from '../src/core/version/store.js';
-import type { VersionPlan } from '../src/core/version/types.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import {
   collectPlanningDrafts,
   draftConfirmCommand,
   draftShowCommand,
 } from '../src/cli/commands/planning-drafts.js';
+import { DesignStore } from '../src/core/design/store.js';
+import type { DesignDoc } from '../src/core/design/types.js';
+import { RequirementStore } from '../src/core/requirements/store.js';
+import type { RequirementDoc } from '../src/core/requirements/types.js';
+import { VersionStore } from '../src/core/version/store.js';
+import type { VersionPlan } from '../src/core/version/types.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-planning-drafts-test-${Date.now()}`);
 

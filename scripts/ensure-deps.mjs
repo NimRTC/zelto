@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // 依赖自检与自愈 —— 并发 `pnpm install` 弄坏 node_modules 时的兜底
 //
 // ── 病灶（2026-11-25 实测，本机连踩三次）────────────────────────────────
@@ -53,8 +54,8 @@
 // C3：纯判定 —— 只读文件、不触网、不调模型
 // C6：scripts/ 不属于 core/，但本脚本同样零第三方依赖（只用 node: 内置）
 
-import { existsSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -210,7 +211,9 @@ function resolvePnpmCommand() {
  */
 function readNpmScripts() {
   try {
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8').replace(/^\uFEFF/, ''));
+    const pkg = JSON.parse(
+      readFileSync(join(root, 'package.json'), 'utf-8').replace(/^\uFEFF/, ''),
+    );
     return Object.keys(pkg.scripts ?? {});
   } catch {
     return [];

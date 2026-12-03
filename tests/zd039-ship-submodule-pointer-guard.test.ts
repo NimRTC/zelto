@@ -32,12 +32,12 @@
 //   3. **反向**：普通文件真的被改了 → ship **仍然拦**（不能为了放行误伤真判据）；
 //   4. 反向组合：指针错位 + 普通文件被改 → 拦，且拦住清单里只列普通文件。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -75,7 +75,18 @@ function makeProject(dir: string, vendorRepo: string): void {
 
   // 真 submodule：钉在 vendor v1（index 记录 v1，工作区稍后切到 v2 造「指针错位」）
   const vendorUrl = `file://${vendorRepo.replace(/\\/g, '/')}`;
-  git(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', vendorUrl, 'src/third_party/vendor'], dir);
+  git(
+    [
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'add',
+      '-q',
+      vendorUrl,
+      'src/third_party/vendor',
+    ],
+    dir,
+  );
   git(['add', '-A'], dir);
   git(['commit', '-q', '-m', 'add vendor'], dir);
 
@@ -124,7 +135,7 @@ function makeProject(dir: string, vendorRepo: string): void {
         title: '片',
         state: 'completed',
         spec: { path: 'specs/slices/vx-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: 'tests/acceptance/vx-slice/', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: 'tests/acceptance/vx-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -144,7 +155,10 @@ function makeProject(dir: string, vendorRepo: string): void {
   );
 }
 
-function runShip(cwd: string, extra: string[] = []): { stdout: string; stderr: string; code: number } {
+function runShip(
+  cwd: string,
+  extra: string[] = [],
+): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
   const r = spawnSync('node', [cli, 'version', 'ship', 'vx', ...extra], { cwd, encoding: 'utf-8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
@@ -195,7 +209,11 @@ describe('ZD-039：ship 守卫与 merge 同口径 —— submodule 指针错位�
 
     // 前提自检：这一步确实让 git status 报出该路径
     const statusBefore = git(['status', '--porcelain'], repo);
-    assert.match(statusBefore, /src\/third_party\/vendor/, '测试前提：指针错位应当出现在 git status 里');
+    assert.match(
+      statusBefore,
+      /src\/third_party\/vendor/,
+      '测试前提：指针错位应当出现在 git status 里',
+    );
 
     const res = runShip(repo);
     assert.equal(res.code, 0, `指针错位不该拦住 ship：${res.stdout}\n${res.stderr}`);
@@ -209,7 +227,11 @@ describe('ZD-039：ship 守卫与 merge 同口径 —— submodule 指针错位�
     writeFileSync(join(vendorDir, 'vendor.txt'), 'dirty inside the submodule\n', 'utf-8');
 
     const statusBefore = git(['status', '--porcelain'], repo);
-    assert.match(statusBefore, /src\/third_party\/vendor/, '测试前提：内部脏应当出现在 git status 里');
+    assert.match(
+      statusBefore,
+      /src\/third_party\/vendor/,
+      '测试前提：内部脏应当出现在 git status 里',
+    );
 
     const res = runShip(repo);
     assert.equal(res.code, 0, `submodule 内部脏不该拦住 ship：${res.stdout}\n${res.stderr}`);

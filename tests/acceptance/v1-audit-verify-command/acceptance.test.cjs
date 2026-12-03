@@ -56,7 +56,9 @@ const STREAM_DIST = path.join(REPO, 'dist', 'core', 'events', 'stream.js');
 function runCli(args, cwd = REPO) {
   try {
     const out = execFileSync(process.execPath, [CLI, ...args], {
-      cwd, encoding: 'utf8', timeout: 30000,
+      cwd,
+      encoding: 'utf8',
+      timeout: 30000,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     return { exit: 0, out };
@@ -108,7 +110,10 @@ test('CLI：不存在的流 → no-chain（无链可验、不判假，但也不�
 test('CLI：不存在的流 --json → status=no-chain', () => {
   const r = runCli(['audit', 'verify', '__no_such_slice_for_acceptance_xyz__', '--json']);
   const verdict = parseVerdict(r.out);
-  assert.ok(verdict && typeof verdict.ok === 'boolean', `须输出 JSON verdict，实际：${r.out.slice(0, 500)}`);
+  assert.ok(
+    verdict && typeof verdict.ok === 'boolean',
+    `须输出 JSON verdict，实际：${r.out.slice(0, 500)}`,
+  );
   assert.equal(verdict.status, 'no-chain', `无链须判 no-chain，实际：${JSON.stringify(verdict)}`);
   assert.equal(verdict.ok, true, '无链不判假（ADR-100 §3）');
   assert.equal(verdict.checked, 0);
@@ -166,7 +171,7 @@ function buildChainProject(sliceId, { tamper = null } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'events.jsonl'),
-    events.map((e) => JSON.stringify(e)).join('\n') + '\n',
+    `${events.map((e) => JSON.stringify(e)).join('\n')}\n`,
     'utf8',
   );
   return root;
@@ -196,7 +201,10 @@ test('CLI：verify 篡改链必红（audit verify 不是恒过）', () => {
   try {
     const r = runCli(['audit', 'verify', sliceId, '--json'], root);
     const verdict = parseVerdict(r.out);
-    assert.ok(verdict && typeof verdict.ok === 'boolean', `须输出 JSON verdict，实际：${r.out.slice(0, 500)}`);
+    assert.ok(
+      verdict && typeof verdict.ok === 'boolean',
+      `须输出 JSON verdict，实际：${r.out.slice(0, 500)}`,
+    );
     assert.equal(verdict.status, 'broken', `篡改链必须判 broken，实际：${JSON.stringify(verdict)}`);
     assert.equal(verdict.ok, false, '被篡改的链必须判 BROKEN');
     assert.ok((verdict.failures || []).length >= 1, '必须报出断点');
@@ -213,7 +221,11 @@ test('CLI：链中间插入未上链事件 → broken', () => {
     const r = runCli(['audit', 'verify', sliceId, '--json'], root);
     const verdict = parseVerdict(r.out);
     assert.ok(verdict, `须输出 JSON verdict，实际：${r.out.slice(0, 500)}`);
-    assert.equal(verdict.status, 'broken', `链中间插入未上链事件必须判 broken，实际：${JSON.stringify(verdict)}`);
+    assert.equal(
+      verdict.status,
+      'broken',
+      `链中间插入未上链事件必须判 broken，实际：${JSON.stringify(verdict)}`,
+    );
     assert.ok((verdict.failures || []).length >= 1, '必须报出断点');
     assert.equal(r.exit, 1, '断链时退出码为 1');
   } finally {

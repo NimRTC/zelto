@@ -44,10 +44,10 @@
 // 所以这一件用一张**显式的坑表**（`KNOWN_PITS`）：
 // 机器能做的只是「代码里还有这个形状吗」+「文档有没有记这个坑」。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -109,16 +109,7 @@ const KNOWN_PITS: Pit[] = [
 ];
 
 /** 标注词 —— 出现其一即认为「这一段在讲这个坑，不是在描述现状」。 */
-const REJECTION_MARKERS = [
-  '已否决',
-  '被否决',
-  '已改掉',
-  '那是错的',
-  '不得',
-  '不许',
-  '别再',
-  '坑',
-];
+const REJECTION_MARKERS = ['已否决', '被否决', '已改掉', '那是错的', '不得', '不许', '别再', '坑'];
 
 // ── ADR 清单 ──────────────────────────────────────────────────────────────
 //
@@ -207,10 +198,7 @@ describe('ADR 与代码的描述一致性', () => {
 
     it('至少扫到了几份已落地的 ADR —— 否则这组断言是空的', () => {
       // 防止「判据写坏了导致一条都不扫」这种假绿。
-      assert.ok(
-        adrs.length >= 10,
-        `只扫到 ${adrs.length} 份已落地 ADR —— 判据可能坏了`,
-      );
+      assert.ok(adrs.length >= 10, `只扫到 ${adrs.length} 份已落地 ADR —— 判据可能坏了`);
     });
 
     for (const adr of adrs) {
@@ -262,8 +250,7 @@ describe('ADR 与代码的描述一致性', () => {
           const raw = read(doc);
           assert.ok(
             raw.includes(pit.reason),
-            `代码里又出现了「${pit.token}」（${pit.where}），` +
-              `但 ${doc} 没说明它为什么是坑`,
+            `代码里又出现了「${pit.token}」（${pit.where}），` + `但 ${doc} 没说明它为什么是坑`,
           );
         }
       }

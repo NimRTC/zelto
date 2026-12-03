@@ -1,12 +1,12 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
-import { Scheduler } from '../src/core/sched/engine.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { Scheduler } from '../src/core/sched/engine.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-resume-cmd-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -58,9 +58,18 @@ describe('zelto resume command', () => {
     scheduler = new Scheduler(store, events, samplePolicy);
 
     // Create test slices
-    await writeFile(join(SLICES_DIR, 'stall-1.json'), JSON.stringify(stalledSlice('stall-1', 'Stalled One', 'permission_prompt')));
-    await writeFile(join(SLICES_DIR, 'stall-2.json'), JSON.stringify(stalledSlice('stall-2', 'Stalled Two', 'cognitive_stuck')));
-    await writeFile(join(SLICES_DIR, 'normal-1.json'), JSON.stringify(normalSlice('normal-1', 'Normal One')));
+    await writeFile(
+      join(SLICES_DIR, 'stall-1.json'),
+      JSON.stringify(stalledSlice('stall-1', 'Stalled One', 'permission_prompt')),
+    );
+    await writeFile(
+      join(SLICES_DIR, 'stall-2.json'),
+      JSON.stringify(stalledSlice('stall-2', 'Stalled Two', 'cognitive_stuck')),
+    );
+    await writeFile(
+      join(SLICES_DIR, 'normal-1.json'),
+      JSON.stringify(normalSlice('normal-1', 'Normal One')),
+    );
   });
 
   after(async () => {
@@ -91,7 +100,10 @@ describe('zelto resume command', () => {
 
   it('resume with --abandon abandons the slice', async () => {
     // Create a fresh stalled slice for abandon test
-    await writeFile(join(SLICES_DIR, 'stall-abandon.json'), JSON.stringify(stalledSlice('stall-abandon', 'To Abandon', 'plan_gate')));
+    await writeFile(
+      join(SLICES_DIR, 'stall-abandon.json'),
+      JSON.stringify(stalledSlice('stall-abandon', 'To Abandon', 'plan_gate')),
+    );
     await scheduler.resume('stall-abandon', { abandon: true });
     const s = await store.read('stall-abandon');
     assert.equal(s.state, 'abandoned');

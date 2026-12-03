@@ -10,14 +10,11 @@
 // ????? `tests/hook/acp.test.ts` ????? allow_always????
 // ?????**??? zelto ?**????
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { judgeAlwaysGrant, pathInAllowlist } from '../src/hook/acp-always.js';
-import type { PreToolContext } from '../src/hook/pretool.js';
+import { describe, it } from 'node:test';
 import {
   addGrant,
   grantsPath,
@@ -26,6 +23,8 @@ import {
   saveGrants,
 } from '../src/adapters/acp/always-grants.js';
 import { loadConfigAt } from '../src/core/config/loader.js';
+import { judgeAlwaysGrant, pathInAllowlist } from '../src/hook/acp-always.js';
+import type { PreToolContext } from '../src/hook/pretool.js';
 
 const CTX: PreToolContext = {
   projectRoot: '/repo',

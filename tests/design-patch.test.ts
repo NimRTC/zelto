@@ -11,10 +11,10 @@
 //
 // 所以这个命令的核心断言是：**只改指定的那一处，且两处同步**。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { patchDesignBody, applyPatch } from '../src/core/design/patch.js';
+import { describe, it } from 'node:test';
 import { parseDesignModules } from '../src/core/design/parse.js';
+import { applyPatch, patchDesignBody } from '../src/core/design/patch.js';
 import type { DesignDoc } from '../src/core/design/types.js';
 
 /** 单行字段写法（真实项目的格式） */
@@ -94,9 +94,7 @@ describe('ADR-063：设计正文的确定性修正', () => {
     });
 
     it('依赖模块清空时写成「无」', () => {
-      const result = patchDesignBody(SINGLE_LINE_BODY, [
-        { module: 'src/dtls', dependencies: [] },
-      ]);
+      const result = patchDesignBody(SINGLE_LINE_BODY, [{ module: 'src/dtls', dependencies: [] }]);
       assert.ok(result.body.includes('- **依赖模块**：无'));
     });
 
@@ -238,7 +236,12 @@ describe('ADR-063：设计正文的确定性修正', () => {
       const result = patchDesignBody(bodyWithTail, [
         {
           module: '',
-          add: { name: 'src/extra', description: 'x', filePatterns: ['src/extra/**'], dependencies: [] },
+          add: {
+            name: 'src/extra',
+            description: 'x',
+            filePatterns: ['src/extra/**'],
+            dependencies: [],
+          },
         },
       ]);
       const body = result.body;
@@ -254,7 +257,12 @@ describe('ADR-063：设计正文的确定性修正', () => {
       const result = patchDesignBody(SINGLE_LINE_BODY, [
         {
           module: '',
-          add: { name: 'src/lonely', description: 'x', filePatterns: ['src/lonely/**'], dependencies: [] },
+          add: {
+            name: 'src/lonely',
+            description: 'x',
+            filePatterns: ['src/lonely/**'],
+            dependencies: [],
+          },
         },
       ]);
       assert.ok(result.body.includes('- **依赖模块**：无'));
@@ -264,7 +272,12 @@ describe('ADR-063：设计正文的确定性修正', () => {
       const result = patchDesignBody(SINGLE_LINE_BODY, [
         {
           module: '',
-          add: { name: 'src/core', description: 'x', filePatterns: ['src/core/**'], dependencies: [] },
+          add: {
+            name: 'src/core',
+            description: 'x',
+            filePatterns: ['src/core/**'],
+            dependencies: [],
+          },
         },
       ]);
       const count = (result.body.match(/### src\/core\b/g) ?? []).length;
@@ -275,7 +288,12 @@ describe('ADR-063：设计正文的确定性修正', () => {
       const result = patchDesignBody(SINGLE_LINE_BODY, [
         {
           module: '',
-          add: { name: 'src/extra', description: 'x', filePatterns: ['src/extra/**'], dependencies: [] },
+          add: {
+            name: 'src/extra',
+            description: 'x',
+            filePatterns: ['src/extra/**'],
+            dependencies: [],
+          },
         },
       ]);
       assert.ok(result.body.includes('- **文件路径**：src/core/*, src/core/**/*'));
@@ -286,7 +304,12 @@ describe('ADR-063：设计正文的确定性修正', () => {
       const result = patchDesignBody(SINGLE_LINE_BODY, [
         {
           module: '',
-          add: { name: 'src/extra', description: 'x', filePatterns: ['src/extra/**'], dependencies: [] },
+          add: {
+            name: 'src/extra',
+            description: 'x',
+            filePatterns: ['src/extra/**'],
+            dependencies: [],
+          },
         },
       ]);
       assert.deepEqual(result.modules, parseDesignModules(result.body));

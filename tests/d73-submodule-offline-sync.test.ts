@@ -37,17 +37,17 @@
 // 「失败被记下来」这条契约**保留**：记进 `submoduleFailures`（结构化留痕），
 // 与抛错并存。
 
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
 
 import {
-  WorktreeManager,
-  describeSubmoduleFailure,
   DEFAULT_SUBMODULE_TIMEOUT_MS,
+  describeSubmoduleFailure,
+  WorktreeManager,
 } from '../src/core/worktree/manager.js';
 
 const gitAt = (cwd: string, ...args: string[]): string =>
@@ -198,18 +198,17 @@ test('D-73：同步命令跑在离线环境里（不弹密码、不等 SSH 确�
   try {
     // 离线环境下的 git 调用本身要能正常跑通
     // （说明那些环境变量没把 git 弄坏）。
-    const out = (s.manager as unknown as {
-      gitOffline: (args: string[], cwd: string, timeoutMs: number) => string;
-    }).gitOffline(['rev-parse', '--is-inside-work-tree'], s.repo, 5000);
+    const out = (
+      s.manager as unknown as {
+        gitOffline: (args: string[], cwd: string, timeoutMs: number) => string;
+      }
+    ).gitOffline(['rev-parse', '--is-inside-work-tree'], s.repo, 5000);
     assert.equal(out.trim(), 'true', '离线环境下的 git 调用应能正常跑通');
 
     // 触网路径必须**立刻失败**而不是挂住。
     const started = Date.now();
     s.manager.syncSubmodules(s.worktreePath);
-    assert.ok(
-      Date.now() - started < 10_000,
-      '同步不应挂住 —— 本地有的 commit 应该秒级完成',
-    );
+    assert.ok(Date.now() - started < 10_000, '同步不应挂住 —— 本地有的 commit 应该秒级完成');
   } finally {
     await s.cleanup();
   }
@@ -242,10 +241,7 @@ test('D-73：本地缺 commit 时快速失败（不是挂住），且失败被�
     );
     const elapsed = Date.now() - started;
 
-    assert.ok(
-      elapsed < 5_000,
-      '同步应在超时上限内结束（实测 ' + elapsed + 'ms）—— 不能挂住',
-    );
+    assert.ok(elapsed < 5_000, `同步应在超时上限内结束（实测 ${elapsed}ms）—— 不能挂住`);
     assert.ok(
       s.manager.submoduleFailures.length > 0,
       '同步失败必须被记下来 —— 否则「vendor 没同步上」完全不显形',
@@ -268,7 +264,7 @@ test('D-73：本地缺 commit 时快速失败（不是挂住），且失败被�
 test('D-73：失败原因分类 —— 区分「本地缺 commit」与「超时」', () => {
   const missingCommit = describeSubmoduleFailure({
     stderr: Buffer.from(
-      "fatal: unable to read tree (ac01707f552c611fbd135cc723b2682b3e7f80f2)\n" +
+      'fatal: unable to read tree (ac01707f552c611fbd135cc723b2682b3e7f80f2)\n' +
         "fatal: Unable to checkout 'ac01707f' in submodule path 'src/third_party/wolfssl/src'\n",
     ),
     message: 'Command failed',
@@ -303,11 +299,7 @@ test('D-73：Linux 的 git 措辞也要识别成「本地缺 commit」（跨平�
     ),
     message: 'Command failed',
   });
-  assert.match(
-    linuxWording,
-    /本地 module git 目录里没有/,
-    'Linux 措辞也应识别出「本地缺 commit」',
-  );
+  assert.match(linuxWording, /本地 module git 目录里没有/, 'Linux 措辞也应识别出「本地缺 commit」');
   assert.match(linuxWording, /submodule update --init/, '应给出可执行的修法');
 });
 
@@ -345,7 +337,7 @@ test('D-73：「远程仓库不可达」不能被误判成「本地缺 commit」
   // 不会有那个路径。
   const remoteUnreachable = describeSubmoduleFailure({
     stderr: Buffer.from(
-      "fatal: Could not read from remote repository.\n\n" +
+      'fatal: Could not read from remote repository.\n\n' +
         'Please make sure you have the correct access rights\n' +
         'and the repository exists.\n',
     ),
@@ -402,10 +394,7 @@ test('D-73：超时上限有默认值且可配置', async () => {
 
     s.manager.syncSubmodules(s.worktreePath);
 
-    assert.ok(
-      calls.length > 0 && calls.every((t) => t === 1_234),
-      '同步应使用配置的超时上限',
-    );
+    assert.ok(calls.length > 0 && calls.every((t) => t === 1_234), '同步应使用配置的超时上限');
   } finally {
     await s.cleanup();
   }

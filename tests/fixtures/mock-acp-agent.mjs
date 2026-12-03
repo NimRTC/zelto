@@ -107,7 +107,7 @@ async function handle(msg) {
     return;
   }
 
-  const { id, method, params } = msg;
+  const { id, method } = msg;
   logMethod(method);
 
   switch (method) {
@@ -288,8 +288,7 @@ async function handle(msg) {
 let buffer = '';
 process.stdin.on('data', (chunk) => {
   buffer += chunk.toString('utf-8');
-  let index;
-  while ((index = buffer.indexOf('\n')) >= 0) {
+  for (let index = buffer.indexOf('\n'); index >= 0; index = buffer.indexOf('\n')) {
     const line = buffer.slice(0, index).trim();
     buffer = buffer.slice(index + 1);
     if (!line) continue;

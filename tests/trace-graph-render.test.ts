@@ -1,14 +1,14 @@
 // Tests for the trace dependency graph ASCII tree rendering module
-import { describe, it } from 'node:test';
+
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import {
   buildDepGraph,
+  detectCycle,
   renderAsciiTree,
   renderDesignDepGraph,
-  detectCycle,
   topologicalSort,
 } from '../src/cli/commands/trace/graph_render.js';
-import type { DepGraph, ModuleDep } from '../src/cli/commands/trace/graph_render.js';
 
 // ─── buildDepGraph ───────────────────────────────────────────────────────────
 
@@ -58,18 +58,14 @@ describe('buildDepGraph', () => {
   });
 
   it('handles modules with no dependencies', () => {
-    const graph = buildDepGraph([
-      { name: 'standalone', description: '', dependencies: [] },
-    ]);
+    const graph = buildDepGraph([{ name: 'standalone', description: '', dependencies: [] }]);
     assert.equal(graph.nodes.length, 1);
     assert.deepEqual(graph.nodes[0].dependencies, []);
     assert.deepEqual(graph.nodes[0].dependents, []);
   });
 
   it('handles unknown dependency names gracefully', () => {
-    const graph = buildDepGraph([
-      { name: 'auth', description: '', dependencies: ['unknown-lib'] },
-    ]);
+    const graph = buildDepGraph([{ name: 'auth', description: '', dependencies: ['unknown-lib'] }]);
     assert.equal(graph.nodes.length, 1);
     assert.deepEqual(graph.nodes[0].dependencies, ['unknown-lib']);
     assert.deepEqual(graph.nodes[0].dependents, []);
@@ -119,9 +115,7 @@ describe('detectCycle', () => {
   });
 
   it('detects a self-loop', () => {
-    const graph = buildDepGraph([
-      { name: 'a', description: '', dependencies: ['a'] },
-    ]);
+    const graph = buildDepGraph([{ name: 'a', description: '', dependencies: ['a'] }]);
     const cycle = detectCycle(graph);
     assert.ok(cycle.length > 0);
   });
@@ -153,9 +147,7 @@ describe('renderAsciiTree', () => {
   });
 
   it('renders a single module with no deps', () => {
-    const graph = buildDepGraph([
-      { name: 'standalone', description: '', dependencies: [] },
-    ]);
+    const graph = buildDepGraph([{ name: 'standalone', description: '', dependencies: [] }]);
     const output = renderAsciiTree(graph);
     assert.ok(output.includes('standalone'));
     // No "depends on" line
@@ -197,9 +189,7 @@ describe('renderAsciiTree', () => {
   });
 
   it('highlights unknown dependencies in red', () => {
-    const graph = buildDepGraph([
-      { name: 'auth', description: '', dependencies: ['missing-dep'] },
-    ]);
+    const graph = buildDepGraph([{ name: 'auth', description: '', dependencies: ['missing-dep'] }]);
     const output = renderAsciiTree(graph);
     assert.ok(output.includes('missing-dep'));
   });

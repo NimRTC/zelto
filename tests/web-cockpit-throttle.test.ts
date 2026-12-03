@@ -101,7 +101,7 @@ function writeSlice(id: string, patch: Record<string, unknown>): void {
     state: 'draft',
     type: 'feature',
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['REQ-1'], contracts: [], tests: ['test-1'] },
@@ -190,24 +190,24 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
   it('冻结：draft 切片被冻上，状态变了，事件写了（C4）', async () => {
     const res = await req('POST', '/api/slices/slice-throttle/freeze', {});
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     // 状态确实变成 frozen 了
-    assert.equal(readSlice('slice-throttle')['state'], 'frozen');
+    assert.equal(readSlice('slice-throttle').state, 'frozen');
 
     // 事件：spec.frozen，带 via: 'web'
     const events = readEvents('slice-throttle');
-    const frozen = events.find((e) => e['type'] === 'spec.frozen');
+    const frozen = events.find((e) => e.type === 'spec.frozen');
     assert.ok(frozen, '必须有 spec.frozen 事件');
-    const payload = frozen['payload'] as Record<string, unknown>;
-    assert.equal(payload['via'], 'web', '事件里要记「在哪儿做的」');
-    assert.equal(frozen['actor'], 'human', 'actor 记「人做的」');
+    const payload = frozen.payload as Record<string, unknown>;
+    assert.equal(payload.via, 'web', '事件里要记「在哪儿做的」');
+    assert.equal(frozen.actor, 'human', 'actor 记「人做的」');
   });
 
   it('冻结：已冻结的切片再冻一次被拒（除非显式重新冻结）', async () => {
     const res = await req('POST', '/api/slices/slice-throttle/freeze', {});
     assert.equal(res.status, 409, JSON.stringify(res.body));
-    assert.match(String(res.body['reason']), /frozen/);
+    assert.match(String(res.body.reason), /frozen/);
   });
 
   it('冻结：重新冻结是显式选项（refreeze）', async () => {
@@ -215,9 +215,9 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
       body: { refreeze: true },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
     // 重新冻结后回到 frozen
-    assert.equal(readSlice('slice-throttle')['state'], 'frozen');
+    assert.equal(readSlice('slice-throttle').state, 'frozen');
   });
 
   it('冻结：冻结哈希的格式与 CLI 侧**逐字节相同**（两份实现 = 判定分叉）', async () => {
@@ -228,7 +228,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     //
     // 所以这里直接断言：**冻结写进去的哈希 == CLI 侧算出来的哈希**。
     const slice = readSlice('slice-throttle');
-    const frozenHash = (slice['spec'] as { frozenHash: string | null }).frozenHash;
+    const frozenHash = (slice.spec as { frozenHash: string | null }).frozenHash;
     assert.ok(frozenHash, '冻结必须写进哈希');
 
     const { hashSpecFile } = await import('../src/core/lifecycle/freeze.js');
@@ -249,7 +249,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     writeSlice('slice-not-frozen', { state: 'draft' });
     const res = await req('POST', '/api/slices/slice-not-frozen/gate', {});
     assert.equal(res.status, 409, JSON.stringify(res.body));
-    assert.match(String(res.body['reason']), /frozen/);
+    assert.match(String(res.body.reason), /frozen/);
   });
 
   it('门禁：dry-run 只说要跑什么，不真跑', async () => {
@@ -257,10 +257,10 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     // 这条验的是「门禁编排能从 Web 端跑起来」（配置能读到、命令能拼出来）。
     const res = await req('POST', '/api/slices/slice-throttle/gate', { body: { dryRun: true } });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
-    const facts = res.body['facts'] as Record<string, unknown>;
-    assert.equal(facts['dryRun'], true);
-    assert.ok(Array.isArray(facts['commands']), 'dry-run 必须列出要跑的命令');
+    assert.equal(res.body.ok, true);
+    const facts = res.body.facts as Record<string, unknown>;
+    assert.equal(facts.dryRun, true);
+    assert.ok(Array.isArray(facts.commands), 'dry-run 必须列出要跑的命令');
   });
 
   it('门禁：dry-run 不写 gate.executed 事件（干跑是只读预览，不许污染度量）', async () => {
@@ -273,7 +273,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     // 所以这里用**真的跑一次门禁**来对照：干跑 0 条，真跑 1 条。
     const events = readEvents('slice-throttle');
     assert.equal(
-      events.filter((e) => e['type'] === 'gate.executed').length,
+      events.filter((e) => e.type === 'gate.executed').length,
       0,
       '干跑不许写 gate.executed',
     );
@@ -286,23 +286,23 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
 
     const res = await req('POST', '/api/slices/slice-gate/gate', {});
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
-    const facts = res.body['facts'] as Record<string, unknown>;
-    assert.equal(facts['passed'], true, JSON.stringify(facts));
+    const facts = res.body.facts as Record<string, unknown>;
+    assert.equal(facts.passed, true, JSON.stringify(facts));
 
     // 事件：恰好一条 gate.executed，带 via: 'web'
     //
     // **恰好一条**是重点 —— 多一条就会让 rework_rate 的分母翻倍。
     const events = readEvents('slice-gate');
-    const executed = events.filter((e) => e['type'] === 'gate.executed');
+    const executed = events.filter((e) => e.type === 'gate.executed');
     assert.equal(executed.length, 1, `应当恰好一条 gate.executed，实际 ${executed.length}`);
-    const payload = executed[0]['payload'] as Record<string, unknown>;
-    assert.equal(payload['via'], 'web');
+    const payload = executed[0].payload as Record<string, unknown>;
+    assert.equal(payload.via, 'web');
 
     // 门禁通过 → 状态转 completed + 发签字请求（签字≠合并，ADR-018）
-    assert.equal(readSlice('slice-gate')['state'], 'completed');
-    assert.ok(facts['signRequestId'], '门禁通过后应当发签字请求');
+    assert.equal(readSlice('slice-gate').state, 'completed');
+    assert.ok(facts.signRequestId, '门禁通过后应当发签字请求');
   });
 
   // ── 续跑 ──────────────────────────────────────────────────────────────
@@ -312,7 +312,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     // 「已恢复以便重跑」是假话（它本来就没停机）。
     const res = await req('POST', '/api/slices/slice-throttle/resume', { body: {} });
     assert.equal(res.status, 409, JSON.stringify(res.body));
-    assert.match(String(res.body['reason']), /not stalled|未停机|停机/);
+    assert.match(String(res.body.reason), /not stalled|未停机|停机/);
   });
 
   it('续跑：停了机的切片被恢复，且写了 run.resumed 事件（带 via: web）', async () => {
@@ -323,20 +323,20 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
 
     const res = await req('POST', '/api/slices/slice-stalled/resume', { body: {} });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     // 停机分类被清了 —— 这片现在可以重跑
     const slice = readSlice('slice-stalled');
-    const stall = slice['stall'] as { class: string | null };
+    const stall = slice.stall as { class: string | null };
     assert.equal(stall.class, null, '恢复后停机分类必须清掉');
 
     // 事件：run.resumed，带 via: 'web'
     const events = readEvents('slice-stalled');
-    const resumed = events.find((e) => e['type'] === 'run.resumed');
+    const resumed = events.find((e) => e.type === 'run.resumed');
     assert.ok(resumed, '必须有 run.resumed 事件');
-    const payload = resumed['payload'] as Record<string, unknown>;
-    assert.equal(payload['via'], 'web');
-    assert.equal(payload['resolution'], 'manual_retry');
+    const payload = resumed.payload as Record<string, unknown>;
+    assert.equal(payload.via, 'web');
+    assert.equal(payload.resolution, 'manual_retry');
   });
 
   it('续跑：放弃是不可逆的，状态真的变成 abandoned', async () => {
@@ -346,8 +346,8 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     });
     const res = await req('POST', '/api/slices/slice-abandon/resume', { body: { abandon: true } });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
-    assert.equal(readSlice('slice-abandon')['state'], 'abandoned');
+    assert.equal(res.body.ok, true);
+    assert.equal(readSlice('slice-abandon').state, 'abandoned');
   });
 
   // ── 开跑 ──────────────────────────────────────────────────────────────
@@ -367,7 +367,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
       body: { hotfix: true },
     });
     assert.equal(res.status, 400, JSON.stringify(res.body));
-    assert.match(String(res.body['error']), /hotfix/);
+    assert.match(String(res.body.error), /hotfix/);
 
     // 关键：**没有真的起跑**。
     // 护栏必须在拉起之前生效 —— 否则就是「先烧钱再检查」。
@@ -387,7 +387,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     assert.notEqual(res.status, 400, '确认齐了就不该被「缺确认」拒');
     if (res.status !== 200) {
       assert.doesNotMatch(
-        String(res.body['error'] ?? ''),
+        String(res.body.error ?? ''),
         /hotfix.*确认/s,
         '失败原因不该再是 hotfix 确认',
       );
@@ -401,8 +401,8 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     writeSlice('slice-draft2', { state: 'draft' });
     const res = await req('POST', '/api/slices/slice-draft2/run', { body: {} });
     assert.equal(res.status, 409, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], false);
-    assert.ok(String(res.body['reason']).length > 0, '失败必须带原因');
+    assert.equal(res.body.ok, false);
+    assert.ok(String(res.body.reason).length > 0, '失败必须带原因');
     // 失败不许留下「在跑」的任务记录
     assert.equal(countTaskFiles(), 0, '失败的开跑不许留下任务文件');
   });
@@ -427,7 +427,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
 
     const res = await req('POST', '/api/slices/slice-throttle/run', { body: {} });
     assert.equal(res.status, 409, JSON.stringify(res.body));
-    assert.match(String(res.body['reason']), /后台运行|上限/);
+    assert.match(String(res.body.reason), /后台运行|上限/);
     // 超限时**明确拒绝**，不许静默排队 —— 所以没有新任务文件
     assert.equal(countTaskFiles(), 1, '超限时不该再起一个');
   });
@@ -460,7 +460,7 @@ describe('驾驶舱的油门动作（ADR-086）', () => {
     writeSlice('slice-draft3', { state: 'draft' });
     const res = await req('POST', '/api/slices/slice-draft3/run', { body: {} });
     // 不再是「上限」原因 —— 至于起跑本身成不成，是另一回事
-    assert.doesNotMatch(String(res.body['reason'] ?? ''), /上限/, '已结束的任务不该算在跑');
+    assert.doesNotMatch(String(res.body.reason ?? ''), /上限/, '已结束的任务不该算在跑');
   });
 
   // ── 边界 ──────────────────────────────────────────────────────────────

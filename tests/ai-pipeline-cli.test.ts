@@ -1,13 +1,12 @@
 // AI pipeline CLI integration tests
 // Tests the non-LLM parts of require/design/plan/version commands
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-ai-pipeline-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -21,12 +20,19 @@ function runCli(...args: string[]): Promise<{ stdout: string; stderr: string; co
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
     // Timeout after 10s
-    setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 10000).unref();
+    setTimeout(() => {
+      child.kill();
+      reject(new Error('timeout'));
+    }, 10000).unref();
   });
 }
 

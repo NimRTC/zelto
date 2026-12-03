@@ -33,7 +33,7 @@ function readJson(p) {
 function checkRequired(doc, schema) {
   const required = schema.required || [];
   for (const k of required) {
-    assert.ok(Object.prototype.hasOwnProperty.call(doc, k), `缺必填字段: ${k}`);
+    assert.ok(Object.hasOwn(doc, k), `缺必填字段: ${k}`);
   }
   return true;
 }

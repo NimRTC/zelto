@@ -19,12 +19,16 @@
 //   2. 同一路径不重复、顺序稳定
 //   3. `/api/worktrees` 把「执行目录」与「它那片的状态（借自真正的根）」并排给出
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { discoverWorktrees, normalizeDir, type GitWorktreeEntry } from '../src/core/project/worktree-map.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import {
+  discoverWorktrees,
+  type GitWorktreeEntry,
+  normalizeDir,
+} from '../src/core/project/worktree-map.js';
 
 const REPO = join(tmpdir(), `zelto-wtmap-${Date.now()}`);
 
@@ -38,7 +42,9 @@ describe('discoverWorktrees：四类战线分开认', () => {
     await mkZeltoState(REPO);
     await mkZeltoState(join(REPO, '.zelto', 'version-worktrees', 'v4'));
     // 执行目录：目录存在就算（里面可以有基线快照）
-    await mkdir(join(REPO, '.zelto', 'worktrees', 'v4-n2-ice-tcp', '.zelto', 'slices'), { recursive: true });
+    await mkdir(join(REPO, '.zelto', 'worktrees', 'v4-n2-ice-tcp', '.zelto', 'slices'), {
+      recursive: true,
+    });
     // 空目录不算版本集成目录
     await mkdir(join(REPO, '.zelto', 'version-worktrees', 'v9'), { recursive: true });
   });
@@ -62,9 +68,24 @@ describe('discoverWorktrees：四类战线分开认', () => {
     const repoPrefix = normalizeDir(REPO);
     const git: GitWorktreeEntry[] = [
       { path: REPO, branch: 'feat/v14-turn-tls', head: '43e09ce9', detachable: false },
-      { path: join(REPO, '.zelto', 'version-worktrees', 'v4'), branch: 'version/v4', head: 'a2bb408c', detachable: false },
-      { path: join(REPO, '.zelto', 'worktrees', 'v4-n2-ice-tcp'), branch: 'slice/v4-n2-ice-tcp', head: '1234567', detachable: false },
-      { path: 'D:/MyOpen_elsewhere/_wt_code', branch: 'feature/v14-turn-tls-code', head: 'a9aa6a08', detachable: false },
+      {
+        path: join(REPO, '.zelto', 'version-worktrees', 'v4'),
+        branch: 'version/v4',
+        head: 'a2bb408c',
+        detachable: false,
+      },
+      {
+        path: join(REPO, '.zelto', 'worktrees', 'v4-n2-ice-tcp'),
+        branch: 'slice/v4-n2-ice-tcp',
+        head: '1234567',
+        detachable: false,
+      },
+      {
+        path: 'D:/MyOpen_elsewhere/_wt_code',
+        branch: 'feature/v14-turn-tls-code',
+        head: 'a9aa6a08',
+        detachable: false,
+      },
       { path: 'D:/MyOpen_elsewhere/_wt_docs', branch: null, head: 'f9af86dc', detachable: true },
     ];
     const out = discoverWorktrees(REPO, git);
@@ -108,7 +129,7 @@ async function writeSlice(dir: string, id: string, state: string): Promise<void>
     title: `切片 ${id}`,
     state,
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -138,21 +159,40 @@ describe('/api/worktrees：执行目录的切片状态借自它真正的根', ()
     // 版本目录 v4：有状态，但没东西（只验脉络）
     await mkZeltoState(join(GIT_REPO, '.zelto', 'version-worktrees', 'v4'));
     // 切片在版本目录 v4 里"完成"，同时存在一个执行目录
-    await writeSlice(join(GIT_REPO, '.zelto', 'version-worktrees', 'v4'), 'v4-n2-ice-tcp', 'completed');
-    await mkdir(join(GIT_REPO, '.zelto', 'worktrees', 'v4-n2-ice-tcp', '.zelto', 'slices'), { recursive: true });
-    // 一个真正的 git 额外工作区（不在 .zelto 底下）
-    execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature/extra', join(tmpdir(), `zelto-extra-${Date.now()}`)], {
-      cwd: GIT_REPO,
-      stdio: 'ignore',
+    await writeSlice(
+      join(GIT_REPO, '.zelto', 'version-worktrees', 'v4'),
+      'v4-n2-ice-tcp',
+      'completed',
+    );
+    await mkdir(join(GIT_REPO, '.zelto', 'worktrees', 'v4-n2-ice-tcp', '.zelto', 'slices'), {
+      recursive: true,
     });
+    // 一个真正的 git 额外工作区（不在 .zelto 底下）
+    execFileSync(
+      'git',
+      ['worktree', 'add', '-q', '-b', 'feature/extra', join(tmpdir(), `zelto-extra-${Date.now()}`)],
+      {
+        cwd: GIT_REPO,
+        stdio: 'ignore',
+      },
+    );
   });
   after(async () => {
     const { execFileSync } = await import('node:child_process');
     try {
-      const r = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: GIT_REPO, encoding: 'utf-8' });
+      const r = execFileSync('git', ['worktree', 'list', '--porcelain'], {
+        cwd: GIT_REPO,
+        encoding: 'utf-8',
+      });
       for (const line of r.split('\n')) {
-        if (line.startsWith('worktree ') && !normalizeDir(line.slice(9)).endsWith(normalizeDir(GIT_REPO))) {
-          execFileSync('git', ['worktree', 'remove', '--force', line.slice(9)], { cwd: GIT_REPO, stdio: 'ignore' });
+        if (
+          line.startsWith('worktree ') &&
+          !normalizeDir(line.slice(9)).endsWith(normalizeDir(GIT_REPO))
+        ) {
+          execFileSync('git', ['worktree', 'remove', '--force', line.slice(9)], {
+            cwd: GIT_REPO,
+            stdio: 'ignore',
+          });
         }
       }
     } catch {
@@ -165,7 +205,13 @@ describe('/api/worktrees：执行目录的切片状态借自它真正的根', ()
     const { WebApi } = await import('../src/adapters/web/api.js');
     const api = new WebApi(GIT_REPO);
     const map = (await api.worktreeMap()) as {
-      entries: Array<{ kind: string; label: string | null; branch: string | null; hasZeltoState: boolean; slices: Array<{ id: string; state: string; scope: string }> }>;
+      entries: Array<{
+        kind: string;
+        label: string | null;
+        branch: string | null;
+        hasZeltoState: boolean;
+        slices: Array<{ id: string; state: string; scope: string }>;
+      }>;
     };
     const kinds = map.entries.map((e) => e.kind);
     assert.ok(kinds.includes('root'));
@@ -252,7 +298,11 @@ describe('版本战线：已并入主干 + 计划补片', () => {
           integrationTestDir: '',
           status: 'in_progress',
           slices: ['v4-a', 'v4-b'].map((id) => ({
-            id, module: 'm', title: id, writes: [], specPath: `specs/slices/${id}.md`,
+            id,
+            module: 'm',
+            title: id,
+            writes: [],
+            specPath: `specs/slices/${id}.md`,
           })),
         },
         {
@@ -266,16 +316,29 @@ describe('版本战线：已并入主干 + 计划补片', () => {
       ],
     };
     await mkdir(join(TRUNK_REPO, '.zelto', 'versions'), { recursive: true });
-    await writeFile(join(TRUNK_REPO, '.zelto', 'versions', 'plan-test.json'), JSON.stringify(plan), 'utf-8');
+    await writeFile(
+      join(TRUNK_REPO, '.zelto', 'versions', 'plan-test.json'),
+      JSON.stringify(plan),
+      'utf-8',
+    );
     await writeSlice(TRUNK_REPO, 'v4-a', 'frozen');
     await writeSlice(TRUNK_REPO, 'v4-b', 'frozen');
   });
   after(async () => {
     const { execFileSync } = await import('node:child_process');
     try {
-      for (const line of execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: TRUNK_REPO, encoding: 'utf-8' }).split('\n')) {
-        if (line.startsWith('worktree ') && normalizeDir(line.slice(9)) !== normalizeDir(TRUNK_REPO)) {
-          execFileSync('git', ['worktree', 'remove', '--force', line.slice(9)], { cwd: TRUNK_REPO, stdio: 'ignore' });
+      for (const line of execFileSync('git', ['worktree', 'list', '--porcelain'], {
+        cwd: TRUNK_REPO,
+        encoding: 'utf-8',
+      }).split('\n')) {
+        if (
+          line.startsWith('worktree ') &&
+          normalizeDir(line.slice(9)) !== normalizeDir(TRUNK_REPO)
+        ) {
+          execFileSync('git', ['worktree', 'remove', '--force', line.slice(9)], {
+            cwd: TRUNK_REPO,
+            stdio: 'ignore',
+          });
         }
       }
     } catch {
@@ -288,13 +351,24 @@ describe('版本战线：已并入主干 + 计划补片', () => {
   it('已合进主干的版本标 mergedIntoTrunk=merged，未合的标 diverged', async () => {
     const { WebApi } = await import('../src/adapters/web/api.js');
     const map = (await new WebApi(TRUNK_REPO).worktreeMap()) as {
-      entries: Array<{ kind: string; label: string | null; mergedIntoTrunk?: 'merged' | 'diverged' | null }>;
+      entries: Array<{
+        kind: string;
+        label: string | null;
+        mergedIntoTrunk?: 'merged' | 'diverged' | null;
+      }>;
     };
     const v3 = map.entries.find((e) => e.kind === 'version' && e.label === 'v3');
     const v4 = map.entries.find((e) => e.kind === 'version' && e.label === 'v4');
-    assert.ok(v3 && v4, JSON.stringify(map.entries.map((e) => [e.kind, e.label, e.mergedIntoTrunk])));
+    assert.ok(
+      v3 && v4,
+      JSON.stringify(map.entries.map((e) => [e.kind, e.label, e.mergedIntoTrunk])),
+    );
     assert.equal(v3.mergedIntoTrunk, 'merged', 'v3 的 HEAD 是主干祖先 = 已并入');
-    assert.equal(v4.mergedIntoTrunk, 'diverged', 'v4 有自己没合进主干的提交: ' + JSON.stringify(map.entries.filter((e) => e.label === 'v4')));
+    assert.equal(
+      v4.mergedIntoTrunk,
+      'diverged',
+      `v4 有自己没合进主干的提交: ${JSON.stringify(map.entries.filter((e) => e.label === 'v4'))}`,
+    );
   });
 
   it('主干锚点问不出来时 mergedIntoTrunk=null（「不知道」不许说成「未合并」）', async () => {
@@ -312,7 +386,11 @@ describe('版本战线：已并入主干 + 计划补片', () => {
     await mkZeltoState(join(bare, '.zelto', 'version-worktrees', 'v1'));
     const { WebApi } = await import('../src/adapters/web/api.js');
     const map = (await new WebApi(bare).worktreeMap()) as {
-      entries: Array<{ kind: string; label: string | null; mergedIntoTrunk?: 'merged' | 'diverged' | null }>;
+      entries: Array<{
+        kind: string;
+        label: string | null;
+        mergedIntoTrunk?: 'merged' | 'diverged' | null;
+      }>;
     };
     const v1 = map.entries.find((e) => e.kind === 'version' && e.label === 'v1');
     assert.ok(v1, JSON.stringify(map.entries.map((e) => [e.kind, e.label])));
@@ -323,7 +401,11 @@ describe('版本战线：已并入主干 + 计划补片', () => {
   it('版本行的切片按计划补齐（状态在根、label 未改也要出现）', async () => {
     const { WebApi } = await import('../src/adapters/web/api.js');
     const map = (await new WebApi(TRUNK_REPO).worktreeMap()) as {
-      entries: Array<{ kind: string; label: string | null; slices: Array<{ id: string; state: string }> }>;
+      entries: Array<{
+        kind: string;
+        label: string | null;
+        slices: Array<{ id: string; state: string }>;
+      }>;
     };
     const v4 = map.entries.find((e) => e.kind === 'version' && e.label === 'v4');
     assert.ok(v4);
@@ -366,13 +448,26 @@ describe('版本战线：已并入主干 + 计划补片', () => {
     await mkZeltoState(join(local, '.zelto', 'version-worktrees', 'v3'));
     const { WebApi } = await import('../src/adapters/web/api.js');
     const map = (await new WebApi(local).worktreeMap()) as {
-      entries: Array<{ kind: string; label: string | null; mergedIntoTrunk?: 'merged' | 'diverged' | null; branch: string | null }>;
+      entries: Array<{
+        kind: string;
+        label: string | null;
+        mergedIntoTrunk?: 'merged' | 'diverged' | null;
+        branch: string | null;
+      }>;
     };
     const v3 = map.entries.find((e) => e.kind === 'version' && e.label === 'v3');
     assert.ok(v3, JSON.stringify(map.entries.map((e) => [e.kind, e.label])));
-    assert.equal(v3.mergedIntoTrunk, 'merged', JSON.stringify(map.entries.map((e) => [e.kind, e.label, e.branch, e.mergedIntoTrunk])));
+    assert.equal(
+      v3.mergedIntoTrunk,
+      'merged',
+      JSON.stringify(map.entries.map((e) => [e.kind, e.label, e.branch, e.mergedIntoTrunk])),
+    );
     // 本地没有 main；它检出在 feat-x 上 —— 普通检出目录的 HEAD 已合进远端 main
-    assert.equal(v3.mergedIntoTrunk, 'merged', JSON.stringify(map.entries.map((e) => [e.kind, e.label, e.branch, e.mergedIntoTrunk])));
+    assert.equal(
+      v3.mergedIntoTrunk,
+      'merged',
+      JSON.stringify(map.entries.map((e) => [e.kind, e.label, e.branch, e.mergedIntoTrunk])),
+    );
     await rm(bare, { recursive: true, force: true });
     await rm(seed, { recursive: true, force: true });
     await rm(local, { recursive: true, force: true });

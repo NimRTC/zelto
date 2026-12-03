@@ -12,16 +12,20 @@
 //      `roots` 记下它出现过的所有根
 //   3. 路由：详情 / 签字 / 门禁等写操作落在 scope + label 指定的那个根
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-multi-root-${Date.now()}`);
 
 /** 在 <dir>/.zelto 下建一份 zelto 状态（目录骨架 + 一片切片）。 */
-async function setupRoot(dir: string, sliceId: string, overrides: Record<string, unknown> = {}): Promise<void> {
+async function setupRoot(
+  dir: string,
+  sliceId: string,
+  overrides: Record<string, unknown> = {},
+): Promise<void> {
   const zelto = join(dir, '.zelto');
   await mkdir(join(zelto, 'slices'), { recursive: true });
   await mkdir(join(zelto, 'events', sliceId), { recursive: true });
@@ -31,7 +35,7 @@ async function setupRoot(dir: string, sliceId: string, overrides: Record<string,
     title: `切片 ${sliceId}`,
     state: 'completed',
     spec: { path: `specs/slices/${sliceId}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${sliceId}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${sliceId}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['REQ-1'], contracts: ['C-1'], tests: ['T-1'] },
@@ -44,7 +48,11 @@ async function setupRoot(dir: string, sliceId: string, overrides: Record<string,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
-  await writeFile(join(zelto, 'slices', `${sliceId}.json`), JSON.stringify({ ...base, ...overrides }, null, 2), 'utf-8');
+  await writeFile(
+    join(zelto, 'slices', `${sliceId}.json`),
+    JSON.stringify({ ...base, ...overrides }, null, 2),
+    'utf-8',
+  );
   await writeFile(join(zelto, 'events', sliceId, 'events.jsonl'), '', 'utf-8');
 }
 
@@ -134,8 +142,13 @@ describe('ADR-112：驾驶舱多根扫描', () => {
   it('工程信息列出扫到的根 —— 看见哪些目录本身是信息', async () => {
     const { WebApi } = await import('../src/adapters/web/api.js');
     const api = new WebApi(TEST_DIR);
-    const info = (await api.projectInfo()) as { roots: Array<{ scope: string; label: string | null }> };
-    assert.deepEqual(info.roots.map((r) => r.label), [null, 'v3']);
+    const info = (await api.projectInfo()) as {
+      roots: Array<{ scope: string; label: string | null }>;
+    };
+    assert.deepEqual(
+      info.roots.map((r) => r.label),
+      [null, 'v3'],
+    );
   });
 
   it('无版本工作目录时零行为变化：只有仓库根', async () => {

@@ -15,18 +15,17 @@
 //   2. 提交时刻的判定放行托管规格文件；
 //   3. 别的东西照旧按 default deny 处理（豁免不能扩大成「specs/ 整棵树都能写」）。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
+import { describe, it } from 'node:test';
+import { evaluatePolicy } from '../src/core/policy/engine.js';
+import type { PolicyConfig } from '../src/core/policy/types.js';
 import { isZeltoManagedSpecPath as coreIsZeltoManagedSpecPath } from '../src/core/project/managed-paths.js';
 import { isZeltoManagedSpecPath as hookIsZeltoManagedSpecPath } from '../src/hook/managed-spec.js';
-import { evaluatePolicy } from '../src/core/policy/engine.js';
 import { evaluateRules, parsePolicyRules } from '../src/hook/pretool.js';
-import type { PolicyConfig } from '../src/core/policy/types.js';
 
 const HOOK_BIN = join(process.cwd(), 'dist', 'hook', 'index.js');
 

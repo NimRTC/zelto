@@ -41,7 +41,7 @@
 //   超过 10 分钟的锁视为陈旧，直接接管。
 //   （超时阈值要**大于一次完整构建**的时间 —— 实测构建约 15 秒。）
 
-import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LOCK_NAME = '.build-lock';

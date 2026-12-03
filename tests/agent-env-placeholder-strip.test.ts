@@ -14,8 +14,8 @@
 // 所以：值是 `${VAR}` 形状就当它不存在，让 Claude Code 回落到
 // `ANTHROPIC_AUTH_TOKEN` → `~/.claude/settings.json` → `~/.claude/.credentials.json`。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { mergeAgentEnv, stripUnexpandedEnvRefs } from '../src/cli/commands/shared.js';
 
 describe('stripUnexpandedEnvRefs — 未展开的 ${VAR} 占位符', () => {
@@ -84,10 +84,9 @@ describe('mergeAgentEnv — 剔除占位符（ADR-090 + 实测修复）', () => 
   });
 
   it('agent.env 里的占位符也剔（agent.env 覆盖 process.env）', () => {
-    const out = mergeAgentEnv(
-      { ANTHROPIC_API_KEY: '${NIMRTC_LLM_API_KEY}' },
-      { ANTHROPIC_AUTH_TOKEN: 'sk-real' } as NodeJS.ProcessEnv,
-    );
+    const out = mergeAgentEnv({ ANTHROPIC_API_KEY: '${NIMRTC_LLM_API_KEY}' }, {
+      ANTHROPIC_AUTH_TOKEN: 'sk-real',
+    } as NodeJS.ProcessEnv);
     assert.equal(out.ANTHROPIC_API_KEY, undefined);
     assert.equal(out.ANTHROPIC_AUTH_TOKEN, 'sk-real');
   });
@@ -97,10 +96,9 @@ describe('mergeAgentEnv — 剔除占位符（ADR-090 + 实测修复）', () => 
     // 实测（2026-11-26，本轮全量）：这里原本传的是**真实的** `process.env` ——
     // 只要跑测试的那个终端自己导出了 `${VAR}` 形状的未展开占位符，
     // 这个用例就会把「终端环境」当成被测输入，时红时绿。
-    const out = mergeAgentEnv(
-      { NIMRTC_TURN_URI: 'turns:127.0.0.1:5349' },
-      { PATH: 'x' } as NodeJS.ProcessEnv,
-    );
+    const out = mergeAgentEnv({ NIMRTC_TURN_URI: 'turns:127.0.0.1:5349' }, {
+      PATH: 'x',
+    } as NodeJS.ProcessEnv);
     assert.equal(out.NIMRTC_TURN_URI, 'turns:127.0.0.1:5349');
     assert.equal(out.PATH, 'x');
   });
@@ -108,10 +106,9 @@ describe('mergeAgentEnv — 剔除占位符（ADR-090 + 实测修复）', () => 
   it('agent.env 的真实值**不被** process.env 的占位符顶掉', () => {
     // 优先级仍是 process.env < agent.env（ADR-090）——
     // 剔除只针对「占位符形状」，不改变覆盖方向。
-    const out = mergeAgentEnv(
-      { ANTHROPIC_API_KEY: 'sk-agent-env-real' },
-      { ANTHROPIC_API_KEY: '${PLACEHOLDER}' } as NodeJS.ProcessEnv,
-    );
+    const out = mergeAgentEnv({ ANTHROPIC_API_KEY: 'sk-agent-env-real' }, {
+      ANTHROPIC_API_KEY: '${PLACEHOLDER}',
+    } as NodeJS.ProcessEnv);
     assert.equal(out.ANTHROPIC_API_KEY, 'sk-agent-env-real');
   });
 

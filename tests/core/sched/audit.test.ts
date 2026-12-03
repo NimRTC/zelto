@@ -1,15 +1,15 @@
 // Tests for the post-run write-set audit (ADR-014 §5)
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   auditWorktreeWrites,
-  parsePorcelainStatus,
   hashFile,
+  parsePorcelainStatus,
   runWithTimeoutRetry,
 } from '../../../src/core/sched/audit.js';
 
@@ -53,7 +53,9 @@ describe('parsePorcelainStatus', () => {
   it('decodes the octal escapes git uses for non-ASCII paths', () => {
     // git 默认把非 ASCII 路径转义成八进制字节：
     // 技 = \346\212\200、术 = \346\234\257、档 = \346\241\243
-    const paths = parsePorcelainStatus('?? "docs/\\346\\212\\200\\346\\234\\257\\346\\241\\243.md"');
+    const paths = parsePorcelainStatus(
+      '?? "docs/\\346\\212\\200\\346\\234\\257\\346\\241\\243.md"',
+    );
     assert.deepEqual(paths, ['docs/技术档.md']);
   });
 

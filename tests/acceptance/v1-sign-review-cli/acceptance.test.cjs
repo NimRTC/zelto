@@ -40,8 +40,12 @@ const DEMO_SLICE = {
   id: 'demo-slice',
   title: 'Demo slice',
   state: 'completed',
-  spec: { path: 'specs/slices/demo-slice.md', frozenHash: 'sha256:abc', frozenAt: '2026-01-01T00:00:00.000Z' },
-  acceptance: { dir: 'tests/acceptance/demo-slice/', frozenHash: null, oracleSrc: null },
+  spec: {
+    path: 'specs/slices/demo-slice.md',
+    frozenHash: 'sha256:abc',
+    frozenAt: '2026-01-01T00:00:00.000Z',
+  },
+  acceptance: { dir: 'tests/acceptance/demo-slice/', oracleSrc: null },
   baseCommit: null,
   drift: { detected: false, reason: null, at: null },
   trace: {
@@ -60,9 +64,49 @@ const DEMO_SLICE = {
 };
 
 const DEMO_EVENTS = [
-  { ts: '2026-01-01T00:00:00.000Z', runSeq: 1, slice: 'demo-slice', run: null, type: 'budget.spent', actor: 'cli', payload: { amount: 0.0012 } },
-  { ts: '2026-01-01T00:00:00.001Z', runSeq: 2, slice: 'demo-slice', run: null, type: 'stall.classified', actor: 'human', payload: { sliceId: 'demo-slice', class: 'human_halt', reason: 'needs human' } },
-  { ts: '2026-01-01T00:00:00.002Z', runSeq: 3, slice: 'demo-slice', run: null, type: 'gate.result', actor: 'zelto', payload: { sliceId: 'demo-slice', passed: true, results: [{ command: 'acceptance', passed: true, exitCode: 0, stdout: '# pass 5\n# fail 0\n# todo 0\n# skipped 0\n' }], acceptance: { status: 'passed', path: 'tests/acceptance/demo-slice/', command: 'node --test tests/acceptance/demo-slice/' } } },
+  {
+    ts: '2026-01-01T00:00:00.000Z',
+    runSeq: 1,
+    slice: 'demo-slice',
+    run: null,
+    type: 'budget.spent',
+    actor: 'cli',
+    payload: { amount: 0.0012 },
+  },
+  {
+    ts: '2026-01-01T00:00:00.001Z',
+    runSeq: 2,
+    slice: 'demo-slice',
+    run: null,
+    type: 'stall.classified',
+    actor: 'human',
+    payload: { sliceId: 'demo-slice', class: 'human_halt', reason: 'needs human' },
+  },
+  {
+    ts: '2026-01-01T00:00:00.002Z',
+    runSeq: 3,
+    slice: 'demo-slice',
+    run: null,
+    type: 'gate.result',
+    actor: 'zelto',
+    payload: {
+      sliceId: 'demo-slice',
+      passed: true,
+      results: [
+        {
+          command: 'acceptance',
+          passed: true,
+          exitCode: 0,
+          stdout: '# pass 5\n# fail 0\n# todo 0\n# skipped 0\n',
+        },
+      ],
+      acceptance: {
+        status: 'passed',
+        path: 'tests/acceptance/demo-slice/',
+        command: 'node --test tests/acceptance/demo-slice/',
+      },
+    },
+  },
   // 越界记录放在**门禁通过之后** ——
   //
   // 「陈旧结论消解」（ADR-072，2026-11-16 加入）判据：
@@ -75,7 +119,19 @@ const DEMO_EVENTS = [
   //
   // 但这个夹具的**意图**是「有一处越界写入」—— 所以越界必须是**最新**的结论。
   // 把 violation 挪到门禁之后，夹具才真的表达它的意图。
-  { ts: '2026-01-01T00:00:00.004Z', runSeq: 5, slice: 'demo-slice', run: null, type: 'policy.violation', actor: 'zelto', payload: { sliceId: 'demo-slice', kind: 'write-outside-write-set', violations: ['src/out-of-writeset.ts'] } },
+  {
+    ts: '2026-01-01T00:00:00.004Z',
+    runSeq: 5,
+    slice: 'demo-slice',
+    run: null,
+    type: 'policy.violation',
+    actor: 'zelto',
+    payload: {
+      sliceId: 'demo-slice',
+      kind: 'write-outside-write-set',
+      violations: ['src/out-of-writeset.ts'],
+    },
+  },
 ];
 
 // approve-slice：给 `--approve` 回归用的独立切片 —— 不跟 demo-slice 抢事件流，
@@ -98,12 +154,20 @@ const APPROVE_SLICE = {
   id: 'approve-slice',
   title: 'Approve slice',
   state: 'completed',
-  spec: { path: 'specs/slices/approve-slice.md', frozenHash: 'sha256:def', frozenAt: '2026-01-01T00:00:00.000Z' },
-  acceptance: { dir: 'tests/acceptance/approve-slice/', frozenHash: null, oracleSrc: null },
+  spec: {
+    path: 'specs/slices/approve-slice.md',
+    frozenHash: 'sha256:def',
+    frozenAt: '2026-01-01T00:00:00.000Z',
+  },
+  acceptance: { dir: 'tests/acceptance/approve-slice/', oracleSrc: null },
   baseCommit: null,
   drift: { detected: false, reason: null, at: null },
   // 追溯三条都要非空 —— 否则「追溯链未断」这项必然不过
-  trace: { requirements: ['req-approve-1'], contracts: ['contract-approve-1'], tests: ['test-approve-1'] },
+  trace: {
+    requirements: ['req-approve-1'],
+    contracts: ['contract-approve-1'],
+    tests: ['test-approve-1'],
+  },
   traceWaiver: null,
   baseline: false,
   writes: [],
@@ -119,17 +183,44 @@ const APPROVE_SLICE = {
 // 「产物真落地」默认被签字路径豁免（产物要合并后才进主干，属合并阶段的确认），
 // 所以这里不需要产物证据。
 const APPROVE_EVENTS = [
-  { ts: '2026-01-01T00:00:01.000Z', runSeq: 1, slice: 'approve-slice', run: null, type: 'gate.result', actor: 'zelto', payload: { sliceId: 'approve-slice', passed: true, results: [{ command: 'acceptance', passed: true, exitCode: 0, stdout: '# pass 3\n# fail 0\n' }], acceptance: { status: 'passed', path: 'tests/acceptance/approve-slice/', command: 'node --test tests/acceptance/approve-slice/' } } },
+  {
+    ts: '2026-01-01T00:00:01.000Z',
+    runSeq: 1,
+    slice: 'approve-slice',
+    run: null,
+    type: 'gate.result',
+    actor: 'zelto',
+    payload: {
+      sliceId: 'approve-slice',
+      passed: true,
+      results: [
+        { command: 'acceptance', passed: true, exitCode: 0, stdout: '# pass 3\n# fail 0\n' },
+      ],
+      acceptance: {
+        status: 'passed',
+        path: 'tests/acceptance/approve-slice/',
+        command: 'node --test tests/acceptance/approve-slice/',
+      },
+    },
+  },
 ];
 
 function writeSlice(slice) {
-  writeFileSync(join(sandbox, '.zelto', 'slices', `${slice.id}.json`), JSON.stringify(slice, null, 2), 'utf-8');
+  writeFileSync(
+    join(sandbox, '.zelto', 'slices', `${slice.id}.json`),
+    JSON.stringify(slice, null, 2),
+    'utf-8',
+  );
 }
 
 function writeEvents(sliceId, events) {
   const dir = join(sandbox, '.zelto', 'events', sliceId);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf-8');
+  writeFileSync(
+    join(dir, 'events.jsonl'),
+    `${events.map((e) => JSON.stringify(e)).join('\n')}\n`,
+    'utf-8',
+  );
 }
 
 before(() => {
@@ -167,9 +258,22 @@ function runCLI(args, { cwd, timeoutMs } = {}) {
 // ─── 1. collectSignReviewFacts ───────────────────────────────────────────────
 
 test('collect-facts.ts 的 collectSignReviewFacts 读切片/事件/git，返回 trace/gate/diff/artifact 四段且不抛错', async () => {
-  const collectFactsPath = resolve(__dirname, '..', '..', '..', 'dist', 'cli', 'sign-review', 'collect-facts.js');
+  const collectFactsPath = resolve(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'dist',
+    'cli',
+    'sign-review',
+    'collect-facts.js',
+  );
   const mod = await import(pathToFileURL(collectFactsPath).href);
-  assert.equal(typeof mod.collectSignReviewFacts, 'function', 'collect-facts.ts 必须导出 collectSignReviewFacts');
+  assert.equal(
+    typeof mod.collectSignReviewFacts,
+    'function',
+    'collect-facts.ts 必须导出 collectSignReviewFacts',
+  );
 
   const previousCwd = process.cwd();
   try {
@@ -217,13 +321,32 @@ test('collect-facts.ts 的 collectSignReviewFacts 读切片/事件/git，返回 
 // ─── 2. renderSignReview ─────────────────────────────────────────────────────
 
 test('render.ts 的 renderSignReview 是纯函数：六段 + 签字≠合并行，单屏不超 24 行', async () => {
-  const renderPath = resolve(__dirname, '..', '..', '..', 'dist', 'cli', 'sign-review', 'render.js');
+  const renderPath = resolve(
+    __dirname,
+    '..',
+    '..',
+    '..',
+    'dist',
+    'cli',
+    'sign-review',
+    'render.js',
+  );
   const { renderSignReview } = await import(pathToFileURL(renderPath).href);
   assert.equal(typeof renderSignReview, 'function');
 
   const checks = [
-    { label: '追溯链未断', ok: true, evidence: '需求/契约/测试三条追溯均非空', adrRef: 'ADR-060/032' },
-    { label: '验收真跑过本片', ok: true, evidence: 'acceptance 通过（5/5）', adrRef: 'ADR-033/051' },
+    {
+      label: '追溯链未断',
+      ok: true,
+      evidence: '需求/契约/测试三条追溯均非空',
+      adrRef: 'ADR-060/032',
+    },
+    {
+      label: '验收真跑过本片',
+      ok: true,
+      evidence: 'acceptance 通过（5/5）',
+      adrRef: 'ADR-033/051',
+    },
     { label: '改动在写集内', ok: true, evidence: '写集审计无越界写入', adrRef: 'ADR-014' },
     { label: '产物真落地', ok: true, evidence: '产物已在主干找到', adrRef: 'ADR-059/061' },
   ];
@@ -275,7 +398,11 @@ test('render.ts 的 renderSignReview 是纯函数：六段 + 签字≠合并行�
 test('sign-review.ts 编排：sign --review 输出六段退出 0；--approve 路径回归不受影响', async () => {
   const review = runCLI(['sign', 'demo-slice', '--review'], { cwd: sandbox });
   assert.equal(review.error, undefined, `CLI 启动失败：${review.error}`);
-  assert.equal(review.status, 0, `--review 应退出 0，实际 ${review.status}：\n${review.stdout}${review.stderr}`);
+  assert.equal(
+    review.status,
+    0,
+    `--review 应退出 0，实际 ${review.status}：\n${review.stdout}${review.stderr}`,
+  );
 
   for (const section of ['追溯链', '验收（门禁②）', '改动', '成本', '停机', '签字前请确认四件事']) {
     assert.ok(review.stdout.includes(section), `--review 输出缺「${section}」段`);
@@ -284,8 +411,15 @@ test('sign-review.ts 编排：sign --review 输出六段退出 0；--approve 路
   // --approve 路径回归：原有行为不变 —— 自动发起再批准，输出 Approved
   const approve = runCLI(['sign', 'approve-slice', '--approve'], { cwd: sandbox });
   assert.equal(approve.error, undefined, `CLI 启动失败：${approve.error}`);
-  assert.equal(approve.status, 0, `--approve 应退出 0，实际 ${approve.status}：\n${approve.stdout}${approve.stderr}`);
-  assert.ok(approve.stdout.includes('Approved'), `--approve 应输出 Approved，实际：${approve.stdout}`);
+  assert.equal(
+    approve.status,
+    0,
+    `--approve 应退出 0，实际 ${approve.status}：\n${approve.stdout}${approve.stderr}`,
+  );
+  assert.ok(
+    approve.stdout.includes('Approved'),
+    `--approve 应输出 Approved，实际：${approve.stdout}`,
+  );
 });
 
 // ─── 4. 非 TTY 不挂死 ────────────────────────────────────────────────────────
@@ -294,9 +428,17 @@ test('非 TTY 不挂死：管道/重定向下只打印、不提示确认', () =>
   // spawnSync + 8s 超时：stdin/stdout/stderr 全走管道（非 TTY）。
   // 若实现里去等人输入，进程会卡到超时被 kill → res.error / res.signal 非空 → 断言失败。
   const res = runCLI(['sign', 'demo-slice', '--review'], { cwd: sandbox, timeoutMs: 8000 });
-  assert.equal(res.error, undefined, `进程卡死或启动失败（超时会被 kill 并置 error）：${res.error}`);
+  assert.equal(
+    res.error,
+    undefined,
+    `进程卡死或启动失败（超时会被 kill 并置 error）：${res.error}`,
+  );
   assert.equal(res.signal, null, `进程被信号终止（疑似挂死等待输入）：${res.signal}`);
-  assert.equal(res.status, 0, `非 TTY 下 --review 应直接退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
+  assert.equal(
+    res.status,
+    0,
+    `非 TTY 下 --review 应直接退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`,
+  );
   assert.ok(res.stdout.includes('签字前请确认四件事'), '非 TTY 下也应打印复查内容');
 });
 
@@ -328,10 +470,22 @@ test('只读性：--review 不写 .zelto/slices 与 .zelto/events 下任何文�
   const beforeEvents = snapshotDir(eventsDir);
 
   const res = runCLI(['sign', 'demo-slice', '--review'], { cwd: sandbox });
-  assert.equal(res.status, 0, `--review 应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
+  assert.equal(
+    res.status,
+    0,
+    `--review 应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`,
+  );
 
-  assert.deepEqual(snapshotDir(slicesDir), beforeSlices, '.zelto/slices 在 --review 后不应有任何新增/修改');
-  assert.deepEqual(snapshotDir(eventsDir), beforeEvents, '.zelto/events 在 --review 后不应有任何新增/追加');
+  assert.deepEqual(
+    snapshotDir(slicesDir),
+    beforeSlices,
+    '.zelto/slices 在 --review 后不应有任何新增/修改',
+  );
+  assert.deepEqual(
+    snapshotDir(eventsDir),
+    beforeEvents,
+    '.zelto/events 在 --review 后不应有任何新增/追加',
+  );
 });
 
 // ─── 6. --json 结构化输出 ────────────────────────────────────────────────────
@@ -342,7 +496,9 @@ test('--json 输出结构化 SignReview（facts + checks），可被 JSON.parse 
   assert.equal(res.status, 0, `--json 应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
 
   let parsed;
-  assert.doesNotThrow(() => { parsed = JSON.parse(res.stdout); }, '--json 输出应能被 JSON.parse 解析');
+  assert.doesNotThrow(() => {
+    parsed = JSON.parse(res.stdout);
+  }, '--json 输出应能被 JSON.parse 解析');
 
   assert.ok(parsed.facts, '--json 应含 facts 段');
   assert.equal(parsed.facts.sliceId, 'demo-slice');

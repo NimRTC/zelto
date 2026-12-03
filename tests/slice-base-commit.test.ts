@@ -12,12 +12,13 @@
 // 只是没人把它写回切片状态 —— 于是 `baseCommit` 全是 null。
 //
 // 这里跑真实 git 仓库验证回写。
-import { describe, it, before, after } from 'node:test';
+
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { ensureWorktree, store } from '../src/cli/commands/shared.js';
 
 function makeRepo(): string {
@@ -56,13 +57,19 @@ describe('ensureWorktree — 基点回写（ADR-041 §3.2）', () => {
     const info = await ensureWorktree('wt-1');
     assert.ok(info, '应在 git 仓库里建出 worktree');
 
-    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim();
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repo,
+      encoding: 'utf-8',
+    }).trim();
     const after = await store.read('wt-1');
     assert.equal(after.baseCommit, head, '基点应等于建 worktree 时的主干位置');
   });
 
   it('已有 baseCommit 时不被覆盖（主干前进也不改）', async () => {
-    const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf-8' }).trim();
+    const base = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repo,
+      encoding: 'utf-8',
+    }).trim();
 
     // 主干往前走一步 —— HEAD 已经不是基点了
     writeFileSync(join(repo, 'README2.md'), '# more\n');

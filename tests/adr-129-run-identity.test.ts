@@ -6,24 +6,24 @@
 //   ZD-050：收尾先落事实（run.finished / run.aborted）后释放写集预约
 //   ZD-049：主管写心跳；主管半路死了 → 看门狗接管收尾，事件流里留下结论
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import {
+  readSupervisorHeartbeat,
+  startSupervisorHeartbeat,
+  supervisorHeartbeatPath,
+  writeSupervisorHeartbeat,
+} from '../src/cli/commands/supervisor-heartbeat.js';
+import {
+  findRunConclusion,
+  looksLikeRunId,
   makeRunId,
   runIdStamp,
   sliceIdFromRunId,
-  looksLikeRunId,
-  findRunConclusion,
 } from '../src/core/sched/index.js';
-import {
-  startSupervisorHeartbeat,
-  readSupervisorHeartbeat,
-  writeSupervisorHeartbeat,
-  supervisorHeartbeatPath,
-} from '../src/cli/commands/supervisor-heartbeat.js';
 
 const REPO = process.cwd();
 
@@ -60,9 +60,13 @@ describe('ADR-129 一 —— runId 确定性', () => {
     }
     // 收尾端不许自己重新取「现在」来算 runId（会写成另一个值）——
     // 逐条收尾事件都必须是 makeRunId(..., runStartedAt, ...) 的形式
-    const aborts = [...core.matchAll(/'run\.aborted'[\s\S]{0,240}?runId: ([^,\n}]+)/g)]
-      .filter((m) => !m[1].includes('task.runId'));
-    assert.ok(aborts.length >= 2, `core-slice 的各条 run.aborted 都应带 runId（现在 ${aborts.length} 条）`);
+    const aborts = [...core.matchAll(/'run\.aborted'[\s\S]{0,240}?runId: ([^,\n}]+)/g)].filter(
+      (m) => !m[1].includes('task.runId'),
+    );
+    assert.ok(
+      aborts.length >= 2,
+      `core-slice 的各条 run.aborted 都应带 runId（现在 ${aborts.length} 条）`,
+    );
     for (const m of aborts) {
       assert.match(m[1], /makeRunId\(/, `run.aborted 的 runId 必须由 makeRunId 派生：${m[1]}`);
     }
@@ -71,10 +75,26 @@ describe('ADR-129 一 —— runId 确定性', () => {
 
 describe('ADR-129 二 —— 收尾结论判定只看事件流', () => {
   const events = [
-    { ts: '2026-11-26T09:30:12.000Z', type: 'run.started', payload: { sliceId: 's1', runId: 's1#2026-11-26T09:30:12Z' } },
-    { ts: '2026-11-26T09:31:00.000Z', type: 'run.started', payload: { sliceId: 's1', runId: 's1#2026-11-26T09:30:50Z' } },
-    { ts: '2026-11-26T09:30:20.000Z', type: 'run.aborted', payload: { runId: 's1#2026-11-26T09:30:12Z', exitCode: 1, reason: 'x' } },
-    { ts: '2026-11-26T09:40:00.000Z', type: 'run.finished', payload: { runId: 's1#2026-11-26T09:30:12Z', exitCode: 0 } },
+    {
+      ts: '2026-11-26T09:30:12.000Z',
+      type: 'run.started',
+      payload: { sliceId: 's1', runId: 's1#2026-11-26T09:30:12Z' },
+    },
+    {
+      ts: '2026-11-26T09:31:00.000Z',
+      type: 'run.started',
+      payload: { sliceId: 's1', runId: 's1#2026-11-26T09:30:50Z' },
+    },
+    {
+      ts: '2026-11-26T09:30:20.000Z',
+      type: 'run.aborted',
+      payload: { runId: 's1#2026-11-26T09:30:12Z', exitCode: 1, reason: 'x' },
+    },
+    {
+      ts: '2026-11-26T09:40:00.000Z',
+      type: 'run.finished',
+      payload: { runId: 's1#2026-11-26T09:30:12Z', exitCode: 0 },
+    },
   ];
 
   it('精确匹配 runId —— r1 与 r10 不分家', () => {
@@ -111,7 +131,9 @@ describe('ADR-129 三 —— 主管心跳', () => {
   after(() => {
     try {
       rmSync(dir, { recursive: true, force: true });
-    } catch { /* 清理失败不影响判定 */ }
+    } catch {
+      /* 清理失败不影响判定 */
+    }
   });
 
   it('写 → 读回同样的快照；路径在 .zelto/supervisor/ 下', () => {
@@ -129,11 +151,16 @@ describe('ADR-129 三 —— 主管心跳', () => {
   });
 
   it('startSupervisorHeartbeat 立刻写一次、停止后不再写', () => {
-    const stop = startSupervisorHeartbeat(dir, 'task-2', () => ({
-      runId: 's2#Y',
-      agentPid: null,
-      sessionId: null,
-    }), 60_000);
+    const stop = startSupervisorHeartbeat(
+      dir,
+      'task-2',
+      () => ({
+        runId: 's2#Y',
+        agentPid: null,
+        sessionId: null,
+      }),
+      60_000,
+    );
     const beat = readSupervisorHeartbeat(dir, 'task-2');
     assert.equal(beat?.runId, 's2#Y');
     stop();
@@ -147,13 +174,15 @@ describe('ADR-129 —— 主管收尾顺序：先落事实、后释放（源码�
     const stop = fin.indexOf('stopHeartbeat()');
     const patch = fin.indexOf('patchTask(args.taskId');
     const release = fin.indexOf('guard.release()');
-    assert.ok(stop >= 0 && patch > stop && release > patch,
-      `顺序必须是 stopHeartbeat → 任务文件 → 释放预约（实际 ${stop} ${patch} ${release}）`);
+    assert.ok(
+      stop >= 0 && patch > stop && release > patch,
+      `顺序必须是 stopHeartbeat → 任务文件 → 释放预约（实际 ${stop} ${patch} ${release}）`,
+    );
   });
 
   it('run.aborted 结论与会话 pid 的拆分：supervisorPid 与 agentPid 都在异常的收尾事件里', () => {
     const text = src('src', 'cli', 'commands', 'supervisor.ts');
-    const i = text.indexOf("reason: `supervisor failed:");
+    const i = text.indexOf('reason: `supervisor failed:');
     assert.ok(i > 0);
     const seg = text.slice(Math.max(0, i - 400), i);
     assert.match(seg, /supervisorPid/);

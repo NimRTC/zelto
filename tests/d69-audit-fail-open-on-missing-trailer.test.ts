@@ -28,12 +28,12 @@
 //      且**不能**被误判成「缺口」—— 那是 D-28 的正常场景；
 //   6. 提交历史**读不出来**时 → 必须 fail closed（边界未知 ≠ 没有越界）。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import {
   auditWorktreeWrites,
@@ -212,10 +212,7 @@ describe('D-69：认不出本片的提交时，审计必须 fail closed', () => 
     });
 
     assert.equal(res.coverageGap, null, '复数 trailer 是明确声明，不是断节');
-    assert.ok(
-      res.violations.includes('squashed.txt'),
-      '声明了本片 id 的提交要纳入审计',
-    );
+    assert.ok(res.violations.includes('squashed.txt'), '声明了本片 id 的提交要纳入审计');
   });
 
   it('isSliceCommit：标题精确匹配切片 id', () => {

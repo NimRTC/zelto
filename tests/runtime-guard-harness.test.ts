@@ -21,11 +21,11 @@
 //   3. 钩子文件被纳入**托管文件清单**（agent 改它 = 关掉门禁 = 越界）；
 //   4. 释放时撤掉对应的那一条。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import {
   installRuntimeGuard,
@@ -67,9 +67,7 @@ describe('运行时守卫按 harness 装对应的钩子', () => {
     const raw = JSON.parse(readFileSync(cursorHooksPath, 'utf-8')) as {
       hooks?: { preToolUse?: Array<{ command?: string; matcher?: string; failClosed?: boolean }> };
     };
-    const entry = (raw.hooks?.preToolUse ?? []).find((e) =>
-      e.command?.includes('--zelto-pretool'),
-    );
+    const entry = (raw.hooks?.preToolUse ?? []).find((e) => e.command?.includes('--zelto-pretool'));
     assert.ok(entry, '配置里必须有 zelto 那一条');
     assert.match(entry.command ?? '', /--harness\s+cursor/, '命令里必须带 --harness cursor');
     assert.equal(entry.failClosed, true, 'Cursor 必须显式 failClosed');
@@ -123,10 +121,7 @@ describe('运行时守卫按 harness 装对应的钩子', () => {
       existsSync(join(ROOT, '.claude', 'settings.local.json')),
       '默认必须装 .claude/settings.local.json',
     );
-    assert.ok(
-      !existsSync(join(ROOT, MANAGED_CURSOR_HOOKS_PATH)),
-      '默认不该装 .cursor/hooks.json',
-    );
+    assert.ok(!existsSync(join(ROOT, MANAGED_CURSOR_HOOKS_PATH)), '默认不该装 .cursor/hooks.json');
     assert.ok(guard.managedPaths.includes('.claude/settings.local.json'));
 
     await guard.release();

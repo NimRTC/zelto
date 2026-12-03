@@ -1,12 +1,14 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
-const BASE_DIR = join(tmpdir(), `zelto-acceptance-abandon-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const BASE_DIR = join(
+  tmpdir(),
+  `zelto-acceptance-abandon-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function zelto(...args: string[]): Promise<{ stdout: string; code: number }> {
@@ -17,8 +19,12 @@ function zelto(...args: string[]): Promise<{ stdout: string; code: number }> {
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout: stdout || stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
@@ -29,8 +35,10 @@ async function initZelto(): Promise<void> {
   await mkdir(join(BASE_DIR, '.zelto', 'events'), { recursive: true });
 }
 
-async function readSlice(id: string): Promise<any> {
-  return JSON.parse(await readFile(join(BASE_DIR, '.zelto', 'slices', `${id}.json`), 'utf-8'));
+async function readSlice(id: string): Promise<{ state?: string }> {
+  return JSON.parse(await readFile(join(BASE_DIR, '.zelto', 'slices', `${id}.json`), 'utf-8')) as {
+    state?: string;
+  };
 }
 
 describe('acceptance: zelto abandon', () => {

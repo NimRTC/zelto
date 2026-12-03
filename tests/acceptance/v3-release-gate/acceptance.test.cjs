@@ -128,10 +128,7 @@ function makeSandbox() {
 
   // 真实现（被测对象）+ 真的锁实现
   copyFileSync(join(ROOT, 'scripts', 'build.mjs'), join(dir, 'scripts', 'build.mjs'));
-  copyFileSync(
-    join(ROOT, 'scripts', 'build-lock.mjs'),
-    join(dir, 'scripts', 'build-lock.mjs'),
-  );
+  copyFileSync(join(ROOT, 'scripts', 'build-lock.mjs'), join(dir, 'scripts', 'build-lock.mjs'));
 
   // 桩：产物生成 + 四段校验
   writeFileSync(join(dir, 'scripts', 'build-dist.mjs'), BUILD_DIST_STUB, 'utf-8');
@@ -145,12 +142,12 @@ function makeSandbox() {
   // 追溯线索要指向的文件
   writeFileSync(
     join(dir, 'package.json'),
-    JSON.stringify({ name: 'zelto-release-gate-sandbox', version: '0.7.1' }, null, 2) + '\n',
+    `${JSON.stringify({ name: 'zelto-release-gate-sandbox', version: '0.7.1' }, null, 2)}\n`,
     'utf-8',
   );
   writeFileSync(
     join(dir, 'release-status.json'),
-    JSON.stringify({ published: false, npmVersion: null }, null, 2) + '\n',
+    `${JSON.stringify({ published: false, npmVersion: null }, null, 2)}\n`,
     'utf-8',
   );
   writeFileSync(
@@ -270,14 +267,8 @@ test('四类失败态各自立即中止：非零退出、错误含阶段名与�
         res.output.includes(failing.key),
         `错误信息必须含失败阶段标识「${failing.key}」：\n${res.output}`,
       );
-      assert.ok(
-        res.output.includes('失败原因'),
-        `错误信息必须说明「失败原因」：\n${res.output}`,
-      );
-      assert.ok(
-        res.output.includes('故意失败'),
-        `错误信息必须含底层失败原因：\n${res.output}`,
-      );
+      assert.ok(res.output.includes('失败原因'), `错误信息必须说明「失败原因」：\n${res.output}`);
+      assert.ok(res.output.includes('故意失败'), `错误信息必须含底层失败原因：\n${res.output}`);
 
       // 失败的那一段跑过了，后续段**一个都没跑**
       assert.ok(stageRan(dir, failing.key), `失败段「${failing.label}」应当已执行`);
@@ -305,10 +296,7 @@ test('预检全过时 stdout 给出 git 命令、ADR 文档路径、发布清单
     assert.equal(res.status, 0, `预检应通过，退出码 ${res.status}：\n${res.output}`);
 
     // ① git 命令
-    assert.ok(
-      /git tag/.test(res.stdout),
-      `必须给出 git / tag 查询命令：\n${res.stdout}`,
-    );
+    assert.ok(/git tag/.test(res.stdout), `必须给出 git / tag 查询命令：\n${res.stdout}`);
 
     // ② ADR 文档路径
     const adrMatch = res.stdout.match(/ADR 文档\s*：\s*(\S+)/);
@@ -395,10 +383,7 @@ test('不带 `--release` 的常规构建路径与 v2 基线一致：不触发预
       `常规构建路径不得出现预检标识 [release-gate]：\n${current.output}`,
     );
     for (const stage of STAGES) {
-      assert.ok(
-        !stageRan(dir, stage.key),
-        `常规构建路径不得执行预检段「${stage.label}」`,
-      );
+      assert.ok(!stageRan(dir, stage.key), `常规构建路径不得执行预检段「${stage.label}」`);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

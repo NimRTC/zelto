@@ -11,24 +11,19 @@
 //   4. **依赖作用域** —— `@agentclientprotocol/sdk` 只许在 `src/adapters/acp/`
 //      里 import（ADR-133 落地要求第 2 条）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-
+import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import { extractAcpCost, extractAcpText, isProgressUpdate } from '../src/adapters/acp/events.js';
+import { AcpAdapter, DEFAULT_ACP_COMMAND } from '../src/adapters/acp/index.js';
 import {
   isSupportedProtocolVersion,
-  protocolVersionError,
   PROTOCOL_VERSION,
+  protocolVersionError,
 } from '../src/adapters/acp/protocol.js';
-import {
-  extractAcpText,
-  extractAcpCost,
-  isProgressUpdate,
-} from '../src/adapters/acp/events.js';
-import { AcpAdapter, DEFAULT_ACP_COMMAND } from '../src/adapters/acp/index.js';
-import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
 // 测试跑在 `dist-test/tests/` 下 —— 仓库根要上两级。
 // （上两级而不是一级：一级只到 `dist-test/`，那里没有 `.ts` 源文件，
@@ -163,11 +158,7 @@ describe('ACP 事件映射 —— 用量口径（ADR-035）', () => {
       sessionUpdate: 'usage_update',
       cost: { amount: 1.5, currency: 'CNY' },
     } as unknown as SessionUpdate;
-    assert.equal(
-      extractAcpCost(update),
-      null,
-      '拿别的币种当美元报出去比报 null 更坏',
-    );
+    assert.equal(extractAcpCost(update), null, '拿别的币种当美元报出去比报 null 更坏');
   });
 
   it('负数 / 非数字 → null', () => {

@@ -1,13 +1,13 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { judgeWriteTargets, extractWriteTargets } from '../src/hook/pretool.js';
-import { normalizePayload } from '../src/hook/harness.js';
-import { auditWorktreeWrites } from '../src/core/sched/audit.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { auditWorktreeWrites } from '../src/core/sched/audit.js';
+import { normalizePayload } from '../src/hook/harness.js';
+import { extractWriteTargets, judgeWriteTargets } from '../src/hook/pretool.js';
 
 function makeRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'zelto-guard-e2e-'));
@@ -31,7 +31,12 @@ function baseCtx() {
     sliceId: 'v2-e2e-write-guard',
     writes: ['src/**'],
     rules: [
-      { id: 'allow-src', match: { path: 'src/**', operation: 'write' }, action: 'allow' as const, basis: 'test#allow-src' },
+      {
+        id: 'allow-src',
+        match: { path: 'src/**', operation: 'write' },
+        action: 'allow' as const,
+        basis: 'test#allow-src',
+      },
     ],
     policyVersion: 'sha256:test',
   };

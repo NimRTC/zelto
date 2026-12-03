@@ -21,18 +21,17 @@
 // 那是 git 事实，mock 掉就等于把判据本身也 mock 掉了。
 // 所以这里造**真的临时 git 仓库**，真的提交文件，真的核实。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
+import { describe, it } from 'node:test';
+import { EventStream } from '../src/core/events/stream.js';
 import { retroSlice } from '../src/core/lifecycle/retro.js';
 import { hasGlobWrite, isRetroEligibleState } from '../src/core/retro/evidence.js';
+import { type SliceState, transitionSlice } from '../src/core/slice/state.js';
 import { SliceStore } from '../src/core/slice/store.js';
-import { EventStream } from '../src/core/events/stream.js';
-import { transitionSlice, type SliceState } from '../src/core/slice/state.js';
 
 // ─── 测试夹具 ─────────────────────────────────────────────────────────
 
@@ -287,10 +286,7 @@ describe('追认（ADR-148）', () => {
         previousState?: string;
       };
       assert.equal(payload.target, 'HEAD');
-      assert.deepEqual([...(payload.satisfied ?? [])].sort(), [
-        'src/feature.ts',
-        'src/other.ts',
-      ]);
+      assert.deepEqual([...(payload.satisfied ?? [])].sort(), ['src/feature.ts', 'src/other.ts']);
       assert.equal(payload.reason, '我确认这两份产物已经在主干上');
       assert.equal(payload.previousState, 'draft');
     } finally {
@@ -328,16 +324,12 @@ describe('追认（ADR-148）', () => {
 
       // 追认前：`collectSliceStateTodos` 会报它（draft 有对应动作）
       const { collectSliceStateTodos } = await import('../src/core/pending/collect.js');
-      const before = collectSliceStateTodos(
-        new Map([['slice-i', await fx.store.read('slice-i')]]),
-      );
+      const before = collectSliceStateTodos(new Map([['slice-i', await fx.store.read('slice-i')]]));
       assert.equal(before.length, 1, '追认前它应该在待办里');
 
       await retro(fx, 'slice-i');
 
-      const after = collectSliceStateTodos(
-        new Map([['slice-i', await fx.store.read('slice-i')]]),
-      );
+      const after = collectSliceStateTodos(new Map([['slice-i', await fx.store.read('slice-i')]]));
       assert.equal(after.length, 0, '追认后它不该再在待办里');
     } finally {
       fx.cleanup();

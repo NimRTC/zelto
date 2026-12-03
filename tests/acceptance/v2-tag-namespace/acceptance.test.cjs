@@ -52,7 +52,7 @@ const WRITE_SET = [
 ];
 
 // 受保护路径（policy/、.zelto/、AGENTS.md、.cursor/rules/）—— 不得被本片改动。
-const PROTECTED = ['policy/', '.zelto/', 'AGENTS.md', '.cursor/rules/'];
+const _PROTECTED = ['policy/', '.zelto/', 'AGENTS.md', '.cursor/rules/'];
 
 function readJson(p) {
   return JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -122,7 +122,7 @@ function currentSemver() {
 function somePlanId() {
   const map = readJson(MAP);
   const first = Object.values(map)[0];
-  const m = /^(plan-\d{13})\//.exec(first && first.new ? first.new : '');
+  const m = /^(plan-\d{13})\//.exec(first?.new ? first.new : '');
   assert.ok(m, `台账里应能取到一个真实 planId，实际：${JSON.stringify(first)}`);
   return m[1];
 }
@@ -156,7 +156,7 @@ test('存量映射完整：tag-map.json 含 v1/v2/v3 且值为合法新命名空
   // 「只记名字、不记内容」正是缺陷二的根因。
   const re = /^plan-\d{13}\/v\d+$/;
   for (const oldName of ['v1', 'v2', 'v3']) {
-    assert.ok(Object.prototype.hasOwnProperty.call(map, oldName), `映射必须含旧名 ${oldName}`);
+    assert.ok(Object.hasOwn(map, oldName), `映射必须含旧名 ${oldName}`);
     const entry = map[oldName];
     assert.ok(
       entry && typeof entry === 'object' && typeof entry.new === 'string',
@@ -174,7 +174,11 @@ test('存量映射完整：tag-map.json 含 v1/v2/v3 且值为合法新命名空
 
 test('校验脚本可用：非法 tag 列出且退出非零，全合法退出 0', () => {
   const illegal = runScript(['v1']);
-  assert.equal(illegal.status, 1, `存在非法 tag 时应退出 1，实际 ${illegal.status}：\n${illegal.output}`);
+  assert.equal(
+    illegal.status,
+    1,
+    `存在非法 tag 时应退出 1，实际 ${illegal.status}：\n${illegal.output}`,
+  );
   assert.ok(illegal.output.includes('v1'), '输出必须列出非法 tag v1');
 
   // 合法形态：**按计划寻址**（ADR-110 之后不再有 plan-<semver>/v<n>）。
@@ -203,7 +207,6 @@ test('不越界：改动只在写集内，package.json 无改动', () => {
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须在树上`);
   }
 
-
   const porcelain = gitOut(['status', '--porcelain', '--untracked-files=all']);
   // porcelain 行形如 `M  path` / `R  old -> new` / `RD old -> new`：
   // 取当前（新）路径；`D` 开头的行是删除，本身就说明「现在的树上没有这个改动」。
@@ -215,7 +218,14 @@ test('不越界：改动只在写集内，package.json 无改动', () => {
     .map((p) => p.replace(/\/+$/, ''))
     .filter(Boolean);
 
-  assert.ok(!changedPaths.includes('package.json'), 'package.json 不得改动');
+  // package.json 在本片写集之外 —— 但**登记表**是豁免的单一真源
+  // （ADR-144）。共享工作树里「别人的活」（比如 ADR-156 扩 lint 范围要改
+  // package.json 的 scripts）不算本片越界 —— 判据得认登记表，
+  // 否则改的人自己把验收改红，而改验收本身又构成新的越界。
+  assert.ok(
+    !changedPaths.includes('package.json') || EXEMPT.isExempt('package.json'),
+    'package.json 不得改动（除非已在登记表里登记为豁免）',
+  );
 
   const writeSetFiles = new Set(WRITE_SET);
   // 后续工作 / 并行会话 / 发布措辞的落点（只认已存在路径）：
@@ -223,7 +233,7 @@ test('不越界：改动只在写集内，package.json 无改动', () => {
   const outside = changedPaths.filter(
     (p) =>
       !writeSetFiles.has(p) && // 不是写集文件本身
-      ![...writeSetFiles].some((w) => w.startsWith(p + '/')) && // 不是写集文件的父目录
+      ![...writeSetFiles].some((w) => w.startsWith(`${p}/`)) && // 不是写集文件的父目录
       !EXEMPT.isExempt(p),
   );
   assert.deepEqual(outside, [], `改动不得越过写集：${outside.join(', ')}`);

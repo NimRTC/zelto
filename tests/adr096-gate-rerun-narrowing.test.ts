@@ -14,26 +14,25 @@
 //
 // C3：被测逻辑全是纯字符串计算，判定确定。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { EventStream } from '../src/core/events/stream.js';
 import {
-  isCtestCommand,
-  narrowCtestCommandByFile,
-  narrowCommandsToFailedTestsByFile,
-  verifyNarrowedTestsRan,
   buildCtestRerunFilter,
+  isCtestCommand,
+  narrowCommandsToFailedTestsByFile,
   narrowCtestCommand,
+  narrowCtestCommandByFile,
+  verifyNarrowedTestsRan,
 } from '../src/core/gate/diagnostics.js';
 import { GateExecutor } from '../src/core/gate/executor.js';
+import type { GateConfig } from '../src/core/gate/types.js';
 import { runGate } from '../src/core/lifecycle/gate.js';
 import { SliceStore } from '../src/core/slice/store.js';
-import { EventStream } from '../src/core/events/stream.js';
-import type { GateConfig } from '../src/core/gate/types.js';
-import { createCtestFixture, type CtestFixture } from './helpers/ctest-fixture.js';
+import { type CtestFixture, createCtestFixture } from './helpers/ctest-fixture.js';
 
 describe('ADR-096 · isCtestCommand 认得出被 cmd /c 包起来的 ctest', () => {
   it('识破 nimrtc-v14 的真实命令形态', () => {
@@ -117,10 +116,7 @@ describe('ADR-096 · 收窄用 --tests-from-file（避开 Windows 正则陷阱�
     const closeQuote = out.indexOf('"', out.indexOf('ctest.sh'));
     const argIdx = out.indexOf('--tests-from-file');
     assert.ok(closeQuote >= 0, `命令里应有闭合引号：${out}`);
-    assert.ok(
-      argIdx > closeQuote,
-      `参数必须落在引号外（POSIX 引号内是一个 token），实际：${out}`,
-    );
+    assert.ok(argIdx > closeQuote, `参数必须落在引号外（POSIX 引号内是一个 token），实际：${out}`);
 
     // 路径本身必须完好 —— 不能被参数插坏。
     assert.ok(out.startsWith('"/tmp/gate/ctest.sh" '), `路径引号必须配对，实际：${out}`);
@@ -135,10 +131,7 @@ describe('ADR-096 · 收窄用 --tests-from-file（避开 Windows 正则陷阱�
     const out = narrowCtestCommandByFile(cmd, 'm.txt');
     assert.ok(out);
     const closeQuote = out.indexOf("'", out.indexOf('ctest.sh'));
-    assert.ok(
-      out.indexOf('--tests-from-file') > closeQuote,
-      `参数必须落在单引号外，实际：${out}`,
-    );
+    assert.ok(out.indexOf('--tests-from-file') > closeQuote, `参数必须落在单引号外，实际：${out}`);
   });
 
   it('人已经写了过滤参数 → 不叠加', () => {
@@ -277,7 +270,10 @@ describe('ADR-096 · 清单文件实写实读（端到端）', () => {
     const file = join(dir, '.zelto-gate-tests-v1.txt');
     await writeFile(file, 'VideoCapture.SwitchDevice\nAudio.TurnTaken\n', 'utf8');
     const content = await readFile(file, 'utf8');
-    const names = content.split('\n').map((l) => l.trim()).filter(Boolean);
+    const names = content
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
     assert.deepEqual(names, ['VideoCapture.SwitchDevice', 'Audio.TurnTaken']);
   });
 
@@ -354,7 +350,8 @@ describe('ADR-096 · --rerun-failed 端到端收窄', () => {
     const events = new EventStream(EVENTS);
 
     const slice = store.create('e2e-096', 'e2e');
-    slice.state = 'frozen';    slice.spec.frozenAt = new Date().toISOString();
+    slice.state = 'frozen';
+    slice.spec.frozenAt = new Date().toISOString();
     await store.write(slice);
 
     // 第一轮：全量，失败
@@ -367,7 +364,10 @@ describe('ADR-096 · --rerun-failed 端到端收窄', () => {
     const r1 = await exec.execute('e2e-096');
     assert.equal(r1.passed, false);
     assert.equal(r1.results[0].runner, 'ctest', '应认出 ctest 运行器');
-    assert.deepEqual(r1.results[0].failures?.map((f) => f.test), ['Foo.B']);
+    assert.deepEqual(
+      r1.results[0].failures?.map((f) => f.test),
+      ['Foo.B'],
+    );
 
     // 第二轮：--rerun-failed --dry-run，看命令被改成什么样
     const ctx = {
@@ -403,7 +403,8 @@ describe('ADR-096 · --rerun-failed 端到端收窄', () => {
     const events = new EventStream(EVENTS);
 
     const slice = store.create('e2e-096b', 'e2e');
-    slice.state = 'frozen';    slice.spec.frozenAt = new Date().toISOString();
+    slice.state = 'frozen';
+    slice.spec.frozenAt = new Date().toISOString();
     await store.write(slice);
 
     const cfg: GateConfig = {

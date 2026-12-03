@@ -13,14 +13,13 @@
 // 2. 审计摘要表的键类型是 `Record<EventType, ...>` —— 少一种摘要**编译不过**；
 // 3. 本文件在测试期把三方对账，漏一处就红。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { EVENT_TYPES, EventStream, type EventType } from '../src/core/events/stream.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { AuditTrail } from '../src/core/audit/trail.js';
+import { EVENT_TYPES, EventStream, type EventType } from '../src/core/events/stream.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-event-parity-${Date.now()}`);
 const SCHEMA_PATH = join(process.cwd(), 'contracts', 'schemas', 'event-envelope.json');

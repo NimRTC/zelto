@@ -1,12 +1,6 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  setJsonMode,
-  isJsonMode,
-  formatTable,
-  formatList,
-  colors,
-} from '../src/cli/output.js';
+import { describe, it } from 'node:test';
+import { colors, formatList, formatTable, isJsonMode, setJsonMode } from '../src/cli/output.js';
 
 describe('cli output module', () => {
   describe('JSON mode', () => {
@@ -41,36 +35,26 @@ describe('cli output module', () => {
     });
 
     it('should return empty string for no rows', () => {
-      const result = formatTable(
-        [{ key: 'id', label: 'ID' }],
-        [],
-      );
+      const result = formatTable([{ key: 'id', label: 'ID' }], []);
       assert.equal(result, '');
     });
   });
 
   describe('formatList', () => {
     it('should format items with labels', () => {
-      const result = formatList([
-        { label: 'Item A' },
-        { label: 'Item B' },
-      ]);
+      const result = formatList([{ label: 'Item A' }, { label: 'Item B' }]);
       assert.ok(result.includes('Item A'));
       assert.ok(result.includes('Item B'));
       assert.ok(result.includes('•'));
     });
 
     it('should include state badges when present', () => {
-      const result = formatList([
-        { label: 'Task', state: 'done' },
-      ]);
+      const result = formatList([{ label: 'Task', state: 'done' }]);
       assert.ok(result.includes('[done]'));
     });
 
     it('should include values when present', () => {
-      const result = formatList([
-        { label: 'Path', value: '/src/main.ts' },
-      ]);
+      const result = formatList([{ label: 'Path', value: '/src/main.ts' }]);
       assert.ok(result.includes('/src/main.ts'));
     });
   });

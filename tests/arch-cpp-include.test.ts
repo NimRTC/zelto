@@ -10,15 +10,18 @@
 //   2. 裸文件名 → 先引用文件目录（C++ 规范行为），再 include 根
 //   3. 尖括号 → 系统头，不产生模块边
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { scanArchitecture, discoverIncludeRoots, resolveCppInclude } from '../src/core/arch/scan.js';
-import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { parseImports } from '../src/core/arch/imports.js';
+import { buildArchitectureReport } from '../src/core/arch/report.js';
+import {
+  discoverIncludeRoots,
+  resolveCppInclude,
+  scanArchitecture,
+} from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-cpp-include-${Date.now()}`);
@@ -103,24 +106,18 @@ describe('ADR-062：C++ 的 include 解析', () => {
     it('裸文件名优先在引用文件所在目录解析（C++ 规范行为）', () => {
       const scan = scanArchitecture(TEST_DIR, MODULES);
       const fileSet = new Set(scan.files.map((f) => f.path));
-      const resolved = resolveCppInclude(
-        'src/engine/src/engine.cpp',
-        'engine_impl.hpp',
-        fileSet,
-        ['src/core/include'],
-      );
+      const resolved = resolveCppInclude('src/engine/src/engine.cpp', 'engine_impl.hpp', fileSet, [
+        'src/core/include',
+      ]);
       assert.equal(resolved, 'src/engine/src/engine_impl.hpp');
     });
 
     it('裸文件名找不到当前目录时，回退到 include 根', () => {
       const scan = scanArchitecture(TEST_DIR, MODULES);
       const fileSet = new Set(scan.files.map((f) => f.path));
-      const resolved = resolveCppInclude(
-        'src/engine/src/engine.cpp',
-        'registry.hpp',
-        fileSet,
-        ['src/core/include'],
-      );
+      const resolved = resolveCppInclude('src/engine/src/engine.cpp', 'registry.hpp', fileSet, [
+        'src/core/include',
+      ]);
       // include 根下是 nimrtc/core/registry.hpp，不是直接的 registry.hpp
       assert.equal(resolved, null, 'include 根下没有裸的 registry.hpp');
     });
@@ -297,9 +294,6 @@ describe('ADR-062 §4.4：模块声明了但一个文件都没匹配上', () => 
     const report = buildArchitectureReport(EMPTY_MODULES, scan);
     const dev = report.deviations.find((d) => d.kind === 'empty_module');
     assert.ok(dev);
-    assert.ok(
-      dev.detail.includes('src/dtls'),
-      `说明里应点名出错的路径，实际：${dev.detail}`,
-    );
+    assert.ok(dev.detail.includes('src/dtls'), `说明里应点名出错的路径，实际：${dev.detail}`);
   });
 });

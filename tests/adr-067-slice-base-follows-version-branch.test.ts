@@ -17,19 +17,15 @@
 //
 // C3：全部是确定性判定（读文件 + git），不调模型、不触网。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { after, before, describe, it } from 'node:test';
 
 import { resolveSliceBaseCommit } from '../src/cli/commands/shared.js';
-import {
-  commitsOfSlice,
-  hasRefsSlice,
-  auditWorktreeWrites,
-} from '../src/core/sched/audit.js';
+import { auditWorktreeWrites, commitsOfSlice, hasRefsSlice } from '../src/core/sched/audit.js';
 import type { VersionPlan } from '../src/core/version/types.js';
 
 function git(cwd: string, ...args: string[]): string {
@@ -268,10 +264,7 @@ describe('ADR-067：审计只算本片产出的提交', () => {
       [],
       `本片不该有越界，实际：${JSON.stringify(scoped.violations)}`,
     );
-    assert.ok(
-      scoped.changed.includes('in-set.txt'),
-      '本片自己的改动仍要在审计范围内',
-    );
+    assert.ok(scoped.changed.includes('in-set.txt'), '本片自己的改动仍要在审计范围内');
   });
 
   it('本片自己的越界写入仍会被抓到（过滤不能变成放行）', () => {

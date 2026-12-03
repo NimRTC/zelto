@@ -9,12 +9,12 @@
 // 选取规则：优先项目基线设计（requirementId === '__project__'），
 // 没有才退到「最新的已确认设计」。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
 
 import {
-  PROJECT_REQUIREMENT_ID,
   otherConfirmedDesigns,
+  PROJECT_REQUIREMENT_ID,
   pickDefaultDesign,
 } from '../src/core/design/selection.js';
 import type { DesignSummary } from '../src/core/design/types.js';

@@ -3,11 +3,10 @@
 // Unlike other LLM generators, annotateSpec is deterministic and does not call
 // any adapter — so tests are straightforward and need no mocking.
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { describe, it } from 'node:test';
+import type { AnnotatableSpec, Annotation, AnnotationContext } from '../src/llm/annotate.js';
 import { annotateSpec } from '../src/llm/annotate.js';
-import type { AnnotatableSpec, AnnotationContext, Annotation } from '../src/llm/annotate.js';
 
 describe('annotateSpec — basic annotation', () => {
   it('produces an Annotation with correct sliceId', async () => {

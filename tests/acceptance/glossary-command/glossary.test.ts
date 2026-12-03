@@ -8,13 +8,13 @@
 //   单元测试验「core 里的判定逻辑对不对」
 //   这里验「命令接上去之后行为对不对」
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(
@@ -246,10 +246,7 @@ describe('zelto glossary (acceptance)', { concurrency: false }, () => {
     const result = zelto('glossary', 'check', 'no-such-slice');
     assert.equal(result.status, 1, 'checking a missing slice should exit 1');
     assert.ok(!result.stderr.includes('ENOENT'), `Must not crash: ${result.stderr}`);
-    assert.ok(
-      result.stderr.includes('NOT_FOUND'),
-      `Expected NOT_FOUND, got: ${result.stderr}`,
-    );
+    assert.ok(result.stderr.includes('NOT_FOUND'), `Expected NOT_FOUND, got: ${result.stderr}`);
   });
 
   it('add accepts the term after a flag', () => {

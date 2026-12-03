@@ -10,18 +10,11 @@
 //   - **预览不改状态** —— 预览端点存在但**不执行**。
 //   - **签字不触发合并** —— ADR-018 的回归守卫。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-  existsSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { WebServer } from '../src/adapters/web/server.js';
 
@@ -109,7 +102,16 @@ function writeRequirementDraft(id: string, title: string): void {
 
 describe('驾驶舱的待办网页可操作（ADR-147）', () => {
   before(async () => {
-    for (const d of ['slices', 'events', 'locks', 'halts', 'questions', 'requirements', 'design', 'versions']) {
+    for (const d of [
+      'slices',
+      'events',
+      'locks',
+      'halts',
+      'questions',
+      'requirements',
+      'design',
+      'versions',
+    ]) {
       mkdirSync(join(ROOT, '.zelto', d), { recursive: true });
     }
 
@@ -181,18 +183,18 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
       body: { id: 'req-1', reason: '范围确认，验收标准可测' },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     const md = readFileSync(join(ROOT, '.zelto', 'requirements', 'req-1.md'), 'utf-8');
     assert.match(md, /status: confirmed/, '状态必须变成 confirmed');
     assert.match(md, /confirmedAt: \d{4}-/, '确认时刻必须落盘');
 
     const events = readEvents('draft-requirement-req-1');
-    const confirmed = events.find((e) => e['type'] === 'draft.confirmed');
+    const confirmed = events.find((e) => e.type === 'draft.confirmed');
     assert.ok(confirmed, '必须有 draft.confirmed 事件');
-    const payload = confirmed['payload'] as Record<string, unknown>;
-    assert.equal(payload['reason'], '范围确认，验收标准可测');
-    assert.equal(payload['id'], 'req-1');
+    const payload = confirmed.payload as Record<string, unknown>;
+    assert.equal(payload.reason, '范围确认，验收标准可测');
+    assert.equal(payload.id, 'req-1');
   });
 
   it('已确认的草稿不能再作废（409 —— ADR-146 决策二）', async () => {
@@ -214,9 +216,9 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
     assert.match(md, /discardReason: 已由 req-1 覆盖/);
 
     const events = readEvents('draft-requirement-req-2');
-    const discarded = events.find((e) => e['type'] === 'draft.discarded');
+    const discarded = events.find((e) => e.type === 'draft.discarded');
     assert.ok(discarded, '必须有 draft.discarded 事件');
-    assert.equal((discarded['payload'] as Record<string, unknown>)['reason'], '已由 req-1 覆盖');
+    assert.equal((discarded.payload as Record<string, unknown>).reason, '已由 req-1 覆盖');
   });
 
   it('已作废的草稿不能再确认（409 —— ADR-146 决策二：discarded 是终态）', async () => {
@@ -261,7 +263,7 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
     // 预览走 CLI 进程 —— CLI 会因为切片不存在而拒。
     // 判据：不是 200，且有理由（不是空白的 500）。
     assert.notEqual(res.status, 200, JSON.stringify(res.body));
-    assert.ok(String(res.body['reason'] ?? res.body['error'] ?? '').length > 0);
+    assert.ok(String(res.body.reason ?? res.body.error ?? '').length > 0);
   });
 
   it('待办清单里给的是**结构化字段**，不是让人反推的人话（ADR-147 决策十二）', async () => {
@@ -269,11 +271,11 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
     const res = await req('GET', '/api/pending-actions');
     assert.equal(res.status, 200, JSON.stringify(res.body));
 
-    const items = (res.body['items'] as Array<Record<string, unknown>>) ?? [];
-    const draft = items.find((i) => i['kind'] === 'draft' && i['id'] === 'req-3');
+    const items = (res.body.items as Array<Record<string, unknown>>) ?? [];
+    const draft = items.find((i) => i.kind === 'draft' && i.id === 'req-3');
     assert.ok(draft, '草稿待办应当出现');
     // 种类**必须**是结构化字段 —— 前端不许从 id 前缀反推。
-    assert.equal(draft['draftKind'], 'require');
+    assert.equal(draft.draftKind, 'require');
   });
 
   // ── 交付：预览要显示 tag（D-63）─────────────────────────────────────
@@ -288,7 +290,7 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
       body: { version: 'v99' },
     });
     assert.notEqual(res.status, 200, JSON.stringify(res.body));
-    assert.ok(String(res.body['reason'] ?? res.body['error'] ?? '').length > 0);
+    assert.ok(String(res.body.reason ?? res.body.error ?? '').length > 0);
   });
 
   // ── 前端：按钮与确认层 ───────────────────────────────────────────────
@@ -327,9 +329,6 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
     const fn = html.slice(html.indexOf('function pendingActions'));
     const slice = fn.slice(0, fn.indexOf('function draftKindLabel'));
     // 不许有「disabled = true」这种前端预判 —— 那是第二份判定。
-    assert.ok(
-      !slice.includes('disabled'),
-      '前端不许按状态灰掉按钮（服务端才是门）',
-    );
+    assert.ok(!slice.includes('disabled'), '前端不许按状态灰掉按钮（服务端才是门）');
   });
 });

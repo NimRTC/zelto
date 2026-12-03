@@ -22,6 +22,7 @@ import type { PolicyConfig } from '../../core/policy/types.js';
 import { parsePolicyYaml, stripSurroundingQuotes } from '../../core/policy/yaml.js';
 import type { ExecutorAdapter, WriteGuardKind } from '../../core/ports/executor.js';
 import type { LlmAdapter } from '../../core/ports/llm.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import type { SpecIntegrity } from '../../core/sched/audit.js';
 import { listFilesUnder } from '../../core/sched/audit.js';
 import { checkSliceId, SliceStore } from '../../core/slice/store.js';
@@ -692,7 +693,7 @@ export async function ensureWorktree(
   // 基点错到主干，agent 会在错误的基础上重写代码。
   const base = resolveSliceBaseCommit(id, slice.baseCommit, {
     override: options.baseCommitOverride ?? null,
-    repoRoot: process.cwd(),
+    repoRoot: resolveRepoRoot(),
     specPath: slice.spec.path,
     versionContext: inVersionContext(),
   });
@@ -785,7 +786,7 @@ export function verifyWorktreeSpecSync(
   specPath: string,
   frozenHash: string | null,
 ): { ok: boolean; worktreeHash: string | null; reason: string } {
-  const sourcePath = join(process.cwd(), specPath);
+  const sourcePath = join(resolveRepoRoot(), specPath);
   const destPath = join(worktreePath, specPath);
 
   if (!existsSync(sourcePath)) {

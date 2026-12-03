@@ -4,11 +4,11 @@
 // 在工具仓库里跑 `zelto hook --install`，钩子应该装到配置里的
 // targetProject（真正被 zelto 管着的那个仓库）里去，而不是装进工具仓库。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import {
   isManagedProject,
   isZeltoToolCheckout,

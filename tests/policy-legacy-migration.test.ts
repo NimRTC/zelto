@@ -20,18 +20,17 @@
 //  4. 老策略内嵌的 `anchors:` 段 → 锚点搬进 policy/lock.json，
 //     且 `policy validate` 不再因这个未知顶层键判红（只报警告）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { evaluatePolicy } from '../src/core/policy/engine.js';
+import { readPolicyLock } from '../src/core/policy/lock.js';
+import { validatePolicyYaml } from '../src/core/policy/validator.js';
+import { parsePolicyYaml } from '../src/core/policy/yaml.js';
 import { initializeProject } from '../src/core/project/initializer.js';
 import { scanProject } from '../src/core/project/scanner.js';
-import { parsePolicyYaml } from '../src/core/policy/yaml.js';
-import { evaluatePolicy } from '../src/core/policy/engine.js';
-import { validatePolicyYaml } from '../src/core/policy/validator.js';
-import { readPolicyLock } from '../src/core/policy/lock.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-legacy-migration-${Date.now()}`);
 
@@ -107,7 +106,10 @@ describe('ADR-040 · 老版本生成物的接管迁移', () => {
     await mkdir(join(dir, 'policy'), { recursive: true });
     await writeFile(join(dir, 'policy', 'policy.yaml'), legacyPolicyYaml('demo'), 'utf-8');
 
-    const result = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(result.updated.includes('policy/policy.yaml'), '老版本生成的策略应被重建');
     assert.equal(result.migrated.length, 1, '迁移要被记下来');
@@ -140,7 +142,10 @@ describe('ADR-040 · 老版本生成物的接管迁移', () => {
     ].join('\n');
     await writeFile(join(dir, 'policy', 'policy.yaml'), original, 'utf-8');
 
-    const result = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(!result.updated.includes('policy/policy.yaml'), '含人工规则的策略不能被覆盖');
     assert.ok(
@@ -158,7 +163,10 @@ describe('ADR-040 · 老版本生成物的接管迁移', () => {
     await mkdir(join(dir, '.zelto'), { recursive: true });
     await writeFile(join(dir, '.zelto', 'config.yaml'), legacyConfigYaml('demo'), 'utf-8');
 
-    const result = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(result.updated.includes('.zelto/config.yaml'), '通用默认门禁的老配置应被重建');
     const content = await readFile(join(dir, '.zelto', 'config.yaml'), 'utf-8');
@@ -176,7 +184,10 @@ describe('ADR-040 · 老版本生成物的接管迁移', () => {
     );
     await writeFile(join(dir, '.zelto', 'config.yaml'), original, 'utf-8');
 
-    const result = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(!result.updated.includes('.zelto/config.yaml'), '自定义门禁的老配置不能被覆盖');
     const after = await readFile(join(dir, '.zelto', 'config.yaml'), 'utf-8');
@@ -237,7 +248,10 @@ describe('ADR-040 · 老版本生成物的接管迁移', () => {
     await mkdir(join(dir, 'policy'), { recursive: true });
 
     // 当前版本生成（有标记行），人后来加了一条规则
-    const first = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const first = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
     assert.ok(first.created.includes('policy/policy.yaml'), '首次接管应生成策略');
 
     const path = join(dir, 'policy', 'policy.yaml');
@@ -256,7 +270,10 @@ describe('ADR-040 · 老版本生成物的接管迁移', () => {
     );
     await writeFile(path, original, 'utf-8');
 
-    const second = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const second = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(
       !second.updated.includes('policy/policy.yaml'),

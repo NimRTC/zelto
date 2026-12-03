@@ -5,12 +5,12 @@
  * 调用方只看到退出码 1，不知道是「不是 git 仓库」还是「没有变更」。
  */
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import '../src/cli/commands/index.js';
-import { commands } from '../src/cli/commands/shared.js';
 import { runPatchContent } from '../src/cli/commands/patch-content.js';
+import { commands } from '../src/cli/commands/shared.js';
 
 describe('patch-content fail-closed', () => {
   it('--help 只打印用法，退出 0', async () => {

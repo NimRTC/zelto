@@ -43,14 +43,13 @@
 //
 // C3：判定仍是确定性的 —— 只读文件与 git，不调模型、不触网。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { collectVersionTodos } from '../src/core/pending/slice-state.js';
+import { describe, it } from 'node:test';
 import { resolveEffectiveTargetFor } from '../src/core/pending/merge-candidates.js';
+import { collectVersionTodos } from '../src/core/pending/slice-state.js';
 import type { VersionPlan } from '../src/core/version/types.js';
 
 /** 一份版本计划（字段齐 —— `VersionPlan` 要求 status 与时间戳）。 */
@@ -308,11 +307,7 @@ describe('落点解析（已交付的版本落点是主干，不是版本分支�
     ]);
     try {
       const target = resolveEffectiveTargetFor(sourceFor(root, versionsDir), 'a');
-      assert.equal(
-        target.eventLabel,
-        'version/v1',
-        '事件比对该按版本分支标签，不是落点',
-      );
+      assert.equal(target.eventLabel, 'version/v1', '事件比对该按版本分支标签，不是落点');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -1,10 +1,10 @@
 // Tests for VersionStore — file-based version plan persistence
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { VersionStore } from '../src/core/version/store.js';
 import type { VersionPlan } from '../src/core/version/types.js';
@@ -22,7 +22,14 @@ function makeSamplePlan(id: string): VersionPlan {
         dependsOn: [],
         description: 'Core features',
         slices: [
-          { id: 'v1-core', module: 'Core', title: 'Core module', writes: ['src/core/**'], specPath: 'specs/slices/v1-core.md', state: 'draft' },
+          {
+            id: 'v1-core',
+            module: 'Core',
+            title: 'Core module',
+            writes: ['src/core/**'],
+            specPath: 'specs/slices/v1-core.md',
+            state: 'draft',
+          },
         ],
         integrationTestDir: 'tests/acceptance/v1/',
         status: 'planned',
@@ -32,7 +39,14 @@ function makeSamplePlan(id: string): VersionPlan {
         dependsOn: ['v1'],
         description: 'Extended features',
         slices: [
-          { id: 'v2-ext', module: 'Ext', title: 'Ext module', writes: ['src/ext/**'], specPath: 'specs/slices/v2-ext.md', state: 'draft' },
+          {
+            id: 'v2-ext',
+            module: 'Ext',
+            title: 'Ext module',
+            writes: ['src/ext/**'],
+            specPath: 'specs/slices/v2-ext.md',
+            state: 'draft',
+          },
         ],
         integrationTestDir: 'tests/acceptance/v2/',
         status: 'planned',

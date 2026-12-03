@@ -11,12 +11,12 @@
 //   3. zelto 自己写进 worktree 的文件（规格副本、钩子设置）不算 agent 越界
 //   4. 判定与审计结论都落成 append-only 事件，预约用完就释放
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const BASE_DIR = join(tmpdir(), `zelto-acceptance-runtime-guard-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -46,8 +46,12 @@ function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; cod
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
@@ -223,14 +227,27 @@ describe('acceptance: runtime-guard', { concurrency: false }, () => {
   });
 
   it('the runtime guard enforces the write-set at run time', async () => {
-    const created = await zelto('create', SLICE_ID, '--title', 'Runtime Guard Test', '--writes', 'src/core/**', '--requirement', 'REQ-1: 运行期写集守卫要拦住越界写入');
+    const created = await zelto(
+      'create',
+      SLICE_ID,
+      '--title',
+      'Runtime Guard Test',
+      '--writes',
+      'src/core/**',
+      '--requirement',
+      'REQ-1: 运行期写集守卫要拦住越界写入',
+    );
     assert.equal(created.code, 0, `create should exit 0: ${created.stderr}`);
 
     const frozen = await zelto('freeze', SLICE_ID);
     assert.equal(frozen.code, 0, `freeze should exit 0: ${frozen.stderr}`);
 
     const run = await zelto('run', SLICE_ID, '--agent', AGENT_COMMAND);
-    assert.equal(run.code, 1, `run should exit 1 (write-set violation): ${run.stdout}\n${run.stderr}`);
+    assert.equal(
+      run.code,
+      1,
+      `run should exit 1 (write-set violation): ${run.stdout}\n${run.stderr}`,
+    );
 
     // 1. hook 的判定：写集内放行、写集外拦下
     //

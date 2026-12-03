@@ -20,12 +20,12 @@
 //
 // 这一组用例守的是判据本身（纯 git 调用，不触网、不调模型 —— C3）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { isSubmoduleOnlyDirty } from '../src/core/sched/audit.js';
 
@@ -85,7 +85,10 @@ describe('D-52 submodule 只有 -dirty 标记', () => {
       git(['add', '.'], root);
       git(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init'], root);
       git(['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'vendor/sub'], root);
-      git(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'add submodule'], root);
+      git(
+        ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'add submodule'],
+        root,
+      );
 
       // 在 submodule 内部制造一处未提交改动（指针不变，只有 -dirty）
       writeFileSync(join(root, 'vendor', 'sub', 'a.txt'), 'dirty\n', 'utf-8');
@@ -114,11 +117,7 @@ describe('D-52 submodule 只有 -dirty 标记', () => {
       git(['-C', 'vendor/sub', 'fetch', '-q', 'origin'], root);
       git(['-C', 'vendor/sub', 'checkout', '-q', 'FETCH_HEAD'], root);
 
-      assert.equal(
-        isSubmoduleOnlyDirty(root, 'vendor/sub'),
-        false,
-        '指针变了 → 算脏（必须拦住）',
-      );
+      assert.equal(isSubmoduleOnlyDirty(root, 'vendor/sub'), false, '指针变了 → 算脏（必须拦住）');
     } finally {
       rmSync(base, { recursive: true, force: true, maxRetries: 3 });
     }

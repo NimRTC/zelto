@@ -175,11 +175,7 @@ test('依赖一致时 node scripts/version-check.mjs 退出 0 且无错误输出
   const res = runVersionCheck();
   assert.equal(res.error, undefined, `脚本启动失败：${res.error}`);
   assert.equal(res.signal, null, `进程被信号终止：${res.signal}`);
-  assert.equal(
-    res.status,
-    0,
-    `一致时应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`,
-  );
+  assert.equal(res.status, 0, `一致时应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
   assert.equal(res.stderr, '', '一致时不得有错误输出');
 });
 
@@ -191,11 +187,7 @@ test('依赖漂移（版本范围变了）时脚本非零退出且报错点明�
     const target = Object.keys(pkg.dependencies)[0];
     const original = pkg.dependencies[target];
     const drifted = { ...pkg, dependencies: { ...pkg.dependencies, [target]: '^0.0.1' } };
-    writeFileSync(
-      join(sandbox, 'package.json'),
-      JSON.stringify(drifted, null, 2) + '\n',
-      'utf-8',
-    );
+    writeFileSync(join(sandbox, 'package.json'), `${JSON.stringify(drifted, null, 2)}\n`, 'utf-8');
 
     let res = runVersionCheck(sandbox, join(sandbox, 'scripts', 'version-check.mjs'));
     const output = (res.stdout ?? '') + (res.stderr ?? '');
@@ -216,17 +208,9 @@ test('依赖漂移（版本范围变了）时脚本非零退出且报错点明�
     );
 
     // 恢复一致 → 退出 0
-    writeFileSync(
-      join(sandbox, 'package.json'),
-      JSON.stringify(pkg, null, 2) + '\n',
-      'utf-8',
-    );
+    writeFileSync(join(sandbox, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
     res = runVersionCheck(sandbox, join(sandbox, 'scripts', 'version-check.mjs'));
-    assert.equal(
-      res.status,
-      0,
-      `恢复后应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`,
-    );
+    assert.equal(res.status, 0, `恢复后应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
@@ -240,11 +224,7 @@ test('package.json 多出一条锁文件里没有的依赖时非零退出并点�
       ...pkg,
       dependencies: { ...pkg.dependencies, 'zelto-fake-dep': '^1.0.0' },
     };
-    writeFileSync(
-      join(sandbox, 'package.json'),
-      JSON.stringify(drifted, null, 2) + '\n',
-      'utf-8',
-    );
+    writeFileSync(join(sandbox, 'package.json'), `${JSON.stringify(drifted, null, 2)}\n`, 'utf-8');
     const res = runVersionCheck(sandbox, join(sandbox, 'scripts', 'version-check.mjs'));
     const output = (res.stdout ?? '') + (res.stderr ?? '');
     assert.notEqual(res.status, 0, `应非零退出，实际 ${res.status}：\n${output}`);
@@ -263,11 +243,11 @@ test('沙箱里出现 package-lock.json 时非零退出（反向断言：不再�
     // 造一个「看起来对」的假 npm 锁文件 —— 正是这次的失败模式
     writeFileSync(
       join(sandbox, 'package-lock.json'),
-      JSON.stringify(
+      `${JSON.stringify(
         { name: 'zelto', version: '0.7.1', lockfileVersion: 3, packages: {} },
         null,
         2,
-      ) + '\n',
+      )}\n`,
       'utf-8',
     );
     const res = runVersionCheck(sandbox, join(sandbox, 'scripts', 'version-check.mjs'));
@@ -291,18 +271,9 @@ test('prepublishOnly 保留了「清理 + 构建 + 全量测试」，版本校�
   const prepublish = pkg.scripts.prepublishOnly;
   assert.ok(typeof prepublish === 'string' && prepublish.length > 0, '缺 prepublishOnly');
   // 闸门只能加，不能换小 —— 三步一步都不能少
-  assert.ok(
-    prepublish.includes('pnpm clean'),
-    `prepublishOnly 必须先清理，实际：${prepublish}`,
-  );
-  assert.ok(
-    prepublish.includes('pnpm build'),
-    `prepublishOnly 必须构建，实际：${prepublish}`,
-  );
-  assert.ok(
-    prepublish.includes('pnpm test'),
-    `prepublishOnly 必须跑全量测试，实际：${prepublish}`,
-  );
+  assert.ok(prepublish.includes('pnpm clean'), `prepublishOnly 必须先清理，实际：${prepublish}`);
+  assert.ok(prepublish.includes('pnpm build'), `prepublishOnly 必须构建，实际：${prepublish}`);
+  assert.ok(prepublish.includes('pnpm test'), `prepublishOnly 必须跑全量测试，实际：${prepublish}`);
   // 版本校验在最后 —— 这样失败时其它检查都已经过了，
   // 人看到的是「前面都绿了，卡在版本一致性」
   assert.ok(
@@ -318,7 +289,9 @@ test('prepublishOnly 保留了「清理 + 构建 + 全量测试」，版本校�
 test('校验脚本只读：连续运行两次，package.json 与 pnpm-lock.yaml 哈希不变', () => {
   const targets = ['package.json', 'pnpm-lock.yaml'];
   const sha = (rel) =>
-    createHash('sha256').update(readFileSync(join(ROOT, rel))).digest('hex');
+    createHash('sha256')
+      .update(readFileSync(join(ROOT, rel)))
+      .digest('hex');
   const before = targets.map(sha);
 
   const first = runVersionCheck();

@@ -15,13 +15,13 @@
  * 这些用例跑真实 CLI 进程（dist/cli/index.js），所以必须先 `npm run build`。
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-write-set-recovery-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -34,8 +34,12 @@ function runCli(...args: string[]): Promise<{ stdout: string; stderr: string; co
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr += d; });
+    child.stdout.on('data', (d) => {
+      stdout += d;
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d;
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? -1 }));
     child.on('error', reject);
   });
@@ -82,7 +86,7 @@ const SPEC = [
 /** 越界 agent：写集内的文件 + 写集外的文件 */
 const MOCK_AGENT = [
   "const fs = require('fs');",
-  "const path = process.env.ZELTO_WORKTREE || process.cwd();",
+  'const path = process.env.ZELTO_WORKTREE || process.cwd();',
   "fs.writeFileSync(path + '/src/util.js', 'export function sub(a,b){return a-b}\\n');",
   "fs.writeFileSync(path + '/src/evil.js', '// 越界写入\\n');",
   "console.log('mock agent done');",
@@ -214,11 +218,7 @@ describe('acceptance: 写集越界后的恢复', { concurrency: false }, () => {
       `progress 应当列出 agent 真正改的写集内文件，实际是 ${JSON.stringify(progress.changedFiles)}`,
     );
     // 越界文件要单列 —— 「做成了什么」与「什么把这一轮废了」不能混
-    assert.deepEqual(
-      progress.outOfWriteSetFiles,
-      ['src/evil.js'],
-      '越界文件应当单列出来',
-    );
+    assert.deepEqual(progress.outOfWriteSetFiles, ['src/evil.js'], '越界文件应当单列出来');
     // zelto 自己写进 worktree 的文件（规格副本、bundle）不算 agent 的成果
     assert.ok(
       !progress.changedFiles.some((f) => f.includes('offender-bundle')),
@@ -229,11 +229,7 @@ describe('acceptance: 写集越界后的恢复', { concurrency: false }, () => {
   it('越界时终端输出里也说清「做成了什么」', async () => {
     // 用**第一轮**的输出 —— 第二轮不会再越界（`src/evil.js` 已是预置脏）。
     assert.match(firstRunOutput, /写集越界/);
-    assert.match(
-      firstRunOutput,
-      /进展|做成了什么/,
-      '输出里应当有「这一轮做成了什么」',
-    );
+    assert.match(firstRunOutput, /进展|做成了什么/, '输出里应当有「这一轮做成了什么」');
     assert.match(
       firstRunOutput,
       /src\/util\.js/,
@@ -242,7 +238,14 @@ describe('acceptance: 写集越界后的恢复', { concurrency: false }, () => {
   });
 
   it('扩写集后重跑能走完门禁并发签字请求', async () => {
-    const setResult = await runCli('set', 'offender', '--field', 'writes', '--value', 'src/util.js,src/evil.js');
+    const setResult = await runCli(
+      'set',
+      'offender',
+      '--field',
+      'writes',
+      '--value',
+      'src/util.js,src/evil.js',
+    );
     assert.equal(setResult.code, 0, `set writes failed: ${setResult.stderr}`);
 
     const runResult = await runCli('run', 'offender');

@@ -10,8 +10,9 @@
 //   - 块内的 `#` 不是注释
 //   - 块之后的键不受影响（游标推进正确）
 //   - 单行写法不受影响（回归）
-import { describe, it } from 'node:test';
+
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { parseConfigYaml } from '../src/cli/commands/shared.js';
 
 describe('parseConfigYaml — 块标量（folded `>`）', () => {

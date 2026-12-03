@@ -15,9 +15,9 @@
 //   2. `supervisor-entry.ts` 在正常收尾后**强制退出**，不依赖事件循环；
 //   3. 异常路径同样直接退出 —— 报错也不许挂在进程表上。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
 
 function read(rel: string): string {
   return readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf-8');

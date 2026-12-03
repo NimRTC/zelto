@@ -13,14 +13,23 @@
 //   - 该有的边**必须**有（不漏）
 //   - 不该有的边**必须**没有（不猜）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { scanArchitecture, resolveJavaImport, resolveRustImport, parseGoFileConstraints } from '../src/core/arch/scan.js';
-import { parseImports, detectLang, isVerifiableLang, classifyLangCategory } from '../src/core/arch/imports.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import {
+  classifyLangCategory,
+  detectLang,
+  isVerifiableLang,
+  parseImports,
+} from '../src/core/arch/imports.js';
+import {
+  parseGoFileConstraints,
+  resolveJavaImport,
+  resolveRustImport,
+  scanArchitecture,
+} from '../src/core/arch/scan.js';
 import { isTestFile } from '../src/core/arch/test-files.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
@@ -42,10 +51,22 @@ describe('D-75：Java / Kotlin 的 import 解析', () => {
     const refs = parseImports(source, 'java');
     const specs = refs.map((r) => r.specifier);
 
-    assert.ok(specs.includes('com.example.core.Registry'), `普通 import 没解析出来：${specs.join(', ')}`);
-    assert.ok(specs.includes('com.example.core.Utils.helper'), `静态 import 没解析出来：${specs.join(', ')}`);
-    assert.ok(specs.includes('com.example.core.spi.*'), `通配符 import 没解析出来：${specs.join(', ')}`);
-    assert.ok(specs.includes('com.example.core.Engine'), `别名 import 没解析出来：${specs.join(', ')}`);
+    assert.ok(
+      specs.includes('com.example.core.Registry'),
+      `普通 import 没解析出来：${specs.join(', ')}`,
+    );
+    assert.ok(
+      specs.includes('com.example.core.Utils.helper'),
+      `静态 import 没解析出来：${specs.join(', ')}`,
+    );
+    assert.ok(
+      specs.includes('com.example.core.spi.*'),
+      `通配符 import 没解析出来：${specs.join(', ')}`,
+    );
+    assert.ok(
+      specs.includes('com.example.core.Engine'),
+      `别名 import 没解析出来：${specs.join(', ')}`,
+    );
   });
 
   it('别名不是路径的一部分（import a.b.C as D → 依赖是 a.b.C）', () => {
@@ -91,8 +112,14 @@ describe('D-75：Java / Kotlin 的 import 解析', () => {
       'src/main/java/com/example/core/Registry.java',
       'src/main/kotlin/com/example/core/Engine.kt',
     ]);
-    assert.equal(resolveJavaImport('com.example.core.Registry', fileSet), 'src/main/java/com/example/core/Registry.java');
-    assert.equal(resolveJavaImport('com.example.core.Engine', fileSet), 'src/main/kotlin/com/example/core/Engine.kt');
+    assert.equal(
+      resolveJavaImport('com.example.core.Registry', fileSet),
+      'src/main/java/com/example/core/Registry.java',
+    );
+    assert.equal(
+      resolveJavaImport('com.example.core.Engine', fileSet),
+      'src/main/kotlin/com/example/core/Engine.kt',
+    );
   });
 
   it('通配符 import 解析不到具体类 → 漏边而不是猜错边', () => {
@@ -160,7 +187,10 @@ describe('D-75：Java 的跨模块依赖边', () => {
 
   it('Kotlin 布局（src/<pkg>/<Class>.kt）也能解析', () => {
     const fileSet = new Set(['src/com/example/core/Engine.kt']);
-    assert.equal(resolveJavaImport('com.example.core.Engine', fileSet), 'src/com/example/core/Engine.kt');
+    assert.equal(
+      resolveJavaImport('com.example.core.Engine', fileSet),
+      'src/com/example/core/Engine.kt',
+    );
   });
 });
 
@@ -194,8 +224,18 @@ describe('D-76：Go 的平台专属文件不误报环', () => {
   const TEST_DIR = join(tmpdir(), `zelto-go-platform-${Date.now()}`);
 
   const MODULES: ModuleSpec[] = [
-    { name: 'internal/core', description: '', filePatterns: ['internal/core/**'], dependencies: [] },
-    { name: 'internal/platform', description: '', filePatterns: ['internal/platform/**'], dependencies: [] },
+    {
+      name: 'internal/core',
+      description: '',
+      filePatterns: ['internal/core/**'],
+      dependencies: [],
+    },
+    {
+      name: 'internal/platform',
+      description: '',
+      filePatterns: ['internal/platform/**'],
+      dependencies: [],
+    },
   ];
 
   async function write(rel: string, content: string): Promise<void> {
@@ -216,14 +256,8 @@ describe('D-76：Go 的平台专属文件不误报环', () => {
       'internal/core/registry_windows.go',
       'package core\n\nimport "example.com/demo/internal/platform"\n\nfunc F() { platform.Windows() }\n',
     );
-    await write(
-      'internal/platform/platform_linux.go',
-      'package platform\n\nfunc Linux() {}\n',
-    );
-    await write(
-      'internal/platform/platform_windows.go',
-      'package platform\n\nfunc Windows() {}\n',
-    );
+    await write('internal/platform/platform_linux.go', 'package platform\n\nfunc Linux() {}\n');
+    await write('internal/platform/platform_windows.go', 'package platform\n\nfunc Windows() {}\n');
   });
 
   after(async () => {
@@ -233,7 +267,10 @@ describe('D-76：Go 的平台专属文件不误报环', () => {
   it('平台专属文件产生的边被标成「条件边」', () => {
     const scan = scanArchitecture(TEST_DIR, MODULES);
     const edge = scan.edges.find((e) => e.from === 'internal/core' && e.to === 'internal/platform');
-    assert.ok(edge, `应产生 internal/core → internal/platform 的边，实际：${JSON.stringify(scan.edges)}`);
+    assert.ok(
+      edge,
+      `应产生 internal/core → internal/platform 的边，实际：${JSON.stringify(scan.edges)}`,
+    );
     assert.equal(edge.conditionalOnly, true, '平台专属文件产生的边应标成条件边');
     assert.ok(
       (edge.conditions ?? []).some((c) => c.includes('linux') || c.includes('windows')),
@@ -246,84 +283,40 @@ describe('D-76：Go 的平台专属文件不误报环', () => {
 
 describe('D-77：Rust 的 super:: / self:: 层级解析', () => {
   it('self::sibling → 当前模块目录下的 sibling', () => {
-    const fileSet = new Set([
-      'src/foo/mod.rs',
-      'src/foo/bar.rs',
-    ]);
-    assert.equal(
-      resolveRustImport('self::bar', fileSet, '', 'src/foo/mod.rs'),
-      'src/foo/bar.rs',
-    );
+    const fileSet = new Set(['src/foo/mod.rs', 'src/foo/bar.rs']);
+    assert.equal(resolveRustImport('self::bar', fileSet, '', 'src/foo/mod.rs'), 'src/foo/bar.rs');
   });
 
   it('super::parent → 上一级模块', () => {
-    const fileSet = new Set([
-      'src/foo/mod.rs',
-      'src/foo/bar.rs',
-      'src/foo/baz.rs',
-    ]);
+    const fileSet = new Set(['src/foo/mod.rs', 'src/foo/bar.rs', 'src/foo/baz.rs']);
     // `src/foo/bar.rs` 是模块 `foo::bar` → 上一级是 `foo` → `src/foo/baz.rs`
-    assert.equal(
-      resolveRustImport('super::baz', fileSet, '', 'src/foo/bar.rs'),
-      'src/foo/baz.rs',
-    );
+    assert.equal(resolveRustImport('super::baz', fileSet, '', 'src/foo/bar.rs'), 'src/foo/baz.rs');
   });
 
   it('super::super::x → 上跳两级', () => {
-    const fileSet = new Set([
-      'src/a/b/mod.rs',
-      'src/a/b/c.rs',
-      'src/a/x.rs',
-    ]);
+    const fileSet = new Set(['src/a/b/mod.rs', 'src/a/b/c.rs', 'src/a/x.rs']);
     // `src/a/b/c.rs` 是模块 `a::b::c` → super → `a::b` → super → `a` → `src/a/x.rs`
-    assert.equal(
-      resolveRustImport('super::super::x', fileSet, '', 'src/a/b/c.rs'),
-      'src/a/x.rs',
-    );
+    assert.equal(resolveRustImport('super::super::x', fileSet, '', 'src/a/b/c.rs'), 'src/a/x.rs');
   });
 
   it('foo.rs + foo/ 两种布局都认（同一模块的两种摆法）', () => {
     // 布局 A：`src/foo.rs` 是模块 foo，其子模块在 `src/foo/` 下
-    const fileSetA = new Set([
-      'src/foo.rs',
-      'src/foo/bar.rs',
-    ]);
-    assert.equal(
-      resolveRustImport('self::bar', fileSetA, '', 'src/foo.rs'),
-      'src/foo/bar.rs',
-    );
+    const fileSetA = new Set(['src/foo.rs', 'src/foo/bar.rs']);
+    assert.equal(resolveRustImport('self::bar', fileSetA, '', 'src/foo.rs'), 'src/foo/bar.rs');
 
     // 布局 B：`src/foo/mod.rs` 是模块 foo
-    const fileSetB = new Set([
-      'src/foo/mod.rs',
-      'src/foo/bar.rs',
-    ]);
-    assert.equal(
-      resolveRustImport('self::bar', fileSetB, '', 'src/foo/mod.rs'),
-      'src/foo/bar.rs',
-    );
+    const fileSetB = new Set(['src/foo/mod.rs', 'src/foo/bar.rs']);
+    assert.equal(resolveRustImport('self::bar', fileSetB, '', 'src/foo/mod.rs'), 'src/foo/bar.rs');
   });
 
   it('模块目录形式（self::x 指向 x/mod.rs）', () => {
-    const fileSet = new Set([
-      'src/foo/mod.rs',
-      'src/foo/x/mod.rs',
-    ]);
-    assert.equal(
-      resolveRustImport('self::x', fileSet, '', 'src/foo/mod.rs'),
-      'src/foo/x/mod.rs',
-    );
+    const fileSet = new Set(['src/foo/mod.rs', 'src/foo/x/mod.rs']);
+    assert.equal(resolveRustImport('self::x', fileSet, '', 'src/foo/mod.rs'), 'src/foo/x/mod.rs');
   });
 
   it('super:: 从 mod.rs 出发 → 上一级目录', () => {
-    const fileSet = new Set([
-      'src/foo/mod.rs',
-      'src/baz.rs',
-    ]);
-    assert.equal(
-      resolveRustImport('super::baz', fileSet, '', 'src/foo/mod.rs'),
-      'src/baz.rs',
-    );
+    const fileSet = new Set(['src/foo/mod.rs', 'src/baz.rs']);
+    assert.equal(resolveRustImport('super::baz', fileSet, '', 'src/foo/mod.rs'), 'src/baz.rs');
   });
 
   it('判不准时返回 null（漏边，不猜）', () => {
@@ -339,7 +332,12 @@ describe('D-77：Rust 的 super:: / self:: 产生跨模块边', () => {
 
   const MODULES: ModuleSpec[] = [
     { name: 'src/core', description: '', filePatterns: ['src/core/**'], dependencies: [] },
-    { name: 'src/engine', description: '', filePatterns: ['src/engine/**'], dependencies: ['src/core'] },
+    {
+      name: 'src/engine',
+      description: '',
+      filePatterns: ['src/engine/**'],
+      dependencies: ['src/core'],
+    },
   ];
 
   async function write(rel: string, content: string): Promise<void> {

@@ -1,18 +1,20 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import type { SliceData } from '../src/core/slice/store.js';
-import type { VersionPlan } from '../src/core/version/types.js';
-import type { RequirementSummary } from '../src/core/requirements/types.js';
+import { describe, it } from 'node:test';
 import type { DesignSummary } from '../src/core/design/types.js';
 import type { EventEnvelope } from '../src/core/events/stream.js';
 import { analyzeReport } from '../src/core/report/report-analyzer.js';
+import type { RequirementSummary } from '../src/core/requirements/types.js';
+import type { SliceData } from '../src/core/slice/store.js';
+import type { VersionPlan } from '../src/core/version/types.js';
 
-function makeSlice(overrides: Partial<Omit<SliceData, 'state'>> & { id: string; state: SliceData['state'] }): SliceData {
+function makeSlice(
+  overrides: Partial<Omit<SliceData, 'state'>> & { id: string; state: SliceData['state'] },
+): SliceData {
   const now = new Date().toISOString();
   return {
     title: 'test-slice',
     spec: { path: `specs/slices/${overrides.id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${overrides.id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${overrides.id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -110,8 +112,8 @@ describe('analyzeReport', () => {
       assert.equal(result.versions[0].version, 'v1.0');
       assert.equal(result.versions[0].totalSlices, 2);
       assert.equal(result.versions[0].completedSlices, 1); // s1 completed, s2 running
-      assert.equal(result.versions[0].sliceStates['s1'], 'completed');
-      assert.equal(result.versions[0].sliceStates['s2'], 'running');
+      assert.equal(result.versions[0].sliceStates.s1, 'completed');
+      assert.equal(result.versions[0].sliceStates.s2, 'running');
     });
 
     it('handles abandoned slices as completed for progress', async () => {
@@ -177,7 +179,7 @@ describe('analyzeReport', () => {
       assert.equal(result.versions.length, 1);
       assert.equal(result.versions[0].totalSlices, 1);
       assert.equal(result.versions[0].completedSlices, 0);
-      assert.equal(result.versions[0].sliceStates['s1'], '—');
+      assert.equal(result.versions[0].sliceStates.s1, '—');
     });
 
     it('aggregates versions across multiple plans', async () => {
@@ -239,13 +241,14 @@ describe('analyzeReport', () => {
   describe('gate stats', () => {
     it('counts passed and failed gate results from events', async () => {
       const events = new Map<string, EventEnvelope[]>([
-        ['s1', [
-          makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: true } }),
-          makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: false } }),
-        ]],
-        ['s2', [
-          makeEvent({ type: 'gate.result', slice: 's2', payload: { passed: true } }),
-        ]],
+        [
+          's1',
+          [
+            makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: true } }),
+            makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: false } }),
+          ],
+        ],
+        ['s2', [makeEvent({ type: 'gate.result', slice: 's2', payload: { passed: true } })]],
       ]);
 
       const result = await analyzeReport([], [], [], [], events);
@@ -271,14 +274,20 @@ describe('analyzeReport', () => {
   describe('event stats', () => {
     it('counts events by type', async () => {
       const events = new Map<string, EventEnvelope[]>([
-        ['s1', [
-          makeEvent({ type: 'slice.state.changed', slice: 's1' }),
-          makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: true } }),
-        ]],
-        ['s2', [
-          makeEvent({ type: 'slice.state.changed', slice: 's2' }),
-          makeEvent({ type: 'slice.state.changed', slice: 's2' }),
-        ]],
+        [
+          's1',
+          [
+            makeEvent({ type: 'slice.state.changed', slice: 's1' }),
+            makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: true } }),
+          ],
+        ],
+        [
+          's2',
+          [
+            makeEvent({ type: 'slice.state.changed', slice: 's2' }),
+            makeEvent({ type: 'slice.state.changed', slice: 's2' }),
+          ],
+        ],
       ]);
 
       const result = await analyzeReport([], [], [], [], events);
@@ -289,11 +298,19 @@ describe('analyzeReport', () => {
 
     it('returns recent events sorted by timestamp descending', async () => {
       const events = new Map<string, EventEnvelope[]>([
-        ['s1', [
-          makeEvent({ type: 'slice.state.changed', slice: 's1', ts: '2024-01-01T00:00:00.000Z' }),
-          makeEvent({ type: 'gate.result', slice: 's1', ts: '2024-01-03T00:00:00.000Z', payload: { passed: true } }),
-          makeEvent({ type: 'run.started', slice: 's1', ts: '2024-01-02T00:00:00.000Z' }),
-        ]],
+        [
+          's1',
+          [
+            makeEvent({ type: 'slice.state.changed', slice: 's1', ts: '2024-01-01T00:00:00.000Z' }),
+            makeEvent({
+              type: 'gate.result',
+              slice: 's1',
+              ts: '2024-01-03T00:00:00.000Z',
+              payload: { passed: true },
+            }),
+            makeEvent({ type: 'run.started', slice: 's1', ts: '2024-01-02T00:00:00.000Z' }),
+          ],
+        ],
       ]);
 
       const result = await analyzeReport([], [], [], [], events);
@@ -307,7 +324,11 @@ describe('analyzeReport', () => {
   describe('anomalous slices', () => {
     it('detects slices with drift', async () => {
       const slices: SliceData[] = [
-        makeSlice({ id: 's1', state: 'running', drift: { detected: true, reason: 'spec changed', at: new Date().toISOString() } }),
+        makeSlice({
+          id: 's1',
+          state: 'running',
+          drift: { detected: true, reason: 'spec changed', at: new Date().toISOString() },
+        }),
       ];
 
       const result = await analyzeReport(slices, [], [], [], new Map());
@@ -318,7 +339,11 @@ describe('analyzeReport', () => {
 
     it('detects stalled slices', async () => {
       const slices: SliceData[] = [
-        makeSlice({ id: 's1', state: 'running', stall: { class: 'context_exhaustion', autoResolved: 0, gateRetries: 0 } }),
+        makeSlice({
+          id: 's1',
+          state: 'running',
+          stall: { class: 'context_exhaustion', autoResolved: 0, gateRetries: 0 },
+        }),
       ];
 
       const result = await analyzeReport(slices, [], [], [], new Map());
@@ -328,9 +353,7 @@ describe('analyzeReport', () => {
 
     it('detects frozen slices older than 24h', async () => {
       const oldDate = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
-      const slices: SliceData[] = [
-        makeSlice({ id: 's1', state: 'frozen', updatedAt: oldDate }),
-      ];
+      const slices: SliceData[] = [makeSlice({ id: 's1', state: 'frozen', updatedAt: oldDate })];
 
       const result = await analyzeReport(slices, [], [], [], new Map());
       assert.equal(result.anomalies.length, 1);
@@ -339,9 +362,7 @@ describe('analyzeReport', () => {
 
     it('does not flag recent frozen slices', async () => {
       const freshDate = new Date().toISOString();
-      const slices: SliceData[] = [
-        makeSlice({ id: 's1', state: 'frozen', updatedAt: freshDate }),
-      ];
+      const slices: SliceData[] = [makeSlice({ id: 's1', state: 'frozen', updatedAt: freshDate })];
 
       const result = await analyzeReport(slices, [], [], [], new Map());
       assert.equal(result.anomalies.length, 0);
@@ -349,15 +370,16 @@ describe('analyzeReport', () => {
 
     it('reports last event type for anomalous slices', async () => {
       const oldDate = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
-      const slices: SliceData[] = [
-        makeSlice({ id: 's1', state: 'frozen', updatedAt: oldDate }),
-      ];
+      const slices: SliceData[] = [makeSlice({ id: 's1', state: 'frozen', updatedAt: oldDate })];
 
       const events = new Map<string, EventEnvelope[]>([
-        ['s1', [
-          makeEvent({ type: 'slice.state.changed', slice: 's1' }),
-          makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: true } }),
-        ]],
+        [
+          's1',
+          [
+            makeEvent({ type: 'slice.state.changed', slice: 's1' }),
+            makeEvent({ type: 'gate.result', slice: 's1', payload: { passed: true } }),
+          ],
+        ],
       ]);
 
       const result = await analyzeReport(slices, [], [], [], events);
@@ -378,7 +400,11 @@ describe('analyzeReport', () => {
 
     it('handles drift with null reason', async () => {
       const slices: SliceData[] = [
-        makeSlice({ id: 's1', state: 'completed', drift: { detected: true, reason: null, at: new Date().toISOString() } }),
+        makeSlice({
+          id: 's1',
+          state: 'completed',
+          drift: { detected: true, reason: null, at: new Date().toISOString() },
+        }),
       ];
 
       const result = await analyzeReport(slices, [], [], [], new Map());
@@ -403,8 +429,22 @@ describe('analyzeReport', () => {
 
     it('counts confirmed and draft designs', async () => {
       const designs: DesignSummary[] = [
-        { id: 'd1', title: 'D1', requirementId: 'r1', status: 'confirmed', moduleCount: 2, createdAt: new Date().toISOString() },
-        { id: 'd2', title: 'D2', requirementId: 'r1', status: 'draft', moduleCount: 1, createdAt: new Date().toISOString() },
+        {
+          id: 'd1',
+          title: 'D1',
+          requirementId: 'r1',
+          status: 'confirmed',
+          moduleCount: 2,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: 'd2',
+          title: 'D2',
+          requirementId: 'r1',
+          status: 'draft',
+          moduleCount: 1,
+          createdAt: new Date().toISOString(),
+        },
       ];
 
       const result = await analyzeReport([], [], [], designs, new Map());
@@ -416,12 +456,22 @@ describe('analyzeReport', () => {
     it('counts confirmed and draft plans', async () => {
       const plans: VersionPlan[] = [
         {
-          id: 'p1', designId: 'd1', title: 'P1', versions: [], status: 'confirmed',
-          createdAt: new Date().toISOString(), confirmedAt: new Date().toISOString(),
+          id: 'p1',
+          designId: 'd1',
+          title: 'P1',
+          versions: [],
+          status: 'confirmed',
+          createdAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString(),
         },
         {
-          id: 'p2', designId: 'd1', title: 'P2', versions: [], status: 'draft',
-          createdAt: new Date().toISOString(), confirmedAt: null,
+          id: 'p2',
+          designId: 'd1',
+          title: 'P2',
+          versions: [],
+          status: 'draft',
+          createdAt: new Date().toISOString(),
+          confirmedAt: null,
         },
       ];
 

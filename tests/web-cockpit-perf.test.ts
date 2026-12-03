@@ -28,10 +28,10 @@
 // 但只看源码有个风险：断言写错了也会绿。所以每条断言都指向
 // 一段**具体的、可读的**代码形状，不是脆弱的字符串匹配。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -91,9 +91,9 @@ describe('驾驶舱性能守卫', () => {
       );
       // 包好之后，探针**内部**不许有绕过备忘的直接调用 ——
       // 唯一允许的是「没有备忘时的兜底」那一条（探针可以被单独用）。
-      const fallback = probeBody.match(
-        /:\s*\(args:\s*string\[\],\s*budgetMs:\s*number\)\s*=>\s*execAsync\(/g,
-      ) ?? [];
+      const fallback =
+        probeBody.match(/:\s*\(args:\s*string\[\],\s*budgetMs:\s*number\)\s*=>\s*execAsync\(/g) ??
+        [];
       const direct = probeBody.match(/execAsync\(/g) ?? [];
       assert.equal(
         direct.length,
@@ -168,10 +168,7 @@ describe('驾驶舱性能守卫', () => {
         '概况必须在同一个 Promise.all 里（走共享的 getSummary）—— 否则还是串行',
       );
       for (const ep of ['/api/plan-coverage', '/api/pending-actions']) {
-        assert.ok(
-          all[1].includes(ep),
-          `${ep} 必须在同一个 Promise.all 里 —— 否则还是串行`,
-        );
+        assert.ok(all[1].includes(ep), `${ep} 必须在同一个 Promise.all 里 —— 否则还是串行`);
       }
     });
   });
@@ -179,10 +176,7 @@ describe('驾驶舱性能守卫', () => {
   describe('④ 轮询不自我拥塞', () => {
     it('有「在飞」标记，且上一轮没跑完就不发起新一轮', () => {
       const app = stripComments(APP_JS);
-      assert.ok(
-        /let pollInFlight = false/.test(app),
-        '必须有一个「轮询在飞」标记',
-      );
+      assert.ok(/let pollInFlight = false/.test(app), '必须有一个「轮询在飞」标记');
       const timer = app.slice(app.indexOf('pollTimer = setInterval'));
       assert.ok(
         /if \(pollInFlight\) return;/.test(timer),
@@ -192,10 +186,7 @@ describe('驾驶舱性能守卫', () => {
 
     it('概况只取一次，两处渲染共用', () => {
       const app = stripComments(APP_JS);
-      assert.ok(
-        /function getSummary/.test(app),
-        '必须有一个共享的取数函数',
-      );
+      assert.ok(/function getSummary/.test(app), '必须有一个共享的取数函数');
       // 直接取概况的地方只能是 getSummary 内部那一个
       const direct = app.match(/apiGet\('\/api\/summary'\)/g) ?? [];
       assert.equal(
@@ -208,10 +199,7 @@ describe('驾驶舱性能守卫', () => {
         /const \[s, coverage, pending\] = await Promise\.all\(\s*\[[\s\S]*?getSummary\(/.test(app),
         '总览的三个请求里，概况必须走 getSummary（共享）',
       );
-      assert.ok(
-        /const s = await getSummary\(/.test(app),
-        '顶栏那行字也必须走 getSummary（共享）',
-      );
+      assert.ok(/const s = await getSummary\(/.test(app), '顶栏那行字也必须走 getSummary（共享）');
     });
   });
 });

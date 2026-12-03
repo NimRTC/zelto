@@ -8,8 +8,8 @@
 //   - 审计失败 ≠ 越界：两者的下一步完全不同，不能混着说
 //   - 紧凑模式（批量输出）与完整模式（单片）说同一件事，只是排版不同
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
   agentFailedMessage,
@@ -83,7 +83,9 @@ describe('预算耗尽的提示', () => {
   });
 
   it('不限预算时不显示上限 —— 显示成 $0.00 看着像「一分钱都不许花」', () => {
-    const text = budgetExhaustedMessage({ sliceId: 'slice-a' }, 0.5, Number.POSITIVE_INFINITY).join('\n');
+    const text = budgetExhaustedMessage({ sliceId: 'slice-a' }, 0.5, Number.POSITIVE_INFINITY).join(
+      '\n',
+    );
     assert.ok(!text.includes('上限'), '不限时不该出现上限字样');
     assert.ok(text.includes('$0.50'));
   });

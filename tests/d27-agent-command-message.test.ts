@@ -16,8 +16,8 @@
 //   1. 说清配置里那条命令是什么（那才是能用的）
 //   2. 说清这次错在命令行覆盖，不在配置
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { describeMissingAgent } from '../src/adapters/claude-agent/index.js';
 
@@ -46,7 +46,10 @@ describe('D-27：agent 命令找不到时的错误信息', () => {
 
   it('配置里的命令与这次相同 → 仍然让人去改 config.yaml / 装它', () => {
     // 配置本身就不对时，指向 config.yaml 是对的
-    const msg = describeMissingAgent('npx @anthropic-ai/claude-code', 'npx @anthropic-ai/claude-code');
+    const msg = describeMissingAgent(
+      'npx @anthropic-ai/claude-code',
+      'npx @anthropic-ai/claude-code',
+    );
     assert.ok(
       msg.includes('update .zelto/config.yaml'),
       `配置本身就是那条错命令时，应指向 config.yaml，实际：${msg}`,
@@ -63,9 +66,6 @@ describe('D-27：agent 命令找不到时的错误信息', () => {
 
   it('错误信息里包含找不到的那个命令本身', () => {
     const msg = describeMissingAgent('claude-code', 'npx @anthropic-ai/claude-code');
-    assert.ok(
-      msg.includes('"claude-code"'),
-      `错误信息必须点名找不到的命令，实际：${msg}`,
-    );
+    assert.ok(msg.includes('"claude-code"'), `错误信息必须点名找不到的命令，实际：${msg}`);
   });
 });

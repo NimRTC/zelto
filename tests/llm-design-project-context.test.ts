@@ -16,13 +16,21 @@
 //
 // C3：纯计算（读文件由 scanner 做），不调模型、不触网。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-import { summarizeProjectStructure, renderStructureSection, extractVendorLibraries } from '../src/llm/project-context.js';
+import { describe, it } from 'node:test';
 import type { ProjectMap, ProjectModule } from '../src/core/project/types.js';
+import {
+  extractVendorLibraries,
+  renderStructureSection,
+  summarizeProjectStructure,
+} from '../src/llm/project-context.js';
 
-function mod(name: string, files: string[], testFiles: string[] = [], submodules: ProjectModule[] = []): ProjectModule {
+function mod(
+  name: string,
+  files: string[],
+  testFiles: string[] = [],
+  submodules: ProjectModule[] = [],
+): ProjectModule {
   return { name, files, testFiles, entryPoint: null, submodules };
 }
 
@@ -44,13 +52,26 @@ function map(modules: ProjectModule[]): ProjectMap {
 describe('项目结构摘要（design 的真实仓库上下文）', () => {
   it('摘要包含真实模块名与代表性文件，不含编造目录', () => {
     const m = map([
-      mod('src', [], [], [
-        mod('src/modules', [], [], [
-          mod('src/modules/ice', ['src/modules/ice/src/ice.cpp', 'src/modules/ice/include/ice.hpp']),
-          mod('src/modules/sdp', ['src/modules/sdp/src/sdp.cpp']),
-        ]),
-        mod('src/engine', ['src/engine/src/engine.cpp']),
-      ]),
+      mod(
+        'src',
+        [],
+        [],
+        [
+          mod(
+            'src/modules',
+            [],
+            [],
+            [
+              mod('src/modules/ice', [
+                'src/modules/ice/src/ice.cpp',
+                'src/modules/ice/include/ice.hpp',
+              ]),
+              mod('src/modules/sdp', ['src/modules/sdp/src/sdp.cpp']),
+            ],
+          ),
+          mod('src/engine', ['src/engine/src/engine.cpp']),
+        ],
+      ),
     ]);
     const s = summarizeProjectStructure(m);
     assert.match(s.modulesMarkdown, /src\/modules\/ice/);
@@ -78,11 +99,24 @@ describe('项目结构摘要（design 的真实仓库上下文）', () => {
 
   it('字符预算：vendored 大目录不让摘要爆掉（≤ 预算 + 说明行）', () => {
     // 复刻 nimrtc 的 `src/third_party`：一个顶层模块 + 十几万文件
-    const big = mod('src/third_party', Array.from({ length: 14256 }, (_, i) => `src/third_party/x/f${i}.c`), [], [
-      mod('src/third_party/wolfssl', Array.from({ length: 5000 }, (_, i) => `src/third_party/wolfssl/f${i}.c`)),
-      mod('src/third_party/libvpx', Array.from({ length: 5000 }, (_, i) => `src/third_party/libvpx/f${i}.c`)),
-    ]);
-    const s = summarizeProjectStructure(map([big, ...Array.from({ length: 30 }, (_, i) => mod(`src/m${i}`, [`src/m${i}/a.cpp`]))]));
+    const big = mod(
+      'src/third_party',
+      Array.from({ length: 14256 }, (_, i) => `src/third_party/x/f${i}.c`),
+      [],
+      [
+        mod(
+          'src/third_party/wolfssl',
+          Array.from({ length: 5000 }, (_, i) => `src/third_party/wolfssl/f${i}.c`),
+        ),
+        mod(
+          'src/third_party/libvpx',
+          Array.from({ length: 5000 }, (_, i) => `src/third_party/libvpx/f${i}.c`),
+        ),
+      ],
+    );
+    const s = summarizeProjectStructure(
+      map([big, ...Array.from({ length: 30 }, (_, i) => mod(`src/m${i}`, [`src/m${i}/a.cpp`]))]),
+    );
     assert.ok(
       s.modulesMarkdown.length <= 12000 + 400,
       `摘要 ${s.modulesMarkdown.length} 字符，超过预算`,
@@ -107,7 +141,10 @@ describe('项目结构摘要（design 的真实仓库上下文）', () => {
   it('纯函数：同一输入产出完全一致', () => {
     const m = map([mod('src/a', ['src/a/1.cpp', 'src/a/2.cpp'])]);
     assert.deepEqual(summarizeProjectStructure(m), summarizeProjectStructure(m));
-    assert.equal(summarizeProjectStructure(m).modulesMarkdown, summarizeProjectStructure(m).modulesMarkdown);
+    assert.equal(
+      summarizeProjectStructure(m).modulesMarkdown,
+      summarizeProjectStructure(m).modulesMarkdown,
+    );
   });
 });
 
@@ -130,16 +167,24 @@ describe('ZD-003 · 第三方库清单', () => {
    */
   function nimrtcMap(): ProjectMap {
     return map([
-      mod('src', [], [], [
-        mod('src/modules', [], [], [
-          mod('src/modules/ice', ['src/modules/ice/src/ice.cpp']),
-        ]),
-        mod('src/third_party', [], [], [
-          mod('src/third_party/libjuice', ['src/third_party/libjuice/src/Makefile']),
-          mod('src/third_party/wolfssl', ['src/third_party/wolfssl/src/Makefile']),
-          mod('src/third_party/opus', ['src/third_party/opus/src/Makefile']),
-        ]),
-      ]),
+      mod(
+        'src',
+        [],
+        [],
+        [
+          mod('src/modules', [], [], [mod('src/modules/ice', ['src/modules/ice/src/ice.cpp'])]),
+          mod(
+            'src/third_party',
+            [],
+            [],
+            [
+              mod('src/third_party/libjuice', ['src/third_party/libjuice/src/Makefile']),
+              mod('src/third_party/wolfssl', ['src/third_party/wolfssl/src/Makefile']),
+              mod('src/third_party/opus', ['src/third_party/opus/src/Makefile']),
+            ],
+          ),
+        ],
+      ),
     ]);
   }
 
@@ -152,13 +197,26 @@ describe('ZD-003 · 第三方库清单', () => {
 
   it('库目录**下面**的子模块是库内部结构，不被当成新库', () => {
     const m = map([
-      mod('src', [], [], [
-        mod('src/third_party', [], [], [
-          mod('src/third_party/libjuice', [], [], [
-            mod('src/third_party/libjuice/src', ['src/third_party/libjuice/src/a.c']),
-          ]),
-        ]),
-      ]),
+      mod(
+        'src',
+        [],
+        [],
+        [
+          mod(
+            'src/third_party',
+            [],
+            [],
+            [
+              mod(
+                'src/third_party/libjuice',
+                [],
+                [],
+                [mod('src/third_party/libjuice/src', ['src/third_party/libjuice/src/a.c'])],
+              ),
+            ],
+          ),
+        ],
+      ),
     ]);
     const libs = extractVendorLibraries(m);
     assert.deepEqual(libs, ['libjuice'], `不该把 src 认成库，实际 ${JSON.stringify(libs)}`);
@@ -171,10 +229,15 @@ describe('ZD-003 · 第三方库清单', () => {
 
   it('普通业务模块不算第三方库', () => {
     const m = map([
-      mod('src', [], [], [
-        mod('src/modules', [], [], [mod('src/modules/ice', ['src/modules/ice/a.cpp'])]),
-        mod('src/engine', ['src/engine/a.cpp']),
-      ]),
+      mod(
+        'src',
+        [],
+        [],
+        [
+          mod('src/modules', [], [], [mod('src/modules/ice', ['src/modules/ice/a.cpp'])]),
+          mod('src/engine', ['src/engine/a.cpp']),
+        ],
+      ),
     ]);
     assert.deepEqual(extractVendorLibraries(m), []);
   });
@@ -189,14 +252,24 @@ describe('ZD-003 · 第三方库清单', () => {
   });
 
   it('没有第三方库时**不出现**那一节（不制造噪声）', () => {
-    const text = renderStructureSection(summarizeProjectStructure(map([mod('src/a', ['src/a/1.cpp'])])));
+    const text = renderStructureSection(
+      summarizeProjectStructure(map([mod('src/a', ['src/a/1.cpp'])])),
+    );
     assert.doesNotMatch(text, /### 项目已依赖的第三方库/);
   });
 
   it('库清单**不占**模块清单的字符预算（它是独立的一节）', () => {
-    const big = mod('src/third_party', Array.from({ length: 14256 }, (_, i) => `src/third_party/x/f${i}.c`), [], [
-      mod('src/third_party/wolfssl', Array.from({ length: 5000 }, (_, i) => `src/third_party/wolfssl/f${i}.c`)),
-    ]);
+    const big = mod(
+      'src/third_party',
+      Array.from({ length: 14256 }, (_, i) => `src/third_party/x/f${i}.c`),
+      [],
+      [
+        mod(
+          'src/third_party/wolfssl',
+          Array.from({ length: 5000 }, (_, i) => `src/third_party/wolfssl/f${i}.c`),
+        ),
+      ],
+    );
     const s = summarizeProjectStructure(map([big]));
     assert.ok(
       s.modulesMarkdown.length <= 12000 + 400,

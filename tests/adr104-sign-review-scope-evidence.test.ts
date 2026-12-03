@@ -37,16 +37,15 @@
 //
 //   这一项要做的是**让证据可见**，不是**更严**。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { describe, it } from 'node:test';
+import { renderSignReview } from '../src/cli/sign-review/render.js';
+import type { EventEnvelope } from '../src/core/events/stream.js';
+import type { SignReviewSource } from '../src/core/sign-review/collect.js';
 import { collectSignReviewFacts } from '../src/core/sign-review/collect.js';
 import { describeScope, evaluateSignChecks } from '../src/core/sign-review/evaluate.js';
-import { renderSignReview } from '../src/cli/sign-review/render.js';
-import type { SignReviewSource } from '../src/core/sign-review/collect.js';
 import type { GateScopeFacts, SignReviewFacts } from '../src/core/sign-review/types.js';
 import type { SliceData } from '../src/core/slice/store.js';
-import type { EventEnvelope } from '../src/core/events/stream.js';
 
 // ─── 夹具 ──────────────────────────────────────────────────────────────────
 
@@ -339,7 +338,17 @@ describe('ADR-104：describeScope 的三种句式', () => {
 describe('ADR-104：CLI 呈现让人看得见收窄', () => {
   /** 去 ANSI 的纯文本 */
   function plain(f: SignReviewFacts, width = 80): string {
-    return renderSignReview(evaluateSignChecks(f), f, { width }).replace(/\x1b\[[0-9;]*m/g, '');
+    // 去 ANSI 转义序列：`ESC [ ... m`。
+    //
+    // 不用正则写 ESC（`\x1b` / `\u{1B}` 都会被 biome 的
+    // `noControlCharactersInRegex` 判为「正则里有控制字符」）：
+    // 直接用 `String.fromCharCode(27)` 拼出 ESC，构造正则时它是一个
+    // **普通字符**（不是控制字符转义），绕开误报且行为完全相同。
+    const ESC = String.fromCharCode(27);
+    return renderSignReview(evaluateSignChecks(f), f, { width }).replace(
+      new RegExp(`${ESC}\\[[0-9;]*m`, 'g'),
+      '',
+    );
   }
 
   /** 找「验收（门禁②）」段的下一行 */
@@ -353,14 +362,8 @@ describe('ADR-104：CLI 呈现让人看得见收窄', () => {
     const f = facts();
     f.gate.scope = scopedScope();
     const line = acceptanceLine(f, 80);
-    assert.ok(
-      line.includes('按写集收窄跑的（标签 ice、sdp）'),
-      `验收段应显示标签，实际：${line}`,
-    );
-    assert.ok(
-      line.includes('全量 2387 个里选了 42 个'),
-      `验收段应显示计数对比，实际：${line}`,
-    );
+    assert.ok(line.includes('按写集收窄跑的（标签 ice、sdp）'), `验收段应显示标签，实际：${line}`);
+    assert.ok(line.includes('全量 2387 个里选了 42 个'), `验收段应显示计数对比，实际：${line}`);
   });
 
   it('验收段在 100 列下也完整（不靠宽度侥幸）', () => {

@@ -47,14 +47,14 @@
 // 所以可以直接 import 进来调 —— 这也是本仓对 core/ 纯函数的既有做法
 // （见 `tests/arch-resolve.test.ts`、`tests/zd009-gate-command-phases.test.ts`）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
   groupPending,
-  rankPending,
   PENDING_KIND_LABEL,
   PENDING_PRIORITY,
+  rankPending,
 } from '../src/core/pending/rank.js';
 import type { PendingFact, PendingFacts, PendingKind } from '../src/core/pending/types.js';
 

@@ -16,12 +16,12 @@
 // 只是问法从「一问一次」变成「一次问完」。所以这里断言的是
 // **批量答案与逐条答案一致**，而不只是「批量答案是某个值」。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import {
   buildBranchIndex,
@@ -235,13 +235,7 @@ describe('批量 git 事实判定', () => {
       if (!wasDeleted) perPathMissing.push(p);
     }
 
-    const res = verifyArtifactsWithTree(
-      writes,
-      'refs/heads/main',
-      ROOT,
-      new Map(),
-      new Map(),
-    );
+    const res = verifyArtifactsWithTree(writes, 'refs/heads/main', ROOT, new Map(), new Map());
     assert.deepEqual(res.missing, perPathMissing);
   });
 });

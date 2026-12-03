@@ -12,7 +12,14 @@
 
 import { execFileSync } from 'node:child_process';
 import {
-  mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +28,12 @@ const ZELTO = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function run(cmd, args, cwd, allowFail = false) {
   try {
-    return execFileSync(cmd, args, { cwd, encoding: 'utf-8', timeout: 180_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync(cmd, args, {
+      cwd,
+      encoding: 'utf-8',
+      timeout: 180_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
   } catch (err) {
     if (!allowFail) {
       console.error(`--- ${cmd} ${args.join(' ')} FAILED ---`);
@@ -41,7 +53,10 @@ function git(args, cwd, allowFail = false) {
 function refHasPath(ref, path, cwd) {
   try {
     execFileSync('git', ['cat-file', '-e', `${ref}:${path}`], {
-      cwd, encoding: 'utf-8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd,
+      encoding: 'utf-8',
+      timeout: 30_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     return true;
   } catch {
@@ -97,15 +112,23 @@ function writeSlice(repo, id, file, version) {
   mkdirSync(slicesDir, { recursive: true });
   mkdirSync(join(repo, 'specs', 'slices'), { recursive: true });
   const slice = {
-    id, title: id, description: '', prerequisites: [], state: 'frozen',
+    id,
+    title: id,
+    description: '',
+    prerequisites: [],
+    state: 'frozen',
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
-    traceWaiver: null, baseline: false, writes: [file], runs: [],
+    traceWaiver: null,
+    baseline: false,
+    writes: [file],
+    runs: [],
     stall: { class: null, autoResolved: 0, gateRetries: 0 },
-    createdAt: now, updatedAt: now,
+    createdAt: now,
+    updatedAt: now,
   };
   writeFileSync(join(slicesDir, `${id}.json`), JSON.stringify(slice, null, 2), 'utf-8');
   writeFileSync(
@@ -145,7 +168,9 @@ function planVersion(label, sliceIds, dependsOn = []) {
     integrationTestDir: `tests/acceptance/${label}/`,
     status: 'planned',
     slices: sliceIds.map((id) => ({
-      id, module: 'm', title: id,
+      id,
+      module: 'm',
+      title: id,
       writes: [`src/${id.replace(/[^a-z]/g, '')}.ts`],
       specPath: `specs/slices/${id}.md`,
     })),
@@ -160,8 +185,12 @@ section('A. 两个版本并行：互不可见对方的未 ship 改动');
 const repoA = makeRepo('parallel');
 try {
   writePlan(repoA, {
-    id: 'plan-1', designId: 'd1', title: '并行计划', status: 'confirmed',
-    createdAt: now, confirmedAt: now,
+    id: 'plan-1',
+    designId: 'd1',
+    title: '并行计划',
+    status: 'confirmed',
+    createdAt: now,
+    confirmedAt: now,
     versions: [
       { ...planVersion('v2', ['sl-a']), status: 'planned' },
       { ...planVersion('v3', ['sl-b']), status: 'planned' },
@@ -172,11 +201,21 @@ try {
 
   console.log('--- version start v2 ---');
   const outA = run('node', [ZELTO, 'version', 'start', 'v2'], repoA, true);
-  console.log(outA.split('\n').filter((l) => l.includes('版本分支') || l.includes('工作目录')).join('\n'));
+  console.log(
+    outA
+      .split('\n')
+      .filter((l) => l.includes('版本分支') || l.includes('工作目录'))
+      .join('\n'),
+  );
 
   console.log('--- version start v3 ---');
   const outB = run('node', [ZELTO, 'version', 'start', 'v3'], repoA, true);
-  console.log(outB.split('\n').filter((l) => l.includes('版本分支') || l.includes('工作目录')).join('\n'));
+  console.log(
+    outB
+      .split('\n')
+      .filter((l) => l.includes('版本分支') || l.includes('工作目录'))
+      .join('\n'),
+  );
 
   const branches = git(['branch', '--list'], repoA);
   ok('v2、v3 两个版本分支都在', branches.includes('version/v2') && branches.includes('version/v3'));
@@ -227,8 +266,12 @@ section('B. v3 依赖 v2：基点 = version/v2 的 tip');
 const repoB = makeRepo('dep');
 try {
   writePlan(repoB, {
-    id: 'plan-1', designId: 'd1', title: '依赖计划', status: 'confirmed',
-    createdAt: now, confirmedAt: now,
+    id: 'plan-1',
+    designId: 'd1',
+    title: '依赖计划',
+    status: 'confirmed',
+    createdAt: now,
+    confirmedAt: now,
     versions: [
       { ...planVersion('v2', ['sl-a']), status: 'planned' },
       { ...planVersion('v3', ['sl-b'], ['v2']), status: 'planned' },
@@ -244,7 +287,10 @@ try {
   simulateSliceOutput(repoB, 'sl-a', 'src/a.ts', "export const a = 'v2';\n", 'version/v2');
   approve(repoB, ['sl-a']);
   const mergeOut = run('node', [ZELTO, 'merge', '--target', 'version/v2'], repoB, true);
-  ok('v2 的切片合进了 version/v2', mergeOut.includes('已合入') || mergeOut.includes('Merge complete'));
+  ok(
+    'v2 的切片合进了 version/v2',
+    mergeOut.includes('已合入') || mergeOut.includes('Merge complete'),
+  );
 
   // 把 v2 标成 integrated（切片已进版本分支）
   const planPath = join(repoB, '.zelto', 'versions', 'plan-1.json');
@@ -256,11 +302,20 @@ try {
 
   console.log('--- version start v3 ---');
   const outDep = run('node', [ZELTO, 'version', 'start', 'v3'], repoB, true);
-  console.log(outDep.split('\n').filter((l) => l.includes('基点') || l.includes('版本分支')).join('\n'));
+  console.log(
+    outDep
+      .split('\n')
+      .filter((l) => l.includes('基点') || l.includes('版本分支'))
+      .join('\n'),
+  );
 
   const planB2 = JSON.parse(readFileSync(planPath, 'utf-8'));
   const v3 = planB2.versions.find((v) => v.version === 'v3');
-  ok('v3 的基点是 version/v2 的 tip', v3.baseCommit === v2Tip, `v3=${v3.baseCommit?.slice(0, 8)} v2tip=${v2Tip.slice(0, 8)}`);
+  ok(
+    'v3 的基点是 version/v2 的 tip',
+    v3.baseCommit === v2Tip,
+    `v3=${v3.baseCommit?.slice(0, 8)} v2tip=${v2Tip.slice(0, 8)}`,
+  );
 
   // 关键断言：v3 的工作目录**看得见** v2 的改动
   const v3Worktree = join(repoB, '.zelto', 'version-worktrees', 'v3');
@@ -293,7 +348,11 @@ try {
 
   // worktree 的实际 HEAD 也应该是那个基点
   const wtHead = git(['rev-parse', 'HEAD'], join(repoB, '.zelto', 'worktrees', 'sl-b'));
-  ok('v3 切片 worktree 的 HEAD 就是 version/v2 的 tip', wtHead === v2Tip, `head=${wtHead.slice(0, 8)}`);
+  ok(
+    'v3 切片 worktree 的 HEAD 就是 version/v2 的 tip',
+    wtHead === v2Tip,
+    `head=${wtHead.slice(0, 8)}`,
+  );
 } finally {
   rmSync(repoB, { recursive: true, force: true });
 }
@@ -306,8 +365,12 @@ section('C. 跨版本冲突：提示但不阻断（--strict 才拦）');
 const repoC = makeRepo('conflict');
 try {
   writePlan(repoC, {
-    id: 'plan-1', designId: 'd1', title: '冲突计划', status: 'confirmed',
-    createdAt: now, confirmedAt: now,
+    id: 'plan-1',
+    designId: 'd1',
+    title: '冲突计划',
+    status: 'confirmed',
+    createdAt: now,
+    confirmedAt: now,
     versions: [
       { ...planVersion('v2', ['sl-a']), status: 'planned' },
       { ...planVersion('v3', ['sl-b']), status: 'planned' },
@@ -322,11 +385,19 @@ try {
 
   console.log('--- version start v3（应当提示冲突）---');
   const outC = run('node', [ZELTO, 'version', 'start', 'v3'], repoC, true);
-  const conflictLines = outC.split('\n').filter((l) => l.includes('重叠') || l.includes('types.ts') || l.includes('启发式'));
+  const conflictLines = outC
+    .split('\n')
+    .filter((l) => l.includes('重叠') || l.includes('types.ts') || l.includes('启发式'));
   console.log(conflictLines.join('\n'));
 
-  ok('提示了跨版本重叠', conflictLines.some((l) => l.includes('重叠') || l.includes('types.ts')));
-  ok('明说了这是启发式判断', conflictLines.some((l) => l.includes('启发式')));
+  ok(
+    '提示了跨版本重叠',
+    conflictLines.some((l) => l.includes('重叠') || l.includes('types.ts')),
+  );
+  ok(
+    '明说了这是启发式判断',
+    conflictLines.some((l) => l.includes('启发式')),
+  );
   ok('默认不阻断（继续往下走了）', !conflictLines.some((l) => l.includes('BLOCKED')));
 
   // 事件留痕
@@ -370,8 +441,12 @@ try {
   const repoC2 = makeRepo('conflict-low');
   try {
     writePlan(repoC2, {
-      id: 'plan-1', designId: 'd1', title: '低风险计划', status: 'confirmed',
-      createdAt: now, confirmedAt: now,
+      id: 'plan-1',
+      designId: 'd1',
+      title: '低风险计划',
+      status: 'confirmed',
+      createdAt: now,
+      confirmedAt: now,
       versions: [
         { ...planVersion('v2', ['sl-a']), status: 'planned' },
         { ...planVersion('v3', ['sl-b']), status: 'planned' },

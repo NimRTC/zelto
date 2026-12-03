@@ -9,12 +9,12 @@
 //
 // C3：全部是确定性判定（读文件 + git），不调模型、不触网。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { after, before, describe, it } from 'node:test';
 
 import { resolveVersionBaseCommit } from '../src/cli/commands/version-runtime.js';
 import { applyPlanPatch } from '../src/core/version/patch.js';

@@ -1,13 +1,10 @@
 // Tests for the trace command modules
-import { describe, it, before, after } from 'node:test';
+
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { parseTraceArgs, printTraceHelp } from '../src/cli/commands/trace/args.js';
+import { describe, it } from 'node:test';
+import { parseTraceArgs } from '../src/cli/commands/trace/args.js';
 import { renderJsonTrace } from '../src/cli/commands/trace/json_render.js';
-import type { TraceData, TraceRequirement, TraceDesign } from '../src/cli/commands/trace/model.js';
+import type { TraceData, TraceDesign, TraceRequirement } from '../src/cli/commands/trace/model.js';
 
 // ─── Helper: build a sample TraceData object ───────────────────────────────
 
@@ -39,8 +36,18 @@ function makeSampleTraceData(): TraceData {
                 status: 'integrated',
                 description: 'Basic auth flow',
                 slices: [
-                  { id: 'v1-auth-login', title: 'Login endpoint', module: 'auth', state: 'completed' },
-                  { id: 'v1-auth-logout', title: 'Logout endpoint', module: 'auth', state: 'completed' },
+                  {
+                    id: 'v1-auth-login',
+                    title: 'Login endpoint',
+                    module: 'auth',
+                    state: 'completed',
+                  },
+                  {
+                    id: 'v1-auth-logout',
+                    title: 'Logout endpoint',
+                    module: 'auth',
+                    state: 'completed',
+                  },
                 ],
               },
               {
@@ -48,7 +55,12 @@ function makeSampleTraceData(): TraceData {
                 status: 'planned',
                 description: 'OAuth support',
                 slices: [
-                  { id: 'v2-auth-oauth', title: 'OAuth integration', module: 'auth', state: 'draft' },
+                  {
+                    id: 'v2-auth-oauth',
+                    title: 'OAuth integration',
+                    module: 'auth',
+                    state: 'draft',
+                  },
                 ],
               },
             ],
@@ -144,13 +156,15 @@ describe('trace json_render', () => {
   it('renders empty plans array', () => {
     const data: TraceData = {
       requirement: { id: 'req-2', title: 'Test', status: 'draft', acceptanceCriteria: [] },
-      designs: [{
-        id: 'dsg-2',
-        title: 'Test design',
-        status: 'draft',
-        modules: [],
-        plans: [],
-      }],
+      designs: [
+        {
+          id: 'dsg-2',
+          title: 'Test design',
+          status: 'draft',
+          modules: [],
+          plans: [],
+        },
+      ],
     };
     const json = renderJsonTrace(data);
     const parsed = JSON.parse(json);

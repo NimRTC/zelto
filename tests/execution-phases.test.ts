@@ -6,11 +6,10 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的计划
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-import { planExecutionPhases } from '../src/core/sched/batch.js';
+import { describe, it } from 'node:test';
 import type { WriteSetMember } from '../src/core/sched/batch.js';
+import { planExecutionPhases } from '../src/core/sched/batch.js';
 
 function member(id: string, writes: string[]): WriteSetMember {
   return { id, writes };

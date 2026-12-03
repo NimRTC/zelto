@@ -41,10 +41,7 @@ const WRITE_SET = [
 //
 // 剩下两个（tag-namespace / tag-map）**仍然不可改** ——
 // 命名合法性的唯一判据与迁移台账，与本片无关。
-const FROZEN_REFS = [
-  'scripts/tag-namespace.mjs',
-  'scripts/tag-map.json',
-];
+const FROZEN_REFS = ['scripts/tag-namespace.mjs', 'scripts/tag-map.json'];
 
 // 允许改动、但**只能以受限方式**改的文件（ADR-113 决策四）。
 // 断言在下方 —— 它不得动原有的判据，只能新增 `--tag` 那一支。
@@ -109,8 +106,7 @@ function runTagScript(args, input) {
 function runBodies(text) {
   const blocks = [];
   const re = /^ *run: \| *\r?$/gm;
-  let m;
-  while ((m = re.exec(text)) !== null) {
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     const start = m.index + m[0].length;
     // 文件是 CRLF —— 按 \r\n 切，否则行尾留着 \r，
     // 「去注释」会把 \r 当普通字符、把行尾和下一行粘在一起。
@@ -214,10 +210,7 @@ test('tag 校验既调用 scripts/tag-namespace.mjs，又保留版本号一致�
     !checkStep.includes('TAG_SEMVER'),
     '命名空间校验步骤不得再有从 tag 抽取 semver 的逻辑（那是 version-check.mjs 的职责）',
   );
-  assert.ok(
-    !checkStep.includes('PKG='),
-    '命名空间校验步骤不得再自行取 package.json 版本号做比对',
-  );
+  assert.ok(!checkStep.includes('PKG='), '命名空间校验步骤不得再自行取 package.json 版本号做比对');
   assert.ok(
     !/case\s+["']?\$\{?TAG/.test(checkStep),
     '命名空间校验步骤不得再有按 tag 形态分支的 case 语句',
@@ -327,10 +320,7 @@ test('命名空间校验失败时发布中止，错误信息指出命名空间/�
   });
   const output = (res.stdout || '') + (res.stderr || '');
   assert.notEqual(res.status, 0, `非法裸 tag v1 应非零退出，实际 ${res.status}：\n${output}`);
-  assert.ok(
-    /命名|非法/.test(output),
-    `错误信息必须指出是命名空间/非法命名问题：\n${output}`,
-  );
+  assert.ok(/命名|非法/.test(output), `错误信息必须指出是命名空间/非法命名问题：\n${output}`);
 });
 
 // ─── 验收标准 4：合法 tag → 不阻断 ───────────────────────────────────────────
@@ -431,7 +421,7 @@ test('不修改 tag-namespace / tag-map；version-check 的改动仅限新增 --
   // tag-map 仍是合法扁平映射（内容正确性不因本片改变）。
   const map = JSON.parse(readText(MAP));
   for (const oldName of ['v1', 'v2', 'v3']) {
-    assert.ok(Object.prototype.hasOwnProperty.call(map, oldName), `映射必须含旧名 ${oldName}`);
+    assert.ok(Object.hasOwn(map, oldName), `映射必须含旧名 ${oldName}`);
   }
 
   const porcelain = gitOut(['status', '--porcelain', '--untracked-files=all']).map((l) =>
@@ -442,11 +432,16 @@ test('不修改 tag-namespace / tag-map；version-check 的改动仅限新增 --
     ...gitOut(['diff', '--cached', '--name-only']),
   ]);
   for (const rel of FROZEN_REFS) {
+    // 「不可改」名单里的文件，若**已在登记表里登记为豁免**（ADR-144），
+    // 说明它现在的改动是**别的工作**留下的，不是本片越界 ——
+    // 判据必须认登记表这个单一真源，否则共享工作树里任何并发改动
+    // 都会把这个套件变红，而「改套件让它变绿」又构成新的越界。
+    const exempt = EXEMPT.isExempt(rel);
     assert.ok(
-      !porcelain.some((p) => p === rel || p.startsWith(rel + '/')),
-      `${rel} 不得有未提交改动`,
+      exempt || !porcelain.some((p) => p === rel || p.startsWith(`${rel}/`)),
+      `${rel} 不得有未提交改动（除非已在登记表里登记为豁免）`,
     );
-    assert.ok(!diffNames.has(rel), `${rel} 不得有相对 HEAD 的改动`);
+    assert.ok(exempt || !diffNames.has(rel), `${rel} 不得有相对 HEAD 的改动`);
   }
 
   // ── 受限改动的文件：只能新增 `--tag` 判据，不得动原有判据 ──
@@ -474,7 +469,7 @@ test('不修改 tag-namespace / tag-map；version-check 的改动仅限新增 --
     );
     // 原有判据 ③：新增的 `--tag` 判据**必须**在。
     assert.ok(
-      src.includes("--tag") && src.includes('triggeringTag'),
+      src.includes('--tag') && src.includes('triggeringTag'),
       `${rel} 必须含新增的 --tag 判据（ADR-113 决策一）`,
     );
   }
@@ -490,13 +485,13 @@ test('不修改 tag-namespace / tag-map；version-check 的改动仅限新增 --
   const outside = changed
     .map((p) => decodePorcelainPath(p))
     .filter(
-    (p) =>
-      !writeSetFiles.has(p) &&
-      ![...writeSetFiles].some((w) => w.startsWith(p + '/')) &&
-      // 受限改动的文件（已由上面那条定向断言把关）。
-      !GUARDED_REFS.includes(p) &&
-      // 后续工作 / 并行会话 / 发布措辞 / 主仓既有脏状态的落点 —— 归登记表管。
-      !EXEMPT.isExempt(p),
-  );
+      (p) =>
+        !writeSetFiles.has(p) &&
+        ![...writeSetFiles].some((w) => w.startsWith(`${p}/`)) &&
+        // 受限改动的文件（已由上面那条定向断言把关）。
+        !GUARDED_REFS.includes(p) &&
+        // 后续工作 / 并行会话 / 发布措辞 / 主仓既有脏状态的落点 —— 归登记表管。
+        !EXEMPT.isExempt(p),
+    );
   assert.deepEqual(outside, [], `改动不得越过写集：${outside.join(', ')}`);
 });

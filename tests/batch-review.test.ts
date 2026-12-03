@@ -7,16 +7,15 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { describe, it } from 'node:test';
+import type { BatchMember } from '../src/core/sched/batch.js';
 import {
-  reviewBatch,
-  planBatchPhases,
   evaluateBatchConflicts,
   groupIssues,
+  planBatchPhases,
+  reviewBatch,
 } from '../src/core/sched/batch.js';
-import type { BatchMember } from '../src/core/sched/batch.js';
 
 /** 造一个「一切就绪」的切片事实，只改要测的那一项 */
 function makeMember(id: string, overrides: Partial<BatchMember> = {}): BatchMember {
@@ -67,18 +66,25 @@ describe('reviewBatch — 准入审核', () => {
   });
 
   it('没有需求追溯时阻断', () => {
-    const r = reviewBatch([makeMember('a', { trace: { requirements: 0, contracts: 1, tests: 1 } })]);
+    const r = reviewBatch([
+      makeMember('a', { trace: { requirements: 0, contracts: 1, tests: 1 } }),
+    ]);
     assert.ok(r.issues.some((i) => i.code === 'no_requirements'));
   });
 
   it('没有契约引用时阻断', () => {
-    const r = reviewBatch([makeMember('a', { trace: { requirements: 1, contracts: 0, tests: 1 } })]);
+    const r = reviewBatch([
+      makeMember('a', { trace: { requirements: 1, contracts: 0, tests: 1 } }),
+    ]);
     assert.ok(r.issues.some((i) => i.code === 'no_contracts'));
   });
 
   it('有豁免理由时整体豁免三条', () => {
     const r = reviewBatch([
-      makeMember('a', { trace: { requirements: 0, contracts: 0, tests: 0 }, traceWaiver: '基线切片 — 不修改代码' }),
+      makeMember('a', {
+        trace: { requirements: 0, contracts: 0, tests: 0 },
+        traceWaiver: '基线切片 — 不修改代码',
+      }),
     ]);
     assert.equal(r.ready, true);
     assert.ok(!r.issues.some((i) => i.code === 'no_requirements'));
@@ -87,7 +93,9 @@ describe('reviewBatch — 准入审核', () => {
   });
 
   it('没有测试追溯时阻断', () => {
-    const r = reviewBatch([makeMember('a', { trace: { requirements: 1, contracts: 1, tests: 0 } })]);
+    const r = reviewBatch([
+      makeMember('a', { trace: { requirements: 1, contracts: 1, tests: 0 } }),
+    ]);
     assert.ok(r.issues.some((i) => i.code === 'no_tests'));
   });
 
@@ -115,7 +123,13 @@ describe('reviewBatch — 准入审核', () => {
 
 describe('planBatchPhases — 依赖分阶段', () => {
   it('无依赖时全在一个阶段', () => {
-    const plan = planBatchPhases(['a', 'b'], new Map([['a', []], ['b', []]]));
+    const plan = planBatchPhases(
+      ['a', 'b'],
+      new Map([
+        ['a', []],
+        ['b', []],
+      ]),
+    );
     assert.equal(plan.cycle, null);
     assert.equal(plan.phases.length, 1);
     assert.deepEqual(plan.phases[0].sort(), ['a', 'b']);
@@ -124,7 +138,11 @@ describe('planBatchPhases — 依赖分阶段', () => {
   it('线性依赖排成多个阶段', () => {
     const plan = planBatchPhases(
       ['a', 'b', 'c'],
-      new Map([['a', []], ['b', ['a']], ['c', ['b']]]),
+      new Map([
+        ['a', []],
+        ['b', ['a']],
+        ['c', ['b']],
+      ]),
     );
     assert.equal(plan.phases.length, 3);
     assert.deepEqual(plan.phases[0], ['a']);
@@ -135,7 +153,10 @@ describe('planBatchPhases — 依赖分阶段', () => {
   it('成环时报出环路径且不给阶段', () => {
     const plan = planBatchPhases(
       ['a', 'b'],
-      new Map([['a', ['b']], ['b', ['a']]]),
+      new Map([
+        ['a', ['b']],
+        ['b', ['a']],
+      ]),
     );
     assert.notEqual(plan.cycle, null);
     assert.equal(plan.phases.length, 0);

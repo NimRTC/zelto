@@ -1,13 +1,13 @@
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
 import {
-  parseQuestion,
-  severityForType,
   isQuestionType,
-  QUESTION_TYPES,
-  QUESTION_INSTRUCTIONS,
-  MARKER_START,
   MARKER_END,
+  MARKER_START,
+  parseQuestion,
+  QUESTION_INSTRUCTIONS,
+  QUESTION_TYPES,
+  severityForType,
 } from '../../../src/core/question/index.js';
 
 describe('question protocol — type → severity (C3: 查表，非模型判定)', () => {
@@ -46,7 +46,9 @@ describe('question protocol — parseQuestion', () => {
   });
 
   it('parses a marker without options', () => {
-    const output = [MARKER_START, 'type: blocker', 'question: 没有凭据，跑不动。', MARKER_END].join('\n');
+    const output = [MARKER_START, 'type: blocker', 'question: 没有凭据，跑不动。', MARKER_END].join(
+      '\n',
+    );
     const parsed = parseQuestion(output);
     assert.ok(parsed);
     assert.equal(parsed.type, 'blocker');
@@ -63,7 +65,10 @@ describe('question protocol — parseQuestion', () => {
     // 未闭合
     assert.equal(parseQuestion(`${MARKER_START}\ntype: choice`), null);
     // 未知 type
-    assert.equal(parseQuestion(`${MARKER_START}\ntype: progress\nquestion: x\n${MARKER_END}`), null);
+    assert.equal(
+      parseQuestion(`${MARKER_START}\ntype: progress\nquestion: x\n${MARKER_END}`),
+      null,
+    );
     // 缺 question
     assert.equal(parseQuestion(`${MARKER_START}\ntype: choice\n${MARKER_END}`), null);
     // 缺 type
@@ -144,11 +149,7 @@ describe('question protocol — 容错：标记外壳的变体（ZD-065）', () 
   it('缺收尾标记时，取引用块到输出末尾', () => {
     // agent 忘了写 `>>>` —— 问题**仍然是问题**，
     // 不能因为少一个收尾标记就整条丢掉。
-    const output = [
-      'ZELTO_QUESTION',
-      'type: blocker',
-      'question: 跑不动了。',
-    ].join('\n');
+    const output = ['ZELTO_QUESTION', 'type: blocker', 'question: 跑不动了。'].join('\n');
 
     const parsed = parseQuestion(output);
     assert.ok(parsed);
@@ -158,10 +159,7 @@ describe('question protocol — 容错：标记外壳的变体（ZD-065）', () 
 
   it('外壳宽松，但内容仍然严格 —— 字段不合法照样不认', () => {
     // 未知 type
-    assert.equal(
-      parseQuestion('ZELTO_QUESTION\ntype: progress\nquestion: x\n>>>'),
-      null,
-    );
+    assert.equal(parseQuestion('ZELTO_QUESTION\ntype: progress\nquestion: x\n>>>'), null);
     // 缺 question
     assert.equal(parseQuestion('ZELTO_QUESTION\ntype: choice\n>>>'), null);
     // 缺 type
@@ -169,10 +167,7 @@ describe('question protocol — 容错：标记外壳的变体（ZD-065）', () 
   });
 
   it('普通正文里提到 ZELTO_QUESTION 但没有字段时，不误认', () => {
-    assert.equal(
-      parseQuestion('我在实现 ZELTO_QUESTION 这个协议。'),
-      null,
-    );
+    assert.equal(parseQuestion('我在实现 ZELTO_QUESTION 这个协议。'), null);
   });
 });
 

@@ -21,12 +21,12 @@
 //
 // 另外守：路径穿越（`:id` 过滤）、跨源读（不发 CORS 头）、只绑本机。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { validId } from '../src/adapters/web/server.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-web-security-${Date.now()}`);
@@ -48,6 +48,18 @@ function git(...args: string[]): string {
 interface Res {
   status: number;
   headers: Headers;
+  /**
+   * 响应体 —— 各端点的 JSON 形状**各不相同**（审计条目 / 判定结果 /
+   * 概况统计 / 事件流 / 切片列表……）。
+   *
+   * 这里**故意**用 `any` 而不是给每个端点造一个类型：
+   * 造出来的联合类型既长又会在每次改端点时失效，而断言本身
+   * （`assert.equal(res.body.x, ...)`）已经是运行期的真检查。
+   *
+   * 逐个端点建模的代价大于收益 —— 但这一条**只允许出现在这一处**：
+   * 下面各断言里凡是能标出具体类型的回调参数，都标出来了。
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: 各端点响应形状不同，见上方说明
   body: any;
   raw: string;
 }
@@ -62,6 +74,7 @@ async function req(
     body: options.body,
   });
   const raw = await res.text();
+  // biome-ignore lint/suspicious/noExplicitAny: 各端点响应形状不同，见 `Res.body` 的说明
   let body: any = null;
   try {
     body = JSON.parse(raw);
@@ -70,7 +83,6 @@ async function req(
   }
   return { status: res.status, headers: res.headers, body, raw };
 }
-
 /** 从首页 HTML 里抠出会话 token —— 模拟浏览器读到了页面。 */
 async function readSessionToken(): Promise<string> {
   const res = await fetch(`${BASE}/`);
@@ -103,12 +115,13 @@ async function writeSlice(
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
-    trace: opts.trace === false
-      ? { requirements: [], contracts: [], tests: [] }
-      : { requirements: ['req-1'], contracts: [], tests: ['test-1'] },
+    trace:
+      opts.trace === false
+        ? { requirements: [], contracts: [], tests: [] }
+        : { requirements: ['req-1'], contracts: [], tests: ['test-1'] },
     traceWaiver: null,
     baseline: false,
     writes: opts.writes ?? ['src/feature.ts'],
@@ -185,7 +198,7 @@ async function writePassingGateEvent(sliceId: string): Promise<void> {
       results: [{ command: 'acceptance', passed: true, stdout: '# pass 3\n# fail 0\n' }],
     },
   };
-  await writeFile(join(dir, 'events.jsonl'), JSON.stringify(event) + '\n', 'utf-8');
+  await writeFile(join(dir, 'events.jsonl'), `${JSON.stringify(event)}\n`, 'utf-8');
 }
 
 describe('zelto web —— 安全与范围（ADR-072）', () => {
@@ -392,7 +405,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     assert.equal(res.status, 409, `确认项不过必须被拒，实际：${res.status} ${res.raw}`);
     assert.ok(Array.isArray(res.body.checks), '拒绝时应当回传判定结果');
     assert.ok(
-      res.body.checks.some((c: any) => c.ok === false),
+      res.body.checks.some((c: { ok?: boolean }) => c.ok === false),
       '回传的判定里应当有不过的项',
     );
 
@@ -619,7 +632,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
   it('缺口三：切片总览带追溯明细（不只是条目数）', async () => {
     await writeSlice('trace-detail-slice');
     const list = await req('/api/slices');
-    const row = list.body.find((s: any) => s.id === 'trace-detail-slice');
+    const row = list.body.find((s: { id?: string }) => s.id === 'trace-detail-slice');
     assert.ok(row, '列表里应当有这片');
     assert.ok(Array.isArray(row.trace.requirements), '追溯需求必须是数组（明细），不是数字');
     assert.ok(Array.isArray(row.trace.contracts), '追溯契约必须是数组');
@@ -655,7 +668,13 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
   // 人要求「都在驾驶舱里能看到」—— 这些端点补上。
 
   it('只读端点：度量 / 停机 / 策略 / 预算 / 全链 全部可用', async () => {
-    const endpoints = ['/api/metrics', '/api/stalls', '/api/policy', '/api/budget', '/api/pipeline'];
+    const endpoints = [
+      '/api/metrics',
+      '/api/stalls',
+      '/api/policy',
+      '/api/budget',
+      '/api/pipeline',
+    ];
     for (const path of endpoints) {
       const res = await req(path);
       assert.equal(res.status, 200, `${path} 应当可用，实际：${res.status} ${res.raw}`);
@@ -664,7 +683,13 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
 
   it('只读端点：这些端点不许有写操作（POST 一律拒绝）', async () => {
     const token = await readSessionToken();
-    for (const path of ['/api/metrics', '/api/stalls', '/api/policy', '/api/budget', '/api/pipeline']) {
+    for (const path of [
+      '/api/metrics',
+      '/api/stalls',
+      '/api/policy',
+      '/api/budget',
+      '/api/pipeline',
+    ]) {
       const res = await req(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Zelto-Token': token },
@@ -830,7 +855,11 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const fnEnd = html.indexOf('function clearBanner');
     const body = html.slice(fnStart, fnEnd > 0 ? fnEnd : fnStart + 600);
     assert.match(body, /banner\.appendChild\(/, 'showBanner 必须是追加');
-    assert.doesNotMatch(body, /clear\(banner\)/, 'showBanner 不能清空 —— 否则第二条提示会冲掉第一条');
+    assert.doesNotMatch(
+      body,
+      /clear\(banner\)/,
+      'showBanner 不能清空 —— 否则第二条提示会冲掉第一条',
+    );
 
     // 提示必须在视图切换**之后**追加
     //
@@ -846,10 +875,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const renderIdx = approveBody.indexOf("await render('signs')");
     assert.ok(renderIdx > 0, 'doApprove 里必须有视图切换');
     const bannerAfterRender = approveBody.indexOf('showBanner', renderIdx);
-    assert.ok(
-      bannerAfterRender > renderIdx,
-      '成功提示必须在视图切换之后追加 —— 否则会被一起清掉',
-    );
+    assert.ok(bannerAfterRender > renderIdx, '成功提示必须在视图切换之后追加 —— 否则会被一起清掉');
 
     // 反过来：成功提示**不能**在切换之前（否则会被 clear(main) 清掉）
     const bannerBeforeRender = approveBody.indexOf('showBanner');
@@ -911,29 +937,20 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const html = await res.text();
 
     // 1. 必须有连接状态条（独占容器，不与动作横幅混用）
-    assert.ok(
-      html.includes('id="conn"'),
-      '页面必须有一个连接状态容器（服务停了要让人知道）',
-    );
+    assert.ok(html.includes('id="conn"'), '页面必须有一个连接状态容器（服务停了要让人知道）');
 
     // 2. 必须把 fetch 的裸异常翻译成人能行动的话
     assert.ok(
       html.includes('friendlyError'),
       '前端必须有错误翻译函数，把 fetch 的 TypeError 换成可行动的话',
     );
-    assert.ok(
-      html.includes('连不上 zelto 服务'),
-      '连接失败必须明确说「连不上服务」',
-    );
-    assert.ok(
-      html.includes('zelto web'),
-      '提示必须告诉人下一步做什么（重新跑 zelto web）',
-    );
+    assert.ok(html.includes('连不上 zelto 服务'), '连接失败必须明确说「连不上服务」');
+    assert.ok(html.includes('zelto web'), '提示必须告诉人下一步做什么（重新跑 zelto web）');
 
     // 3. 断连提示与动作横幅必须**分开** ——
     //    动作横幅是追加语义，断连提示是独占语义，混一个容器会互相冲掉
     assert.ok(
-      html.includes('const conn = document.getElementById(\'conn\')'),
+      html.includes("const conn = document.getElementById('conn')"),
       '断连提示必须有独立的元素引用',
     );
   });
@@ -955,10 +972,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     );
 
     // 一次抖动不报，连续失败才算数
-    assert.ok(
-      html.includes('OFFLINE_AFTER'),
-      '必须有连续失败阈值 —— 一次网络抖动不该报断连',
-    );
+    assert.ok(html.includes('OFFLINE_AFTER'), '必须有连续失败阈值 —— 一次网络抖动不该报断连');
   });
 
   it('前端：连接恢复后提示要自动消失', async () => {
@@ -967,14 +981,8 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const fnStart = html.indexOf('function noteConnected');
     assert.ok(fnStart > 0, '必须有 noteConnected');
     const fnBody = html.slice(fnStart, fnStart + 500);
-    assert.ok(
-      fnBody.includes("conn.dataset.msg = ''"),
-      '恢复后必须清掉提示状态',
-    );
-    assert.ok(
-      fnBody.includes("display = 'none'"),
-      '恢复后必须把提示条隐藏',
-    );
+    assert.ok(fnBody.includes("conn.dataset.msg = ''"), '恢复后必须清掉提示状态');
+    assert.ok(fnBody.includes("display = 'none'"), '恢复后必须把提示条隐藏');
   });
 
   // ── ⑦ 驾驶舱三件事：工程名 / 事件去重 / 实时进度可感知 ────────────────
@@ -1024,14 +1032,16 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
       // 有差异的事件不能被折叠
       mk('2026-01-01T00:00:04.000Z', 'policy.decision', { decision: 'deny', path: 'src/a.ts' }),
     ];
-    await writeFile(join(dir, 'events.jsonl'), lines.join('\n') + '\n', 'utf-8');
+    await writeFile(join(dir, 'events.jsonl'), `${lines.join('\n')}\n`, 'utf-8');
 
     const res = await req('/api/events?limit=200');
     assert.equal(res.status, 200);
-    const rows = res.body.filter((e: any) => e.slice === sliceId);
+    const rows = res.body.filter((e: { slice?: string }) => e.slice === sliceId);
     assert.equal(rows.length, 2, `相邻完全重复应折叠为 2 条，实际 ${rows.length}`);
     // 最新是一条 deny（不折），更早的三条 allow 折成一条、count=3
-    const allow = rows.find((e: any) => (e.payload || {}).decision === 'allow');
+    const allow = rows.find(
+      (e: { payload?: { decision?: string } }) => e.payload?.decision === 'allow',
+    );
     assert.ok(allow, '必须有 allow 那一条');
     assert.equal(allow.count, 3, `折叠后的次数应为 3，实际 ${allow.count}`);
     assert.equal(
@@ -1046,18 +1056,26 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const dir = join(TEST_DIR, '.zelto', 'events', sliceId);
     await mkdir(dir, { recursive: true });
     const mk = (ts: string, type: string) =>
-      JSON.stringify({ ts, runSeq: 1, slice: sliceId, run: null, type, actor: 'hook', payload: {} });
+      JSON.stringify({
+        ts,
+        runSeq: 1,
+        slice: sliceId,
+        run: null,
+        type,
+        actor: 'hook',
+        payload: {},
+      });
     const lines = [
       mk('2026-01-02T00:00:01.000Z', 'policy.decision'),
       mk('2026-01-02T00:00:02.000Z', 'run.started'),
       mk('2026-01-02T00:00:03.000Z', 'policy.decision'),
     ];
-    await writeFile(join(dir, 'events.jsonl'), lines.join('\n') + '\n', 'utf-8');
+    await writeFile(join(dir, 'events.jsonl'), `${lines.join('\n')}\n`, 'utf-8');
 
     const res = await req('/api/events?limit=200');
-    const rows = res.body.filter((e: any) => e.slice === sliceId);
+    const rows = res.body.filter((e: { slice?: string }) => e.slice === sliceId);
     assert.equal(rows.length, 3, '中间夹了别的事件，三条都应保留');
-    assert.ok(rows.every((e: any) => (e.count ?? 1) === 1));
+    assert.ok(rows.every((e: { count?: number }) => (e.count ?? 1) === 1));
   });
 
   it('实时进度：running 切片带已运行时长与最后一条输出', async () => {
@@ -1091,7 +1109,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     );
 
     const res = await req('/api/slices');
-    const row = res.body.find((s: any) => s.id === sliceId);
+    const row = res.body.find((s: { id?: string }) => s.id === sliceId);
     assert.ok(row, '列表里应当有这片');
     assert.equal(row.state, 'running');
     assert.ok(
@@ -1109,7 +1127,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
   it('实时进度：非 running 切片不伪造进度', async () => {
     await writeSlice('idle-progress-slice');
     const res = await req('/api/slices');
-    const row = res.body.find((s: any) => s.id === 'idle-progress-slice');
+    const row = res.body.find((s: { id?: string }) => s.id === 'idle-progress-slice');
     assert.equal(row.progressLine, null, '没在跑就不该有进度行');
     assert.equal(row.elapsedMs, null, '没在跑就不该有已运行时长');
   });
@@ -1127,9 +1145,6 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     // 总览页必须有「正在运行」一节
     assert.ok(html.includes('正在运行'), '总览页必须有正在运行一节');
     // 断连时心跳不能还显示绿色（假心跳比不刷更糟）
-    assert.ok(
-      html.includes('已停止刷新'),
-      '断连时心跳必须明确说「已停止刷新」',
-    );
+    assert.ok(html.includes('已停止刷新'), '断连时心跳必须明确说「已停止刷新」');
   });
 });

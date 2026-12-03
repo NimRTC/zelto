@@ -15,15 +15,14 @@
 //    「已修改的文件」上全部失效
 // 3. worktree 失效登记的自愈（目录被删、git 登记还在 → 建不出来）
 
-import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { parsePorcelainStatus } from '../src/core/sched/audit.js';
+import { after, describe, it } from 'node:test';
 import { isZeltoManagedSpecPath, isZeltoStatePath } from '../src/core/project/managed-paths.js';
+import { parsePorcelainStatus } from '../src/core/sched/audit.js';
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), 'zelto-adr056-migrate-'));
 

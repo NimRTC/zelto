@@ -1,19 +1,20 @@
 // Tests for shared CLI utilities — config parsing, adapter factories, policy parsing
-import { describe, it } from 'node:test';
+
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 // Import pure functions that don't depend on cwd
 import {
-  parseConfigYaml,
-  parsePolicyYaml,
+  expandConfigEnvRefs,
   generateSliceSpecContent,
   hashSpecFile,
-  resolveApiKey,
+  parseConfigYaml,
   parseEnvRef,
-  expandConfigEnvRefs,
+  parsePolicyYaml,
+  resolveApiKey,
 } from '../src/cli/commands/shared.js';
 
 // ─── parseConfigYaml ──────────────────────────────────────────────────────
@@ -492,7 +493,11 @@ describe('expandConfigEnvRefs', () => {
   it('does not expand gate commands (the shell does that)', () => {
     const cfg = {
       ...base,
-      gate: { commands: [{ name: 'test', run: 'pnpm ${PROFILE}' }], timeoutSec: 120, retry: { max: 2 } },
+      gate: {
+        commands: [{ name: 'test', run: 'pnpm ${PROFILE}' }],
+        timeoutSec: 120,
+        retry: { max: 2 },
+      },
       llm: { provider: 'deepseek', apiKey: 'sk-plain' },
     };
     const result = expandConfigEnvRefs(cfg, { PROFILE: 'fast' });

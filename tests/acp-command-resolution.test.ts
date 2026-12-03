@@ -14,15 +14,15 @@
 // 这种「显示的、查的、跑的不是一个东西」的 bug 极难查：
 // 界面看不出问题，跑起来才发现连的不是 ACP。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
+  harnessForAdapter,
   resolveAcpCommand,
   resolveAgentCommand,
   validateAdapterName,
   writeGuardForAdapter,
-  harnessForAdapter,
 } from '../src/cli/commands/shared.js';
 
 const CFG = {

@@ -52,7 +52,9 @@ describe('event emission', () => {
     });
   }
 
-  async function readEvents(sliceId: string): Promise<any[]> {
+  async function readEvents(
+    sliceId: string,
+  ): Promise<Array<{ type?: string; payload?: Record<string, unknown> }>> {
     try {
       const content = await readFile(
         join(TEST_DIR, '.zelto', 'events', sliceId, 'events.jsonl'),
@@ -61,7 +63,7 @@ describe('event emission', () => {
       return content
         .split('\n')
         .filter(Boolean)
-        .map((line) => JSON.parse(line));
+        .map((line) => JSON.parse(line) as { type?: string; payload?: Record<string, unknown> });
     } catch {
       return [];
     }
@@ -92,8 +94,8 @@ describe('event emission', () => {
       1,
       `Should have 1 spec.frozen event（实际 ${events.length} 条：${JSON.stringify(events)}）`,
     );
-    assert.ok(frozenEvts[0].payload.frozenHash);
-    assert.ok(frozenEvts[0].payload.frozenAt);
+    assert.ok(frozenEvts[0].payload?.frozenHash);
+    assert.ok(frozenEvts[0].payload?.frozenAt);
   });
 
   it('emits spec.checked on check', async () => {
@@ -175,7 +177,7 @@ describe('event emission', () => {
     const events = await readEvents('event-drift-test');
     const driftEvts = events.filter((e) => e.type === 'slice.drift_detected');
     assert.equal(driftEvts.length, 1, 'Should have 1 slice.drift_detected event');
-    assert.ok(driftEvts[0].payload.expectedHash);
-    assert.ok(driftEvts[0].payload.actualHash);
+    assert.ok(driftEvts[0].payload?.expectedHash);
+    assert.ok(driftEvts[0].payload?.actualHash);
   });
 });

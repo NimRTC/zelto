@@ -14,22 +14,25 @@
 //   4. **命令行旗标** —— 不许用 `-y` / `--yolo`：
 //      那等于把 zelto 自己的闸门也一并关掉。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import {
   CursorAgentAdapter,
-  DEFAULT_CURSOR_COMMAND,
   cursorFlags,
-  parseCursorEvent,
+  DEFAULT_CURSOR_COMMAND,
   extractCursorText,
   extractCursorTokens,
+  parseCursorEvent,
 } from '../src/adapters/cursor-agent/index.js';
-import { resolveCursorGateway, mergeAgentEnv } from '../src/cli/commands/shared.js';
+import { mergeAgentEnv, resolveCursorGateway } from '../src/cli/commands/shared.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-cursor-adapter-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-cursor-adapter-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 
 describe('Cursor NDJSON 事件流解析', () => {
   it('解析一行合法事件', () => {
@@ -164,11 +167,9 @@ describe('resolveCursorGateway / mergeAgentEnv（ADR-090）', () => {
   });
 
   it('apiKeyEnv 从环境变量取值 —— 配置里不存密钥', () => {
-    const gw = resolveCursorGateway(
-      { apiKeyEnv: 'MY_CURSOR_KEY' },
-      undefined,
-      { MY_CURSOR_KEY: 'sk-from-env' },
-    );
+    const gw = resolveCursorGateway({ apiKeyEnv: 'MY_CURSOR_KEY' }, undefined, {
+      MY_CURSOR_KEY: 'sk-from-env',
+    });
     assert.equal(gw.apiKey, 'sk-from-env');
   });
 
@@ -233,14 +234,14 @@ describe('CursorAgentAdapter', () => {
     await writeFile(
       fake,
       [
-        "const chunks = [];",
+        'const chunks = [];',
         "process.stdin.on('data', (c) => chunks.push(c));",
         "process.stdin.on('end', () => {",
         "  const prompt = Buffer.concat(chunks).toString('utf-8');",
         "  process.stdout.write(JSON.stringify({type:'system',subtype:'init',session_id:'fake-chat-1',model:'test-model'}) + '\\n');",
         "  process.stdout.write(JSON.stringify({type:'assistant',message:{role:'assistant',content:[{type:'text',text:'收到:'+prompt.trim()}]}}) + '\\n');",
         "  process.stdout.write(JSON.stringify({type:'result',subtype:'success',result:'done',usage:{inputTokens:7,outputTokens:3}}) + '\\n');",
-        "});",
+        '});',
       ].join('\n'),
       'utf-8',
     );
@@ -276,7 +277,11 @@ describe('CursorAgentAdapter', () => {
   it('拿不到 agent 会话 id 时 resume() 报错（不静默开新会话）', async () => {
     // 一个什么都不输出的假 agent —— 永远不会有 system/init。
     const fake = join(TEST_DIR, 'silent-cursor.js');
-    await writeFile(fake, "process.stdin.resume();\nsetTimeout(()=>process.exit(0), 100);\n", 'utf-8');
+    await writeFile(
+      fake,
+      'process.stdin.resume();\nsetTimeout(()=>process.exit(0), 100);\n',
+      'utf-8',
+    );
 
     const adapter = new CursorAgentAdapter({
       agentCommand: `"${process.execPath}" "${fake}"`,
@@ -288,9 +293,6 @@ describe('CursorAgentAdapter', () => {
     await adapter.waitForExit(sessionId);
 
     // 静默开新会话 = 上下文清零 = agent 已做掉的事全作废（ADR-013 §3.4）。
-    await assert.rejects(
-      () => adapter.resume(sessionId, '人回答了'),
-      /no Cursor chat id/,
-    );
+    await assert.rejects(() => adapter.resume(sessionId, '人回答了'), /no Cursor chat id/);
   });
 });

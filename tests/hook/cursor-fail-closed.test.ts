@@ -1,4 +1,5 @@
 ﻿// Cursor 的 hook 必须**显式** fail closed（ADR-083 §4）
+
 //
 // 为什么这个值得单独一个文件：
 //
@@ -21,18 +22,18 @@
 //   3. 手工改坏配置（去掉 failClosed）后，状态会变成警告而不是「已安装」；
 //   4. 卸载只动 zelto 自己那一条。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import {
+  CURSOR_HOOKS_RELATIVE,
+  cursorHookFailsClosed,
+  cursorHookInstalled,
   installCursorHook,
   removeCursorHook,
-  cursorHookInstalled,
-  cursorHookFailsClosed,
-  CURSOR_HOOKS_RELATIVE,
 } from '../../src/cli/commands/hook-install.js';
 
 const ROOT = mkdtempSync(join(tmpdir(), 'zelto-cursor-hook-'));
@@ -50,9 +51,7 @@ describe('Cursor hook 必须显式 fail closed', () => {
     const result = installCursorHook({ root: ROOT });
     assert.ok(result.installed, `安装应当成功：${result.message}`);
 
-    const raw = JSON.parse(
-      readFileSync(join(ROOT, CURSOR_HOOKS_RELATIVE), 'utf-8'),
-    ) as {
+    const raw = JSON.parse(readFileSync(join(ROOT, CURSOR_HOOKS_RELATIVE), 'utf-8')) as {
       version?: number;
       hooks?: { preToolUse?: Array<{ command?: string; failClosed?: boolean }> };
     };
@@ -71,7 +70,7 @@ describe('Cursor hook 必须显式 fail closed', () => {
     // 模拟「手工改坏」或「旧版本装过」的情形
     const path = join(ROOT, CURSOR_HOOKS_RELATIVE);
     const raw = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>;
-    const hooks = raw['hooks'] as { preToolUse?: Array<{ failClosed?: boolean }> };
+    const hooks = raw.hooks as { preToolUse?: Array<{ failClosed?: boolean }> };
     for (const entry of hooks.preToolUse ?? []) delete entry.failClosed;
     writeFileSync(path, JSON.stringify(raw, null, 2), 'utf-8');
 
@@ -97,9 +96,9 @@ describe('Cursor hook 必须显式 fail closed', () => {
 
   it('安装命令里带 --harness cursor（判定内核要知道是谁在问）', () => {
     installCursorHook({ root: ROOT });
-    const raw = JSON.parse(
-      readFileSync(join(ROOT, CURSOR_HOOKS_RELATIVE), 'utf-8'),
-    ) as { hooks?: { preToolUse?: Array<{ command?: string }> } };
+    const raw = JSON.parse(readFileSync(join(ROOT, CURSOR_HOOKS_RELATIVE), 'utf-8')) as {
+      hooks?: { preToolUse?: Array<{ command?: string }> };
+    };
 
     const command = (raw.hooks?.preToolUse ?? []).find((e) =>
       e.command?.includes('--zelto-pretool'),
@@ -119,9 +118,9 @@ describe('Cursor hook 必须显式 fail closed', () => {
     // 之前写的 `create_file|edit_file|terminal` 这些名字
     // 在 cursor-agent 里**根本不存在**。
     installCursorHook({ root: ROOT });
-    const raw = JSON.parse(
-      readFileSync(join(ROOT, CURSOR_HOOKS_RELATIVE), 'utf-8'),
-    ) as { hooks?: { preToolUse?: Array<{ command?: string; matcher?: string }> } };
+    const raw = JSON.parse(readFileSync(join(ROOT, CURSOR_HOOKS_RELATIVE), 'utf-8')) as {
+      hooks?: { preToolUse?: Array<{ command?: string; matcher?: string }> };
+    };
 
     const matcher = (raw.hooks?.preToolUse ?? []).find((e) =>
       e.command?.includes('--zelto-pretool'),

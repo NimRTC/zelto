@@ -16,10 +16,15 @@
 //   3. prompt 里真的带上了正文
 //   4. 提示词明确「需求说部署就别写成实现」
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
-import { extractCriteria, renderCriteriaSection, extractCriterionIds, collectCriterionIds } from '../src/core/requirements/criteria.js';
+import {
+  collectCriterionIds,
+  extractCriteria,
+  extractCriterionIds,
+  renderCriteriaSection,
+} from '../src/core/requirements/criteria.js';
 import { renderRequirementDetails } from '../src/llm/generators/slice-spec.js';
 import { SLICE_SPEC_PROMPT } from '../src/llm/prompts/slice-spec.js';
 
@@ -38,7 +43,10 @@ describe('需求条目正文提取', () => {
   it('同一条目多处出现 → 保留最长的那份（信息量最大的描述）', () => {
     const criteria = extractCriteria(
       '',
-      ['N5 参考 TURN 部署：提供标准化TURN服务器配置模板', 'N5 参考 TURN 部署：提供标准化TURN服务器配置模板，一个命令拉起'],
+      [
+        'N5 参考 TURN 部署：提供标准化TURN服务器配置模板',
+        'N5 参考 TURN 部署：提供标准化TURN服务器配置模板，一个命令拉起',
+      ],
       ['N5'],
     );
     assert.match(criteria[0].text, /一个命令拉起/);
@@ -99,7 +107,10 @@ describe('规格 prompt 带上了需求正文', () => {
   });
 
   it('prompt 明确「需求说部署就别写成实现」', () => {
-    assert.match(SLICE_SPEC_PROMPT, /需求说的是\*\*部署 \/ 配置 \/ 接入\*\*时，就不要写成「实现一个 X 服务器 \/ 库」/);
+    assert.match(
+      SLICE_SPEC_PROMPT,
+      /需求说的是\*\*部署 \/ 配置 \/ 接入\*\*时，就不要写成「实现一个 X 服务器 \/ 库」/,
+    );
   });
 });
 

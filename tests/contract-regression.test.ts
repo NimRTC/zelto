@@ -1,20 +1,23 @@
 // 契约基线 + 跨版本回归基线的存储与对比测试（ADR-036）
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { ContractBaselineStore } from '../src/core/contracts/baseline.js';
 import {
-  RegressionBaselineStore,
   compareRegression,
   hasRegression,
   mergeTapResults,
   parseTapResults,
+  RegressionBaselineStore,
 } from '../src/core/regression/index.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-contract-baseline-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-contract-baseline-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 
 describe('ContractBaselineStore', () => {
   beforeEach(async () => {

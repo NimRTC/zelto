@@ -31,12 +31,12 @@
 // 注意：真去跑 `pnpm install` 会动真仓库的 node_modules，
 // 所以测试只跑**判据部分**，不碰真实依赖。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 /** 仓库根 —— 从本文件往上找 `package.json`（同 adr-080-build-lock.test.ts 的做法）。 */
 const repoRoot = (() => {

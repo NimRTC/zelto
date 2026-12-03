@@ -6,12 +6,12 @@
 // ADR-045 的教训：门禁命令没进约束包，agent 猜错了 CMake 生成器，
 // 门禁②在 agent 留下的现场上失败，而失败的报错指向「环境不对」。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { Scheduler } from '../../../src/core/sched/engine.js';
-import type { SliceData } from '../../../src/core/slice/store.js';
+import { describe, it } from 'node:test';
 import type { EventStream } from '../../../src/core/events/stream.js';
 import type { PolicyConfig } from '../../../src/core/policy/types.js';
+import { Scheduler } from '../../../src/core/sched/engine.js';
+import type { SliceData } from '../../../src/core/slice/store.js';
 
 /** 一个够用的切片桩 —— 约束包只读这几个字段。 */
 function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
@@ -19,8 +19,12 @@ function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
     id: 'v1-demo',
     title: '示例切片',
     state: 'frozen',
-    spec: { path: 'specs/slices/v1-demo.md', frozenHash: 'sha256:abc', frozenAt: '2026-11-11T00:00:00.000Z' },
-    acceptance: { dir: 'tests/acceptance/v1-demo/', frozenHash: null, oracleSrc: null },
+    spec: {
+      path: 'specs/slices/v1-demo.md',
+      frozenHash: 'sha256:abc',
+      frozenAt: '2026-11-11T00:00:00.000Z',
+    },
+    acceptance: { dir: 'tests/acceptance/v1-demo/', oracleSrc: null },
     baseCommit: 'abc123',
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['r1'], contracts: [], tests: [] },
@@ -47,7 +51,11 @@ const emptyPolicy: PolicyConfig = { rules: [], protected: [] };
 
 describe('Scheduler.buildConstraints — 门禁作用域（ADR-097）', () => {
   it('carries the scope into the bundle', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(
       makeSlice(),
@@ -55,7 +63,11 @@ describe('Scheduler.buildConstraints — 门禁作用域（ADR-097）', () => {
       [{ name: 'test', run: 'ctest --test-dir build' }],
       undefined,
       undefined,
-      { scoped: true, labels: ['ice', 'sdp'], reason: '写集命中 2 条作用域规则 → 收窄到标签：ice、sdp' },
+      {
+        scoped: true,
+        labels: ['ice', 'sdp'],
+        reason: '写集命中 2 条作用域规则 → 收窄到标签：ice、sdp',
+      },
     );
 
     assert.ok(bundle.gateScope);
@@ -64,7 +76,11 @@ describe('Scheduler.buildConstraints — 门禁作用域（ADR-097）', () => {
   });
 
   it('tells the agent which tests the gate will run', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(
       makeSlice(),
@@ -82,7 +98,11 @@ describe('Scheduler.buildConstraints — 门禁作用域（ADR-097）', () => {
   });
 
   it('says the gate runs the full suite when it is not scoped', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(
       makeSlice(),
@@ -97,7 +117,11 @@ describe('Scheduler.buildConstraints — 门禁作用域（ADR-097）', () => {
   });
 
   it('omits the scope section entirely when there is no scope', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(makeSlice(), null, [
       { name: 'test', run: 'ctest --test-dir build' },
@@ -110,7 +134,11 @@ describe('Scheduler.buildConstraints — 门禁作用域（ADR-097）', () => {
 
 describe('Scheduler.buildConstraints — 门禁命令（ADR-045）', () => {
   it('carries the gate commands into the bundle', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(makeSlice(), null, [
       { name: 'configure', run: 'cmake -S . -B build -G "Visual Studio 17 2022" -A x64' },
@@ -123,7 +151,11 @@ describe('Scheduler.buildConstraints — 门禁命令（ADR-045）', () => {
   });
 
   it('spells the gate commands out in the instructions', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(makeSlice(), null, [
       { name: 'configure', run: 'cmake -S . -B build -G "Visual Studio 17 2022"' },
@@ -136,7 +168,11 @@ describe('Scheduler.buildConstraints — 门禁命令（ADR-045）', () => {
   });
 
   it('warns against reconfiguring the build tree with a different generator', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(makeSlice(), null, [
       { name: 'configure', run: 'cmake -S . -B build' },
@@ -148,7 +184,11 @@ describe('Scheduler.buildConstraints — 门禁命令（ADR-045）', () => {
   });
 
   it('omits the section entirely when there are no gate commands', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
     const bundle = scheduler.buildConstraints(makeSlice());
 
@@ -157,11 +197,13 @@ describe('Scheduler.buildConstraints — 门禁命令（ADR-045）', () => {
   });
 
   it('still contains the write-set and protected paths', () => {
-    const scheduler = new Scheduler({ read: async () => makeSlice() } as never, nullEvents, emptyPolicy);
+    const scheduler = new Scheduler(
+      { read: async () => makeSlice() } as never,
+      nullEvents,
+      emptyPolicy,
+    );
 
-    const bundle = scheduler.buildConstraints(makeSlice(), null, [
-      { name: 'build', run: 'make' },
-    ]);
+    const bundle = scheduler.buildConstraints(makeSlice(), null, [{ name: 'build', run: 'make' }]);
 
     assert.deepEqual(bundle.writes, ['src/demo/**']);
     assert.ok(bundle.protectedPaths.includes('.zelto/**'));

@@ -19,13 +19,13 @@
 //
 // C3: 纯计算，不调模型、不触网
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { scanArchitecture } from '../src/core/arch/scan.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { scanArchitecture } from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-arch-lang-split-${Date.now()}`);
@@ -129,7 +129,7 @@ describe('ADR-061：「代码」与「扫描器读得懂」要分开', () => {
 
   it('D-14：文档多的模块不会因为文档而「读不懂」', () => {
     const scan = scanArchitecture(TEST_DIR, MODULES);
-    const report = buildArchitectureReport(MODULES, scan);
+    const _report = buildArchitectureReport(MODULES, scan);
 
     // src/engine 是纯 TS（1 个代码文件，0 个非代码文件）
     // src/core 是 C#（1 个代码文件 + 2 个非代码文件）
@@ -212,10 +212,7 @@ describe('ADR-062 §4.5：来源模块没认领到代码文件时，诊断要指
     assert.ok(dev, `应有 missing_dependency，实际：${JSON.stringify(report.deviations)}`);
     // 依赖真实存在（log.cpp import 了 core），但因为源文件没被认领，扫不到
     // → 说明必须指向「来源模块的路径不对」，而不是「代码里没有对应的 import」
-    assert.ok(
-      dev.detail.includes('来源模块'),
-      `说明应指向来源模块，实际：${dev.detail}`,
-    );
+    assert.ok(dev.detail.includes('来源模块'), `说明应指向来源模块，实际：${dev.detail}`);
     assert.ok(
       !dev.detail.includes('代码里没有对应的 import'),
       `不该说「代码里没有对应的 import」—— 依赖真实存在，实际：${dev.detail}`,

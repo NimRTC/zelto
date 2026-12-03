@@ -3,13 +3,13 @@
 // 验的是命令层的那一半：死切片被挑出来、退回 frozen、留痕、
 // 提问回路不被误伤。没有死切片时是空操作。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(
@@ -39,7 +39,7 @@ async function writeSlice(
       title: `Slice ${id}`,
       state,
       spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-      acceptance: { dir: '', frozenHash: null, oracleSrc: null },
+      acceptance: { dir: '', oracleSrc: null },
       baseCommit: null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: [], contracts: [], tests: [] },

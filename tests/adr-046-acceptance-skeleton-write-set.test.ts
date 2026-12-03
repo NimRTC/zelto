@@ -8,15 +8,14 @@
 //   1. 骨架路径能算出来（acceptanceSkeletonTarget）；
 //   2. 骨架进了写集 —— agent 能合法改，指令也明确要求改。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { acceptanceSkeletonTarget, writeAcceptanceSkeleton } from '../src/core/spec/skeleton.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { Scheduler } from '../src/core/sched/engine.js';
 import type { SliceData } from '../src/core/slice/store.js';
+import { acceptanceSkeletonTarget, writeAcceptanceSkeleton } from '../src/core/spec/skeleton.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr046-test-${Date.now()}`);
 
@@ -66,7 +65,7 @@ describe('ADR-046 · 约束包要求把 todo 改成断言', () => {
       title: '示例',
       state: 'frozen',
       spec: { path: 'specs/slices/v1-demo.md', frozenHash: 'sha256:abc', frozenAt: null },
-      acceptance: { dir: 'tests/acceptance/v1-demo/', frozenHash: null, oracleSrc: null },
+      acceptance: { dir: 'tests/acceptance/v1-demo/', oracleSrc: null },
       baseCommit: null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: ['r1'], contracts: [], tests: [] },

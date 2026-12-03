@@ -1,12 +1,12 @@
 // Acceptance test: sign-state-event
 // Verifies that zelto sign --approve and --reject emit slice.state.changed events
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile, appendFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { after, before, describe, it } from 'node:test';
 
-function findProjectRoot(from: string): string {
+function _findProjectRoot(from: string): string {
   let dir = from;
   while (dir !== dirname(dir)) {
     if (existsSync(join(dir, 'package.json'))) return dir;
@@ -14,11 +14,15 @@ function findProjectRoot(from: string): string {
   }
   return from;
 }
-import { dirname, join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
 
-const BASE_DIR = join(tmpdir(), `zelto-acceptance-sign-state-event-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const BASE_DIR = join(
+  tmpdir(),
+  `zelto-acceptance-sign-state-event-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const SLICES_DIR = join(BASE_DIR, '.zelto', 'slices');
 
@@ -30,8 +34,12 @@ function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; cod
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
@@ -45,8 +53,11 @@ async function readEvents(sliceId: string): Promise<Record<string, unknown>[]> {
     .split('\n')
     .filter(Boolean)
     .map((line) => {
-      try { return JSON.parse(line) as Record<string, unknown>; }
-      catch { return null; }
+      try {
+        return JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
     })
     .filter((e): e is Record<string, unknown> => e !== null);
 }
@@ -59,18 +70,22 @@ describe('acceptance: sign-state-event', () => {
     await mkdir(join(BASE_DIR, 'specs', 'slices'), { recursive: true });
 
     // Write config with node -e as mock gate commands
-    await writeFile(join(BASE_DIR, '.zelto', 'config.yaml'), [
-      'gate:',
-      '  commands:',
-      '    - { name: test, run: "node -e process.exitCode=0" }',
-      '    - { name: lint, run: "node -e process.exitCode=0" }',
-      '  timeoutSec: 30',
-      '  retry:',
-      '    max: 1',
-      'agent:',
-      '  command: "echo"',
-      '',
-    ].join('\n'), 'utf-8');
+    await writeFile(
+      join(BASE_DIR, '.zelto', 'config.yaml'),
+      [
+        'gate:',
+        '  commands:',
+        '    - { name: test, run: "node -e process.exitCode=0" }',
+        '    - { name: lint, run: "node -e process.exitCode=0" }',
+        '  timeoutSec: 30',
+        '  retry:',
+        '    max: 1',
+        'agent:',
+        '  command: "echo"',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
   });
 
   after(async () => {
@@ -80,7 +95,11 @@ describe('acceptance: sign-state-event', () => {
   it('zelto sign --approve emits slice.state.changed event', async () => {
     // Create a slice, freeze it, run gate to create sign request, then approve
     await zelto('create', 'sign-approve-test', '--requirement', 'REQ-1: 签字通过要推进切片状态');
-    await writeFile(join(BASE_DIR, 'specs', 'slices', 'sign-approve-test.md'), '# Sign approve test spec', 'utf-8');
+    await writeFile(
+      join(BASE_DIR, 'specs', 'slices', 'sign-approve-test.md'),
+      '# Sign approve test spec',
+      'utf-8',
+    );
     await zelto('freeze', 'sign-approve-test');
     const gateResult = await zelto('gate', 'sign-approve-test');
     assert.equal(gateResult.code, 0, `gate should exit 0: ${gateResult.stdout}`);
@@ -148,7 +167,11 @@ describe('acceptance: sign-state-event', () => {
   it('zelto sign --reject emits slice.state.changed event', async () => {
     // Create a slice, freeze it, run gate, then reject
     await zelto('create', 'sign-reject-test', '--requirement', 'REQ-2: 签字否决要把切片置为已放弃');
-    await writeFile(join(BASE_DIR, 'specs', 'slices', 'sign-reject-test.md'), '# Sign reject test spec', 'utf-8');
+    await writeFile(
+      join(BASE_DIR, 'specs', 'slices', 'sign-reject-test.md'),
+      '# Sign reject test spec',
+      'utf-8',
+    );
     await zelto('freeze', 'sign-reject-test');
     const gateResult = await zelto('gate', 'sign-reject-test');
     assert.equal(gateResult.code, 0, `gate should exit 0: ${gateResult.stdout}`);

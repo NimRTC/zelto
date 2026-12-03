@@ -70,7 +70,7 @@ for (const path of NEW_PATHS) {
 // 保持按 path 排序（既有登记表就是有序的）
 reg.entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-writeFileSync(REG, JSON.stringify(reg, null, 2) + '\n');
+writeFileSync(REG, `${JSON.stringify(reg, null, 2)}\n`);
 console.log(
   `新增 ${added} 条、补齐 ${widened} 处豁免（登记表现共 ${reg.entries.length} 条，模板 ${full.path}）`,
 );

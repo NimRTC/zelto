@@ -1,10 +1,10 @@
 // Tests for RequirementStore — file-based requirement persistence
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { RequirementStore } from '../src/core/requirements/store.js';
 import type { RequirementDoc } from '../src/core/requirements/types.js';
@@ -108,9 +108,6 @@ describe('RequirementStore', () => {
   });
 
   it('throws on reading nonexistent requirement', async () => {
-    await assert.rejects(
-      () => store.read('req-nonexistent'),
-      /not found/,
-    );
+    await assert.rejects(() => store.read('req-nonexistent'), /not found/);
   });
 });

@@ -46,9 +46,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { withBuildLock } from './build-lock.mjs';
 import { buildDist } from './build-dist.mjs';
+import { withBuildLock } from './build-lock.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -205,9 +204,7 @@ function runReleaseGate() {
     const stage = RELEASE_STAGES[i];
     const result = runStage(stage, i + 1, total);
     if (!result.ok) {
-      logError(
-        `❌ 阶段 ${i + 1}/${total} —— ${stage.label}（${stage.key}）失败。`,
-      );
+      logError(`❌ 阶段 ${i + 1}/${total} —— ${stage.label}（${stage.key}）失败。`);
       logError(`失败原因：${result.reason}`);
       logError('发布预检未通过 —— 已中止：不产出发布产物，后续阶段不再执行。');
       return null;

@@ -19,25 +19,19 @@
 //   3. **ZD-033**：「不在写集里」只说「你有问题」，**不给修法** ——
 //      而两条修法方向完全相反（加写集 vs 标只读），人猜错就再等几小时。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
+import { extractCriteria, renderCriteriaSection } from '../src/core/requirements/criteria.js';
+import { buildDesignContext, renderDesignContext } from '../src/llm/design-context.js';
 import {
-  extractCriteria,
-  renderCriteriaSection,
-} from '../src/core/requirements/criteria.js';
-import {
-  renderRequirementDetails,
   buildDeterministicSliceSpec,
+  renderRequirementDetails,
 } from '../src/llm/generators/slice-spec.js';
 import { SLICE_SPEC_PROMPT } from '../src/llm/prompts/slice-spec.js';
-import {
-  buildDesignContext,
-  renderDesignContext,
-} from '../src/llm/design-context.js';
 
 // ── ZD-031：需求条目的全部侧面 ──────────────────────────────────────────
 
@@ -75,7 +69,10 @@ describe('ZD-031 需求条目的全部侧面', () => {
   it('markdown 强调标记的差异被去重', () => {
     const criteria = extractCriteria(
       '',
-      ['N2-1：**TCP 在 UDP 失败之后才尝试**，不是和 UDP 赛跑。', 'N2-1：TCP 在 UDP 失败之后才尝试，不是和 UDP 赛跑。'],
+      [
+        'N2-1：**TCP 在 UDP 失败之后才尝试**，不是和 UDP 赛跑。',
+        'N2-1：TCP 在 UDP 失败之后才尝试，不是和 UDP 赛跑。',
+      ],
       ['N2'],
     );
     const aspects = criteria[0].aspects ?? [];

@@ -22,15 +22,23 @@
 //
 // 所以这个测试钉住的是：**真源一改，副本就跟上**。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
-  refreshPlanCopyIntoVersionWorkspace,
-  refreshPlanCopiesIntoAllVersionWorkspaces,
   formatPlanCopyRefresh,
+  refreshPlanCopiesIntoAllVersionWorkspaces,
+  refreshPlanCopyIntoVersionWorkspace,
   VERSION_PLAN_SUBDIR,
   VERSION_WORKTREES_REL,
 } from '../src/core/version/plan-copy.js';
@@ -71,7 +79,10 @@ describe('计划副本保鲜（ZD-064）', () => {
       assert.equal(res.synced, true);
       const copy = join(wt, VERSION_PLAN_SUBDIR, 'plan-1.json');
       assert.ok(existsSync(copy), '副本应该被创建出来');
-      assert.equal(readFileSync(copy, 'utf-8'), readFileSync(join(repo, '.zelto', 'versions', 'plan-1.json'), 'utf-8'));
+      assert.equal(
+        readFileSync(copy, 'utf-8'),
+        readFileSync(join(repo, '.zelto', 'versions', 'plan-1.json'), 'utf-8'),
+      );
     });
 
     it('覆盖陈旧副本（不是「已存在就跳过」）', () => {
@@ -116,8 +127,14 @@ describe('计划副本保鲜（ZD-064）', () => {
       const results = refreshPlanCopiesIntoAllVersionWorkspaces(repo, 'plan-1');
       assert.equal(results.length, 2);
       assert.ok(results.every((r) => r.synced));
-      assert.equal(readFileSync(join(wt1, VERSION_PLAN_SUBDIR, 'plan-1.json'), 'utf-8'), '{"id":"plan-1","v":1}\n');
-      assert.equal(readFileSync(join(wt3, VERSION_PLAN_SUBDIR, 'plan-1.json'), 'utf-8'), '{"id":"plan-1","v":1}\n');
+      assert.equal(
+        readFileSync(join(wt1, VERSION_PLAN_SUBDIR, 'plan-1.json'), 'utf-8'),
+        '{"id":"plan-1","v":1}\n',
+      );
+      assert.equal(
+        readFileSync(join(wt3, VERSION_PLAN_SUBDIR, 'plan-1.json'), 'utf-8'),
+        '{"id":"plan-1","v":1}\n',
+      );
     });
 
     it('没有版本目录时返回空数组（不是错误）', () => {
@@ -164,7 +181,9 @@ describe('计划副本保鲜（ZD-064）', () => {
     });
 
     it('没有版本目录时说清楚「无需同步」', () => {
-      const lines = formatPlanCopyRefresh(refreshPlanCopiesIntoAllVersionWorkspaces(repo, 'plan-1'));
+      const lines = formatPlanCopyRefresh(
+        refreshPlanCopiesIntoAllVersionWorkspaces(repo, 'plan-1'),
+      );
       assert.equal(lines.length, 1);
       assert.match(lines[0], /没有已存在的版本工作目录，无需同步/);
     });
@@ -172,7 +191,9 @@ describe('计划副本保鲜（ZD-064）', () => {
     it('有没同步上的版本目录时逐个点名（不悄悄留坑）', () => {
       makeVersionWorkspace(repo, 'v1');
       rmSync(join(repo, '.zelto', 'versions', 'plan-1.json'));
-      const lines = formatPlanCopyRefresh(refreshPlanCopiesIntoAllVersionWorkspaces(repo, 'plan-1'));
+      const lines = formatPlanCopyRefresh(
+        refreshPlanCopiesIntoAllVersionWorkspaces(repo, 'plan-1'),
+      );
       assert.equal(lines.length, 1);
       assert.match(lines[0], /计划副本未同步/);
       assert.match(lines[0], /v1/);

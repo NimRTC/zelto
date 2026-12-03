@@ -14,12 +14,15 @@
 //
 // C3：纯计算（只调注入进来的 LLM 适配器，不触网判定）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
-import { chatWithOverflowFallback, isTokenOverflowError, shrinkToBudget } from '../src/llm/overflow-fallback.js';
-import { generateDesign } from '../src/llm/generators/design.js';
+import { describe, it } from 'node:test';
 import type { LlmAdapter, LlmRequest, LlmResponse } from '../src/core/ports/llm.js';
+import { generateDesign } from '../src/llm/generators/design.js';
+import {
+  chatWithOverflowFallback,
+  isTokenOverflowError,
+  shrinkToBudget,
+} from '../src/llm/overflow-fallback.js';
 
 function okResponse(content = '# 设计标题\n\n正文'): LlmResponse {
   return {
@@ -59,7 +62,9 @@ describe('isTokenOverflowError —— 认得出「装不下」', () => {
   });
 
   it('认得 Anthropic 的 prompt is too long', () => {
-    assert.ok(isTokenOverflowError(new Error('prompt is too long: 250000 tokens > 200000 maximum')));
+    assert.ok(
+      isTokenOverflowError(new Error('prompt is too long: 250000 tokens > 200000 maximum')),
+    );
   });
 
   it('**不**把别的错误当成装不下', () => {
@@ -132,7 +137,10 @@ describe('chatWithOverflowFallback —— 降级重试', () => {
     };
 
     await assert.rejects(
-      chatWithOverflowFallback(adapter, (i) => i, 'x', { maxRetries: 3, request: { messages: [] } }),
+      chatWithOverflowFallback(adapter, (i) => i, 'x', {
+        maxRetries: 3,
+        request: { messages: [] },
+      }),
       /401/,
     );
     assert.equal(calls, 1, '别的错误只该调一次');
@@ -173,7 +181,11 @@ describe('generateDesign —— 走降级重试', () => {
   });
 
   it('没有扫描结果时也能正常生成（不受降级逻辑影响）', async () => {
-    const adapter: LlmAdapter = { async chat(): Promise<LlmResponse> { return okResponse('# ICE 传输层设计\n\n正文'); } };
+    const adapter: LlmAdapter = {
+      async chat(): Promise<LlmResponse> {
+        return okResponse('# ICE 传输层设计\n\n正文');
+      },
+    };
     const design = await generateDesign(adapter, '需求正文', 'req-1');
     assert.equal(design.title, 'ICE 传输层设计');
   });

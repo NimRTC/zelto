@@ -14,32 +14,18 @@
 // 用 mock agent 固定住 agent 那一侧的变量 —— 要验的是**zelto 这一侧**
 // 发对了请求（端到端测试必须在 CI 上可复现）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-
+import { decideSessionMode, describeSessionMode } from '../src/adapters/acp/continuation.js';
 import { AcpAdapter } from '../src/adapters/acp/index.js';
-import {
-  parseAcpSessionContinuation,
-  type AcpSessionContinuation,
-} from '../src/adapters/acp/protocol.js';
-import {
-  decideSessionMode,
-  describeSessionMode,
-} from '../src/adapters/acp/continuation.js';
+import { parseAcpSessionContinuation } from '../src/adapters/acp/protocol.js';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
-import { CursorAgentAdapter } from '../src/adapters/cursor-agent/index.js';
 import { ClaudeAgentSdkAdapter } from '../src/adapters/claude-agent-sdk/index.js';
+import { CursorAgentAdapter } from '../src/adapters/cursor-agent/index.js';
 
 // 测试跑在 `dist-test/tests/` 下 —— 仓库根要上两级。
 const REPO_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
@@ -221,7 +207,11 @@ describe('ACP 续跑 —— 真续会话，不许重开（ADR-140 核心主张�
 
     // session/new 只该在**首轮**出现一次 —— 续跑不能再开新会话。
     const newCount = methods.filter((m) => m === 'session/new').length;
-    assert.equal(newCount, 1, `session/new 只该在首轮出现一次，实际 ${newCount} 次：${methods.join(', ')}`);
+    assert.equal(
+      newCount,
+      1,
+      `session/new 只该在首轮出现一次，实际 ${newCount} 次：${methods.join(', ')}`,
+    );
   });
 
   it('agent 只支持 loadSession → 续跑发 session/load', async () => {
@@ -237,7 +227,11 @@ describe('ACP 续跑 —— 真续会话，不许重开（ADR-140 核心主张�
     );
 
     const newCount = methods.filter((m) => m === 'session/new').length;
-    assert.equal(newCount, 1, `session/new 只该在首轮出现一次，实际 ${newCount} 次：${methods.join(', ')}`);
+    assert.equal(
+      newCount,
+      1,
+      `session/new 只该在首轮出现一次，实际 ${newCount} 次：${methods.join(', ')}`,
+    );
   });
 
   it('agent 都不支持 → 退回 session/new，且**明确告知人**「上下文丢了」', async () => {
@@ -282,10 +276,7 @@ describe('AdapterMeta.sessionContinuation（ADR-140 决策六）', () => {
   it('ACP 声明的是能力上限 load-resume（不是运行时结论）', () => {
     // **为什么不是反过来**：如果声明 'new-session'，即使实际 agent
     // 支持 load，zelto 也永远不会去试 —— 能力被静态声明卡死。
-    assert.equal(
-      new AcpAdapter().metadata.capabilities.sessionContinuation,
-      'load-resume',
-    );
+    assert.equal(new AcpAdapter().metadata.capabilities.sessionContinuation, 'load-resume');
   });
 
   it('hook 路线的三个 adapter 也是真续', () => {

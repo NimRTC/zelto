@@ -14,13 +14,13 @@
  * No agent is ever launched, so this is deterministic and offline (C3).
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const ZELTO_CLI = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(tmpdir(), `zelto-accept-parallel-dryrun-${Date.now()}`);
@@ -32,9 +32,7 @@ const CONFIG_PATH = join(ZELTO_DIR, 'config.yaml');
 const SPEC_DIR = join(TEST_DIR, 'specs', 'slices');
 const POLICY_DIR = join(TEST_DIR, 'policy');
 
-function zelto(
-  ...args: string[]
-): { stdout: string; stderr: string; status: number | null } {
+function zelto(...args: string[]): { stdout: string; stderr: string; status: number | null } {
   const result = spawnSync('node', [ZELTO_CLI, ...args], {
     cwd: TEST_DIR,
     encoding: 'utf-8',
@@ -48,10 +46,7 @@ function zelto(
   };
 }
 
-async function setupFrozenSlice(
-  id: string,
-  writes: string[],
-): Promise<void> {
+async function setupFrozenSlice(id: string, writes: string[]): Promise<void> {
   const slice = {
     id,
     title: id,
@@ -61,7 +56,7 @@ async function setupFrozenSlice(
       frozenHash: `sha256:${id}-hash`,
       frozenAt: new Date().toISOString(),
     },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['REQ-1'], contracts: ['CT-1'], tests: [`tests/${id}.test.ts`] },

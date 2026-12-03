@@ -25,11 +25,11 @@
 //   1. 运行时断言 —— 事件流变长时，`waitForExitOrHalt` 真的会调 markProgress；
 //   2. 源码断言 —— 并行执行器真的为每片建了探针并传了进去。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, appendFileSync, writeFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { waitForExitOrHalt } from '../src/cli/commands/parallel-executor.js';
 import { SliceProgressProbe } from '../src/cli/commands/progress-probe.js';
@@ -61,7 +61,11 @@ describe('D-66：并行执行路径把进展喂给适配器', () => {
 
     // 1.5 秒后追加一条事件 —— 模拟 agent 又动了一次
     setTimeout(() => {
-      appendFileSync(eventFile, JSON.stringify({ ts: new Date().toISOString(), type: 'policy.decision' }) + '\n', 'utf-8');
+      appendFileSync(
+        eventFile,
+        `${JSON.stringify({ ts: new Date().toISOString(), type: 'policy.decision' })}\n`,
+        'utf-8',
+      );
     }, 1500);
 
     const haltStore = new HaltStore(join(root, '.zelto'));
@@ -121,9 +125,7 @@ describe('D-66：并行执行路径把进展喂给适配器', () => {
     );
 
     // 探针必须**传**进等待函数（而不是建了不用）
-    const call = source.match(
-      /waitForExitOrHalt\(\s*adapters\[i\][\s\S]{0,400}?\)/,
-    );
+    const call = source.match(/waitForExitOrHalt\(\s*adapters\[i\][\s\S]{0,400}?\)/);
     assert.ok(call, '应当能找到 waitForExitOrHalt 的调用点');
     assert.match(
       call[0],

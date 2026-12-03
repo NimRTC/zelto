@@ -1,13 +1,16 @@
 // Tests for ContractRegistry
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { ContractRegistry } from '../src/core/contracts/registry.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-contract-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-contract-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const SCHEMAS_DIR = join(TEST_DIR, 'schemas');
 
 describe('ContractRegistry', () => {
@@ -17,41 +20,53 @@ describe('ContractRegistry', () => {
     await mkdir(SCHEMAS_DIR, { recursive: true });
 
     // Write test schemas
-    await writeFile(join(SCHEMAS_DIR, 'person.json'), JSON.stringify({
-      $schema: 'http://json-schema.org/draft-07/schema#',
-      title: 'person',
-      description: 'A person',
-      type: 'object',
-      required: ['name', 'age'],
-      properties: {
-        name: { type: 'string', minLength: 1 },
-        age: { type: 'number', minimum: 0, maximum: 150 },
-        email: { type: 'string', pattern: '^[\\w.-]+@[\\w.-]+\\.\\w+$' },
-        role: { type: 'string', enum: ['admin', 'user', 'guest'] },
-      },
-      additionalProperties: false,
-    }), 'utf-8');
+    await writeFile(
+      join(SCHEMAS_DIR, 'person.json'),
+      JSON.stringify({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        title: 'person',
+        description: 'A person',
+        type: 'object',
+        required: ['name', 'age'],
+        properties: {
+          name: { type: 'string', minLength: 1 },
+          age: { type: 'number', minimum: 0, maximum: 150 },
+          email: { type: 'string', pattern: '^[\\w.-]+@[\\w.-]+\\.\\w+$' },
+          role: { type: 'string', enum: ['admin', 'user', 'guest'] },
+        },
+        additionalProperties: false,
+      }),
+      'utf-8',
+    );
 
-    await writeFile(join(SCHEMAS_DIR, 'config.json'), JSON.stringify({
-      $schema: 'http://json-schema.org/draft-07/schema#',
-      title: 'config',
-      description: 'Configuration',
-      type: 'object',
-      required: ['port', 'host'],
-      properties: {
-        port: { type: 'number', minimum: 1, maximum: 65535 },
-        host: { type: 'string' },
-        debug: { type: 'boolean' },
-      },
-    }), 'utf-8');
+    await writeFile(
+      join(SCHEMAS_DIR, 'config.json'),
+      JSON.stringify({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        title: 'config',
+        description: 'Configuration',
+        type: 'object',
+        required: ['port', 'host'],
+        properties: {
+          port: { type: 'number', minimum: 1, maximum: 65535 },
+          host: { type: 'string' },
+          debug: { type: 'boolean' },
+        },
+      }),
+      'utf-8',
+    );
 
-    await writeFile(join(SCHEMAS_DIR, 'items.json'), JSON.stringify({
-      $schema: 'http://json-schema.org/draft-07/schema#',
-      title: 'items',
-      description: 'List of items',
-      type: 'array',
-      items: { type: 'string' },
-    }), 'utf-8');
+    await writeFile(
+      join(SCHEMAS_DIR, 'items.json'),
+      JSON.stringify({
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        title: 'items',
+        description: 'List of items',
+        type: 'array',
+        items: { type: 'string' },
+      }),
+      'utf-8',
+    );
 
     registry = new ContractRegistry(SCHEMAS_DIR);
   });
@@ -95,19 +110,13 @@ describe('ContractRegistry', () => {
   });
 
   it('validates type constraints', async () => {
-    const result = await registry.validate(
-      { name: 'Charlie', age: 'thirty' },
-      'person',
-    );
+    const result = await registry.validate({ name: 'Charlie', age: 'thirty' }, 'person');
     assert.equal(result.valid, false);
     assert.ok(result.errors.some((e) => e.message.includes('Expected type number')));
   });
 
   it('validates enum constraints', async () => {
-    const result = await registry.validate(
-      { name: 'Dave', age: 25, role: 'superadmin' },
-      'person',
-    );
+    const result = await registry.validate({ name: 'Dave', age: 25, role: 'superadmin' }, 'person');
     assert.equal(result.valid, false);
     assert.ok(result.errors.some((e) => e.message.includes('enum')));
   });

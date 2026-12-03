@@ -15,12 +15,12 @@
 // 用例跑的是真实的 npm pack + 真实的安装，慢一些，但这正是「装出来能不能用」
 // 唯一可靠的验法 —— 只检查白名单里的字符串是验不出来的。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const REPO_ROOT = process.cwd();
 const PACKAGE_NAME = 'zelto';
@@ -105,7 +105,10 @@ before(() => {
 
   // 装到临时目录里 —— 用 npm install 本地 tarball，模拟用户拿到的样子
   installed = mkdtempSync(join(tmpdir(), 'zelto-install-'));
-  writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'pack-test', version: '1.0.0' }));
+  writeFileSync(
+    join(installed, 'package.json'),
+    JSON.stringify({ name: 'pack-test', version: '1.0.0' }),
+  );
   execFileSync('npm', ['install', tarball, '--no-audit', '--no-fund', '--dry-run=false'], {
     cwd: installed,
     encoding: 'utf-8',
@@ -136,7 +139,14 @@ describe('发布产物装出来能用', () => {
   });
 
   it('包里有 contracts/ —— 契约校验从包内读 schema', () => {
-    const schema = join(installed, 'node_modules', PACKAGE_NAME, 'contracts', 'schemas', 'slice-v2.json');
+    const schema = join(
+      installed,
+      'node_modules',
+      PACKAGE_NAME,
+      'contracts',
+      'schemas',
+      'slice-v2.json',
+    );
     assert.ok(existsSync(schema), `契约 schema 不在包里：${schema}`);
   });
 
@@ -186,9 +196,7 @@ describe('发布产物装出来能用', () => {
     const content = readFileSync(script, 'utf-8');
     // 实际执行的那行必须往上一级找 dist/。dist/ 与 bin/ 平级，
     // 直接拼 bin/dist 是找不到入口的（脚本从落地那天起就坏着）。
-    const execLine = content
-      .split('\n')
-      .find((line) => line.trim().startsWith('node '));
+    const execLine = content.split('\n').find((line) => line.trim().startsWith('node '));
     assert.ok(execLine, 'zelto.sh 里没有执行 node 的那行');
     assert.match(execLine, /\.\.\/dist\/cli\/index\.js/);
     assert.ok(

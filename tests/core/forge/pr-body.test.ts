@@ -3,20 +3,20 @@
 // body 里的追溯块是**契约的一部分** —— 工具要解析它。
 // 所以格式漂了就等于契约破坏，这里守着的正是这个。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
+import type { EventEnvelope } from '../../../src/core/events/stream.js';
 import {
   buildForgeTraceFacts,
   buildTraceBlock,
+  type ForgeTraceFacts,
   findLatestApproval,
   renderPrBody,
   renderPrTitle,
   TRACE_BLOCK_SCHEMA,
-  type ForgeTraceFacts,
 } from '../../../src/core/forge/index.js';
-import type { EventEnvelope } from '../../../src/core/events/stream.js';
-import type { SliceData } from '../../../src/core/slice/store.js';
 import type { SignReviewFacts } from '../../../src/core/sign-review/types.js';
+import type { SliceData } from '../../../src/core/slice/store.js';
 
 function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
   return {
@@ -29,7 +29,7 @@ function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
       frozenAt: '2026-11-22T00:00:00.000Z',
       boundaryHash: 'sha256:def456',
     },
-    acceptance: { dir: 'tests/acceptance/v1-demo/', frozenHash: null, oracleSrc: null },
+    acceptance: { dir: 'tests/acceptance/v1-demo/', oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -204,8 +204,8 @@ describe('renderPrBody', () => {
     const match = /<!-- zelto-trace\n([\s\S]*?)\n-->/.exec(rendered.body);
     assert.ok(match, 'trace block must be extractable');
     const parsed = JSON.parse(match![1]) as Record<string, unknown>;
-    assert.equal(parsed['schema'], TRACE_BLOCK_SCHEMA);
-    assert.equal(parsed['sliceId'], 'v1-demo');
+    assert.equal(parsed.schema, TRACE_BLOCK_SCHEMA);
+    assert.equal(parsed.sliceId, 'v1-demo');
   });
 
   it('says that merging happens in zelto, not on GitHub', () => {
@@ -288,11 +288,7 @@ describe('renderPrBody', () => {
 
     it('追溯块必须说门禁通过了', () => {
       const block = buildTraceBlock(factsWithoutCounts(), '2026-11-22T02:00:00.000Z');
-      assert.equal(
-        block.gate.passed,
-        true,
-        '验收跑过且通过了 —— 门禁就该是通过，哪怕用例数拿不到',
-      );
+      assert.equal(block.gate.passed, true, '验收跑过且通过了 —— 门禁就该是通过，哪怕用例数拿不到');
     });
 
     it('摘要表必须说「门禁② ✅ 通过」', () => {

@@ -32,11 +32,11 @@
 // 而**误判基线 = 开发切片从完成度里消失**（少算）。
 // 宁可少算 —— 人看到「少了一片」会去查，看到「多了一片」只会相信。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-baseline-kind-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -59,7 +59,7 @@ async function writeSliceFile(
     title: `切片 ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -72,7 +72,11 @@ async function writeSliceFile(
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
   if (opts.withBaselineField) base.baseline = false;
-  await writeFile(join(SLICES_DIR, `${id}.json`), JSON.stringify({ ...base, ...body }, null, 2), 'utf-8');
+  await writeFile(
+    join(SLICES_DIR, `${id}.json`),
+    JSON.stringify({ ...base, ...body }, null, 2),
+    'utf-8',
+  );
 }
 
 /** 写一片的事件流。 */
@@ -90,7 +94,7 @@ async function writeEvents(sliceId: string, types: string[]): Promise<void> {
       payload: {},
     }),
   );
-  await writeFile(join(dir, 'events.jsonl'), lines.join('\n') + '\n', 'utf-8');
+  await writeFile(join(dir, 'events.jsonl'), `${lines.join('\n')}\n`, 'utf-8');
 }
 
 describe('基线切片 vs 开发切片：判据', () => {
@@ -228,10 +232,7 @@ describe('驾驶舱：基线与开发分开计数', () => {
     assert.equal(summary.development.completed, 5, '开发切片里 5 片 completed');
 
     assert.equal(summary.baseline.total, 3, '基线切片 3 片');
-    assert.deepEqual(
-      [...summary.baseline.ids].sort(),
-      ['v0-cmake', 'v0-src-log', 'v1-cmake'],
-    );
+    assert.deepEqual([...summary.baseline.ids].sort(), ['v0-cmake', 'v0-src-log', 'v1-cmake']);
   });
 
   it('刚建还没动的开发切片不算基线（不许从完成度里消失）', async () => {

@@ -72,9 +72,7 @@ const topArg = topIdx >= 0 ? args[topIdx + 1] : undefined;
 const topN = topArg && !topArg.startsWith('-') ? Number(topArg) : 10;
 
 // 「--top N」的 N 不是位置参数，不能被当成项目根目录
-const positional = args.filter(
-  (a, i) => !a.startsWith('-') && !(topIdx >= 0 && i === topIdx + 1),
-);
+const positional = args.filter((a, i) => !a.startsWith('-') && !(topIdx >= 0 && i === topIdx + 1));
 const root = positional[0] ? positional[0] : process.cwd();
 
 const asJson = args.includes('--json');
@@ -420,8 +418,7 @@ const costPerToken =
   globalAvgTokens !== null && globalAvgTokens > 0 && globalAvgCost !== null
     ? globalAvgCost / globalAvgTokens
     : 0;
-const failedCostEst =
-  failedTokensEst !== null ? failedTokensEst * costPerToken : null;
+const failedCostEst = failedTokensEst !== null ? failedTokensEst * costPerToken : null;
 
 // token 总账：记账的 + 估算的失败会话 + 规划期 LLM。
 // 若有「成功但没记账」的会话，真实总量比这个数大 —— 标成下界。
@@ -446,10 +443,9 @@ if (asJson) {
   console.log(
     JSON.stringify(
       {
-        tool: "zelto-internal-cost-report",
+        tool: 'zelto-internal-cost-report',
         internal: true,
-        note:
-          "内部自查工具，不是产品对外承诺的功能。基线是个假设，换一套假设结论就变。",
+        note: '内部自查工具，不是产品对外承诺的功能。基线是个假设，换一套假设结论就变。',
         root,
         eventLines,
         malformed,
@@ -521,7 +517,9 @@ console.log('【已记账】');
 console.log(
   `  agent 会话（成功）  ${measuredSessions} 次，${fmtTokens(measuredTokens)} tokens，${fmtCost(measuredCost)}`,
 );
-console.log(`  规划期 LLM 草稿      ${llmCalls} 次，${fmtTokens(llmTokens)} tokens，${fmtCost(llmCost)}`);
+console.log(
+  `  规划期 LLM 草稿      ${llmCalls} 次，${fmtTokens(llmTokens)} tokens，${fmtCost(llmCost)}`,
+);
 console.log(
   `  bundle 注入量        ${fmtTokens(bundleTotal)} tokens（${bundleMeasuredSlices} 片可测）｜` +
     '两边都要读规格，差额上抵消',
@@ -542,7 +540,9 @@ if (globalAvgTokens === null) {
 if (unmeasuredSessions > 0) {
   console.log('');
   console.log('【成功了但没记账】');
-  console.log(`  ${unmeasuredSessions} 次会话，${fmtCost(unmeasuredCost)}（花费来自 run.finished.costUsd）`);
+  console.log(
+    `  ${unmeasuredSessions} 次会话，${fmtCost(unmeasuredCost)}（花费来自 run.finished.costUsd）`,
+  );
   console.log('  这些会话的事件里没有 token 字段 —— token 账里查不到（不是零，也不是失败）');
   console.log('  所以下面的 token 总账与差额是「下界」，真实值更高');
 }

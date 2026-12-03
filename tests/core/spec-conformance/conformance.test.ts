@@ -1,5 +1,5 @@
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
 import {
   evaluateConformance,
   extractMentionedPaths,
@@ -30,15 +30,7 @@ describe('extractRequirements', () => {
   });
 
   it('prefers acceptance criteria over a requirements section', () => {
-    const spec = [
-      '## 需求',
-      '',
-      '1. 需求条目',
-      '',
-      '## 验收标准',
-      '',
-      '1. 验收条目',
-    ].join('\n');
+    const spec = ['## 需求', '', '1. 需求条目', '', '## 验收标准', '', '1. 验收条目'].join('\n');
     const reqs = extractRequirements(spec);
     assert.equal(reqs.length, 1);
     assert.match(reqs[0].text, /验收条目/);
@@ -51,13 +43,7 @@ describe('extractRequirements', () => {
   });
 
   it('joins continuation lines into the same item', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. 第一条',
-      '   续行说明。',
-      '2. 第二条',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. 第一条', '   续行说明。', '2. 第二条'].join('\n');
     const reqs = extractRequirements(spec);
     assert.equal(reqs.length, 2);
     assert.match(reqs[0].text, /续行说明/);
@@ -90,11 +76,7 @@ describe('extractRequirements', () => {
   });
 
   it('does not treat a phrase in backticks as an anchor', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `不变量必须成立` 这条要求',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `不变量必须成立` 这条要求'].join('\n');
 
     const reqs = extractRequirements(spec);
     assert.deepEqual(reqs[0].symbols, []);
@@ -143,11 +125,7 @@ describe('evaluateConformance', () => {
   });
 
   it('reports implemented requirements when the touched path is the anchor', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `src/core/required.ts` 应当存在。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `src/core/required.ts` 应当存在。'].join('\n');
 
     const report = evaluateConformance(
       spec,
@@ -160,11 +138,7 @@ describe('evaluateConformance', () => {
   });
 
   it('reports missing when a required path was not touched', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `src/core/required.ts` 应当存在。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `src/core/required.ts` 应当存在。'].join('\n');
 
     const report = evaluateConformance(
       spec,
@@ -200,11 +174,7 @@ describe('evaluateConformance', () => {
       ],
       new Map(),
       {
-        managedPaths: [
-          '.zelto/slices/s1.json',
-          'specs/slices/s1.md',
-          'tests/acceptance/s1/',
-        ],
+        managedPaths: ['.zelto/slices/s1.json', 'specs/slices/s1.md', 'tests/acceptance/s1/'],
       },
     );
 
@@ -225,11 +195,7 @@ describe('evaluateConformance', () => {
   });
 
   it('marks a requirement without anchors as undetermined, not missing', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. 解析器应当健壮。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. 解析器应当健壮。'].join('\n');
 
     const report = evaluateConformance(spec, [], new Map());
 
@@ -240,11 +206,7 @@ describe('evaluateConformance', () => {
   });
 
   it('uses symbol evidence from file contents', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `SliceStore` 应当能读出切片。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `SliceStore` 应当能读出切片。'].join('\n');
 
     const contents = new Map([['src/core/slice/store.ts', 'export class SliceStore {}']]);
 
@@ -259,11 +221,7 @@ describe('evaluateConformance', () => {
   });
 
   it('does not use symbol evidence from files that were not touched', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `SliceStore` 应当能读出切片。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `SliceStore` 应当能读出切片。'].join('\n');
 
     const contents = new Map([['src/core/slice/store.ts', 'export class SliceStore {}']]);
 
@@ -278,11 +236,7 @@ describe('evaluateConformance', () => {
   });
 
   it('matches symbols on word boundaries, not bare substrings', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `action` 应当被支持。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `action` 应当被支持。'].join('\n');
 
     // `transaction` 里含有 `action` —— 但不是同一个符号
     const contents = new Map([['src/core/x.ts', 'const transaction = begin();']]);
@@ -298,11 +252,7 @@ describe('evaluateConformance', () => {
   });
 
   it('matches a symbol with a dollar prefix on the correct boundary', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. `scope` 应当被支持。',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. `scope` 应当被支持。'].join('\n');
 
     const contents = new Map([['src/core/x.ts', 'const $scope = 1;']]);
 

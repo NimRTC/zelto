@@ -1,11 +1,10 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { MetricsCollector } from '../src/core/metrics/collector.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { MetricsCollector } from '../src/core/metrics/collector.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-metrics-test-${Date.now()}`);
 const EVENTS_DIR = join(TEST_DIR, 'events');

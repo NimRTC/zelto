@@ -3,9 +3,11 @@
  * C3: deterministic only — no model calls, no network
  */
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { EventStream } from '../src/core/events/stream.js';
 import { Scheduler } from '../src/core/sched/engine.js';
+import type { SliceStore } from '../src/core/slice/store.js';
 
 // Test the argument parsing logic that runParallel uses
 describe('zelto run --parallel', () => {
@@ -43,16 +45,13 @@ describe('zelto run --parallel', () => {
 
 describe('Scheduler — checkConflicts', () => {
   it('detects overlapping write-sets', () => {
-    const scheduler = new Scheduler(
-      null as any, null as any,
-      { rules: [], protected: [] },
-    );
+    const scheduler = new Scheduler(null as unknown as SliceStore, null as unknown as EventStream, {
+      rules: [],
+      protected: [],
+    });
 
     // Non-overlapping writes
-    const conflicts = scheduler.checkConflicts([
-      ['src/foo.ts', 'src/bar.ts'],
-      ['src/baz.ts'],
-    ]);
+    const conflicts = scheduler.checkConflicts([['src/foo.ts', 'src/bar.ts'], ['src/baz.ts']]);
     assert.equal(conflicts.length, 0, 'Non-overlapping writes should not conflict');
 
     // Overlapping writes
@@ -65,10 +64,10 @@ describe('Scheduler — checkConflicts', () => {
   });
 
   it('reports multiple conflict pairs', () => {
-    const scheduler = new Scheduler(
-      null as any, null as any,
-      { rules: [], protected: [] },
-    );
+    const scheduler = new Scheduler(null as unknown as SliceStore, null as unknown as EventStream, {
+      rules: [],
+      protected: [],
+    });
 
     // All three share a file
     const conflicts = scheduler.checkConflicts([
@@ -80,10 +79,10 @@ describe('Scheduler — checkConflicts', () => {
   });
 
   it('ADR-107: shared append-only docs (CHANGELOG.md) are soft, not parallel conflicts', () => {
-    const scheduler = new Scheduler(
-      null as any, null as any,
-      { rules: [], protected: [] },
-    );
+    const scheduler = new Scheduler(null as unknown as SliceStore, null as unknown as EventStream, {
+      rules: [],
+      protected: [],
+    });
 
     // Two slices each write CHANGELOG.md plus disjoint code — must NOT block.
     const conflicts = scheduler.checkConflicts([
@@ -98,10 +97,10 @@ describe('Scheduler — checkConflicts', () => {
   });
 
   it('ADR-107: docs/ root-level md is also soft', () => {
-    const scheduler = new Scheduler(
-      null as any, null as any,
-      { rules: [], protected: [] },
-    );
+    const scheduler = new Scheduler(null as unknown as SliceStore, null as unknown as EventStream, {
+      rules: [],
+      protected: [],
+    });
     const conflicts = scheduler.checkConflicts([
       ['docs/plan/v1.4-plan.md', 'src/a.ts'],
       ['docs/plan/v1.4-plan.md', 'src/b.ts'],

@@ -11,16 +11,15 @@
 //
 // 判据都在 core/ 里，这里锁死边界。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-
-import { evaluateWriteSet } from '../src/core/spec/write-set.js';
-import { evaluateWriteSetAgainstPolicy } from '../src/core/spec/write-set-policy.js';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import { classifyLiveness, classifyLivenessAsync } from '../src/core/activity/liveness.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { evaluateWriteSet } from '../src/core/spec/write-set.js';
+import { evaluateWriteSetAgainstPolicy } from '../src/core/spec/write-set-policy.js';
 
 const NOW = Date.now();
 
@@ -30,10 +29,30 @@ const NOW = Date.now();
 const nimrtcPolicy: PolicyConfig = {
   rules: [
     { id: 'allow-src', match: { path: 'src/**', operation: 'write' }, action: 'allow', basis: 'p' },
-    { id: 'allow-examples', match: { path: 'examples/**', operation: 'write' }, action: 'allow', basis: 'p' },
-    { id: 'allow-tests', match: { path: 'tests/**', operation: 'write' }, action: 'allow', basis: 'p' },
-    { id: 'allow-tools', match: { path: 'tools/**', operation: 'write' }, action: 'allow', basis: 'p' },
-    { id: 'allow-docs', match: { path: 'docs/**', operation: 'write' }, action: 'allow', basis: 'p' },
+    {
+      id: 'allow-examples',
+      match: { path: 'examples/**', operation: 'write' },
+      action: 'allow',
+      basis: 'p',
+    },
+    {
+      id: 'allow-tests',
+      match: { path: 'tests/**', operation: 'write' },
+      action: 'allow',
+      basis: 'p',
+    },
+    {
+      id: 'allow-tools',
+      match: { path: 'tools/**', operation: 'write' },
+      action: 'allow',
+      basis: 'p',
+    },
+    {
+      id: 'allow-docs',
+      match: { path: 'docs/**', operation: 'write' },
+      action: 'allow',
+      basis: 'p',
+    },
     { id: 'protect-policy', match: { path: 'policy/**' }, action: 'deny', basis: 'p' },
   ],
   protected: ['policy/**', '.zelto/**', 'AGENTS.md'],
@@ -75,10 +94,7 @@ describe('D-41① · 写集 × policy.yaml 的交集判定', () => {
   });
 
   it('写集里一条合规一条不合规 → 仍然阻断（合规的那条不能掩盖不合规的）', () => {
-    const r = evaluateWriteSetAgainstPolicy(
-      ['src/ok.cpp', 'demo-agent-realtime/**'],
-      nimrtcPolicy,
-    );
+    const r = evaluateWriteSetAgainstPolicy(['src/ok.cpp', 'demo-agent-realtime/**'], nimrtcPolicy);
     assert.equal(r.conflicts.length, 1);
     assert.equal(r.conflicts[0].write, 'demo-agent-realtime/**');
   });
@@ -96,7 +112,12 @@ describe('D-41① · 写集 × policy.yaml 的交集判定', () => {
   it('反向也成立：规则比写集宽（写集 examples/**、规则 examples/demo/**）→ 有交集', () => {
     const policy: PolicyConfig = {
       rules: [
-        { id: 'allow-demo', match: { path: 'examples/demo/**', operation: 'write' }, action: 'allow', basis: 'p' },
+        {
+          id: 'allow-demo',
+          match: { path: 'examples/demo/**', operation: 'write' },
+          action: 'allow',
+          basis: 'p',
+        },
       ],
       protected: [],
     };
@@ -107,7 +128,12 @@ describe('D-41① · 写集 × policy.yaml 的交集判定', () => {
   it('两条 glob 只是字面同名、方向并不重合 → 不算交集（src/** vs x/src/**）', () => {
     const policy: PolicyConfig = {
       rules: [
-        { id: 'allow-x-src', match: { path: 'x/src/**', operation: 'write' }, action: 'allow', basis: 'p' },
+        {
+          id: 'allow-x-src',
+          match: { path: 'x/src/**', operation: 'write' },
+          action: 'allow',
+          basis: 'p',
+        },
       ],
       protected: [],
     };
@@ -119,7 +145,12 @@ describe('D-41① · 写集 × policy.yaml 的交集判定', () => {
   it('写集是具体文件、规则是它的父目录 → 不算交集（目录规则不覆盖其下文件的写）', () => {
     const policy: PolicyConfig = {
       rules: [
-        { id: 'allow-examples-dir', match: { path: 'examples', operation: 'write' }, action: 'allow', basis: 'p' },
+        {
+          id: 'allow-examples-dir',
+          match: { path: 'examples', operation: 'write' },
+          action: 'allow',
+          basis: 'p',
+        },
       ],
       protected: [],
     };
@@ -153,7 +184,9 @@ describe('D-41② · 写集路径写错时的近名提示', () => {
       assert.equal(r.nearMisses.length, 1);
       assert.equal(r.nearMisses[0].path, 'src/modules/rd_input/ref_frame_binder.hpp');
       assert.ok(
-        r.nearMisses[0].candidates.includes('src/modules/rd_input/include/nimrtc/rd_input/ref_frame_binder.hpp'),
+        r.nearMisses[0].candidates.includes(
+          'src/modules/rd_input/include/nimrtc/rd_input/ref_frame_binder.hpp',
+        ),
       );
       // 提示要说清「agent 会被拒」这件事
       assert.ok(r.advisories.some((a) => a.includes('likely wrong')));
@@ -198,8 +231,8 @@ describe('D-41③ · Windows 上「包装进程死了但 agent 还活着」', ()
     const live = classifyLiveness(
       {
         status: 'running',
-        pid: 48092,          // 外层 cmd.exe
-        agentPid: 40548,     // 真正的 claude.exe
+        pid: 48092, // 外层 cmd.exe
+        agentPid: 40548, // 真正的 claude.exe
         lastActivityAt: new Date(NOW - 5_000).toISOString(),
       },
       {

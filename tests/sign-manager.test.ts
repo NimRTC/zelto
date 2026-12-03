@@ -1,12 +1,10 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { type EventEnvelope, EventStream } from '../src/core/events/stream.js';
 import { SignManager, type SignRequest } from '../src/core/gate/sign.js';
-import { EventStream, type EventEnvelope } from '../src/core/events/stream.js';
 import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-sign-test-${Date.now()}`);
@@ -65,10 +63,7 @@ describe('SignManager', () => {
   it('rejects approval of already-decided request', async () => {
     const req = await manager.request('slice-004', 'agent');
     await manager.approve(req.id, 'human');
-    await assert.rejects(
-      () => manager.approve(req.id, 'human'),
-      /already approved/,
-    );
+    await assert.rejects(() => manager.approve(req.id, 'human'), /already approved/);
   });
 
   it('revokes an approved sign request', async () => {
@@ -83,17 +78,11 @@ describe('SignManager', () => {
 
   it('refuses to revoke a request that is not approved', async () => {
     const req = await manager.request('slice-007', 'agent');
-    await assert.rejects(
-      () => manager.revoke(req.id, 'human'),
-      /only "approved" can be revoked/,
-    );
+    await assert.rejects(() => manager.revoke(req.id, 'human'), /only "approved" can be revoked/);
 
     await manager.approve(req.id, 'human');
     await manager.revoke(req.id, 'human');
-    await assert.rejects(
-      () => manager.revoke(req.id, 'human'),
-      /only "approved" can be revoked/,
-    );
+    await assert.rejects(() => manager.revoke(req.id, 'human'), /only "approved" can be revoked/);
   });
 
   it('keeps the slice completed when a sign is revoked', async () => {
@@ -225,7 +214,7 @@ describe('SignManager', () => {
     const evts = await events.read('sign-mismatch-approve');
     const mismatch = evts.find((e: EventEnvelope) => e.type === 'sign.state_mismatch');
     assert.ok(mismatch, 'a sign.state_mismatch event should exist');
-    assert.equal(mismatch?.payload['sliceState'], 'draft');
+    assert.equal(mismatch?.payload.sliceState, 'draft');
   });
 
   it('still records the approval even when the state does not change', async () => {

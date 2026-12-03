@@ -3,32 +3,28 @@
 // 测的是**确定性判定**（C3）：分支名派生、归属解析、跨版本冲突检测、
 // 依赖隔离的锁文件比对 —— 全是纯计算，不调模型、不触网。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
+import { describe, it } from 'node:test';
+import { detectCrossVersionConflicts, overlappingPaths } from '../src/core/sched/cross-version.js';
 import {
-  versionBranchName,
-  versionTagName,
-  versionWorktreeRelativePath,
+  AmbiguousOwnershipError,
+  branchOfVersion,
   readVersionFromSpec,
   readVersionPlans,
   resolveSliceOwnership,
-  AmbiguousOwnershipError,
-  branchOfVersion,
+  versionBranchName,
+  versionTagName,
+  versionWorktreeRelativePath,
 } from '../src/core/version/branch.js';
+import type { VersionPlan } from '../src/core/version/types.js';
 import {
-  detectCrossVersionConflicts,
-  overlappingPaths,
-} from '../src/core/sched/cross-version.js';
-import {
-  readLockfileState,
   lockfilesMatch,
   planVersionDependencies,
+  readLockfileState,
 } from '../src/core/worktree/dependencies.js';
-import type { VersionPlan } from '../src/core/version/types.js';
 
 function tmpDir(): string {
   return mkdtempSync(join(tmpdir(), 'zelto-adr056-'));
@@ -184,7 +180,10 @@ describe('resolveSliceOwnership — 四级回退', () => {
     const dir = tmpDir();
     try {
       writePlan(dir, plan('p1', [version('v2', ['slice-a'])]));
-      const own = resolveSliceOwnership('slice-a', { versionsDir: dir, targetBranch: 'version/v2' });
+      const own = resolveSliceOwnership('slice-a', {
+        versionsDir: dir,
+        targetBranch: 'version/v2',
+      });
       assert.equal(own.kind, 'version');
       assert.equal(own.kind === 'version' ? own.version : null, 'v2');
     } finally {
@@ -388,7 +387,9 @@ describe('overlappingPaths — 具体重叠路径', () => {
   });
 
   it('glob 与具体路径', () => {
-    assert.deepEqual(overlappingPaths(['src/**/*.ts'], ['src/core/types.ts']), ['src/core/types.ts']);
+    assert.deepEqual(overlappingPaths(['src/**/*.ts'], ['src/core/types.ts']), [
+      'src/core/types.ts',
+    ]);
   });
 
   it('目录前缀', () => {

@@ -9,8 +9,8 @@
 //
 // C3: 纯文本计算，不调模型、不触网
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { parseDesignModules, parseFieldList } from '../src/core/design/parse.js';
 
@@ -76,10 +76,10 @@ describe('parseFieldList', () => {
   it('多行列表的每一条都是一项', () => {
     // 设计正文常把文件路径写成多行列表 ——
     // 列表项前缀（`- `）不剥掉，这些模式就永远匹配不上任何真实路径。
-    assert.deepEqual(
-      parseFieldList(['- `src/a.cpp`', '- `src/b.cpp`'].join('\n')),
-      ['src/a.cpp', 'src/b.cpp'],
-    );
+    assert.deepEqual(parseFieldList(['- `src/a.cpp`', '- `src/b.cpp`'].join('\n')), [
+      'src/a.cpp',
+      'src/b.cpp',
+    ]);
   });
 
   it('方括号里的逗号不算分隔符', () => {
@@ -89,10 +89,10 @@ describe('parseFieldList', () => {
   });
 
   it('多项各自带方括号时都认出来', () => {
-    assert.deepEqual(
-      parseFieldList('[engine RTCP demux], [rtp模块的transport-cc解析]'),
-      ['engine RTCP demux', 'rtp模块的transport-cc解析'],
-    );
+    assert.deepEqual(parseFieldList('[engine RTCP demux], [rtp模块的transport-cc解析]'), [
+      'engine RTCP demux',
+      'rtp模块的transport-cc解析',
+    ]);
   });
 });
 
@@ -190,14 +190,7 @@ describe('parseDesignModules', () => {
   it('最后一个模块不会被丢掉', () => {
     // 正则的前瞻在这里会失配：文末那一节既没有下一个 `###` 也没有 `##`
     const modules = parseDesignModules(
-      [
-        '### 第一个',
-        '- **职责**：一',
-        '',
-        '### 最后一个',
-        '- **职责**：末',
-        '',
-      ].join('\n'),
+      ['### 第一个', '- **职责**：一', '', '### 最后一个', '- **职责**：末', ''].join('\n'),
     );
     assert.deepEqual(
       modules.map((m) => m.name),
@@ -207,15 +200,7 @@ describe('parseDesignModules', () => {
 
   it('代码围栏里的 `###` 不算模块声明', () => {
     const modules = parseDesignModules(
-      [
-        '### 真模块',
-        '- **职责**：一',
-        '',
-        '```bash',
-        '### 这只是注释',
-        '```',
-        '',
-      ].join('\n'),
+      ['### 真模块', '- **职责**：一', '', '```bash', '### 这只是注释', '```', ''].join('\n'),
     );
     assert.deepEqual(
       modules.map((m) => m.name),
@@ -225,16 +210,7 @@ describe('parseDesignModules', () => {
 
   it('`##` 章节结束当前模块', () => {
     const modules = parseDesignModules(
-      [
-        '### 甲',
-        '- **职责**：一',
-        '',
-        '## 下一章',
-        '',
-        '### 乙',
-        '- **职责**：二',
-        '',
-      ].join('\n'),
+      ['### 甲', '- **职责**：一', '', '## 下一章', '', '### 乙', '- **职责**：二', ''].join('\n'),
     );
     assert.deepEqual(
       modules.map((m) => m.name),

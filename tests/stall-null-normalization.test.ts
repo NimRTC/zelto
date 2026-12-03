@@ -1,8 +1,8 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 // `stall: null` 的老状态文件回归
 //
@@ -35,7 +35,7 @@ async function writeSliceFile(id: string, stall: unknown, state = 'completed'): 
     title: `切片 ${id}`,
     state,
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -99,7 +99,7 @@ describe('stall 字段归一化：老文件里的 stall:null 不得让切片消�
         title: '没有 stall 字段',
         state: 'completed',
         spec: { path: '', frozenHash: null, frozenAt: null },
-        acceptance: { dir: '', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: '', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -121,7 +121,11 @@ describe('stall 字段归一化：老文件里的 stall:null 不得让切片消�
   it('store.read()：stall 已有分类时必须原样保留（不能被归一化抹掉）', async () => {
     const { SliceStore } = await import('../src/core/slice/store.js');
     const store = new SliceStore(SLICES_DIR);
-    await writeSliceFile('stall-real', { class: 'gate_retry', autoResolved: 2, gateRetries: 3 }, 'running');
+    await writeSliceFile(
+      'stall-real',
+      { class: 'gate_retry', autoResolved: 2, gateRetries: 3 },
+      'running',
+    );
 
     const slice = await store.read('stall-real');
 

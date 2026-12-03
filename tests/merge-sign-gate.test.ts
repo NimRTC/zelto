@@ -11,12 +11,12 @@
 // 注意：合并路径要求 git 仓库与 slice 分支。这里用一个最小 git 仓库 +
 // 手工造的切片状态文件 + 手工造的签字请求文件，绕开 agent 执行。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-merge-sign-gate-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -57,7 +57,7 @@ async function writeSlice(id: string): Promise<void> {
     title: `Slice ${id}`,
     state: 'frozen',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -123,10 +123,7 @@ describe('zelto merge —— 签字门（ADR-018）', () => {
 
     const { stdout, code } = await runCommand('merge', 'unsigned-slice');
     assert.notEqual(code, 0, '未签字的切片必须被拒绝合并');
-    assert.ok(
-      stdout.includes('没有已批准的签字'),
-      `错误信息应指出缺签字，实际输出：${stdout}`,
-    );
+    assert.ok(stdout.includes('没有已批准的签字'), `错误信息应指出缺签字，实际输出：${stdout}`);
     assert.ok(stdout.includes('unsigned-slice'), '错误信息应点名是哪一片未签字');
   });
 

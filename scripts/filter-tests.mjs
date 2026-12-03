@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // Test runner — filters test files by category and spawns node --test.
 //
 // Modes:
@@ -39,11 +40,10 @@
 // 为什么 CI（Node 22）不受影响：那个 bug 从 Node 23 才开始有。
 // 但我们不按版本分支处理 —— 判据统一：**永远不硬退**。
 
-
-import { readdirSync, statSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const SLOW_PATTERNS = [
   'executor-adapter',
@@ -70,9 +70,7 @@ const SLOW_PATTERNS = [
  * 会挂住整个测试进程。SDK 适配器测试会启动真实的 Claude Code 会话，
  * 没有凭据时它会一直重试并占住事件循环。
  */
-const HANGING_PATTERNS = [
-  'claude-agent-sdk-adapter',
-];
+const HANGING_PATTERNS = ['claude-agent-sdk-adapter'];
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const testDir = join(__dirname, '..', 'dist-test', 'tests');

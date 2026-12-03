@@ -14,17 +14,16 @@
 // 这条用例只守**一件事**：超时之后，整棵命令树都真的死了。
 // 用一个「父 shell 拉一个孙子、孙子写自己的 pid 文件然后长睡」的命令来验。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { GateExecutor } from '../src/core/gate/executor.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { GateExecutor } from '../src/core/gate/executor.js';
 import type { GateConfig } from '../src/core/gate/types.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-zd062-${Date.now()}`);
 // 残留进程要先手里有 pid，after 里才有东西可收 —— 否则失败时临时目录删不掉，
@@ -77,7 +76,9 @@ describe('ZD-062：门禁超时杀整棵命令树', () => {
     if (grandchildPid > 0 && isAlive(grandchildPid)) {
       try {
         if (process.platform === 'win32') {
-          execFileSync('taskkill', ['/pid', String(grandchildPid), '/T', '/F'], { stdio: 'ignore' });
+          execFileSync('taskkill', ['/pid', String(grandchildPid), '/T', '/F'], {
+            stdio: 'ignore',
+          });
         } else {
           process.kill(grandchildPid, 'SIGKILL');
         }

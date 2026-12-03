@@ -15,12 +15,17 @@
 //   3. /api/summary 的偏移 —— listSlices 的行带上 onBranch
 //   4. 计划对照：planCoverage 把「计划 / 盘上 / 分支」分开数，不合成
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { annotateBranchEvidence, annotateBranchEvidenceAsync, type AsyncGitProbe, type GitProbe } from '../src/core/project/branch-evidence.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import {
+  type AsyncGitProbe,
+  annotateBranchEvidence,
+  annotateBranchEvidenceAsync,
+  type GitProbe,
+} from '../src/core/project/branch-evidence.js';
 
 function root(scope: 'root' | 'version', label: string | null, dir: string) {
   return { root: { scope, label, dir } };
@@ -63,9 +68,30 @@ describe('ADR-114：分支证据三态', () => {
       root('version', 'v9', join(tmpdir(), 'nogit')),
     ];
     const rows = [
-      { id: 'on-branch', scope: 'root' as const, label: null, state: 'completed', onBranch: null, committedState: null },
-      { id: 'only-disk', scope: 'version' as const, label: 'v3', state: 'completed', onBranch: null, committedState: null },
-      { id: 'unknown', scope: 'version' as const, label: 'v9', state: 'running', onBranch: null, committedState: null },
+      {
+        id: 'on-branch',
+        scope: 'root' as const,
+        label: null,
+        state: 'completed',
+        onBranch: null,
+        committedState: null,
+      },
+      {
+        id: 'only-disk',
+        scope: 'version' as const,
+        label: 'v3',
+        state: 'completed',
+        onBranch: null,
+        committedState: null,
+      },
+      {
+        id: 'unknown',
+        scope: 'version' as const,
+        label: 'v9',
+        state: 'running',
+        onBranch: null,
+        committedState: null,
+      },
     ];
 
     const out = annotateBranchEvidence(roots, rows, probe);
@@ -95,8 +121,22 @@ describe('ADR-114：分支证据三态', () => {
     const out = annotateBranchEvidence(
       roots,
       [
-        { id: 'shared', scope: 'root' as const, label: null, state: 'completed', onBranch: null, committedState: null },
-        { id: 'shared', scope: 'version' as const, label: 'v3', state: 'completed', onBranch: null, committedState: null },
+        {
+          id: 'shared',
+          scope: 'root' as const,
+          label: null,
+          state: 'completed',
+          onBranch: null,
+          committedState: null,
+        },
+        {
+          id: 'shared',
+          scope: 'version' as const,
+          label: 'v3',
+          state: 'completed',
+          onBranch: null,
+          committedState: null,
+        },
       ],
       probe,
     );
@@ -118,7 +158,7 @@ async function writeSlice(dir: string, id: string, state: string): Promise<void>
     title: `切片 ${id}`,
     state,
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['REQ-1'], contracts: [], tests: [] },
@@ -160,14 +200,32 @@ describe('ADR-114：计划对照（计划 / 盘上 / 分支 分开数）', () =>
           integrationTestDir: 'tests/version/v3',
           status: 'in_progress',
           slices: [
-            { id: 'r-done', module: 'm', title: 'done', writes: [], specPath: 'specs/slices/r-done.md', state: 'draft' },
-            { id: 'plan-only', module: 'm', title: '只在计划里', writes: [], specPath: 'specs/slices/plan-only.md', state: 'draft' },
+            {
+              id: 'r-done',
+              module: 'm',
+              title: 'done',
+              writes: [],
+              specPath: 'specs/slices/r-done.md',
+              state: 'draft',
+            },
+            {
+              id: 'plan-only',
+              module: 'm',
+              title: '只在计划里',
+              writes: [],
+              specPath: 'specs/slices/plan-only.md',
+              state: 'draft',
+            },
           ],
         },
       ],
     };
     await mkdir(join(v3, '.zelto', 'versions'), { recursive: true });
-    await writeFile(join(v3, '.zelto', 'versions', 'plan-x.json'), JSON.stringify(plan, null, 2), 'utf-8');
+    await writeFile(
+      join(v3, '.zelto', 'versions', 'plan-x.json'),
+      JSON.stringify(plan, null, 2),
+      'utf-8',
+    );
   });
   after(async () => {
     await rm(REPO, { recursive: true, force: true });
@@ -183,8 +241,19 @@ describe('ADR-114：计划对照（计划 / 盘上 / 分支 分开数）', () =>
         label: string | null;
         versions: Array<{
           version: string;
-          slices: Array<{ id: string; onDisk: boolean; actualState: string | null; plannedState: string }>;
-          counts: { planned: number; onDisk: number; completed: number; onBranch: number; artifactOnBranch: number };
+          slices: Array<{
+            id: string;
+            onDisk: boolean;
+            actualState: string | null;
+            plannedState: string;
+          }>;
+          counts: {
+            planned: number;
+            onDisk: number;
+            completed: number;
+            onBranch: number;
+            artifactOnBranch: number;
+          };
         }>;
       }>;
     };
@@ -272,13 +341,21 @@ describe('ADR-127：同一份计划不许被报成两个互相矛盾的计划', 
     });
 
     // 仓库根（真源）：v1 = 3 片
-    await writeFile(join(REPO2, '.zelto', 'versions', 'plan-same.json'), JSON.stringify(mkPlan(3), null, 2), 'utf-8');
+    await writeFile(
+      join(REPO2, '.zelto', 'versions', 'plan-same.json'),
+      JSON.stringify(mkPlan(3), null, 2),
+      'utf-8',
+    );
 
     // v5 版本目录（同步副本）：v1 = 10 片 —— 旧内容
     const v5 = join(REPO2, '.zelto', 'version-worktrees', 'v5');
     await mkdir(join(v5, '.zelto', 'slices'), { recursive: true });
     await mkdir(join(v5, '.zelto', 'versions'), { recursive: true });
-    await writeFile(join(v5, '.zelto', 'versions', 'plan-same.json'), JSON.stringify(mkPlan(10), null, 2), 'utf-8');
+    await writeFile(
+      join(v5, '.zelto', 'versions', 'plan-same.json'),
+      JSON.stringify(mkPlan(10), null, 2),
+      'utf-8',
+    );
   });
 
   after(async () => {
@@ -289,12 +366,21 @@ describe('ADR-127：同一份计划不许被报成两个互相矛盾的计划', 
     const { WebApi } = await import('../src/adapters/web/api.js');
     const api = new WebApi(REPO2);
     const coverage = (await api.planCoverage()) as {
-      plans: Array<{ id: string; scope: string; label: string | null; versions: Array<{ slices: unknown[] }> }>;
+      plans: Array<{
+        id: string;
+        scope: string;
+        label: string | null;
+        versions: Array<{ slices: unknown[] }>;
+      }>;
     };
     assert.equal(coverage.plans.length, 1, '同一份计划不许报成两份');
     assert.equal(coverage.plans[0].scope, 'root', '仓库根是真源，副本让位');
     assert.equal(coverage.plans[0].label, null);
-    assert.equal(coverage.plans[0].versions[0].slices.length, 3, '报的是真源那份（3 片），不是旧副本（10 片）');
+    assert.equal(
+      coverage.plans[0].versions[0].slices.length,
+      3,
+      '报的是真源那份（3 片），不是旧副本（10 片）',
+    );
   });
 
   it('版本目录里那份过时的副本不许把真源覆盖掉', async () => {
@@ -359,9 +445,30 @@ describe('ADR-114：异步探针与同步探针给出同一份证据', () => {
       root('version', 'v9', join(tmpdir(), 'nogit-a')),
     ];
     const rows = [
-      { id: 'on-branch', scope: 'root' as const, label: null, state: 'completed', onBranch: null, committedState: null },
-      { id: 'only-disk', scope: 'version' as const, label: 'v3', state: 'completed', onBranch: null, committedState: null },
-      { id: 'unknown', scope: 'version' as const, label: 'v9', state: 'running', onBranch: null, committedState: null },
+      {
+        id: 'on-branch',
+        scope: 'root' as const,
+        label: null,
+        state: 'completed',
+        onBranch: null,
+        committedState: null,
+      },
+      {
+        id: 'only-disk',
+        scope: 'version' as const,
+        label: 'v3',
+        state: 'completed',
+        onBranch: null,
+        committedState: null,
+      },
+      {
+        id: 'unknown',
+        scope: 'version' as const,
+        label: 'v9',
+        state: 'running',
+        onBranch: null,
+        committedState: null,
+      },
     ];
 
     const sync = annotateBranchEvidence(roots, rows, fakeProbe(table));
@@ -386,7 +493,16 @@ describe('ADR-114：异步探针与同步探针给出同一份证据', () => {
     };
     const out = await annotateBranchEvidenceAsync(
       [root('root', null, rootDir)],
-      [{ id: 'x', scope: 'root' as const, label: null, state: 'completed', onBranch: null, committedState: null }],
+      [
+        {
+          id: 'x',
+          scope: 'root' as const,
+          label: null,
+          state: 'completed',
+          onBranch: null,
+          committedState: null,
+        },
+      ],
       probe,
     );
     assert.equal(out[0].onBranch, null);

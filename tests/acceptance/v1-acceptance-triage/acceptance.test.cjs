@@ -106,10 +106,7 @@ test('编排入口存在且覆盖全部测试文件（结构 + 数量对得上�
   assert.ok(src.includes('check-encoding.mjs'), '必须先跑编码检查');
   assert.ok(src.includes('buildDist'), '必须构建 dist（验收测真实 CLI）');
   assert.ok(src.includes('tsconfig.test.json'), '必须编译单元测试产物');
-  assert.ok(
-    src.includes('dist-test/tests/**/*.test.js'),
-    '必须用 glob 跑全部编译后测试',
-  );
+  assert.ok(src.includes('dist-test/tests/**/*.test.js'), '必须用 glob 跑全部编译后测试');
   assert.ok(src.includes('collectCjsAcceptanceTests'), '必须收集 .cjs 验收测试');
   assert.ok(src.includes('withBuildLock'), '必须在构建锁内跑（避免 dist 空窗）');
   // 数量对得上：源目录 test.ts 数量 > 0，且 .cjs 验收被单独收集（不在 dist-test 里）
@@ -117,10 +114,7 @@ test('编排入口存在且覆盖全部测试文件（结构 + 数量对得上�
   assert.ok(tsFiles.length > 200, `tests/**/*.test.ts 应有数百个，实际 ${tsFiles.length}`);
   const cjsFiles = walkCjsAcceptance(path.join(ROOT, 'tests', 'acceptance'));
   assert.ok(cjsFiles.length >= 14, `源目录 .cjs 验收应 >= 14 个，实际 ${cjsFiles.length}`);
-  assert.ok(
-    src.includes(".test.cjs"),
-    '编排必须显式处理 .cjs（否则 14 个验收从没被跑过，D-59）',
-  );
+  assert.ok(src.includes('.test.cjs'), '编排必须显式处理 .cjs（否则 14 个验收从没被跑过，D-59）');
 });
 
 // 标准 2：失败可观测且正确传播退出码
@@ -128,10 +122,16 @@ test('失败可观测且退出码正确传播（结构 + 探针）', () => {
   const src = fs.readFileSync(SCRIPT, 'utf-8');
   // execFileSync 同步抛错 + stdio inherit（失败输出直达终端，含文件路径/用例名）
   assert.ok(src.includes('execFileSync'), '必须用 execFileSync（同步抛错）');
-  assert.ok(src.includes("stdio: 'inherit'") || src.includes('stdio: "inherit"'), '必须 inherit 输出（失败可观测）');
+  assert.ok(
+    src.includes("stdio: 'inherit'") || src.includes('stdio: "inherit"'),
+    '必须 inherit 输出（失败可观测）',
+  );
   // 顶层 catch 把退出码置非零，且不在锁内 process.exit（否则跳过 finally 留锁）
   assert.ok(src.includes('process.exitCode = 1'), '失败时退出码必须非零');
-  assert.ok(!/withBuildLock\(root, \(\) => \{[\s\S]*process\.exit\(/.test(src), '锁内不得 process.exit（会跳过 finally 留锁）');
+  assert.ok(
+    !/withBuildLock\(root, \(\) => \{[\s\S]*process\.exit\(/.test(src),
+    '锁内不得 process.exit（会跳过 finally 留锁）',
+  );
   // 轻量探针：编排脚本语法合法（node --check），坏了直接红
   const r = spawnSync(process.execPath, ['--check', SCRIPT], { encoding: 'utf-8' });
   assert.equal(r.status, 0, `scripts/test.mjs 语法检查失败：${r.stderr}`);
@@ -153,11 +153,11 @@ test('hook 集成断点已修复（node 路径钉死 + 实现支持该选项）'
   // 判为递归调用而跳过执行——所以这里直接 `node <file>` 跑单文件。
   const compiled = path.join(ROOT, 'dist-test', 'tests', 'hook', 'hook-script.test.js');
   assert.ok(fs.existsSync(compiled), 'dist-test/tests/hook/hook-script.test.js 必须存在（先构建）');
-  const r = spawnSync(
-    process.execPath,
-    [compiled],
-    { cwd: ROOT, encoding: 'utf-8', timeout: 180000 },
-  );
+  const r = spawnSync(process.execPath, [compiled], {
+    cwd: ROOT,
+    encoding: 'utf-8',
+    timeout: 180000,
+  });
   const out = (r.stdout ?? '') + (r.stderr ?? '');
   assert.equal(r.status, 0, `hook-script 单文件必须全绿：\n${out.slice(-3000)}`);
   assert.ok(out.includes('pass'), `输出应含 pass 汇总：\n${out.slice(-1000)}`);
@@ -195,8 +195,8 @@ test('本片不越界（改动只在 scripts/test.mjs 与 tests/** 内）', () =
     ...spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {
       cwd: target,
       encoding: 'utf-8',
-    }).stdout
-      .split(/\r?\n/)
+    })
+      .stdout.split(/\r?\n/)
       .filter(Boolean),
   ];
   // 主区（非 worktree）里并行会话在改的文件，不属于本片写集判据。
@@ -212,10 +212,7 @@ test('本片不越界（改动只在 scripts/test.mjs 与 tests/** 内）', () =
     // 平行验收文件为「主区既有脏状态」补的排除表，也归登记表管。
     .filter((f) => !(isMainArea && EXEMPT.isExempt(f)))
     .filter(
-      (f) =>
-        f.startsWith('contracts/schemas/') ||
-        f.startsWith('src/') ||
-        f.startsWith('syntax/'),
+      (f) => f.startsWith('contracts/schemas/') || f.startsWith('src/') || f.startsWith('syntax/'),
     );
   assert.deepEqual(outside, [], `只读域必须无改动（看 ${target}），实际：${outside.join(', ')}`);
 });

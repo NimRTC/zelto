@@ -28,12 +28,12 @@
 //   3. `merge.conflict` 事件的 `target` 同样写真实分支名；
 //   4. dry-run 的输出说真名 —— 人要在**动手前**知道会合到哪。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -98,11 +98,7 @@ function makeProject(dir: string): void {
           frozenHash: null,
           frozenAt: null,
         },
-        acceptance: {
-          dir: 'tests/acceptance/vx-slice/',
-          frozenHash: null,
-          oracleSrc: null,
-        },
+        acceptance: { dir: 'tests/acceptance/vx-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -123,7 +119,10 @@ function makeProject(dir: string): void {
 }
 
 /** 跑一次 `zelto version ship vx`，返回 { stdout, stderr, code } */
-function runShip(cwd: string, extra: string[] = []): { stdout: string; stderr: string; code: number } {
+function runShip(
+  cwd: string,
+  extra: string[] = [],
+): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
   const r = execFileSyncSafe(cli, ['version', 'ship', 'vx', ...extra], cwd);
   return r;
@@ -203,10 +202,7 @@ describe('D-63：ship 的事件必须说真话 —— 合到哪个分支就写�
     assert.equal(res.code, 0);
 
     const out = res.stdout;
-    assert.ok(
-      out.includes('feat/other'),
-      `dry-run 输出应当包含真实目标分支名：\n${out}`,
-    );
+    assert.ok(out.includes('feat/other'), `dry-run 输出应当包含真实目标分支名：\n${out}`);
     assert.ok(
       !out.includes('合入目标：主仓当前分支'),
       'dry-run 不该用「主仓当前分支」这种含糊说法',

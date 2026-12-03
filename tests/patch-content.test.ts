@@ -4,22 +4,20 @@
  * C4: every action writes append-only events
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 // ─── Test subject imports ───────────────────────────────────────────────────
 
 import {
-  getSliceIds,
-  getMostRecentSliceId,
-  writePatchFiles,
-  runPatchContent,
   type DiffLine,
-  type PatchResult,
+  getSliceIds,
+  runPatchContent,
+  writePatchFiles,
 } from '../src/cli/commands/patch-content.js';
 
 // ─── Test setup ──────────────────────────────────────────────────────────────
@@ -56,22 +54,26 @@ before(() => {
   // Create a test slice for getSliceIds() to find
   const testSlicePath = join(TEST_SLICES_DIR, 'test-slice.json');
   if (!existsSync(testSlicePath)) {
-    writeFileSync(testSlicePath, JSON.stringify({
-      id: 'test-slice',
-      title: 'Test Slice',
-      state: 'draft',
-      spec: { path: 'specs/slices/test-slice.md', frozenHash: null, frozenAt: null },
-      acceptance: { dir: 'tests/acceptance/test-slice/', frozenHash: null, oracleSrc: null },
-      baseCommit: null,
-      drift: { detected: false, reason: null, at: null },
-      trace: { requirements: [], contracts: [], tests: [] },
-      traceWaiver: null,
-      writes: [],
-      runs: [],
-      stall: { class: null, autoResolved: 0, gateRetries: 0 },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }), 'utf-8');
+    writeFileSync(
+      testSlicePath,
+      JSON.stringify({
+        id: 'test-slice',
+        title: 'Test Slice',
+        state: 'draft',
+        spec: { path: 'specs/slices/test-slice.md', frozenHash: null, frozenAt: null },
+        acceptance: { dir: 'tests/acceptance/test-slice/', oracleSrc: null },
+        baseCommit: null,
+        drift: { detected: false, reason: null, at: null },
+        trace: { requirements: [], contracts: [], tests: [] },
+        traceWaiver: null,
+        writes: [],
+        runs: [],
+        stall: { class: null, autoResolved: 0, gateRetries: 0 },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf-8',
+    );
   }
 
   // ── Isolated git repository for the non-interactive mode ──────────────
@@ -87,12 +89,22 @@ before(() => {
 
 after(() => {
   // Clean up test artifacts
-  try { rmSync(TEST_DIR, { recursive: true, force: true }); } catch { /* ok */ }
+  try {
+    rmSync(TEST_DIR, { recursive: true, force: true });
+  } catch {
+    /* ok */
+  }
   try {
     const testSlicePath = join(TEST_SLICES_DIR, 'test-slice.json');
     if (existsSync(testSlicePath)) rmSync(testSlicePath, { force: true });
-  } catch { /* ok */ }
-  try { rmSync(GIT_REPO_DIR, { recursive: true, force: true }); } catch { /* ok */ }
+  } catch {
+    /* ok */
+  }
+  try {
+    rmSync(GIT_REPO_DIR, { recursive: true, force: true });
+  } catch {
+    /* ok */
+  }
 });
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
@@ -187,7 +199,10 @@ describe('patch-content — non-interactive mode', () => {
     assert.equal(result.sliceCount, 1);
 
     // Verify file has content
-    const patchContent = readFileSync(join(GIT_REPO_DIR, TEST_DIR, result.writtenFiles[0]), 'utf-8');
+    const patchContent = readFileSync(
+      join(GIT_REPO_DIR, TEST_DIR, result.writtenFiles[0]),
+      'utf-8',
+    );
     assert.ok(patchContent.includes(TEST_PATCH_FILE), 'patch should reference the test file');
   });
 

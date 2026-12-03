@@ -1,18 +1,18 @@
 // Tests for trace link module — cross-reference link management
-import { describe, it, before, after } from 'node:test';
+
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { LinkStore, formatLinks } from '../src/cli/commands/trace/link.js';
+import { mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import type { TraceLinkEvent } from '../src/cli/commands/trace/link.js';
+import { formatLinks, LinkStore } from '../src/cli/commands/trace/link.js';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function makeTestDir(): string {
-  return join(tmpdir(), 'zelto-link-test-' + Date.now() + '-' + randomUUID().slice(0, 6));
+  return join(tmpdir(), `zelto-link-test-${Date.now()}-${randomUUID().slice(0, 6)}`);
 }
 
 async function withTestDir(fn: (dir: string) => Promise<void>): Promise<void> {

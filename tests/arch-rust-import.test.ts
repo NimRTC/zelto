@@ -7,20 +7,19 @@
 //   - **`mod` 声明不产生依赖边** —— 它是「声明」不是「引用」
 //   - `#[cfg(...)]` 挂在 item 上，只给那一个 item 标条件
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { scanArchitecture, findCargoRoot, resolveRustImport } from '../src/core/arch/scan.js';
-import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import {
-  parseImports,
   classifyRustSpecifier,
   expandRustUsePath,
+  parseImports,
   parseRustUseLine,
 } from '../src/core/arch/imports.js';
+import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { findCargoRoot, resolveRustImport, scanArchitecture } from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-rust-import-${Date.now()}`);
@@ -105,7 +104,10 @@ describe('ADR-069：Rust 的依赖解析', () => {
     it('嵌套花括号被展开成多条', () => {
       const refs = parseImports('use crate::{a, b::c};\n', 'rust');
       assert.equal(refs.length, 2);
-      assert.deepEqual(refs.map((r) => r.specifier), ['crate::a', 'crate::b::c']);
+      assert.deepEqual(
+        refs.map((r) => r.specifier),
+        ['crate::a', 'crate::b::c'],
+      );
     });
 
     it('深层嵌套花括号被递归展开', () => {

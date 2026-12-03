@@ -2,21 +2,19 @@
 // Verifies that zelto stall and zelto resume commands work correctly via CLI
 // Tests: listing stalled slices, resume (retry/skip/abandon), event emission
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const BASE_DIR = join(tmpdir(), `zelto-acceptance-stall-resume-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const SLICES_DIR = join(BASE_DIR, '.zelto', 'slices');
 
-function zelto(
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; code: number }> {
+function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [CLI_SCRIPT, ...args], {
       cwd: BASE_DIR,
@@ -24,8 +22,12 @@ function zelto(
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
@@ -39,24 +41,24 @@ async function readEvents(sliceId: string): Promise<Record<string, unknown>[]> {
     .split('\n')
     .filter(Boolean)
     .map((line) => {
-      try { return JSON.parse(line) as Record<string, unknown>; }
-      catch { return null; }
+      try {
+        return JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
     })
     .filter((e): e is Record<string, unknown> => e !== null);
 }
 
 /** Create a slice directly as a JSON file (bypass CLI for stalled slices) */
-async function createSliceFile(
-  id: string,
-  overrides: Record<string, unknown> = {},
-): Promise<void> {
+async function createSliceFile(id: string, overrides: Record<string, unknown> = {}): Promise<void> {
   const now = new Date().toISOString();
   const slice = {
     id,
     title: overrides.title ?? `Stall test: ${id}`,
     state: overrides.state ?? 'running',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'sha256:test', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -156,7 +158,11 @@ describe('acceptance: stall-resume', { concurrency: false }, () => {
 
     const payload = resumedEvents[0].payload as Record<string, unknown>;
     assert.equal(payload.resolution, 'manual_retry', 'resolution should be manual_retry');
-    assert.equal(payload.previousStallClass, 'environment_failure', 'should record previous stall class');
+    assert.equal(
+      payload.previousStallClass,
+      'environment_failure',
+      'should record previous stall class',
+    );
   });
 
   it('zelto resume <id> --skip marks resolved without re-execution', async () => {
@@ -225,31 +231,39 @@ describe('acceptance: stall-resume', { concurrency: false }, () => {
       state: 'frozen',
       stall: { class: null, autoResolved: 0, gateRetries: 0 },
       spec: { path: '', frozenHash: null, frozenAt: null },
-      acceptance: { dir: '', frozenHash: null, oracleSrc: null },
-      baseCommit: null, drift: { detected: false, reason: null, at: null },
+      acceptance: { dir: '', oracleSrc: null },
+      baseCommit: null,
+      drift: { detected: false, reason: null, at: null },
       trace: { requirements: [], contracts: [], tests: [] },
-      traceWaiver: null, writes: [], runs: [],
-      createdAt: now, updatedAt: now,
+      traceWaiver: null,
+      writes: [],
+      runs: [],
+      createdAt: now,
+      updatedAt: now,
     };
-    await writeFile(join(cleanDir, '.zelto', 'slices', 'only-normal.json'), JSON.stringify(normalSlice, null, 2));
+    await writeFile(
+      join(cleanDir, '.zelto', 'slices', 'only-normal.json'),
+      JSON.stringify(normalSlice, null, 2),
+    );
 
     const child = spawn('node', [CLI_SCRIPT, 'stall'], {
       cwd: cleanDir,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    let _stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      _stderr += chunk.toString();
+    });
     const cleanCode = await new Promise<number>((resolve) => {
       child.on('close', (code) => resolve(code ?? 1));
     });
 
     assert.equal(cleanCode, 0, 'stall on empty should exit 0');
-    assert.ok(
-      stdout.includes('No stalled'),
-      `should show empty state: ${stdout}`,
-    );
+    assert.ok(stdout.includes('No stalled'), `should show empty state: ${stdout}`);
 
     await rm(cleanDir, { recursive: true, force: true });
   });

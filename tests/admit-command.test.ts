@@ -1,13 +1,12 @@
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { SliceStore } from '../src/core/slice/store.js';
-import { Scheduler } from '../src/core/sched/engine.js';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { Scheduler } from '../src/core/sched/engine.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-admit-cmd-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, 'slices');
@@ -15,7 +14,12 @@ const EVENTS_DIR = join(TEST_DIR, 'events');
 
 const samplePolicy: PolicyConfig = {
   rules: [
-    { id: 'allow-src', match: { path: 'src/**/*.ts', operation: 'write' }, action: 'allow', basis: 'policy.yaml' },
+    {
+      id: 'allow-src',
+      match: { path: 'src/**/*.ts', operation: 'write' },
+      action: 'allow',
+      basis: 'policy.yaml',
+    },
   ],
   protected: [],
 };

@@ -1,6 +1,6 @@
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { parseScopePaths, parseAcceptanceCriteria } from '../../../src/core/spec/scope.js';
+import { describe, it } from 'node:test';
+import { parseAcceptanceCriteria, parseScopePaths } from '../../../src/core/spec/scope.js';
 
 describe('parseScopePaths', () => {
   it('parses backticked paths from a 「范围」 section', () => {
@@ -137,13 +137,7 @@ describe('parseAcceptanceCriteria', () => {
   });
 
   it('does not swallow the next item after a continuation', () => {
-    const spec = [
-      '## 验收标准',
-      '',
-      '1. 第一条',
-      '   续行。',
-      '2. 第二条',
-    ].join('\n');
+    const spec = ['## 验收标准', '', '1. 第一条', '   续行。', '2. 第二条'].join('\n');
 
     assert.deepEqual(parseAcceptanceCriteria(spec), ['第一条 续行。', '第二条']);
   });

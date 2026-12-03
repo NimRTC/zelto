@@ -4,13 +4,12 @@
  * Tests run in a temporary directory with a minimal zelto project setup.
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-cli-acceptance-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -23,8 +22,12 @@ function runCli(...args: string[]): Promise<{ stdout: string; stderr: string; co
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr += d; });
+    child.stdout.on('data', (d) => {
+      stdout += d;
+    });
+    child.stderr.on('data', (d) => {
+      stderr += d;
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? -1 }));
     child.on('error', reject);
   });
@@ -120,7 +123,13 @@ void describe('zelto policy', () => {
   });
 
   void it('policy check denies protected path', async () => {
-    const { stdout, code } = await runCli('policy', 'check', 'policy/policy.yaml', '--operation', 'write');
+    const { stdout, code } = await runCli(
+      'policy',
+      'check',
+      'policy/policy.yaml',
+      '--operation',
+      'write',
+    );
     assert.equal(code, 0);
     assert.ok(stdout.includes('deny') || stdout.includes('deny-policy'));
   });
@@ -145,13 +154,20 @@ void describe('zelto policy', () => {
   });
 
   void it('policy add creates new rule', async () => {
-    const { stdout, code } = await runCli(
-      'policy', 'add', 'test-rule',
-      '--path', 'test/**',
-      '--operation', 'write',
-      '--action', 'allow',
-      '--basis', 'test',
-      '--description', 'Test rule',
+    const { code } = await runCli(
+      'policy',
+      'add',
+      'test-rule',
+      '--path',
+      'test/**',
+      '--operation',
+      'write',
+      '--action',
+      'allow',
+      '--basis',
+      'test',
+      '--description',
+      'Test rule',
     );
     assert.equal(code, 0);
 
@@ -288,7 +304,14 @@ void describe('zelto set', () => {
     await runCli('freeze', 'set-empty-slice');
 
     // 先钉一个基点
-    const pin = await runCli('set', 'set-empty-slice', '--field', 'baseCommit', '--value', 'abc123');
+    const pin = await runCli(
+      'set',
+      'set-empty-slice',
+      '--field',
+      'baseCommit',
+      '--value',
+      'abc123',
+    );
     assert.equal(pin.code, 0, `set baseCommit failed: ${pin.stderr}`);
 
     // 再清空它
@@ -315,9 +338,12 @@ void describe('zelto set', () => {
   void it('set writes 接受 JSON 数组格式，且不残留方括号', async () => {
     await runCli('create', 'set-json-writes');
     const res = await runCli(
-      'set', 'set-json-writes',
-      '--field', 'writes',
-      '--value', '["src/modules/video_capture/**","src/engine/**"]',
+      'set',
+      'set-json-writes',
+      '--field',
+      'writes',
+      '--value',
+      '["src/modules/video_capture/**","src/engine/**"]',
     );
     assert.equal(res.code, 0, `JSON 数组格式应当被接受: ${res.stdout}${res.stderr}`);
 
@@ -336,9 +362,12 @@ void describe('zelto set', () => {
   void it('set writes 的 JSON 数组里每项必须是字符串', async () => {
     await runCli('create', 'set-json-writes-bad');
     const res = await runCli(
-      'set', 'set-json-writes-bad',
-      '--field', 'writes',
-      '--value', '["src/a/**", 42]',
+      'set',
+      'set-json-writes-bad',
+      '--field',
+      'writes',
+      '--value',
+      '["src/a/**", 42]',
     );
     assert.equal(res.code, 1, `数组里混入非字符串应当报错`);
     assert.ok(res.stderr.includes('字符串'), `错误信息应说明只能是字符串: ${res.stderr}`);
@@ -347,14 +376,20 @@ void describe('zelto set', () => {
   void it('set writes 的 JSON 数组解析失败时报错而不是静默写坏', async () => {
     await runCli('create', 'set-json-writes-broken');
     const res = await runCli(
-      'set', 'set-json-writes-broken',
-      '--field', 'writes',
-      '--value', '["src/a/**",',
+      'set',
+      'set-json-writes-broken',
+      '--field',
+      'writes',
+      '--value',
+      '["src/a/**",',
     );
     assert.equal(res.code, 1, `坏 JSON 应当报错`);
     assert.ok(res.stderr.includes('JSON'), `错误信息应提到 JSON: ${res.stderr}`);
 
-    const raw = await readFile(join(TEST_DIR, '.zelto', 'slices', 'set-json-writes-broken.json'), 'utf-8');
+    const raw = await readFile(
+      join(TEST_DIR, '.zelto', 'slices', 'set-json-writes-broken.json'),
+      'utf-8',
+    );
     const parsed = JSON.parse(raw) as { writes: string[] };
     assert.deepEqual(parsed.writes, [], `坏 JSON 不该写进任何条目`);
   });
@@ -362,13 +397,19 @@ void describe('zelto set', () => {
   void it('set writes 的逗号分隔格式仍然可用（向后兼容）', async () => {
     await runCli('create', 'set-comma-writes');
     const res = await runCli(
-      'set', 'set-comma-writes',
-      '--field', 'writes',
-      '--value', 'src/a/**,src/b/**',
+      'set',
+      'set-comma-writes',
+      '--field',
+      'writes',
+      '--value',
+      'src/a/**,src/b/**',
     );
     assert.equal(res.code, 0, `逗号分隔格式应当仍然可用: ${res.stdout}${res.stderr}`);
 
-    const raw = await readFile(join(TEST_DIR, '.zelto', 'slices', 'set-comma-writes.json'), 'utf-8');
+    const raw = await readFile(
+      join(TEST_DIR, '.zelto', 'slices', 'set-comma-writes.json'),
+      'utf-8',
+    );
     const parsed = JSON.parse(raw) as { writes: string[] };
     assert.deepEqual(parsed.writes, ['src/a/**', 'src/b/**']);
   });
@@ -376,11 +417,18 @@ void describe('zelto set', () => {
   void it('set trace.requirements 接受 JSON 数组格式', async () => {
     await runCli('create', 'set-json-trace');
     const res = await runCli(
-      'set', 'set-json-trace',
-      '--field', 'trace.requirements',
-      '--value', '["D3","D4"]',
+      'set',
+      'set-json-trace',
+      '--field',
+      'trace.requirements',
+      '--value',
+      '["D3","D4"]',
     );
-    assert.equal(res.code, 0, `trace.requirements 的 JSON 数组应当被接受: ${res.stdout}${res.stderr}`);
+    assert.equal(
+      res.code,
+      0,
+      `trace.requirements 的 JSON 数组应当被接受: ${res.stdout}${res.stderr}`,
+    );
 
     const raw = await readFile(join(TEST_DIR, '.zelto', 'slices', 'set-json-trace.json'), 'utf-8');
     const parsed = JSON.parse(raw) as { trace: { requirements: string[] } };

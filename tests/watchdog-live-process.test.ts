@@ -8,15 +8,14 @@
 // 纯函数用例 —— 判据在 core/sched/watchdog-policy.ts（C3），不碰进程表、
 // 不碰网络；进程死活由注入的 isProcessAlive 给出（与生产同一条注入路径）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { describe, it } from 'node:test';
+import type { LivenessRecord } from '../src/core/activity/liveness.js';
 import {
-  SPAWN_GRACE_MS,
   decideRunWatchdog,
+  SPAWN_GRACE_MS,
   selectGenerationRecords,
 } from '../src/core/sched/watchdog-policy.js';
-import type { LivenessRecord } from '../src/core/activity/liveness.js';
 
 const T0 = Date.parse('2026-11-17T06:00:00.000Z');
 const iso = (offsetMs: number) => new Date(T0 + offsetMs).toISOString();
@@ -199,15 +198,34 @@ describe('ADR-074 判定：已经在处理 / 不该处理的都不动', () => {
     recoveries: 0,
   };
   it('切片不在 running → none', () => {
-    assert.equal(decideRunWatchdog({ ...base, sliceState: 'frozen', stallClass: null }).action, 'none');
+    assert.equal(
+      decideRunWatchdog({ ...base, sliceState: 'frozen', stallClass: null }).action,
+      'none',
+    );
   });
 
   it('提问回路（agent_question）→ none：agent 在等人回答', () => {
-    assert.equal(decideRunWatchdog({ ...base, sliceState: 'running', stallClass: 'agent_question', recoveries: 0 }).action, 'none');
+    assert.equal(
+      decideRunWatchdog({
+        ...base,
+        sliceState: 'running',
+        stallClass: 'agent_question',
+        recoveries: 0,
+      }).action,
+      'none',
+    );
   });
 
   it('已有停机分类 → none：等 resume / run', () => {
-    assert.equal(decideRunWatchdog({ ...base, sliceState: 'running', stallClass: 'test_failure', recoveries: 0 }).action, 'none');
+    assert.equal(
+      decideRunWatchdog({
+        ...base,
+        sliceState: 'running',
+        stallClass: 'test_failure',
+        recoveries: 0,
+      }).action,
+      'none',
+    );
   });
 
   it('本轮记录已收尾（status=failed）→ none：停机由正常路径处理', () => {
@@ -225,7 +243,12 @@ describe('ADR-074 判定：已经在处理 / 不该处理的都不动', () => {
   });
 
   it('自动恢复次数用尽 → escalate，不再假装自动恢复', () => {
-    const action = decideRunWatchdog({ ...base, sliceState: 'running', stallClass: null, recoveries: 3 });
+    const action = decideRunWatchdog({
+      ...base,
+      sliceState: 'running',
+      stallClass: null,
+      recoveries: 3,
+    });
     assert.equal(action.action, 'escalate');
   });
 });

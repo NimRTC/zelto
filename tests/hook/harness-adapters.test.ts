@@ -1,4 +1,5 @@
 ﻿// 多 harness 适配层（ADR-083）
+
 //
 // 这个文件钉住三件事：
 //
@@ -9,16 +10,16 @@
 //   3. **不认识也要判**：新工具名 → 退回找路径字段，
 //      而不是「不判定」（那等于给每个新 harness 开一个绕过闸门的后门）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
-  normalizePayload,
-  renderDecision,
-  harnessFromFlag,
   flagOfHarness,
   HARNESS_NAMES,
   type HarnessName,
+  harnessFromFlag,
+  normalizePayload,
+  renderDecision,
 } from '../../src/hook/harness.js';
 
 describe('harness 归一化 —— 各 harness 的输入必须抽出同一个写目标', () => {
@@ -219,13 +220,11 @@ describe('harness 输出渲染 —— 判决内容必须一致，信封形状可
       const cursor = renderDecision('cursor', d) as Record<string, unknown>;
       const codex = renderDecision('codex', d) as Record<string, unknown>;
 
-      const claudeDecision = (
-        claude['hookSpecificOutput'] as { permissionDecision: string }
-      ).permissionDecision;
-      const codexDecision = (
-        codex['hookSpecificOutput'] as { permissionDecision: string }
-      ).permissionDecision;
-      const cursorDecision = cursor['permission'] as string;
+      const claudeDecision = (claude.hookSpecificOutput as { permissionDecision: string })
+        .permissionDecision;
+      const codexDecision = (codex.hookSpecificOutput as { permissionDecision: string })
+        .permissionDecision;
+      const cursorDecision = cursor.permission as string;
 
       assert.equal(claudeDecision, verdict);
       assert.equal(cursorDecision, verdict);

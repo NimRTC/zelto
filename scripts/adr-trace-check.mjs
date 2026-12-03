@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // scripts/adr-trace-check.mjs — ADR 版本追溯完整性校验（切片 v2-adr-trace）
 //
 // 扫描 docs/adr/adr-102*.md、docs/adr/adr-103*.md、docs/adr/adr-104*.md，
@@ -16,9 +17,9 @@
 // 字段解析做别名归一化（commit / hash / 提交 等历史写法统一映射），
 // 避免同一字段出现多种命名导致匹配失败。
 
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname, basename, sep } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -194,7 +195,9 @@ function checkSingleHome() {
         (n) => n !== basename(h.flat.file) && adrNumberOf(n) === num,
       );
       if (others.length > 0) {
-        errors.push(`ADR-${num} 在 docs/ 下出现多份：${basename(h.flat.file)} 与 ${others.join(', ')}`);
+        errors.push(
+          `ADR-${num} 在 docs/ 下出现多份：${basename(h.flat.file)} 与 ${others.join(', ')}`,
+        );
       }
     }
   }
@@ -205,17 +208,28 @@ function checkSingleHome() {
   // 转义成 `ADMINI~1`，paths 不归一会把正常的已跟踪文件判成不存在。
   // `-z` 的输出分隔符是 NUL，且路径逐字返回。
   const tracked = new Set(
-    execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
       .split('\0')
       .filter((p) => p.endsWith('.md')),
   );
   const scanned = existsSync(flatDir) ? readdirSync(flatDir).filter((n) => n.endsWith('.md')) : [];
   const scanFiles = [
     ...scanned.map((n) => join(flatDir, n)),
-    ...(existsSync(adrDir) ? readdirSync(adrDir).filter((n) => n.endsWith('.md')).map((n) => join(adrDir, n)) : []),
+    ...(existsSync(adrDir)
+      ? readdirSync(adrDir)
+          .filter((n) => n.endsWith('.md'))
+          .map((n) => join(adrDir, n))
+      : []),
   ];
   for (const file of scanFiles) {
-    const rel = file.slice(root.length + 1).split(sep).join('/');
+    const rel = file
+      .slice(root.length + 1)
+      .split(sep)
+      .join('/');
     if (!tracked.has(rel)) continue; // 未跟踪的工作区文件不参与引用检查
     for (const ref of findAdrRefs(readFileSync(file, 'utf8'))) {
       if (!tracked.has(ref)) errors.push(`${rel} 引用了不存在的路径：${ref}`);
@@ -256,8 +270,12 @@ if (allOk) {
 }
 
 if (allOk) {
-  console.log('[adr-trace-check] 通过：全部 ADR 版本追溯字段齐全且格式合法；编号单家、副本无漂移、引用无断链。');
+  console.log(
+    '[adr-trace-check] 通过：全部 ADR 版本追溯字段齐全且格式合法；编号单家、副本无漂移、引用无断链。',
+  );
 } else {
-  console.error('[adr-trace-check] 未通过：存在缺失字段、格式非法，或 ADR 编号重复 / 副本漂移 / 引用断链。');
+  console.error(
+    '[adr-trace-check] 未通过：存在缺失字段、格式非法，或 ADR 编号重复 / 副本漂移 / 引用断链。',
+  );
 }
 process.exit(allOk ? 0 : 1);

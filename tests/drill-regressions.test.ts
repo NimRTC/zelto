@@ -6,16 +6,20 @@
 // D-5：近形命令（`requirement` → `require`）不该掉进 LLM 自然语言路由
 // D-8：门禁②的失败信息要能区分「没写断言」与「断言写错了」
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { optionValue, optionValueStrict } from '../src/cli/commands/shared.js';
-import { isPlaceholderTitle, fallbackTitleFrom } from '../src/llm/generators/placeholder-title.js';
-import { parseTestRunnerStats, verifyAcceptanceRanTests, classifyAcceptanceFailure } from '../src/core/gate/acceptance.js';
+import {
+  classifyAcceptanceFailure,
+  parseTestRunnerStats,
+  verifyAcceptanceRanTests,
+} from '../src/core/gate/acceptance.js';
+import { fallbackTitleFrom, isPlaceholderTitle } from '../src/llm/generators/placeholder-title.js';
 
 // 临时目录名带上 **pid + 随机后缀**，不只用 `Date.now()`。
 //
@@ -73,7 +77,10 @@ describe('D-2：带值选项的解析', () => {
   });
 
   it('选项有值 → 返回该值', () => {
-    assert.equal(optionValue(['run', 's', '--agent', 'claude'], '--agent', 'default-agent'), 'claude');
+    assert.equal(
+      optionValue(['run', 's', '--agent', 'claude'], '--agent', 'default-agent'),
+      'claude',
+    );
   });
 
   it('选项是最后一个参数（没有值）→ 返回回退值，不是 undefined', () => {
@@ -141,7 +148,9 @@ describe('D-3：占位符标题识别', () => {
   });
 
   it('兜底标题从正文里捞一句像标题的话', () => {
-    const content = ['# <需求标题>', '', '本需求规范用户认证流程。', '## 功能列表', '- [ ] x'].join('\n');
+    const content = ['# <需求标题>', '', '本需求规范用户认证流程。', '## 功能列表', '- [ ] x'].join(
+      '\n',
+    );
     assert.equal(fallbackTitleFrom(content), '本需求规范用户认证流程。');
   });
 
@@ -157,15 +166,9 @@ describe('D-5：近形命令别名', () => {
     const { stdout, stderr, code } = await runCommand('requirement', 'list');
     const output = stdout + stderr;
     // 不是 LLM 那套「需求似乎不够明确」的提示
-    assert.ok(
-      !output.includes('似乎不够明确'),
-      `近形命令不该掉进 LLM 路由，实际输出：${output}`,
-    );
+    assert.ok(!output.includes('似乎不够明确'), `近形命令不该掉进 LLM 路由，实际输出：${output}`);
     // 也不是「未知命令」
-    assert.ok(
-      !output.includes('Unknown command'),
-      `近形命令不该报未知命令，实际输出：${output}`,
-    );
+    assert.ok(!output.includes('Unknown command'), `近形命令不该报未知命令，实际输出：${output}`);
     assert.equal(code, 0, `近形命令应正常执行，实际输出：${output}`);
   });
 

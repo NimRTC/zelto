@@ -7,8 +7,8 @@
 // 注意：`parseConfigYaml` 只在存在 gate.commands / profiles / acceptance /
 // llm / targetProject / web 时才返回对象，所以每个用例都带一段 gate。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { parseConfigYaml } from '../src/cli/commands/shared.js';
 
 /** 加一段最小的 gate，让 parseConfigYaml 返回配置对象。 */

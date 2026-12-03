@@ -8,11 +8,11 @@
 //   - token 汇总不能把 input/output 弄丢
 //   - 待签字队列的真源是 `.zelto/locks/sign-*.json`，不是别的地方
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import {
   aggregateByModel,
@@ -42,7 +42,7 @@ function writeEvents(sliceId: string, events: Array<Record<string, unknown>>): v
       payload: e.payload ?? {},
     }),
   );
-  writeFileSync(join(dir, 'events.jsonl'), lines.join('\n') + '\n', 'utf-8');
+  writeFileSync(join(dir, 'events.jsonl'), `${lines.join('\n')}\n`, 'utf-8');
 }
 
 beforeEach(() => {
@@ -72,7 +72,12 @@ describe('成本与 token 汇总', () => {
       { type: 'budget.spent', payload: { amount: 0.02, reason: 'llm:deepseek-chat' } },
       {
         type: 'llm.called',
-        payload: { model: 'deepseek-chat', promptTokens: 500, completionTokens: 100, totalTokens: 600 },
+        payload: {
+          model: 'deepseek-chat',
+          promptTokens: 500,
+          completionTokens: 100,
+          totalTokens: 600,
+        },
       },
     ]);
 
@@ -104,12 +109,13 @@ describe('成本与 token 汇总', () => {
   it('「测到 0」与「没测到」分得开：0 是有效数据', () => {
     // 适配器上报了花费 0 —— 这是有效数据，不能当成没测到
     writeEvents('slice-zero', [
-      { type: 'budget.spent', payload: { amount: 0, source: 'agent', inputTokens: 0, outputTokens: 0 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0, source: 'agent', inputTokens: 0, outputTokens: 0 },
+      },
     ]);
     // 这一片从来没有成本事件 —— 才是「没测到」
-    writeEvents('slice-none', [
-      { type: 'run.started', payload: {} },
-    ]);
+    writeEvents('slice-none', [{ type: 'run.started', payload: {} }]);
 
     const costs = collectCosts();
     const zero = costs.get('slice-zero');
@@ -136,10 +142,16 @@ describe('成本与 token 汇总', () => {
 
   it('汇总把每一片加总，并区分测到与没测到', () => {
     writeEvents('s1', [
-      { type: 'budget.spent', payload: { amount: 0.1, source: 'agent', inputTokens: 100, outputTokens: 10 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.1, source: 'agent', inputTokens: 100, outputTokens: 10 },
+      },
     ]);
     writeEvents('s2', [
-      { type: 'budget.spent', payload: { amount: 0.2, source: 'agent', inputTokens: 200, outputTokens: 20 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.2, source: 'agent', inputTokens: 200, outputTokens: 20 },
+      },
     ]);
     writeEvents('s3', [{ type: 'run.started', payload: {} }]);
 
@@ -156,10 +168,16 @@ describe('成本与 token 汇总', () => {
 
   it('按 token 排 Top —— 回答「花在哪了」', () => {
     writeEvents('small', [
-      { type: 'budget.spent', payload: { amount: 0.01, source: 'agent', inputTokens: 10, outputTokens: 1 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.01, source: 'agent', inputTokens: 10, outputTokens: 1 },
+      },
     ]);
     writeEvents('big', [
-      { type: 'budget.spent', payload: { amount: 0.9, source: 'agent', inputTokens: 9000, outputTokens: 900 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.9, source: 'agent', inputTokens: 9000, outputTokens: 900 },
+      },
     ]);
 
     const top = topSlicesByTokens(collectCosts(), 5);
@@ -174,11 +192,23 @@ describe('按模型聚合', () => {
     writeEvents('m1', [
       {
         type: 'budget.spent',
-        payload: { amount: 0.5, source: 'agent', model: 'claude-sonnet', inputTokens: 1000, outputTokens: 200 },
+        payload: {
+          amount: 0.5,
+          source: 'agent',
+          model: 'claude-sonnet',
+          inputTokens: 1000,
+          outputTokens: 200,
+        },
       },
       {
         type: 'budget.spent',
-        payload: { amount: 0.25, source: 'agent', model: 'claude-sonnet', inputTokens: 300, outputTokens: 50 },
+        payload: {
+          amount: 0.25,
+          source: 'agent',
+          model: 'claude-sonnet',
+          inputTokens: 300,
+          outputTokens: 50,
+        },
       },
     ]);
 
@@ -198,7 +228,12 @@ describe('按模型聚合', () => {
       { type: 'budget.spent', payload: { amount: 0.02, reason: 'llm:deepseek-chat' } },
       {
         type: 'llm.called',
-        payload: { model: 'deepseek-chat', promptTokens: 500, completionTokens: 100, totalTokens: 600 },
+        payload: {
+          model: 'deepseek-chat',
+          promptTokens: 500,
+          completionTokens: 100,
+          totalTokens: 600,
+        },
       },
     ]);
 
@@ -213,7 +248,10 @@ describe('按模型聚合', () => {
 
   it('没标模型的归到「未标注模型」，不丢账', () => {
     writeEvents('m3', [
-      { type: 'budget.spent', payload: { amount: 0.1, source: 'agent', inputTokens: 10, outputTokens: 1 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.1, source: 'agent', inputTokens: 10, outputTokens: 1 },
+      },
     ]);
 
     const byModel = aggregateByModel(collectCosts());
@@ -226,13 +264,25 @@ describe('按模型聚合', () => {
     writeEvents('small-model', [
       {
         type: 'budget.spent',
-        payload: { amount: 0.01, source: 'agent', model: 'cheap', inputTokens: 10, outputTokens: 1 },
+        payload: {
+          amount: 0.01,
+          source: 'agent',
+          model: 'cheap',
+          inputTokens: 10,
+          outputTokens: 1,
+        },
       },
     ]);
     writeEvents('big-model', [
       {
         type: 'budget.spent',
-        payload: { amount: 0.9, source: 'agent', model: 'pricey', inputTokens: 9000, outputTokens: 900 },
+        payload: {
+          amount: 0.9,
+          source: 'agent',
+          model: 'pricey',
+          inputTokens: 9000,
+          outputTokens: 900,
+        },
       },
     ]);
 
@@ -272,12 +322,22 @@ describe('待签字队列', () => {
     // 待签字
     writeFileSync(
       join(locks, 'sign-slice-a-1.json'),
-      JSON.stringify({ id: 'sign-slice-a-1', sliceId: 'slice-a', requestedAt: '2026-01-01T00:00:00Z', status: 'pending' }),
+      JSON.stringify({
+        id: 'sign-slice-a-1',
+        sliceId: 'slice-a',
+        requestedAt: '2026-01-01T00:00:00Z',
+        status: 'pending',
+      }),
     );
     // 已签字 —— 不该进队列
     writeFileSync(
       join(locks, 'sign-slice-b-2.json'),
-      JSON.stringify({ id: 'sign-slice-b-2', sliceId: 'slice-b', requestedAt: '2026-01-02T00:00:00Z', status: 'approved' }),
+      JSON.stringify({
+        id: 'sign-slice-b-2',
+        sliceId: 'slice-b',
+        requestedAt: '2026-01-02T00:00:00Z',
+        status: 'approved',
+      }),
     );
     // 写集预约 —— 不是签字请求
     writeFileSync(join(locks, 'slice-a.json'), JSON.stringify({ sliceId: 'slice-a', paths: [] }));
@@ -292,11 +352,21 @@ describe('待签字队列', () => {
     mkdirSync(locks, { recursive: true });
     writeFileSync(
       join(locks, 'sign-new.json'),
-      JSON.stringify({ id: 'sign-new', sliceId: 'new', requestedAt: '2026-02-01T00:00:00Z', status: 'pending' }),
+      JSON.stringify({
+        id: 'sign-new',
+        sliceId: 'new',
+        requestedAt: '2026-02-01T00:00:00Z',
+        status: 'pending',
+      }),
     );
     writeFileSync(
       join(locks, 'sign-old.json'),
-      JSON.stringify({ id: 'sign-old', sliceId: 'old', requestedAt: '2026-01-01T00:00:00Z', status: 'pending' }),
+      JSON.stringify({
+        id: 'sign-old',
+        sliceId: 'old',
+        requestedAt: '2026-01-01T00:00:00Z',
+        status: 'pending',
+      }),
     );
 
     const pending = readPendingSigns();

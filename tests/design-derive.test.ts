@@ -8,8 +8,8 @@
 //
 // C3: 纯文本计算，不调模型、不触网
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { deriveModules } from '../src/core/design/derive.js';
 import type { DesignModule } from '../src/core/design/types.js';

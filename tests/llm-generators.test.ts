@@ -1,11 +1,11 @@
 // Tests for LLM generators — with mocked adapter (no network calls)
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import type { LlmAdapter, LlmResponse } from '../src/adapters/llm/types.js';
-import { generateRequirements, refineRequirements } from '../src/llm/generators/requirements.js';
 import { generateDesign, refineDesign } from '../src/llm/generators/design.js';
+import { generateRequirements, refineRequirements } from '../src/llm/generators/requirements.js';
 import { generateSlicePlan, generateVersion } from '../src/llm/generators/slice-plan.js';
 
 function createMockLlm(responseContent: string): LlmAdapter {
@@ -112,9 +112,7 @@ describe('LLM Generators — slice plan', () => {
         version: 'v1',
         description: 'Core',
         dependsOn: [],
-        slices: [
-          { id: 'v1-core', module: 'Core', title: 'Core feature', writes: ['src/core/**'] },
-        ],
+        slices: [{ id: 'v1-core', module: 'Core', title: 'Core feature', writes: ['src/core/**'] }],
       },
     ],
   });
@@ -129,7 +127,7 @@ describe('LLM Generators — slice plan', () => {
   });
 
   it('generateSlicePlan handles markdown-wrapped JSON', async () => {
-    const wrapped = '```json\n' + planJson + '\n```';
+    const wrapped = `\`\`\`json\n${planJson}\n\`\`\``;
     const llm = createMockLlm(wrapped);
     const result = await generateSlicePlan(llm, 'design body', [], '');
     assert.equal(result.versions.length, 1);
@@ -151,9 +149,7 @@ describe('LLM Generators — slice plan', () => {
       version: 'v3',
       description: 'New version',
       dependsOn: ['v2'],
-      slices: [
-        { id: 'v3-new', module: 'New', title: 'New feature', writes: ['src/new/**'] },
-      ],
+      slices: [{ id: 'v3-new', module: 'New', title: 'New feature', writes: ['src/new/**'] }],
     });
     const llm = createMockLlm(versionJson);
     const result = await generateVersion(llm, 'design', [], 'add new feature');

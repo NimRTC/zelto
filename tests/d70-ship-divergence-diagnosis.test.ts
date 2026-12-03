@@ -34,12 +34,13 @@
 // 那判的是「版本分支的提交有没有进主干」，而**正常流程里答案本来就是「没有」**
 // —— 版本分支的产物正是要靠这次 ship 才进主干。
 // 用它当判据会把每一次正常的 ship 都误报成分叉。
-import { describe, it, beforeEach, afterEach } from 'node:test';
+
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -104,11 +105,7 @@ function makeProject(dir: string): { baseCommit: string } {
         title: '片',
         state: 'completed',
         spec: { path: 'specs/slices/vx-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: {
-          dir: 'tests/acceptance/vx-slice/',
-          frozenHash: null,
-          oracleSrc: null,
-        },
+        acceptance: { dir: 'tests/acceptance/vx-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -182,10 +179,7 @@ describe('D-70：ship 必须区分「主干前进」与「主干历史被改写�
       res.stdout.includes('主干已前进'),
       `普通的主干前进应当仍然说「主干已前进」：\n${res.stdout}`,
     );
-    assert.ok(
-      !res.stdout.includes('已分叉'),
-      `普通的主干前进不该报「已分叉」：\n${res.stdout}`,
-    );
+    assert.ok(!res.stdout.includes('已分叉'), `普通的主干前进不该报「已分叉」：\n${res.stdout}`);
   });
 
   it('主干历史被改写（squash）→ 必须说「已分叉」，不能还说「主干已前进」', () => {
@@ -206,10 +200,7 @@ describe('D-70：ship 必须区分「主干前进」与「主干历史被改写�
     const res = runShip(repo);
     const out = res.stdout;
 
-    assert.ok(
-      out.includes('已分叉'),
-      `历史分叉时必须说「已分叉」：\n${out}`,
-    );
+    assert.ok(out.includes('已分叉'), `历史分叉时必须说「已分叉」：\n${out}`);
     assert.ok(
       !out.includes('主干已前进，改用合并提交'),
       `历史分叉时不能说「主干已前进，改用合并提交」—— 那正是原来的错话：\n${out}`,
@@ -222,18 +213,9 @@ describe('D-70：ship 必须区分「主干前进」与「主干历史被改写�
     const res = runShip(repo);
     const out = res.stdout;
 
-    assert.ok(
-      out.includes('rebase'),
-      `分叉提示应当给出 rebase 解法：\n${out}`,
-    );
-    assert.ok(
-      out.includes('共同祖先'),
-      `分叉提示应当说清共同祖先：\n${out}`,
-    );
-    assert.ok(
-      out.includes('version/vx'),
-      `分叉提示应当点名版本分支：\n${out}`,
-    );
+    assert.ok(out.includes('rebase'), `分叉提示应当给出 rebase 解法：\n${out}`);
+    assert.ok(out.includes('共同祖先'), `分叉提示应当说清共同祖先：\n${out}`);
+    assert.ok(out.includes('version/vx'), `分叉提示应当点名版本分支：\n${out}`);
   });
 
   it('版本基点没记录时不误报分叉（保守：不乱说）', () => {
@@ -250,9 +232,6 @@ describe('D-70：ship 必须区分「主干前进」与「主干历史被改写�
 
     const res = runShip(repo);
     assert.equal(res.code, 0, `ship 应当成功：${res.stdout}\n${res.stderr}`);
-    assert.ok(
-      !res.stdout.includes('已分叉'),
-      `没有基点可判时不该误报「已分叉」：\n${res.stdout}`,
-    );
+    assert.ok(!res.stdout.includes('已分叉'), `没有基点可判时不该误报「已分叉」：\n${res.stdout}`);
   });
 });

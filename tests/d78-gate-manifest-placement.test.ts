@@ -39,9 +39,9 @@
 //
 // C3：被测逻辑全是纯路径计算，判定确定。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve, sep } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { resolveCtestManifestPlacement } from '../src/core/gate/diagnostics.js';
 

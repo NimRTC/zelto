@@ -12,20 +12,20 @@
  * 分开 = 两份追溯各归各（沿用 ADR-109 那条「分开写」的纪律）。
  */
 
-import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { NetworkInterfaceInfo } from 'node:os';
 import { networkInterfaces } from 'node:os';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
-  listDialableAddresses,
-  selectDialableAddresses,
-  formatDialableAddresses,
-  probeVirtualIfaces,
   fallbackVirtualIfaces,
+  formatDialableAddresses,
+  listDialableAddresses,
+  probeVirtualIfaces,
+  selectDialableAddresses,
 } from '../src/cli/commands/web-dialable.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -52,30 +52,21 @@ function probe(virtualIfaces: string[]) {
 }
 
 /** 探测失败（不知道哪些是虚拟的）。 */
-const UNPROBED = { ok: false, virtualIfaces: new Set<string>() };
+const _UNPROBED = { ok: false, virtualIfaces: new Set<string>() };
 describe('驾驶舱 · 手机可拨地址', () => {
   describe('筛选（合成输入 —— 与运行机器无关）', () => {
     test('回环地址被排除 —— 手机拨 127.0.0.1 等于拨它自己', () => {
-      const out = selectDialableAddresses(
-        { Loopback: [iface('127.0.0.1', true)] },
-        probe([]),
-      );
+      const out = selectDialableAddresses({ Loopback: [iface('127.0.0.1', true)] }, probe([]));
       assert.deepEqual(out, [], '回环地址不能出现在「手机能拨」的列表里');
     });
 
     test('链路本地（169.254.x）被排除 —— 它没有网关，手机拨不通', () => {
-      const out = selectDialableAddresses(
-        { 'Ethernet 2': [iface('169.254.13.37')] },
-        probe([]),
-      );
+      const out = selectDialableAddresses({ 'Ethernet 2': [iface('169.254.13.37')] }, probe([]));
       assert.deepEqual(out, [], 'APIPA 地址手机拨不通，必须被排除');
     });
 
     test('internal 网卡被排除 —— 名字不含 loopback 但仍是回环', () => {
-      const out = selectDialableAddresses(
-        { 'Ethernet 1': [iface('127.0.0.1', true)] },
-        probe([]),
-      );
+      const out = selectDialableAddresses({ 'Ethernet 1': [iface('127.0.0.1', true)] }, probe([]));
       assert.deepEqual(out, [], 'internal 网卡必须被排除');
     });
 
@@ -96,10 +87,7 @@ describe('驾驶舱 · 手机可拨地址', () => {
     });
 
     test('**物理**网卡被保留并标记 physical=true', () => {
-      const out = selectDialableAddresses(
-        { '以太网': [iface('172.16.33.44')] },
-        probe([]),
-      );
+      const out = selectDialableAddresses({ 以太网: [iface('172.16.33.44')] }, probe([]));
       assert.equal(out.length, 1);
       assert.equal(out[0].address, '172.16.33.44');
       assert.equal(out[0].physical, true, '物理网卡必须被标成 physical');
@@ -261,7 +249,25 @@ describe('驾驶舱 · 手机可拨地址', () => {
   });
 
   describe('CLI 横幅（端到端）', () => {
-    test('--host 0.0.0.0 → 横幅列出可拨地址，且不把 0.0.0.0 当成可拨地址', async () => {
+    test('--host 0.0.0.0 → 横幅列出可拨地址，且不把 0.0.0.0 当成可拨地址', async (t) => {
+      // ADR-156 决策 5：**环境依赖**的用例按环境 skip，不让它无条件红。
+      //
+      // 这条端到端用例要的是 CLI 在横幅里给出「手机上打开」的地址。
+      // 但 CLI 的行为是**对的** —— 本机没有可对外的网卡时，
+      // 它会打印「本机没有可对外的网卡地址 —— 手机暂时连不上」，
+      // 而不是打印一个拨不通的地址。
+      //
+      // 容器 / CI 里只有 `169.254.x` 链路本地地址（按设计被排除 ——
+      // 手机拨不通没有网关的地址）→ CLI 行为正确，测试却无条件失败。
+      //
+      // 为什么不是「让 CLI 总是打印这句话」：为了迁就测试而改 CLI，
+      // 是把测试的便利放在真相前面。真相是「没有可拨地址就别给地址」。
+      const dialable = listDialableAddresses();
+      if (dialable.length === 0) {
+        t.skip('本机没有可对外的网卡地址 —— CLI 横幅会打印「手机暂时连不上」，无地址可断言');
+        return;
+      }
+
       const proc = spawn('node', [CLI_SCRIPT, 'web', '--host', '0.0.0.0', '--port', '0'], {
         cwd: HERE,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -293,11 +299,7 @@ describe('驾驶舱 · 手机可拨地址', () => {
         const hosts = listed.map((u) => u.replace(/^http:\/\//, '').replace(/:\d+$/, ''));
         assert.ok(hosts.length > 0, '必须至少列出一个地址');
         for (const h of hosts) {
-          assert.notEqual(
-            h,
-            '0.0.0.0',
-            '0.0.0.0 是服务端通配，手机拨不通，不能出现在可拨列表里',
-          );
+          assert.notEqual(h, '0.0.0.0', '0.0.0.0 是服务端通配，手机拨不通，不能出现在可拨列表里');
         }
       } finally {
         proc.kill('SIGTERM');

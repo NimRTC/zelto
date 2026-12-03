@@ -8,23 +8,21 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { EventStream } from '../../../src/core/events/stream.js';
+import type { PolicyConfig } from '../../../src/core/policy/types.js';
+import { Scheduler } from '../../../src/core/sched/engine.js';
+import { SliceStore } from '../../../src/core/slice/store.js';
 import {
   evaluateFreezeTrace,
   extractAcceptanceCriteria,
   extractRequirements,
   materializeRequirements,
 } from '../../../src/core/spec/trace-extract.js';
-import { blockingViolations, advisoryViolations } from '../../../src/core/trace/index.js';
-import { Scheduler } from '../../../src/core/sched/engine.js';
-import { SliceStore } from '../../../src/core/slice/store.js';
-import { EventStream } from '../../../src/core/events/stream.js';
-import type { PolicyConfig } from '../../../src/core/policy/types.js';
 
 const SPEC_WITH_AC = [
   '# 切片规格',
@@ -141,7 +139,12 @@ describe('调度准入也拦追溯不合格的切片（ADR-032 §3.1）', () => 
 
   const policy: PolicyConfig = {
     rules: [
-      { id: 'allow-src', match: { path: 'src/**/*.ts', operation: 'write' }, action: 'allow', basis: 'policy.yaml' },
+      {
+        id: 'allow-src',
+        match: { path: 'src/**/*.ts', operation: 'write' },
+        action: 'allow',
+        basis: 'policy.yaml',
+      },
     ],
     protected: [],
   };
@@ -173,7 +176,7 @@ describe('调度准入也拦追溯不合格的切片（ADR-032 §3.1）', () => 
 
     const result = await scheduler.admit('trace-empty');
     assert.equal(result.decision, 'blocked');
-    assert.ok(result.reason && result.reason.includes('Trace incomplete'));
+    assert.ok(result.reason?.includes('Trace incomplete'));
   });
 
   it('有需求追溯的切片照常准入', async () => {
@@ -240,13 +243,23 @@ describe('门禁①的退出码（ADR-032 §3.4）', () => {
     const frozen = await runCli('freeze', 'gate-empty');
     assert.notEqual(frozen.code, 0, `冻结本应被拒：${frozen.output}`);
     assert.ok(frozen.output.includes('追溯不合格'), frozen.output);
-    assert.ok(frozen.output.includes('--requirement') || frozen.output.includes('trace.requirements'), frozen.output);
+    assert.ok(
+      frozen.output.includes('--requirement') || frozen.output.includes('trace.requirements'),
+      frozen.output,
+    );
   });
 
   it('声明了需求追溯时冻结放行', async () => {
     process.chdir(TEST_DIR);
 
-    const created = await runCli('create', 'gate-declared', '--title', '有出处的切片', '--requirement', 'R1: 人批准的出处');
+    const created = await runCli(
+      'create',
+      'gate-declared',
+      '--title',
+      '有出处的切片',
+      '--requirement',
+      'R1: 人批准的出处',
+    );
     assert.equal(created.code, 0);
 
     const frozen = await runCli('freeze', 'gate-declared');

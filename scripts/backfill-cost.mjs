@@ -19,7 +19,7 @@
 //   node scripts/backfill-cost.mjs            # 干跑，只报告不写
 //   node scripts/backfill-cost.mjs --apply    # 真写
 
-import { readdirSync, readFileSync, existsSync, appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const APPLY = process.argv.includes('--apply');
@@ -41,7 +41,9 @@ const COST_TYPES = new Set(['budget.spent', 'llm.called']);
  */
 async function parseUsage(stdout) {
   // Windows 上绝对路径不能直接 import —— ESM 只认 file:// URL。
-  const modUrl = new URL(`file://${join(ROOT, 'dist/adapters/usage-parse.js').replace(/\\/g, '/')}`);
+  const modUrl = new URL(
+    `file://${join(ROOT, 'dist/adapters/usage-parse.js').replace(/\\/g, '/')}`,
+  );
   const { extractClaudeJson, parseClaudeUsage } = await import(modUrl.href);
   const json = extractClaudeJson(stdout);
   if (!json) return null;
@@ -126,7 +128,7 @@ function currentMaxSeq() {
 function appendEvent(sliceId, event) {
   const dir = join(EVENTS, sliceId);
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, 'events.jsonl'), JSON.stringify(event) + '\n', 'utf-8');
+  appendFileSync(join(dir, 'events.jsonl'), `${JSON.stringify(event)}\n`, 'utf-8');
 }
 
 // ─── 主流程 ─────────────────────────────────────────────────────────────────
@@ -181,7 +183,9 @@ let totalAmount = 0;
 for (const r of withRealCost) {
   totalAmount += r.usage.costUsd;
   console.log(`  [金额] ${r.id}`);
-  console.log(`         $${r.usage.costUsd.toFixed(6)}  tokens ${r.usage.inputTokens}/${r.usage.outputTokens}`);
+  console.log(
+    `         $${r.usage.costUsd.toFixed(6)}  tokens ${r.usage.inputTokens}/${r.usage.outputTokens}`,
+  );
   console.log(`         会话 ${r.file}  startedAt=${r.data.startedAt}`);
 }
 console.log('');
@@ -234,7 +238,7 @@ for (const u of unavailable) {
   let ts = new Date().toISOString();
   let tsSource = 'now';
   try {
-    const state = JSON.parse(readFileSync(join(ZELTO, 'slices', u.id + '.json'), 'utf8'));
+    const state = JSON.parse(readFileSync(join(ZELTO, 'slices', `${u.id}.json`), 'utf8'));
     if (typeof state.updatedAt === 'string') {
       ts = state.updatedAt;
       tsSource = 'slice.updatedAt';

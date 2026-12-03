@@ -1,13 +1,16 @@
 // Tests for ArtifactStore
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { ArtifactStore } from '../src/core/artifacts/store.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-artifact-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-artifact-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 
 describe('ArtifactStore', () => {
   let store: ArtifactStore;
@@ -67,13 +70,16 @@ describe('ArtifactStore', () => {
   });
 
   it('deletes an artifact by id', async () => {
-    const art = await store.storeBuffer('slice-del', 'log', 'To delete', Buffer.from('del'), 'del.log');
+    const art = await store.storeBuffer(
+      'slice-del',
+      'log',
+      'To delete',
+      Buffer.from('del'),
+      'del.log',
+    );
     await store.delete(art.id);
 
-    await assert.rejects(
-      () => store.read(art.id),
-      /ENOENT/,
-    );
+    await assert.rejects(() => store.read(art.id), /ENOENT/);
   });
 
   it('deletes all artifacts for a slice', async () => {
@@ -108,7 +114,13 @@ describe('ArtifactStore', () => {
     ];
 
     for (const tc of testCases) {
-      const art = await store.storeBuffer('slice-mime', 'other', tc.name, Buffer.from('x'), tc.name);
+      const art = await store.storeBuffer(
+        'slice-mime',
+        'other',
+        tc.name,
+        Buffer.from('x'),
+        tc.name,
+      );
       assert.equal(art.mimeType, tc.expected, `MIME for ${tc.name}`);
     }
   });

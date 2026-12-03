@@ -13,8 +13,8 @@
 // 登录是浏览器授权流程（`agent login`），涉及人自己的账号 ——
 // zelto 抢在前面做既看不见弹窗也点不了。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
   describeAuthMethods,
@@ -29,7 +29,8 @@ describe('extractAuthMethods —— 从 initialize 回包里抽鉴权方式', ()
         {
           id: 'cursor_login',
           name: 'Cursor Login',
-          description: "Authenticate using existing Cursor login credentials. Run 'agent login' first if not logged in.",
+          description:
+            "Authenticate using existing Cursor login credentials. Run 'agent login' first if not logged in.",
         },
       ],
     });

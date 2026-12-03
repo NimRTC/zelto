@@ -1,10 +1,10 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-create-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -27,8 +27,12 @@ describe('zelto create', () => {
       });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
       child.on('close', (code) => resolve({ stdout: stdout || stderr, code: code ?? 1 }));
       child.on('error', reject);
     });
@@ -56,7 +60,9 @@ describe('zelto create', () => {
     assert.equal(code, 0);
     assert.ok(stdout.includes('another-slice'));
 
-    const content = JSON.parse(await readFile(join(TEST_DIR, '.zelto', 'slices', 'another-slice.json'), 'utf-8'));
+    const content = JSON.parse(
+      await readFile(join(TEST_DIR, '.zelto', 'slices', 'another-slice.json'), 'utf-8'),
+    );
     assert.equal(content.id, 'another-slice');
     assert.equal(content.title, '我的切片');
   });

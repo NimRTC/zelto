@@ -25,12 +25,13 @@
 //   2. 事件里的 noop 标记为 true；
 //   3. tag 打在**包含本版本内容的提交**上（不是「本次合并产生的」）；
 //   4. 正常合并（有新提交）→ mergeCommit 仍是那个新提交，不能被改坏。
-import { describe, it, beforeEach, afterEach } from 'node:test';
+
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -111,11 +112,7 @@ function makeProject(dir: string, opts: { noop: boolean }): { baseCommit: string
         title: '片',
         state: 'completed',
         spec: { path: 'specs/slices/vx-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: {
-          dir: 'tests/acceptance/vx-slice/',
-          frozenHash: null,
-          oracleSrc: null,
-        },
+        acceptance: { dir: 'tests/acceptance/vx-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -334,7 +331,7 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
         title: '片',
         state: 'completed',
         spec: { path: 'specs/slices/vy-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: 'tests/acceptance/vy-slice/', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: 'tests/acceptance/vy-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -352,7 +349,10 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
 
     // 先 ship v1（正常合并，产生提交 X）
     const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-    const shipV1 = spawnSync('node', [cli, 'version', 'ship', 'vx'], { cwd: repo, encoding: 'utf-8' });
+    const shipV1 = spawnSync('node', [cli, 'version', 'ship', 'vx'], {
+      cwd: repo,
+      encoding: 'utf-8',
+    });
     assert.equal(shipV1.status, 0, `v1 ship 应当成功：${shipV1.stdout}\n${shipV1.stderr}`);
 
     // 再 ship v2 —— 它的产物也已经在 main 上（空操作）
@@ -363,7 +363,10 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
     });
     writeFileSync(planPath, JSON.stringify(plan2, null, 2), 'utf-8');
 
-    const shipV2 = spawnSync('node', [cli, 'version', 'ship', 'vy'], { cwd: repo, encoding: 'utf-8' });
+    const shipV2 = spawnSync('node', [cli, 'version', 'ship', 'vy'], {
+      cwd: repo,
+      encoding: 'utf-8',
+    });
     assert.equal(shipV2.status, 0, `v2 ship 应当成功：${shipV2.stdout}\n${shipV2.stderr}`);
 
     const tagV1 = git(['rev-parse', 'vx^{}'], repo).trim();
@@ -381,10 +384,7 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
     makeProject(repo, { noop: true });
 
     const res = runShip(repo);
-    assert.ok(
-      res.stdout.includes('空操作'),
-      `空操作合并的输出必须说「空操作」：\n${res.stdout}`,
-    );
+    assert.ok(res.stdout.includes('空操作'), `空操作合并的输出必须说「空操作」：\n${res.stdout}`);
   });
 
   it('正常合并（有新提交）→ mergeCommit 就是那个新提交（不能被改坏）', () => {

@@ -1,12 +1,12 @@
 // Acceptance test: policy-edit
 // Verifies that zelto policy edit works correctly
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const BASE_DIR = join(tmpdir(), `zelto-acceptance-policy-edit-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -55,7 +55,15 @@ describe('acceptance: policy-edit', { concurrency: false }, () => {
   });
 
   it('edit changes path and basis simultaneously', () => {
-    const result = zelto('policy', 'edit', 'rule-two', '--path', 'config/**', '--basis', 'test#two-edited');
+    const result = zelto(
+      'policy',
+      'edit',
+      'rule-two',
+      '--path',
+      'config/**',
+      '--basis',
+      'test#two-edited',
+    );
     assert.equal(result.code, 0, `edit should exit 0: ${result.stderr}`);
     assert.ok(result.stdout.includes('path: config/**'), 'should show changed path');
     assert.ok(result.stdout.includes('basis: test#two-edited'), 'should show changed basis');

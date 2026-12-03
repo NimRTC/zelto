@@ -22,8 +22,4 @@ export declare function releaseBuildLock(lockDir: string): void;
  *
  * **异常时也放锁** —— 锁漏了会把后面的构建永久卡住。
  */
-export declare function withBuildLock<T>(
-  root: string,
-  fn: () => T,
-  timeoutMs?: number,
-): T;
+export declare function withBuildLock<T>(root: string, fn: () => T, timeoutMs?: number): T;

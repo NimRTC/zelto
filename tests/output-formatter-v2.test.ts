@@ -1,8 +1,15 @@
 // Tests for OutputFormatter v2
-import { describe, it, before, after } from 'node:test';
+
 import assert from 'node:assert/strict';
-import { OutputFormat, OutputFormatter, initFormatter, getDefaultFormatter, setDefaultFormatter } from '../src/cli/output-formatter.js';
-import { validateWithSchema, isValid } from '../src/cli/validate-schema.js';
+import { before, describe, it } from 'node:test';
+import {
+  getDefaultFormatter,
+  initFormatter,
+  OutputFormat,
+  OutputFormatter,
+  setDefaultFormatter,
+} from '../src/cli/output-formatter.js';
+import { isValid, validateWithSchema } from '../src/cli/validate-schema.js';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -25,10 +32,18 @@ interface StreamCapture {
 function captureStream(stream: 'stdout' | 'stderr'): StreamCapture {
   const orig = process[stream].write.bind(process[stream]);
   let output = '';
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  process[stream].write = ((chunk: any) => { output += String(chunk); return true; }) as any;
+  // `process.stdout.write` 的签名在 Node 类型定义里是
+  // `(chunk: Uint8Array | string, cb?) => boolean`（还有编码/回调的重载）。
+  // 这里替换的实现只关心「把内容收进来」，所以按最窄的签名写，
+  // 再用 `unknown as` 挂回去 —— 比 `as any` 多一层类型检查。
+  process[stream].write = ((chunk: Uint8Array | string) => {
+    output += String(chunk);
+    return true;
+  }) as typeof process.stdout.write;
   return {
-    restore: () => { process[stream].write = orig; },
+    restore: () => {
+      process[stream].write = orig;
+    },
     getOutput: () => output,
   };
 }

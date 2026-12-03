@@ -14,11 +14,11 @@
 //   3. 探针只读文件大小（O(1)），不整份读事件流；
 //   4. 适配器实现了 `markProgress`（可选能力，但 claude-agent 必须有）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { SliceProgressProbe, sliceEventFile } from '../src/cli/commands/progress-probe.js';
 
@@ -43,7 +43,11 @@ describe('D-55 进展探针', () => {
       assert.equal(probe.poll(), true);
       assert.equal(probe.observedBatches, 2);
     } finally {
-      try { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 残留不致命 */ }
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        /* 残留不致命 */
+      }
     }
   });
 
@@ -54,7 +58,11 @@ describe('D-55 进展探针', () => {
       assert.equal(probe.poll(), false);
       assert.equal(probe.idleMs(), 0);
     } finally {
-      try { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 残留不致命 */ }
+      try {
+        rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        /* 残留不致命 */
+      }
     }
   });
 

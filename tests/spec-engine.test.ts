@@ -1,10 +1,10 @@
 // Tests for Spec Engine (deterministic validation + semantic analysis)
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { SliceData } from '../src/core/slice/store.js';
 import { validateDeterministic } from '../src/core/spec/deterministic/validator.js';
 import { analyzeSemantic } from '../src/core/spec/semantic/analyzer.js';
-import type { SliceData } from '../src/core/slice/store.js';
 
 function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
   return {
@@ -12,7 +12,7 @@ function makeSlice(overrides: Partial<SliceData> = {}): SliceData {
     title: 'Test Slice',
     state: 'draft',
     spec: { path: 'specs/slices/test.md', frozenHash: null, frozenAt: null },
-    acceptance: { dir: '', frozenHash: null, oracleSrc: null },
+    acceptance: { dir: '', oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['R1'], contracts: [], tests: [] },
@@ -74,7 +74,11 @@ describe('Spec Engine — Deterministic Validation', () => {
 
   it('detects hash mismatch', () => {
     const slice = makeSlice({
-      spec: { path: 'specs/slices/test.md', frozenHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000', frozenAt: new Date().toISOString() },
+      spec: {
+        path: 'specs/slices/test.md',
+        frozenHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+        frozenAt: new Date().toISOString(),
+      },
     });
     const result = validateDeterministic(slice, COMPLETE_SPEC);
     const hashIssues = result.issues.filter((i) => i.category === 'hash');
@@ -124,13 +128,19 @@ describe('Spec Engine — Deterministic Validation', () => {
       spec: { path: '', frozenHash: null, frozenAt: null },
     });
     const result = validateDeterministic(slice, COMPLETE_SPEC);
-    const pathIssues = result.issues.filter((i) => i.category === 'structure' && i.message.includes('path'));
+    const pathIssues = result.issues.filter(
+      (i) => i.category === 'structure' && i.message.includes('path'),
+    );
     assert.ok(pathIssues.length > 0);
   });
 
   it('classifies result as invalid when errors exist', () => {
     const slice = makeSlice({
-      spec: { path: '', frozenHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000', frozenAt: new Date().toISOString() },
+      spec: {
+        path: '',
+        frozenHash: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+        frozenAt: new Date().toISOString(),
+      },
     });
     const result = validateDeterministic(slice, '');
     assert.equal(result.valid, false);
@@ -156,7 +166,10 @@ describe('Spec Engine — Semantic Analysis', () => {
     const slice = makeSlice();
     const analysis = analyzeSemantic(slice, COMPLETE_SPEC);
     assert.ok(analysis.completeness > 0, `completeness should be > 0: ${analysis.completeness}`);
-    assert.ok(analysis.completeness >= 0.1, `completeness should be >= 0.1: ${analysis.completeness}`);
+    assert.ok(
+      analysis.completeness >= 0.1,
+      `completeness should be >= 0.1: ${analysis.completeness}`,
+    );
   });
 
   it('reports low completeness for minimal spec', () => {
@@ -187,10 +200,7 @@ Just test it.
   });
 
   it('warns about brief testing strategy', () => {
-    const specBriefTest = COMPLETE_SPEC.replace(
-      'Unit tests will cover all cases.',
-      'Test.',
-    );
+    const specBriefTest = COMPLETE_SPEC.replace('Unit tests will cover all cases.', 'Test.');
     const slice = makeSlice();
     const analysis = analyzeSemantic(slice, specBriefTest);
     const testIssues = analysis.issues.filter((i) => i.message.includes('Testing Strategy'));

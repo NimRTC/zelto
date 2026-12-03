@@ -1,8 +1,8 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MergePlanner, formatMergePlan, selectMergeStrategy } from '../src/core/sched/merge.js';
-import type { SliceData } from '../src/core/slice/store.js';
+import { describe, it } from 'node:test';
 import { DependencyGraph } from '../src/core/sched/depgraph.js';
+import { formatMergePlan, MergePlanner, selectMergeStrategy } from '../src/core/sched/merge.js';
+import type { SliceData } from '../src/core/slice/store.js';
 
 function makeSlice(id: string, writes: string[]): SliceData {
   return {
@@ -10,7 +10,7 @@ function makeSlice(id: string, writes: string[]): SliceData {
     title: `Slice ${id}`,
     state: 'frozen',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'abc', frozenAt: new Date().toISOString() },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -122,7 +122,8 @@ describe('MergePlanner', () => {
     const conflicts = planner.detectMergeConflicts(
       ['src/shared.ts', 'src/foo.ts'],
       ['src/shared.ts', 'src/bar.ts'],
-      'slice-a', 'slice-b',
+      'slice-a',
+      'slice-b',
     );
     assert.ok(conflicts.length >= 1);
     const fileConflict = conflicts.find((c) => c.filePath === 'src/shared.ts');
@@ -135,7 +136,8 @@ describe('MergePlanner', () => {
     const conflicts = planner.detectMergeConflicts(
       ['src/**/*.ts'],
       ['src/core/types.ts'],
-      'slice-a', 'slice-b',
+      'slice-a',
+      'slice-b',
     );
     assert.ok(conflicts.length > 0);
   });
@@ -145,7 +147,8 @@ describe('MergePlanner', () => {
     const conflicts = planner.detectMergeConflicts(
       ['src/feature-a/**'],
       ['src/feature-b/**'],
-      'slice-a', 'slice-b',
+      'slice-a',
+      'slice-b',
     );
     assert.equal(conflicts.length, 0);
   });

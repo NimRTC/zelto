@@ -29,19 +29,14 @@
 //   2. `stall --reap` 的空壳判据要认「记录都收尾了但切片还在 running」
 //      （万一还有别的路径制造了空壳，得能救回来）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
-import {
-  findOrphanShells,
-  reapDeadSlices,
-  classifyOrphanShell,
-} from '../src/core/stall/index.js';
+import { SliceStore } from '../src/core/slice/store.js';
+import { classifyOrphanShell, findOrphanShells, reapDeadSlices } from '../src/core/stall/index.js';
 
 const ROOT = join(tmpdir(), `zelto-d065-test-${Date.now()}`);
 const SESSIONS = join(ROOT, '.zelto', 'sessions');
@@ -129,17 +124,24 @@ describe('D-65 · 空壳判据：没有 running 记录 = 没人管这一轮', ()
     assert.equal(findOrphanShells([slice], ROOT, () => true).length, 0);
     // ADR-124：判据改为「没有任何一条记录还活着」—— 活着时返回 null，
     // 不再返回一个 `active` 的 LivenessInfo（调用方要的是「是不是空壳」）。
-    assert.equal(classifyOrphanShell(ROOT, 'd065-live', () => true), null);
+    assert.equal(
+      classifyOrphanShell(ROOT, 'd065-live', () => true),
+      null,
+    );
   });
 
   it('running 记录 + completed 记录混在一起 → 仍算活着的（看 running 那条）', async () => {
     const slice = makeSlice('d065-mixed', 'running');
     await store.write(slice);
     await writeSession('d065-mixed-old', {
-      sliceId: 'd065-mixed', status: 'completed', exitCode: 0,
+      sliceId: 'd065-mixed',
+      status: 'completed',
+      exitCode: 0,
     });
     await writeSession('d065-mixed', {
-      sliceId: 'd065-mixed', status: 'running', pid: 4242,
+      sliceId: 'd065-mixed',
+      status: 'running',
+      pid: 4242,
       lastActivityAt: new Date().toISOString(),
     });
 
@@ -162,7 +164,9 @@ describe('D-65 · 空壳能救回来', () => {
   it('opt-in 清理：记录都收尾了的切片退回 frozen', async () => {
     await store.write(makeSlice('d065-reap', 'running'));
     await writeSession('d065-reap', {
-      sliceId: 'd065-reap', status: 'completed', exitCode: 0,
+      sliceId: 'd065-reap',
+      status: 'completed',
+      exitCode: 0,
     });
 
     const results = await reapDeadSlices(store, events, ['d065-reap'], {
@@ -222,7 +226,9 @@ describe('D-65 · 空壳能救回来', () => {
   it('绝不误伤活着的切片 —— 列表与清理用的是同一份判据', async () => {
     await store.write(makeSlice('d065-safe', 'running'));
     await writeSession('d065-safe', {
-      sliceId: 'd065-safe', status: 'running', pid: 4242,
+      sliceId: 'd065-safe',
+      status: 'running',
+      pid: 4242,
       lastActivityAt: new Date().toISOString(),
     });
 

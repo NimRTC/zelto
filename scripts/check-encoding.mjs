@@ -14,7 +14,7 @@
 //   node scripts/check-encoding.mjs --fix      报告并给出修复建议（不自动改写）
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, dirname, relative, extname } from 'node:path';
+import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -57,19 +57,60 @@ const TOP_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'CHANGELOG.md', 'CONTR
  * 误解码专有的偏旁组合），误伤风险低。
  */
 const MOJIBAKE_MARKERS = new Set([
-  '\u951b', '\u6d93', '\u9239', '\u9352', '\u9286', '\u5c7e', '\u6d60', '\u7039',
-  '\u9428', '\u935a', '\u5a34', '\u9359', '\u93c2', '\u6b91', '\u7d1d', '\u6d5c',
-  '\u6960', '\u56e9', '\u93cd', '\u9350', '\u934f', '\u93c8', '\u8235',
-  '\u7487', '\u5896', '\u93c3', '\u6769', '\u9225', '\u6579', '\u9429', '\u762f',
-  '\u5b2d', '\u9417', '\u93b5', '\u7459', '\u5d85', '\u7b09', '\u9366', '\u93c0',
-  '\u7481', '\u52eb',
+  '\u951b',
+  '\u6d93',
+  '\u9239',
+  '\u9352',
+  '\u9286',
+  '\u5c7e',
+  '\u6d60',
+  '\u7039',
+  '\u9428',
+  '\u935a',
+  '\u5a34',
+  '\u9359',
+  '\u93c2',
+  '\u6b91',
+  '\u7d1d',
+  '\u6d5c',
+  '\u6960',
+  '\u56e9',
+  '\u93cd',
+  '\u9350',
+  '\u934f',
+  '\u93c8',
+  '\u8235',
+  '\u7487',
+  '\u5896',
+  '\u93c3',
+  '\u6769',
+  '\u9225',
+  '\u6579',
+  '\u9429',
+  '\u762f',
+  '\u5b2d',
+  '\u9417',
+  '\u93b5',
+  '\u7459',
+  '\u5d85',
+  '\u7b09',
+  '\u9366',
+  '\u93c0',
+  '\u7481',
+  '\u52eb',
 ]);
 
 /** U+FFFD 替换字符——UTF-8 误解码后必然出现，是最强信号。 */
 const REPLACEMENT_CHAR = '\ufffd';
 
 const SKIP_DIRS = new Set([
-  'node_modules', 'dist', 'dist-test', '.git', '.zelto', '.claude', 'coverage',
+  'node_modules',
+  'dist',
+  'dist-test',
+  '.git',
+  '.zelto',
+  '.claude',
+  'coverage',
 ]);
 
 /**
@@ -152,7 +193,7 @@ if (offenders.length === 0) {
 console.error(`[zelto] 编码检查失败：${offenders.length} 个文件疑似乱码污染。\n`);
 for (const o of offenders) {
   const codes = o.chars
-    .map((c) => 'U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'))
+    .map((c) => `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`)
     .join(' ');
   console.error(`  ${o.file}:${o.line}  ${codes}`);
 }

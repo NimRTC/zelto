@@ -20,9 +20,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DESIGN_PATH = join(
-  'D:/MyOpen/nimrtc-zelto/.zelto/design/prj-1792993843912.json',
-);
+const DESIGN_PATH = join('D:/MyOpen/nimrtc-zelto/.zelto/design/prj-1792993843912.json');
 
 /** 模块名 → 修正后的文件路径模式 */
 const FIXES = {
@@ -53,10 +51,7 @@ for (let i = 0; i < lines.length; i++) {
   if (!/^- \*\*文件路径\*\*：/.test(trimmed)) continue;
 
   const old = lines[i];
-  lines[i] = lines[i].replace(
-    /(- \*\*文件路径\*\*：).*$/,
-    `$1${fixed}`,
-  );
+  lines[i] = lines[i].replace(/(- \*\*文件路径\*\*：).*$/, `$1${fixed}`);
   bodyChanged++;
   console.log(`body  ${currentModule}`);
   console.log(`  旧: ${old.trim()}`);

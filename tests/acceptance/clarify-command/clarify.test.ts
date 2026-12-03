@@ -1,11 +1,14 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
-const BASE_DIR = join(tmpdir(), `zelto-acceptance-clarify-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const BASE_DIR = join(
+  tmpdir(),
+  `zelto-acceptance-clarify-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function zelto(...args: string[]): Promise<{ stdout: string; code: number }> {
@@ -16,8 +19,12 @@ function zelto(...args: string[]): Promise<{ stdout: string; code: number }> {
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout: stdout || stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
@@ -28,18 +35,22 @@ describe('acceptance: zelto clarify', () => {
     await mkdir(BASE_DIR, { recursive: true });
     await mkdir(join(BASE_DIR, '.zelto', 'slices'), { recursive: true });
     await mkdir(join(BASE_DIR, '.zelto', 'events'), { recursive: true });
-    await writeFile(join(BASE_DIR, '.zelto', 'config.yaml'), [
-      'gate:',
-      '  commands:',
-      '    - { name: test, run: "echo ok" }',
-      '    - { name: lint, run: "echo ok" }',
-      '  timeoutSec: 30',
-      '  retry:',
-      '    max: 1',
-      'agent:',
-      '  command: "echo"',
-      '',
-    ].join('\n'), 'utf-8');
+    await writeFile(
+      join(BASE_DIR, '.zelto', 'config.yaml'),
+      [
+        'gate:',
+        '  commands:',
+        '    - { name: test, run: "echo ok" }',
+        '    - { name: lint, run: "echo ok" }',
+        '  timeoutSec: 30',
+        '  retry:',
+        '    max: 1',
+        'agent:',
+        '  command: "echo"',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
   });
 
   after(async () => {
@@ -59,7 +70,10 @@ describe('acceptance: zelto clarify', () => {
     assert.ok(stdout.includes('frozen'), 'should freeze after clarification');
 
     // Verify state is frozen
-    const sliceFile = await readFile(join(BASE_DIR, '.zelto', 'slices', 'auto-slice.json'), 'utf-8');
+    const sliceFile = await readFile(
+      join(BASE_DIR, '.zelto', 'slices', 'auto-slice.json'),
+      'utf-8',
+    );
     const slice = JSON.parse(sliceFile);
     assert.equal(slice.state, 'frozen', 'slice should be frozen after --auto');
   });

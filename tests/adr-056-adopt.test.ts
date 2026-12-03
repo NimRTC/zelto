@@ -10,12 +10,20 @@
 // 4. 前置版本没 integrated 时拒绝
 // 5. 幂等：分支已存在时不重复建
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), 'zelto-adr056-adopt-'));
 const REPO = join(TEST_DIR, 'repo');
@@ -72,7 +80,15 @@ const PLAN = {
       version: 'v1',
       dependsOn: [],
       description: '老版本',
-      slices: [{ id: 'v1-a', module: 'm', title: 't', writes: ['src.txt'], specPath: 'specs/slices/v1-a.md' }],
+      slices: [
+        {
+          id: 'v1-a',
+          module: 'm',
+          title: 't',
+          writes: ['src.txt'],
+          specPath: 'specs/slices/v1-a.md',
+        },
+      ],
       integrationTestDir: 'tests/acceptance/v1',
       status: 'in_progress',
     },
@@ -99,7 +115,10 @@ describe('zelto version adopt —— 老项目补建版本分支', () => {
 
     assert.equal(branchExists('version/v1'), false, '前置：版本分支不该存在');
 
-    const code = await handleVersionAdopt(['adopt', 'v1', '--plan', 'plan-1'], getDefaultFormatter());
+    const code = await handleVersionAdopt(
+      ['adopt', 'v1', '--plan', 'plan-1'],
+      getDefaultFormatter(),
+    );
     assert.equal(code, 0);
 
     assert.equal(branchExists('version/v1'), true, '版本分支应当被建出来');
@@ -134,7 +153,10 @@ describe('zelto version adopt —— 老项目补建版本分支', () => {
     const { getDefaultFormatter } = await import('../src/cli/output-formatter.js');
 
     const before = git(['rev-parse', 'version/v1']).trim();
-    const code = await handleVersionAdopt(['adopt', 'v1', '--plan', 'plan-1'], getDefaultFormatter());
+    const code = await handleVersionAdopt(
+      ['adopt', 'v1', '--plan', 'plan-1'],
+      getDefaultFormatter(),
+    );
     assert.equal(code, 0);
     const after = git(['rev-parse', 'version/v1']).trim();
     assert.equal(before, after, '分支指向不该被改动');
@@ -144,7 +166,10 @@ describe('zelto version adopt —— 老项目补建版本分支', () => {
     const { handleVersionAdopt } = await import('../src/cli/commands/version-adopt.js');
     const { getDefaultFormatter } = await import('../src/cli/output-formatter.js');
 
-    const code = await handleVersionAdopt(['adopt', 'v9', '--plan', 'plan-1'], getDefaultFormatter());
+    const code = await handleVersionAdopt(
+      ['adopt', 'v9', '--plan', 'plan-1'],
+      getDefaultFormatter(),
+    );
     assert.equal(code, 1);
   });
 });

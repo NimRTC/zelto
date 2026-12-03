@@ -3,14 +3,16 @@
 // 这里是「收窄 = 写入方破坏 / 放宽 = 读取方破坏」这条规则的护栏。
 // 判错方向会直接把「兼容」说成「破坏」，人就不敢签字了。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { diffSchemas, countBreaking, hasBreaking } from '../src/core/contracts/evolution.js';
+import { describe, it } from 'node:test';
+import { countBreaking, diffSchemas, hasBreaking } from '../src/core/contracts/evolution.js';
 
 type Schema = Record<string, unknown>;
 
 function kinds(before: Schema, after: Schema): string[] {
-  return diffSchemas(before, after).filter((c) => c.breaking).map((c) => c.kind);
+  return diffSchemas(before, after)
+    .filter((c) => c.breaking)
+    .map((c) => c.kind);
 }
 
 describe('diffSchemas —— 写入方破坏（新契约不再接受旧数据）', () => {
@@ -26,20 +28,14 @@ describe('diffSchemas —— 写入方破坏（新契约不再接受旧数据）
   });
 
   it('type 收窄是写入方破坏', () => {
-    const changes = diffSchemas(
-      { type: ['string', 'null'] },
-      { type: 'string' },
-    );
+    const changes = diffSchemas({ type: ['string', 'null'] }, { type: 'string' });
     const breaking = changes.filter((c) => c.breaking);
     assert.equal(breaking.length, 1);
     assert.equal(breaking[0].direction, 'writer');
   });
 
   it('enum 删除取值是写入方破坏', () => {
-    const changes = diffSchemas(
-      { enum: ['a', 'b'] },
-      { enum: ['a'] },
-    );
+    const changes = diffSchemas({ enum: ['a', 'b'] }, { enum: ['a'] });
     const breaking = changes.filter((c) => c.breaking);
     assert.equal(breaking.length, 1);
     assert.equal(breaking[0].direction, 'writer');
@@ -53,7 +49,10 @@ describe('diffSchemas —— 写入方破坏（新契约不再接受旧数据）
   });
 
   it('additionalProperties 收紧为 false 是写入方破坏', () => {
-    const changes = diffSchemas({ type: 'object' }, { type: 'object', additionalProperties: false });
+    const changes = diffSchemas(
+      { type: 'object' },
+      { type: 'object', additionalProperties: false },
+    );
     const breaking = changes.filter((c) => c.breaking);
     assert.equal(breaking.length, 1);
     assert.equal(breaking[0].direction, 'writer');
@@ -138,7 +137,11 @@ describe('diffSchemas —— 读取方破坏（新数据旧程序读不懂）', 
   it('新增可选字段且旧契约封闭时是读取方破坏', () => {
     const changes = diffSchemas(
       { type: 'object', additionalProperties: false, properties: { a: { type: 'string' } } },
-      { type: 'object', additionalProperties: false, properties: { a: { type: 'string' }, b: { type: 'string' } } },
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: { a: { type: 'string' }, b: { type: 'string' } },
+      },
     );
     const breaking = changes.filter((c) => c.breaking);
     assert.equal(breaking.length, 1);
@@ -165,8 +168,14 @@ describe('diffSchemas —— 非破坏与递归', () => {
 
   it('嵌套 property 的变化会带上路径', () => {
     const changes = diffSchemas(
-      { type: 'object', properties: { outer: { type: 'object', properties: { inner: { type: 'string' } } } } },
-      { type: 'object', properties: { outer: { type: 'object', properties: { inner: { type: 'number' } } } } },
+      {
+        type: 'object',
+        properties: { outer: { type: 'object', properties: { inner: { type: 'string' } } } },
+      },
+      {
+        type: 'object',
+        properties: { outer: { type: 'object', properties: { inner: { type: 'number' } } } },
+      },
     );
     const breaking = changes.filter((c) => c.breaking);
     assert.equal(breaking.length, 1);
@@ -174,7 +183,10 @@ describe('diffSchemas —— 非破坏与递归', () => {
   });
 
   it('pattern 改变按「无法确定兼容」处理，算破坏', () => {
-    const changes = diffSchemas({ type: 'string', pattern: '^a' }, { type: 'string', pattern: '^b' });
+    const changes = diffSchemas(
+      { type: 'string', pattern: '^a' },
+      { type: 'string', pattern: '^b' },
+    );
     const breaking = changes.filter((c) => c.breaking);
     assert.equal(breaking.length, 1);
     assert.equal(breaking[0].direction, 'writer');

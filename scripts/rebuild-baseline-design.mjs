@@ -22,10 +22,9 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDesignModules } from '../dist/core/design/parse.js';
-import { deriveModules } from '../dist/core/design/derive.js';
-import { scanArchitecture } from '../dist/core/arch/scan.js';
 import { buildArchitectureReport } from '../dist/core/arch/report.js';
+import { scanArchitecture } from '../dist/core/arch/scan.js';
+import { deriveModules } from '../dist/core/design/derive.js';
 import { EventStream } from '../dist/core/events/stream.js';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -133,7 +132,11 @@ const PLANS = {
         from: '- **依赖模块**：`src/core/gate`, `src/core/policy`, `src/core/sched`, `src/core/slice`, `src/core/events`',
         to: '- **依赖模块**：`src/core/policy`, `src/core/sched`, `src/core/slice`, `src/core/events`',
       },
-      { section: 'src/core/slice', from: '- **依赖模块**：`src/core/gate`', to: '- **依赖模块**：[无]' },
+      {
+        section: 'src/core/slice',
+        from: '- **依赖模块**：`src/core/gate`',
+        to: '- **依赖模块**：[无]',
+      },
     ],
     inserts: [],
   },
@@ -141,7 +144,9 @@ const PLANS = {
 
 /** 在某个 `### <name>` 段落里做替换；找不到或命中多次都算失败 */
 function replaceInSection(body, section, oldStr, newStr) {
-  const re = new RegExp(`(### ${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n[\\s\\S]*?)(?=\\n### |\\n## |$)`);
+  const re = new RegExp(
+    `(### ${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n[\\s\\S]*?)(?=\\n### |\\n## |$)`,
+  );
   const m = re.exec(body);
   if (!m) throw new Error(`找不到段落：${section}`);
   const block = m[1];
@@ -152,7 +157,9 @@ function replaceInSection(body, section, oldStr, newStr) {
 
 /** 在某个 `### <name>` 段落之后插入一段文本 */
 function insertAfterSection(body, section, text) {
-  const re = new RegExp(`(### ${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n[\\s\\S]*?)(?=\\n### |\\n## |$)`);
+  const re = new RegExp(
+    `(### ${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n[\\s\\S]*?)(?=\\n### |\\n## |$)`,
+  );
   const m = re.exec(body);
   if (!m) throw new Error(`找不到段落：${section}`);
   return body.replace(m[1], m[1] + text);
@@ -170,7 +177,7 @@ function buildBody(baseBody, plan) {
   }
 
   // 依赖关系图同步更新
-  const graphOld = new RegExp('## 模块依赖关系图\\n```\\n[\\s\\S]*?\\n```');
+  const graphOld = /## 模块依赖关系图\n```\n[\s\S]*?\n```/;
   if (!graphOld.test(body)) throw new Error('找不到模块依赖关系图');
   const graphNew = ['## 模块依赖关系图', '```', ...graphLines(plan.subs), '```'].join('\n');
   body = body.replace(graphOld, graphNew);
@@ -240,7 +247,11 @@ writeFileSync(join(DESIGN_DIR, `${newId}.json`), JSON.stringify(doc, null, 2), '
 
 // 旧基线顶替：标 superseded（与 `zelto project design` 同一套语义）
 const baseDocUpdated = { ...baseDoc, status: 'superseded' };
-writeFileSync(join(DESIGN_DIR, `${plan.base}.json`), JSON.stringify(baseDocUpdated, null, 2), 'utf-8');
+writeFileSync(
+  join(DESIGN_DIR, `${plan.base}.json`),
+  JSON.stringify(baseDocUpdated, null, 2),
+  'utf-8',
+);
 
 // 事件（C4）：这次基线重建改了什么、谁批准的
 const events = new EventStream(EVENTS_DIR);

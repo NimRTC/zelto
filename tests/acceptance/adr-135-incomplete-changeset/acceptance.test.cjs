@@ -42,7 +42,7 @@ const WRITE_SET = [
   'tests/hook/acp.test.ts',
   'tests/hook/pretool.test.ts',
   'specs/slices/adr-135-incomplete-changeset.md',
-    'tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs',
+  'tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs',
 ];
 
 /**

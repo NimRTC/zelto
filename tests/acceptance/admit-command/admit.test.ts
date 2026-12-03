@@ -1,10 +1,9 @@
-import { describe, it, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { execSync, spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, afterEach, before, describe, it } from 'node:test';
 
 const ZELTO_CLI = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(tmpdir(), `zelto-accept-admit-${Date.now()}`);
@@ -44,7 +43,7 @@ async function setupSlice(id: string, title: string, writes: string[], state: st
       frozenHash: state === 'frozen' || state === 'running' ? `sha256:${id}-hash` : null,
       frozenAt: state === 'frozen' || state === 'running' ? new Date().toISOString() : null,
     },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['REQ-1'], contracts: ['CT-1'], tests: [`tests/${id}.test.ts`] },
@@ -110,8 +109,10 @@ gate:
 
     const result = zelto('admit', 'test-admit-frozen');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stderr}`);
-    assert.ok(result.stdout.includes('Admitted') || result.stdout.includes('admitted'),
-      `Expected 'Admitted' in output, got: ${result.stdout}`);
+    assert.ok(
+      result.stdout.includes('Admitted') || result.stdout.includes('admitted'),
+      `Expected 'Admitted' in output, got: ${result.stdout}`,
+    );
   });
 
   it('blocks a draft slice', async () => {
@@ -119,8 +120,12 @@ gate:
 
     const result = zeltoRaw('admit', 'test-admit-draft');
     assert.equal(result.status, 1, `Expected exit 1, got ${result.status}: ${result.stdout}`);
-    assert.ok(result.stdout.includes('Blocked') || result.stdout.includes('blocked') || result.stderr.includes('must be'),
-      `Expected blocked in output, got: ${result.stdout} ${result.stderr}`);
+    assert.ok(
+      result.stdout.includes('Blocked') ||
+        result.stdout.includes('blocked') ||
+        result.stderr.includes('must be'),
+      `Expected blocked in output, got: ${result.stdout} ${result.stderr}`,
+    );
   });
 
   it('detects write-set conflict', async () => {
@@ -129,8 +134,12 @@ gate:
 
     const result = zeltoRaw('admit', 'test-conflict-b');
     assert.equal(result.status, 1, `Expected exit 1, got ${result.status}: ${result.stdout}`);
-    assert.ok(result.stdout.includes('Blocked') || result.stdout.includes('conflict') || result.stdout.includes('blocked'),
-      `Expected conflict in output, got: ${result.stdout} ${result.stderr}`);
+    assert.ok(
+      result.stdout.includes('Blocked') ||
+        result.stdout.includes('conflict') ||
+        result.stdout.includes('blocked'),
+      `Expected conflict in output, got: ${result.stdout} ${result.stderr}`,
+    );
   });
 
   it('admits non-overlapping write-sets', async () => {
@@ -139,8 +148,10 @@ gate:
 
     const result = zelto('admit', 'test-nonoverlap-b');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stderr}`);
-    assert.ok(result.stdout.includes('Admitted') || result.stdout.includes('admitted'),
-      `Expected 'Admitted' in output, got: ${result.stdout}`);
+    assert.ok(
+      result.stdout.includes('Admitted') || result.stdout.includes('admitted'),
+      `Expected 'Admitted' in output, got: ${result.stdout}`,
+    );
   });
 
   it('outputs valid JSON with --json flag', async () => {
@@ -149,9 +160,9 @@ gate:
     const result = zelto('admit', 'test-admit-json', '--json');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stderr}`);
 
-    let parsed: any;
+    let parsed: { sliceId?: string; decision?: string };
     try {
-      parsed = JSON.parse(result.stdout);
+      parsed = JSON.parse(result.stdout) as { sliceId?: string; decision?: string };
     } catch {
       assert.fail(`Expected valid JSON, got: ${result.stdout}`);
     }

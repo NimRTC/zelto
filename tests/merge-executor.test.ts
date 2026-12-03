@@ -1,13 +1,13 @@
-﻿import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executeMergePlan, type MergeSliceInfo } from '../src/cli/commands/merge-executor.js';
+import { describe, it } from 'node:test';
+import { executeMergePlan } from '../src/cli/commands/merge-executor.js';
+import { EventStream } from '../src/core/events/stream.js';
 // ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
 import { buildMergePlan } from '../src/core/sched/merge-plan.js';
-import { EventStream } from '../src/core/events/stream.js';
 import type { SliceData } from '../src/core/slice/store.js';
 
 /**
@@ -61,7 +61,7 @@ function makeSlice(id: string, writes: string[]): SliceData {
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'abc', frozenAt: new Date().toISOString() },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -135,7 +135,11 @@ describe('merge orchestration — acceptance', () => {
       const betaLog = await events.read('beta');
       const phaseDone = betaLog.find((e) => e.type === 'merge.phase_complete');
       assert.ok(phaseDone, 'beta should have a merge.phase_complete event');
-      assert.equal(phaseDone!.payload.strategy, 'merge_commit', 'diverged history falls back to merge commit');
+      assert.equal(
+        phaseDone!.payload.strategy,
+        'merge_commit',
+        'diverged history falls back to merge commit',
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
@@ -248,7 +252,9 @@ describe('merge orchestration — acceptance', () => {
     const repo = makeRepo();
     try {
       const epsilon = makeBranch(repo, 'slice/epsilon', 'epsilon.txt', 'epsilon\n');
-      const slices = new Map<string, SliceData>([['epsilon', makeSlice('epsilon', ['epsilon.txt'])]]);
+      const slices = new Map<string, SliceData>([
+        ['epsilon', makeSlice('epsilon', ['epsilon.txt'])],
+      ]);
       const plan = await buildMergePlan({
         ids: ['epsilon'],
         slices,
@@ -269,7 +275,11 @@ describe('merge orchestration — acceptance', () => {
         { events, repoRoot: repo, log: (m: string) => logs.push(m) },
       );
 
-      assert.deepEqual(result.merged, ['epsilon'], 'uncommitted spec files must not block the merge');
+      assert.deepEqual(
+        result.merged,
+        ['epsilon'],
+        'uncommitted spec files must not block the merge',
+      );
       assert.ok(
         logs.some((l) => l.includes('zelto 管理的规格文件')),
         `应说明规格文件不影响合并，实际日志：${logs.join(' | ')}`,
@@ -343,7 +353,10 @@ describe('merge orchestration — acceptance', () => {
       assert.deepEqual(result.staleBase, ['delta']);
 
       const log = await events.read('delta');
-      assert.ok(log.some((e) => e.type === 'merge.stale_base'), 'a merge.stale_base event should exist');
+      assert.ok(
+        log.some((e) => e.type === 'merge.stale_base'),
+        'a merge.stale_base event should exist',
+      );
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

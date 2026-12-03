@@ -1,22 +1,19 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { type EventEnvelope, EventStream } from '../src/core/events/stream.js';
 import { GateExecutor } from '../src/core/gate/executor.js';
-import { SliceStore } from '../src/core/slice/store.js';
-import { EventStream, type EventEnvelope } from '../src/core/events/stream.js';
 import type { GateConfig } from '../src/core/gate/types.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-gate-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, 'slices');
 const EVENTS_DIR = join(TEST_DIR, 'events');
 
 const sampleGateConfig: GateConfig = {
-  commands: [
-    { name: 'echo', run: 'echo hello' },
-  ],
+  commands: [{ name: 'echo', run: 'echo hello' }],
   timeoutSec: 30,
   retry: { max: 1, budgetStepUsd: 0.05 },
 };
@@ -69,13 +66,18 @@ describe('GateExecutor — failure handling', () => {
   before(async () => {
     store = new SliceStore(SLICES_DIR);
     events = new EventStream(EVENTS_DIR);
-    executor = new GateExecutor(store, events, {
-      commands: [
-        { name: 'false', run: '' }, // exit code 1
-      ],
-      timeoutSec: 10,
-      retry: { max: 1, budgetStepUsd: 0.05 },
-    }, TEST_DIR);
+    executor = new GateExecutor(
+      store,
+      events,
+      {
+        commands: [
+          { name: 'false', run: '' }, // exit code 1
+        ],
+        timeoutSec: 10,
+        retry: { max: 1, budgetStepUsd: 0.05 },
+      },
+      TEST_DIR,
+    );
   });
 
   it('reports failure for non-zero exit', async () => {

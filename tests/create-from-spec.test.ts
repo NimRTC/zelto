@@ -1,10 +1,10 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-create-spec-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -71,8 +71,12 @@ describe('zelto create --from-spec', () => {
       });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
       child.on('close', (code) => resolve({ stdout: stdout || stderr, code: code ?? 1 }));
       child.on('error', reject);
     });
@@ -121,7 +125,7 @@ describe('zelto create --from-spec', () => {
     ].join('\n');
     await writeFile(join(SPECS_DIR, 'v0-baseline-test.md'), v0Spec, 'utf-8');
 
-    const { stdout, code } = await runCreate('v0-baseline-test', '--from-spec');
+    const { code } = await runCreate('v0-baseline-test', '--from-spec');
     assert.equal(code, 0);
 
     const content = JSON.parse(
@@ -168,7 +172,7 @@ describe('zelto create --from-spec', () => {
     ].join('\n');
     await writeFile(join(SPECS_DIR, 'v1-explicit-writes.md'), explicitSpec, 'utf-8');
 
-    const { stdout, code } = await runCreate('v1-explicit-writes', '--from-spec', '--writes', 'custom/**');
+    const { code } = await runCreate('v1-explicit-writes', '--from-spec', '--writes', 'custom/**');
     assert.equal(code, 0);
 
     const content = JSON.parse(

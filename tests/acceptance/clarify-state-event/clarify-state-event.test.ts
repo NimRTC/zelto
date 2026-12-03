@@ -2,12 +2,12 @@
 // Verifies that zelto clarify emits slice.state.changed events
 // for CLARIFY_START and CLARIFY_CONVERGED transitions
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { after, before, describe, it } from 'node:test';
 
-function findProjectRoot(from: string): string {
+function _findProjectRoot(from: string): string {
   let dir = from;
   while (dir !== dirname(dir)) {
     if (existsSync(join(dir, 'package.json'))) return dir;
@@ -15,11 +15,15 @@ function findProjectRoot(from: string): string {
   }
   return from;
 }
-import { dirname, join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { spawn } from 'node:child_process';
 
-const BASE_DIR = join(tmpdir(), `zelto-acceptance-clarify-state-event-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const BASE_DIR = join(
+  tmpdir(),
+  `zelto-acceptance-clarify-state-event-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
@@ -30,8 +34,12 @@ function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; cod
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
@@ -45,8 +53,11 @@ async function readEvents(sliceId: string): Promise<Record<string, unknown>[]> {
     .split('\n')
     .filter(Boolean)
     .map((line) => {
-      try { return JSON.parse(line) as Record<string, unknown>; }
-      catch { return null; }
+      try {
+        return JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
     })
     .filter((e): e is Record<string, unknown> => e !== null);
 }
@@ -59,18 +70,22 @@ describe('acceptance: clarify-state-event', () => {
     await mkdir(join(BASE_DIR, 'specs', 'slices'), { recursive: true });
 
     // Write config with echo as mock agent
-    await writeFile(join(BASE_DIR, '.zelto', 'config.yaml'), [
-      'gate:',
-      '  commands:',
-      '    - { name: test, run: "echo ok" }',
-      '    - { name: lint, run: "echo ok" }',
-      '  timeoutSec: 30',
-      '  retry:',
-      '    max: 1',
-      'agent:',
-      '  command: "echo"',
-      '',
-    ].join('\n'), 'utf-8');
+    await writeFile(
+      join(BASE_DIR, '.zelto', 'config.yaml'),
+      [
+        'gate:',
+        '  commands:',
+        '    - { name: test, run: "echo ok" }',
+        '    - { name: lint, run: "echo ok" }',
+        '  timeoutSec: 30',
+        '  retry:',
+        '    max: 1',
+        'agent:',
+        '  command: "echo"',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
   });
 
   after(async () => {
@@ -80,7 +95,11 @@ describe('acceptance: clarify-state-event', () => {
   it('zelto clarify emits CLARIFY_START state change event', async () => {
     // Create a draft slice and run clarify
     await zelto('create', 'clarify-start-test');
-    await writeFile(join(BASE_DIR, 'specs', 'slices', 'clarify-start-test.md'), '# Clarify start test', 'utf-8');
+    await writeFile(
+      join(BASE_DIR, 'specs', 'slices', 'clarify-start-test.md'),
+      '# Clarify start test',
+      'utf-8',
+    );
     await zelto('clarify', 'clarify-start-test', '--auto');
 
     const events = await readEvents('clarify-start-test');
@@ -102,7 +121,11 @@ describe('acceptance: clarify-state-event', () => {
     // Same slice from previous test already went through clarify --auto
     // Create a new slice for independent verification
     await zelto('create', 'clarify-converge-test');
-    await writeFile(join(BASE_DIR, 'specs', 'slices', 'clarify-converge-test.md'), '# Clarify converge test', 'utf-8');
+    await writeFile(
+      join(BASE_DIR, 'specs', 'slices', 'clarify-converge-test.md'),
+      '# Clarify converge test',
+      'utf-8',
+    );
     await zelto('clarify', 'clarify-converge-test', '--auto');
 
     const events = await readEvents('clarify-converge-test');

@@ -6,23 +6,23 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, mkdtemp } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import {
   buildArchitectureReport,
   classifySpecifier,
   detectLang,
   findCycles,
+  type ModuleSpec,
   matchModuleBySpecifier,
   parseImports,
   resolveRelative,
   scanArchitecture,
-  type ModuleSpec,
 } from '../src/core/arch/index.js';
 
 // ─── import 解析 ──────────────────────────────────────────────────────────────
@@ -128,9 +128,13 @@ async function makeFixture(): Promise<Fixture> {
     "import { read } from '../db';\nimport { fmt } from '../utils';\n",
     'utf-8',
   );
-  await writeFile(join(root, 'src', 'db', 'index.ts'), "export const read = () => {};\n", 'utf-8');
-  await writeFile(join(root, 'src', 'utils', 'index.ts'), "export const fmt = () => '';\n", 'utf-8');
-  await writeFile(join(root, 'src', 'loose.ts'), "export const x = 1;\n", 'utf-8');
+  await writeFile(join(root, 'src', 'db', 'index.ts'), 'export const read = () => {};\n', 'utf-8');
+  await writeFile(
+    join(root, 'src', 'utils', 'index.ts'),
+    "export const fmt = () => '';\n",
+    'utf-8',
+  );
+  await writeFile(join(root, 'src', 'loose.ts'), 'export const x = 1;\n', 'utf-8');
 
   const modules: ModuleSpec[] = [
     {
@@ -289,7 +293,10 @@ describe('架构报告', () => {
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
-function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+function runCli(
+  cwd: string,
+  ...args: string[]
+): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [CLI_SCRIPT, ...args], {
       cwd,
@@ -298,11 +305,18 @@ function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stder
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
-    setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 20000).unref();
+    setTimeout(() => {
+      child.kill();
+      reject(new Error('timeout'));
+    }, 20000).unref();
   });
 }
 
@@ -320,20 +334,24 @@ describe('zelto arch check', () => {
     await writeFile(join(dir, 'src', 'b', 'index.ts'), 'export const b = 1;\n', 'utf-8');
     await writeFile(
       join(dir, '.zelto', 'design', 'dsg-test.json'),
-      JSON.stringify({
-        id: 'dsg-test',
-        requirementId: 'req-test',
-        title: '测试设计',
-        body: '',
-        modules: [
-          { name: 'a', description: '', filePatterns: ['src/a/**'], dependencies: [] },
-          { name: 'b', description: '', filePatterns: ['src/b/**'], dependencies: [] },
-        ],
-        status: 'confirmed',
-        supersedes: null,
-        createdAt: new Date().toISOString(),
-        confirmedAt: new Date().toISOString(),
-      }, null, 2),
+      JSON.stringify(
+        {
+          id: 'dsg-test',
+          requirementId: 'req-test',
+          title: '测试设计',
+          body: '',
+          modules: [
+            { name: 'a', description: '', filePatterns: ['src/a/**'], dependencies: [] },
+            { name: 'b', description: '', filePatterns: ['src/b/**'], dependencies: [] },
+          ],
+          status: 'confirmed',
+          supersedes: null,
+          createdAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
       'utf-8',
     );
     await writeFile(join(dir, 'policy', 'policy.yaml'), policyYaml, 'utf-8');

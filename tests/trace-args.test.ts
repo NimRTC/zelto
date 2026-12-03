@@ -1,5 +1,5 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { parseTraceArgs, printTraceHelp } from '../src/cli/commands/trace/args.js';
 
 describe('trace args parser', () => {
@@ -67,7 +67,7 @@ describe('trace args parser', () => {
   it('printTraceHelp outputs help text', () => {
     const lines: string[] = [];
     const origLog = console.log;
-    console.log = (...args: any[]) => lines.push(args.join(' '));
+    console.log = (...args: unknown[]) => lines.push(args.map(String).join(' '));
     try {
       printTraceHelp();
     } finally {

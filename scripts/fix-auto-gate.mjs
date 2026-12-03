@@ -7,12 +7,12 @@ let c = readFileSync('src/cli/commands.ts', 'utf-8');
 // Look for the auto-gate block after "Auto-running gate②" and wrap it in if (useSdk)
 
 // For the start command (first occurrence)
-const startMarker1 = `console.log(\`\\n── Auto-running gate② ──\`);`;
-const startReplacement1 = `if (useSdk) {
+const _startMarker1 = `console.log(\`\\n── Auto-running gate② ──\`);`;
+const _startReplacement1 = `if (useSdk) {
       console.log(\`\\n── Auto-running gate② ──\`);`;
 
 // For the run command (second occurrence)
-const startMarker2 = `console.log(\`\\n── Auto-running gate② ──\`);`;
+const _startMarker2 = `console.log(\`\\n── Auto-running gate② ──\`);`;
 // After the first replacement, the second occurrence still says `console.log(...`
 
 // Actually, let's use a different approach - find the exact blocks
@@ -47,7 +47,7 @@ if (idx2 >= 0) {
 c = c.replace(
   `      console.log(\`\\n── Auto-running gate② ──\`);`,
   `      if (useSdk) {
-        console.log(\`\\n── Auto-running gate② ──\`);`
+        console.log(\`\\n── Auto-running gate② ──\`);`,
 );
 
 // For the start command, after the gate result, find the `return 0;` and add the else
@@ -74,7 +74,7 @@ c = c.replace(
       } else {
         console.log(\`  Next: zelto gate \${id}\`);
       }
-      return 0;`
+      return 0;`,
 );
 
 // For the run command, same pattern
@@ -102,7 +102,7 @@ c = c.replace(
       }
       } else {
         console.log(\`  Next: zelto gate \${id}\`);
-      }`
+      }`,
 );
 
 writeFileSync('src/cli/commands.ts', c, 'utf-8');

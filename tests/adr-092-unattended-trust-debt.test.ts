@@ -10,16 +10,15 @@
 //   - computeBoundaryHash 确定性（顺序无关 / 正斜杠 / 空 gate 与未设同值）；
 //   - SliceRun 归一化保留 phase / attempt，老记录缺省不伪造。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { writeAcceptanceSkeleton } from '../src/core/spec/skeleton.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { computeBoundaryHash } from '../src/core/lifecycle/freeze.js';
-import { SliceStore } from '../src/core/slice/store.js';
 import { isPureTodoSkeleton } from '../src/core/project/managed-acceptance.js';
+import { SliceStore } from '../src/core/slice/store.js';
+import { writeAcceptanceSkeleton } from '../src/core/spec/skeleton.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr092-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -56,7 +55,11 @@ describe('ADR-092 · 骨架覆盖判据（existingIsPureTodo）', () => {
     const target = join(TEST_DIR, dir, 'acceptance.test.cjs');
     await mkdir(join(TEST_DIR, dir), { recursive: true });
     // 模拟 agent 上轮把 todo 换成了真断言
-    await writeFile(target, "const test = require('node:test');\ntest('甲要成立', () => {});\n", 'utf-8');
+    await writeFile(
+      target,
+      "const test = require('node:test');\ntest('甲要成立', () => {});\n",
+      'utf-8',
+    );
 
     const r = writeAcceptanceSkeleton(dir, SPEC, 's3', TEST_DIR);
     assert.equal(r.path, null);
@@ -115,8 +118,24 @@ describe('ADR-092 · 冻结边界摘要（computeBoundaryHash）', () => {
   });
 
   it('门禁命令顺序是语义（顺序变了摘要也变）', () => {
-    const a = computeBoundaryHash(base(['src/a.ts'], [{ name: 'a', run: '1' }, { name: 'b', run: '2' }]));
-    const b = computeBoundaryHash(base(['src/a.ts'], [{ name: 'b', run: '2' }, { name: 'a', run: '1' }]));
+    const a = computeBoundaryHash(
+      base(
+        ['src/a.ts'],
+        [
+          { name: 'a', run: '1' },
+          { name: 'b', run: '2' },
+        ],
+      ),
+    );
+    const b = computeBoundaryHash(
+      base(
+        ['src/a.ts'],
+        [
+          { name: 'b', run: '2' },
+          { name: 'a', run: '1' },
+        ],
+      ),
+    );
     assert.notEqual(a, b);
   });
 
@@ -157,7 +176,10 @@ describe('ADR-092 · runs 口径（每次进程一条 + phase/attempt）', () =>
     }
     const s = await store.read('r2');
     assert.equal(s.runs.length, 3);
-    assert.deepEqual(s.runs.map((r) => r.attempt), [1, 2, 3]);
+    assert.deepEqual(
+      s.runs.map((r) => r.attempt),
+      [1, 2, 3],
+    );
     assert.ok(s.runs.every((r) => r.phase === 'parallel'));
   });
 
@@ -185,7 +207,9 @@ describe('ADR-092 · runs 口径（每次进程一条 + phase/attempt）', () =>
         id: 'legacy-run2',
         title: 'x',
         state: 'draft',
-        runs: [{ at: '2026-01-01T00:00:00.000Z', ok: false, exitCode: 2, phase: 'watchdog', attempt: 3 }],
+        runs: [
+          { at: '2026-01-01T00:00:00.000Z', ok: false, exitCode: 2, phase: 'watchdog', attempt: 3 },
+        ],
       }),
       'utf-8',
     );

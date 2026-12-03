@@ -22,10 +22,10 @@
 // 两处都是在真实项目上跑一遍才看见的 —— 单测全绿，因为单测测的是
 // 「这一层接上了吗」，而病是「另一层没接」。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 /**
  * 断言源码层面：监督进程在**有进展时**把截止时间往后推。
@@ -56,11 +56,7 @@ describe('D-55 补：监督进程的等待截止时间随进展推后', () => {
     assert.ok(pollBlock, '应当能找到进展探针的判定块');
 
     const body = pollBlock[1];
-    assert.match(
-      body,
-      /markProgress/,
-      '适配器那一层的空转倒计时要推后（D-55 原版）',
-    );
+    assert.match(body, /markProgress/, '适配器那一层的空转倒计时要推后（D-55 原版）');
     assert.match(
       body,
       /deadline\s*=\s*Date\.now\(\)/,

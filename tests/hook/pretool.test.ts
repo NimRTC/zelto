@@ -2,18 +2,17 @@
 //
 // The hook must fail closed: anything it cannot judge is a deny.
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import {
-  type PreToolContext,
-  extractWriteTargets,
   extractBashWriteTargets,
-  extractRedirectTargets,
+  extractWriteTargets,
   isProtectedPath,
   judgeWriteTargets,
+  type PreToolContext,
   parsePolicyRules,
   relativizeTarget,
 } from '../../src/hook/pretool.js';
@@ -200,9 +199,12 @@ describe('judgeWriteTargets', () => {
   });
 
   it('denies a write into the protected domain even when it is inside the write-set', () => {
-    const verdict = judgeWriteTargets([join(WORKTREE, 'policy/policy.yaml')], ctx({
-      writes: ['policy/**'],
-    }));
+    const verdict = judgeWriteTargets(
+      [join(WORKTREE, 'policy/policy.yaml')],
+      ctx({
+        writes: ['policy/**'],
+      }),
+    );
     assert.equal(verdict.decision, 'deny');
     assert.equal(verdict.basis, 'AGENTS.md#禁区');
   });
@@ -234,19 +236,25 @@ describe('judgeWriteTargets', () => {
       ].join('\n'),
     );
 
-    const denied = judgeWriteTargets([join(WORKTREE, 'docs/a.md')], ctx({
-      sliceId: null,
-      writes: null,
-      rules,
-    }));
+    const denied = judgeWriteTargets(
+      [join(WORKTREE, 'docs/a.md')],
+      ctx({
+        sliceId: null,
+        writes: null,
+        rules,
+      }),
+    );
     assert.equal(denied.decision, 'deny');
     assert.equal(denied.ruleId, 'deny-docs');
 
-    const allowed = judgeWriteTargets([join(WORKTREE, 'src/a.ts')], ctx({
-      sliceId: null,
-      writes: null,
-      rules,
-    }));
+    const allowed = judgeWriteTargets(
+      [join(WORKTREE, 'src/a.ts')],
+      ctx({
+        sliceId: null,
+        writes: null,
+        rules,
+      }),
+    );
     assert.equal(allowed.decision, 'allow');
   });
 
@@ -260,21 +268,27 @@ describe('judgeWriteTargets', () => {
       ].join('\n'),
     );
 
-    const verdict = judgeWriteTargets([join(WORKTREE, 'docs/a.md')], ctx({
-      sliceId: null,
-      writes: null,
-      rules,
-    }));
+    const verdict = judgeWriteTargets(
+      [join(WORKTREE, 'docs/a.md')],
+      ctx({
+        sliceId: null,
+        writes: null,
+        rules,
+      }),
+    );
     assert.equal(verdict.decision, 'deny');
     assert.match(verdict.reason, /人工确认/);
   });
 
   it('denies when there is no policy file and no reservation', () => {
-    const verdict = judgeWriteTargets([join(WORKTREE, 'src/a.ts')], ctx({
-      sliceId: null,
-      writes: null,
-      rules: null,
-    }));
+    const verdict = judgeWriteTargets(
+      [join(WORKTREE, 'src/a.ts')],
+      ctx({
+        sliceId: null,
+        writes: null,
+        rules: null,
+      }),
+    );
     assert.equal(verdict.decision, 'deny');
     assert.equal(verdict.ruleId, 'policy:missing');
   });

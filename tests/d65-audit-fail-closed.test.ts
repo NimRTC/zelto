@@ -35,15 +35,14 @@
 //   3. 抛错时仍要带路径信息，人要知道去哪儿查；
 //   4. 正常的仓库里照常工作（别把修法做成什么都读不出来）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { auditWorktreeWrites, listChangedPaths } from '../src/core/sched/audit.js';
+import { describe, it } from 'node:test';
 import { snapshotBaselineChanged } from '../src/cli/commands/runtime-guard.js';
+import { auditWorktreeWrites, listChangedPaths } from '../src/core/sched/audit.js';
 
 function makeRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'zelto-d65-'));
@@ -133,10 +132,7 @@ describe('D-65：正常仓库里照常工作', () => {
       writeFileSync(join(dir, 'a.ts'), 'export const a = 2;\n', 'utf-8');
 
       const changed = listChangedPaths(dir);
-      assert.ok(
-        changed.includes('a.ts'),
-        `已修改文件必须列出来，实际：${JSON.stringify(changed)}`,
-      );
+      assert.ok(changed.includes('a.ts'), `已修改文件必须列出来，实际：${JSON.stringify(changed)}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -4,18 +4,20 @@
 // 照跑不误 —— 门禁验的是「另一份东西」，绿了也是假的。
 // 原来只有 zelto check 比哈希；gate 不比。本文件钉住 gate 这条判定。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { runGate } from '../src/core/lifecycle/gate.js';
-import { computeBoundaryHash, hashSpecFile } from '../src/core/lifecycle/freeze.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { computeBoundaryHash, hashSpecFile } from '../src/core/lifecycle/freeze.js';
+import { runGate } from '../src/core/lifecycle/gate.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
-const DIR = join(tmpdir(), `zelto-gate-baseline-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const DIR = join(
+  tmpdir(),
+  `zelto-gate-baseline-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const SLICES = join(DIR, '.zelto', 'slices');
 const EVENTS = join(DIR, '.zelto', 'events');
 const SPEC = join(DIR, 'specs', 'slices', 'baseline.md');
@@ -85,7 +87,11 @@ describe('ADR-086/092 · gate 冻结基线校验', () => {
     );
     assert.equal(out.ok, false);
     assert.equal(out.facts?.code, 'frozen_baseline_drift');
-    assert.ok((out.facts?.issues as string[]).some((i) => i.includes('规格在冻结后被修改')));
+    assert.ok(
+      ((out.facts?.issues as string[] | undefined) ?? []).some((i) =>
+        i.includes('规格在冻结后被修改'),
+      ),
+    );
     // 恢复，避免污染后面的用例
     await writeFile(SPEC, SPEC_V1, 'utf-8');
     await store.write(s);
@@ -103,7 +109,11 @@ describe('ADR-086/092 · gate 冻结基线校验', () => {
     );
     assert.equal(out.ok, false);
     assert.equal(out.facts?.code, 'frozen_baseline_drift');
-    assert.ok((out.facts?.issues as string[]).some((i) => i.includes('门禁边界在冻结后被修改')));
+    assert.ok(
+      ((out.facts?.issues as string[] | undefined) ?? []).some((i) =>
+        i.includes('门禁边界在冻结后被修改'),
+      ),
+    );
     s.writes = ['src/a.ts'];
     await store.write(s);
   });
@@ -120,7 +130,11 @@ describe('ADR-086/092 · gate 冻结基线校验', () => {
     );
     assert.equal(out.ok, false);
     assert.equal(out.facts?.code, 'frozen_baseline_drift');
-    assert.ok((out.facts?.issues as string[]).some((i) => i.includes('门禁边界在冻结后被修改')));
+    assert.ok(
+      ((out.facts?.issues as string[] | undefined) ?? []).some((i) =>
+        i.includes('门禁边界在冻结后被修改'),
+      ),
+    );
     s.spec.gateCommands = [{ name: 'noop', run: 'node -e ""' }];
     await store.write(s);
   });

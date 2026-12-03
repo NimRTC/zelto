@@ -1,10 +1,9 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-hook-test-${Date.now()}`);
 const HOOK_SCRIPT = join(process.cwd(), 'dist', 'hook', 'index.js');
@@ -27,7 +26,26 @@ rules:
     basis: "test.yaml#deny-config"
 `;
 
-async function runHook(input: object): Promise<object> {
+/**
+ * hook 的输出形状。
+ *
+ * 以前这些断言写的是 `as any` —— 断言里**类型失守**：
+ * 字段名拼错（比如 `decsion`）也会**照样通过**，
+ * 因为 `any` 让 TypeScript 不再检查属性名。
+ *
+ * 这里把形状显式写出来：字段拼错 = 编译期就红。
+ */
+interface HookOutput {
+  decision: string;
+  decision_id: string;
+  matched_rule: string;
+  policy_version: string;
+  reason?: string;
+  guidance?: string;
+  [key: string]: unknown;
+}
+
+async function runHook(input: object): Promise<HookOutput> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [HOOK_SCRIPT], {
       cwd: TEST_DIR,
@@ -42,8 +60,12 @@ async function runHook(input: object): Promise<object> {
     let stdout = '';
     let stderr = '';
 
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
 
     child.on('close', (code) => {
       if (code !== 0) {
@@ -51,15 +73,15 @@ async function runHook(input: object): Promise<object> {
         return;
       }
       try {
-        resolve(JSON.parse(stdout.trim()));
-      } catch (err) {
+        resolve(JSON.parse(stdout.trim()) as HookOutput);
+      } catch (_err) {
         reject(new Error(`Failed to parse output: ${stdout}`));
       }
     });
 
     child.on('error', reject);
 
-    child.stdin.write(JSON.stringify(input) + '\n');
+    child.stdin.write(`${JSON.stringify(input)}\n`);
     child.stdin.end();
   });
 }
@@ -79,7 +101,7 @@ describe('zelto-hook', () => {
       path: 'src/core/feature.ts',
       operation: 'write',
       harness: 'test-harness',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'allow');
     assert.equal(output.matched_rule, 'allow-src');
@@ -92,7 +114,7 @@ describe('zelto-hook', () => {
       path: 'policy/policy.yaml',
       operation: 'write',
       harness: 'test-harness',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
     assert.equal(output.matched_rule, 'protected:0b');
@@ -112,7 +134,7 @@ describe('zelto-hook', () => {
       path: 'policy/policy.yaml',
       operation: 'write',
       harness: 'git-agent',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
     assert.equal(output.matched_rule, 'protected:0b');
@@ -123,7 +145,7 @@ describe('zelto-hook', () => {
       path: 'policy/policy.yaml',
       operation: 'write',
       harness: 'git-human',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'allow');
     assert.equal(output.matched_rule, 'protected:human');
@@ -138,7 +160,7 @@ describe('zelto-hook', () => {
       path: '.zelto/slices/011.json',
       operation: 'write',
       harness: 'git-human',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'allow');
   });
@@ -149,7 +171,7 @@ describe('zelto-hook', () => {
       path: 'policy/policy.yaml',
       operation: 'write',
       harness: 'some-unknown-tool',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
     assert.equal(output.matched_rule, 'protected:0b');
@@ -159,7 +181,7 @@ describe('zelto-hook', () => {
     const output = await runHook({
       path: 'policy/policy.yaml',
       operation: 'write',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
   });
@@ -169,7 +191,7 @@ describe('zelto-hook', () => {
       path: 'config.json',
       operation: 'write',
       harness: 'git-human',
-    }) as any;
+    });
 
     // `config.json` 被显式 deny —— 人提交也不例外
     assert.equal(output.decision, 'deny');
@@ -181,7 +203,7 @@ describe('zelto-hook', () => {
       path: '../outside/file.txt',
       operation: 'write',
       harness: 'test-harness',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
     assert.equal(output.matched_rule, 'protected:0a');
@@ -192,7 +214,7 @@ describe('zelto-hook', () => {
       path: 'config.json',
       operation: 'write',
       harness: 'test-harness',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
     assert.equal(output.matched_rule, 'deny-config');
@@ -203,7 +225,7 @@ describe('zelto-hook', () => {
       path: 'policy/policy.yaml',
       operation: 'read',
       harness: 'test-harness',
-    }) as any;
+    });
 
     assert.equal(output.decision, 'allow');
   });
@@ -212,15 +234,15 @@ describe('zelto-hook', () => {
     const output = await runHook({
       path: 'test.txt',
       // missing operation and harness
-    }) as any;
+    });
 
     assert.equal(output.decision, 'deny');
     assert.ok(output.guidance?.includes('Missing required'));
   });
 
   it('produces unique decision IDs', async () => {
-    const r1 = await runHook({ path: 'src/test.ts', operation: 'write', harness: 'test' }) as any;
-    const r2 = await runHook({ path: 'src/test.ts', operation: 'write', harness: 'test' }) as any;
+    const r1 = await runHook({ path: 'src/test.ts', operation: 'write', harness: 'test' });
+    const r2 = await runHook({ path: 'src/test.ts', operation: 'write', harness: 'test' });
     assert.notEqual(r1.decision_id, r2.decision_id);
   });
 });

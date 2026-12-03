@@ -13,17 +13,16 @@
 //   3. `admit()` 只按**硬**冲突拦，软重叠进事件留痕；
 //   4. 规格副本、glob、代码路径**仍然**是硬冲突。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { isAppendOnlyDocPath, writeSetsConflict } from '../src/core/pathspec/index.js';
-import { Scheduler } from '../src/core/sched/engine.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
-import { SliceStore, type SliceData } from '../src/core/slice/store.js';
+import { isAppendOnlyDocPath, writeSetsConflict } from '../src/core/pathspec/index.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { Scheduler } from '../src/core/sched/engine.js';
+import { type SliceData, SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr107-test-${Date.now()}`);
 
@@ -88,10 +87,7 @@ describe('ADR-107 · writeSetsConflict 分硬 / 软', () => {
   });
 
   it('共享代码文件 → 硬冲突', () => {
-    const r = writeSetsConflict(
-      ['src/engine/src/engine.cpp'],
-      ['src/engine/src/engine.cpp'],
-    );
+    const r = writeSetsConflict(['src/engine/src/engine.cpp'], ['src/engine/src/engine.cpp']);
     assert.deepEqual(r.hard, ['src/engine/src/engine.cpp']);
     assert.deepEqual(r.soft, []);
   });
@@ -103,10 +99,7 @@ describe('ADR-107 · writeSetsConflict 分硬 / 软', () => {
   });
 
   it('规格副本 → 硬冲突', () => {
-    const r = writeSetsConflict(
-      ['specs/slices/x.md'],
-      ['specs/slices/x.md'],
-    );
+    const r = writeSetsConflict(['specs/slices/x.md'], ['specs/slices/x.md']);
     assert.deepEqual(r.hard, ['specs/slices/x.md']);
   });
 
@@ -210,6 +203,6 @@ describe('ADR-107 · admit() 只按硬冲突拦', () => {
     const chain = await events.read('evt-b');
     const admitted = chain.find((e) => e.type === 'sched.admitted');
     assert.ok(admitted, 'sched.admitted 事件应当存在');
-    assert.deepEqual((admitted?.payload as Record<string, unknown>)['softOverlaps'], ['CHANGELOG.md']);
+    assert.deepEqual((admitted.payload as Record<string, unknown>).softOverlaps, ['CHANGELOG.md']);
   });
 });

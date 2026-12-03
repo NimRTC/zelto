@@ -52,7 +52,12 @@ function passingFacts(overrides = {}) {
     cost: { totalUsd: 1.23 },
     stall: { stalled: false, stallClass: null },
     writeSetAudit: { violations: [] },
-    artifact: { status: 'in-trunk', path: 'dist/core/sign-review/evaluate.js', hash: 'abc123', note: null },
+    artifact: {
+      status: 'in-trunk',
+      path: 'dist/core/sign-review/evaluate.js',
+      hash: 'abc123',
+      note: null,
+    },
     ...overrides,
   };
 }
@@ -120,13 +125,20 @@ test('evaluate.ts 导出纯函数 evaluateSignChecks，输出四项确认项，�
   const src = readFileSync(EVALUATE_SRC, 'utf8');
 
   // 导出纯函数（含类型签名）
-  assert.match(src, /export\s+function\s+evaluateSignChecks\s*\(facts:\s*SignReviewFacts\):\s*SignCheck\[\]/, 'evaluate.ts 应导出 evaluateSignChecks(facts: SignReviewFacts): SignCheck[]');
+  assert.match(
+    src,
+    /export\s+function\s+evaluateSignChecks\s*\(facts:\s*SignReviewFacts\):\s*SignCheck\[\]/,
+    'evaluate.ts 应导出 evaluateSignChecks(facts: SignReviewFacts): SignCheck[]',
+  );
   assert.equal(typeof evaluateSignChecks, 'function');
 
   // 全通过 facts → 四项确认项，顺序固定：追溯→验收→写集→产物
   const checks = evaluateSignChecks(passingFacts());
   assert.equal(checks.length, 4);
-  assert.deepEqual(checks.map((c) => c.label), ['追溯链未断', '验收真跑过本片', '改动在写集内', '产物真落地']);
+  assert.deepEqual(
+    checks.map((c) => c.label),
+    ['追溯链未断', '验收真跑过本片', '改动在写集内', '产物真落地'],
+  );
 
   // grep 无命中：fs|child_process|execFile|fetch|http|Date.now|Math.random|console.
   // （验收标准 2 的判据：判定里不得混入 IO/时间/随机/console —— C3 可复现性）
@@ -156,10 +168,10 @@ test('四项确认项各有一条 ADR 锚点（追溯→ADR-060/032，验收→A
 
   // 各条 adrRef 指向 ADR-070 §5.2 的判据来源
   const by = byLabel(checks);
-  assert.equal(by['追溯链未断'].adrRef, 'ADR-060/032');
-  assert.equal(by['验收真跑过本片'].adrRef, 'ADR-033/051');
-  assert.equal(by['改动在写集内'].adrRef, 'ADR-014');
-  assert.equal(by['产物真落地'].adrRef, 'ADR-059/061');
+  assert.equal(by.追溯链未断.adrRef, 'ADR-060/032');
+  assert.equal(by.验收真跑过本片.adrRef, 'ADR-033/051');
+  assert.equal(by.改动在写集内.adrRef, 'ADR-014');
+  assert.equal(by.产物真落地.adrRef, 'ADR-059/061');
 });
 
 test('产物证据为 unknown 时不谎报失败：ok=false 但 evidence 明示「未知、未核对」，不得写成「产物不在主干」', () => {
@@ -168,7 +180,7 @@ test('产物证据为 unknown 时不谎报失败：ok=false 但 evidence 明示�
       artifact: { status: 'unknown', path: null, hash: null, note: 'HEAD 读不到或非 git 仓库等' },
     }),
   );
-  const artifact = byLabel(checks)['产物真落地'];
+  const artifact = byLabel(checks).产物真落地;
 
   assert.equal(artifact.ok, false, 'unknown 应判为未确认（ok=false）');
   assert.match(artifact.evidence, /未知|unknown/i, 'evidence 必须明示「未知 / unknown」');
@@ -176,33 +188,44 @@ test('产物证据为 unknown 时不谎报失败：ok=false 但 evidence 明示�
 });
 
 test('阴性对照四种失败各一组断言：trace 为空→追溯项失败；gate 无 acceptance 记录→验收项失败；violations 非空→写集项失败；artifact 为 not-in-trunk→产物项失败；且每次只坏一项时其余三项仍通过', () => {
-  const otherThree = (brokenLabel) => ['追溯链未断', '验收真跑过本片', '改动在写集内', '产物真落地'].filter((l) => l !== brokenLabel);
+  const otherThree = (brokenLabel) =>
+    ['追溯链未断', '验收真跑过本片', '改动在写集内', '产物真落地'].filter((l) => l !== brokenLabel);
 
   // ① trace 为空 → 追溯项失败
   let r = byLabel(
     evaluateSignChecks(passingFacts({ trace: { requirements: [], contracts: [], tests: [] } })),
   );
-  assert.equal(r['追溯链未断'].ok, false, 'trace 为空时追溯项应失败');
-  for (const label of otherThree('追溯链未断')) assert.equal(r[label].ok, true, `${label} 应仍通过`);
+  assert.equal(r.追溯链未断.ok, false, 'trace 为空时追溯项应失败');
+  for (const label of otherThree('追溯链未断'))
+    assert.equal(r[label].ok, true, `${label} 应仍通过`);
 
   // ② gate 无 acceptance 记录 → 验收项失败
   r = byLabel(
-    evaluateSignChecks(passingFacts({ gate: { acceptanceRan: false, acceptancePassed: false, passCount: 0, totalCount: 0 } })),
+    evaluateSignChecks(
+      passingFacts({
+        gate: { acceptanceRan: false, acceptancePassed: false, passCount: 0, totalCount: 0 },
+      }),
+    ),
   );
-  assert.equal(r['验收真跑过本片'].ok, false, 'gate 无 acceptance 记录时验收项应失败');
-  for (const label of otherThree('验收真跑过本片')) assert.equal(r[label].ok, true, `${label} 应仍通过`);
+  assert.equal(r.验收真跑过本片.ok, false, 'gate 无 acceptance 记录时验收项应失败');
+  for (const label of otherThree('验收真跑过本片'))
+    assert.equal(r[label].ok, true, `${label} 应仍通过`);
 
   // ③ violations 非空 → 写集项失败
   r = byLabel(evaluateSignChecks(passingFacts({ writeSetAudit: { violations: ['src/evil.ts'] } })));
-  assert.equal(r['改动在写集内'].ok, false, 'violations 非空时写集项应失败');
-  for (const label of otherThree('改动在写集内')) assert.equal(r[label].ok, true, `${label} 应仍通过`);
+  assert.equal(r.改动在写集内.ok, false, 'violations 非空时写集项应失败');
+  for (const label of otherThree('改动在写集内'))
+    assert.equal(r[label].ok, true, `${label} 应仍通过`);
 
   // ④ artifact 为 not-in-trunk → 产物项失败
   r = byLabel(
-    evaluateSignChecks(passingFacts({ artifact: { status: 'not-in-trunk', path: null, hash: null, note: null } })),
+    evaluateSignChecks(
+      passingFacts({ artifact: { status: 'not-in-trunk', path: null, hash: null, note: null } }),
+    ),
   );
-  assert.equal(r['产物真落地'].ok, false, 'artifact 为 not-in-trunk 时产物项应失败');
-  for (const label of otherThree('产物真落地')) assert.equal(r[label].ok, true, `${label} 应仍通过`);
+  assert.equal(r.产物真落地.ok, false, 'artifact 为 not-in-trunk 时产物项应失败');
+  for (const label of otherThree('产物真落地'))
+    assert.equal(r[label].ok, true, `${label} 应仍通过`);
 });
 
 test('纯函数可复现：同一份 facts 连续调用三次返回 deepStrictEqual 相等，且冻结入参后调用不抛 TypeError', () => {

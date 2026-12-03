@@ -20,26 +20,28 @@
 // 5. **基线写集用目录通配** —— 基线标的是「这一片涵盖哪些既有代码」；
 //    用具体文件的话，模块里此后新增的文件就落在基线范围之外。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
-
-import { initializeProject } from '../src/core/project/initializer.js';
-import { scanProject } from '../src/core/project/scanner.js';
-import { planBaselineSlices, registerBaselineSlices } from '../src/core/project/baseline.js';
-import { isZeltoManagedSpecPath } from '../src/core/project/managed-paths.js';
-import { checkPolicyAnchor, computePolicyHash, readPolicyLock } from '../src/core/policy/lock.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
+import { checkPolicyAnchor, computePolicyHash, readPolicyLock } from '../src/core/policy/lock.js';
+import { planBaselineSlices, registerBaselineSlices } from '../src/core/project/baseline.js';
+import { initializeProject } from '../src/core/project/initializer.js';
+import { isZeltoManagedSpecPath } from '../src/core/project/managed-paths.js';
+import { scanProject } from '../src/core/project/scanner.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-takeover-followups-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
-function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+function runCli(
+  cwd: string,
+  ...args: string[]
+): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [CLI_SCRIPT, ...args], {
       cwd,
@@ -48,11 +50,18 @@ function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stder
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (c: Buffer) => { stdout += c.toString(); });
-    child.stderr.on('data', (c: Buffer) => { stderr += c.toString(); });
+    child.stdout.on('data', (c: Buffer) => {
+      stdout += c.toString();
+    });
+    child.stderr.on('data', (c: Buffer) => {
+      stderr += c.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
-    setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 20000).unref();
+    setTimeout(() => {
+      child.kill();
+      reject(new Error('timeout'));
+    }, 20000).unref();
   });
 }
 
@@ -113,7 +122,10 @@ describe('ADR-039 · 基线切片要落事件（C4）', () => {
     const eventFile = join(cliDir, '.zelto', 'events', 'v0-src-core', 'events.jsonl');
     assert.ok(existsSync(eventFile), `基线切片的事件文件应存在：${eventFile}`);
 
-    const lines = readFileSync(eventFile, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    const lines = readFileSync(eventFile, 'utf-8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
     const registered = lines.find((l: { type: string }) => l.type === 'slice.baseline_registered');
     assert.ok(registered, '事件流里应有 slice.baseline_registered');
   });
@@ -155,7 +167,10 @@ describe('ADR-039 · 策略锚点独立于策略（C5）', () => {
     );
     await writeDemoProject(manualDir);
 
-    await initializeProject(scanProject(manualDir), { autoDetect: true, policyTemplate: 'default' });
+    await initializeProject(scanProject(manualDir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     const lock = readPolicyLock(manualDir);
     assert.ok(lock, '人手写的策略也要有锚点');
@@ -172,7 +187,10 @@ describe('ADR-039 · 策略锚点独立于策略（C5）', () => {
     assert.equal(status.mismatch, true, '策略被改过而锚点没动 = 失配');
 
     // 再跑一次接管：失配要被报告出来，但锚点一个字都不改
-    const result = await initializeProject(scanProject(manualDir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(manualDir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
     assert.equal(result.anchor.status, 'mismatch', '接管不应自动改锚');
     assert.ok(
       result.skipped.some((s) => s.includes('lock.json')),
@@ -205,7 +223,10 @@ describe('ADR-039 · 策略锚点独立于策略（C5）', () => {
     // 但必须把失配说出来（判与报分开，不藏）。
     const validate = await runCli(cliDir, 'policy', 'validate');
     assert.equal(validate.code, 0, 'validate 只判策略本身，锚点失配不该让它失败');
-    assert.ok(validate.stdout.includes('失配'), `validate 应报出锚点失配，实际：${validate.stdout}`);
+    assert.ok(
+      validate.stdout.includes('失配'),
+      `validate 应报出锚点失配，实际：${validate.stdout}`,
+    );
 
     const validateJson = await runCli(cliDir, 'policy', 'validate', '--json');
     assert.equal(validateJson.code, 0);

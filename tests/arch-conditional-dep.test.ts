@@ -12,14 +12,14 @@
 // 第 3 条是重点：真实项目里 431 条 include 在守卫内、249 条在真条件内。
 // 不区分的话，标记全是噪音。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseImports, findCppConditionalBlocks } from '../src/core/arch/imports.js';
-import { scanArchitecture } from '../src/core/arch/scan.js';
+import { after, before, describe, it } from 'node:test';
+import { findCppConditionalBlocks, parseImports } from '../src/core/arch/imports.js';
 import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { scanArchitecture } from '../src/core/arch/scan.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 describe('ADR-064：条件编译的依赖边', () => {
@@ -135,7 +135,10 @@ describe('ADR-064：条件编译的依赖边', () => {
 
     before(() => {
       write('src/core/include/nimrtc/core/log.hpp', '#pragma once\nnamespace nimrtc::core {}\n');
-      write('src/core/include/nimrtc/core/feature.hpp', '#pragma once\nnamespace nimrtc::core {}\n');
+      write(
+        'src/core/include/nimrtc/core/feature.hpp',
+        '#pragma once\nnamespace nimrtc::core {}\n',
+      );
 
       // src/app 无条件依赖 core
       write('src/app/src/app.cpp', '#include "nimrtc/core/log.hpp"\nint main() { return 0; }\n');
@@ -180,7 +183,10 @@ describe('ADR-064：条件编译的依赖边', () => {
       const report = buildArchitectureReport(MODULES, scan);
       // 两个模块都声明了依赖，所以除了条件提示没有别的偏离
       const hard = report.deviations.filter(
-        (d) => d.kind !== 'unverifiable_dependency' && d.kind !== 'empty_module' && d.kind !== 'conditional_dependency',
+        (d) =>
+          d.kind !== 'unverifiable_dependency' &&
+          d.kind !== 'empty_module' &&
+          d.kind !== 'conditional_dependency',
       );
       assert.equal(hard.length, 0, `不该有硬偏离：${hard.map((d) => d.kind).join(', ')}`);
       assert.equal(report.ok, true);
@@ -207,7 +213,10 @@ describe('ADR-064：条件编译的依赖边', () => {
     }
 
     before(() => {
-      write('src/core/include/nimrtc/core/feature.hpp', '#pragma once\nnamespace nimrtc::core {}\n');
+      write(
+        'src/core/include/nimrtc/core/feature.hpp',
+        '#pragma once\nnamespace nimrtc::core {}\n',
+      );
       // src/app **只有**条件依赖 core
       write(
         'src/app/src/app.cpp',

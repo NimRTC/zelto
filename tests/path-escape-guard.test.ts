@@ -33,16 +33,20 @@
 //   7. 谓词方法（`exists` / `versionExists`）—— 不抛错，返回 false
 //   8. 存量数据不受影响（真实项目里的 label 全都合法）
 
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, relative, isAbsolute } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { test } from 'node:test';
 
-import { resolveWithin, isWithin, PathEscapeError } from '../src/core/io/path-safe.js';
-import { isValidVersionLabel, checkVersionLabel, versionBranchName } from '../src/core/version/branch.js';
-import { isValidSliceId, checkSliceId, SliceStore } from '../src/core/slice/store.js';
+import { isWithin, PathEscapeError, resolveWithin } from '../src/core/io/path-safe.js';
+import { checkSliceId, isValidSliceId, SliceStore } from '../src/core/slice/store.js';
+import {
+  checkVersionLabel,
+  isValidVersionLabel,
+  versionBranchName,
+} from '../src/core/version/branch.js';
 import { WorktreeManager } from '../src/core/worktree/manager.js';
 
 // ─── resolveWithin：路径包含性原语 ────────────────────────────────────────
@@ -139,7 +143,7 @@ test('isValidVersionLabel：分隔符与空格被拒', () => {
 test('checkVersionLabel：给出可读的原因', () => {
   const bad = checkVersionLabel('../evil');
   assert.equal(bad.valid, false);
-  assert.ok(bad.reason && bad.reason.includes('..'), `原因要说清为什么，实际："${bad.reason}"`);
+  assert.ok(bad.reason?.includes('..'), `原因要说清为什么，实际："${bad.reason}"`);
 
   const ok = checkVersionLabel('v1');
   assert.equal(ok.valid, true);
@@ -171,7 +175,7 @@ test('isValidSliceId：点被拒（连点一起，否则 `..` 会漏）', () => 
 test('checkSliceId：给出可读的原因', () => {
   const bad = checkSliceId('../evil');
   assert.equal(bad.valid, false);
-  assert.ok(bad.reason && bad.reason.includes('../evil'), `原因要说清为什么，实际："${bad.reason}"`);
+  assert.ok(bad.reason?.includes('../evil'), `原因要说清为什么，实际："${bad.reason}"`);
   // 既有 CLI 输出契约：错误信息里一直有 "Invalid slice ID" 这个说法
   assert.ok(bad.reason?.includes('Invalid slice ID'));
 });
@@ -231,7 +235,11 @@ test('versionPathFor：在版本工作目录里（检出 version/v3），基准�
 
     // (a) 在版本工作目录里：基准必须上移到外层
     const inV3 = new WorktreeManager(v3dir);
-    assert.equal(inV3.versionPathFor('v3'), v3dir, '版本工作目录就在外层 repoRoot/.zelto/version-worktrees/v3');
+    assert.equal(
+      inV3.versionPathFor('v3'),
+      v3dir,
+      '版本工作目录就在外层 repoRoot/.zelto/version-worktrees/v3',
+    );
     assert.equal(inV3.versionPathFor('v1'), join(top, '.zelto', 'version-worktrees', 'v1'));
 
     // (b) 逃逸防护不放宽：外层基准下带 `..` 的 label 仍然抛错

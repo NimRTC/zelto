@@ -42,13 +42,7 @@ const PATTERNS = [
 ];
 
 /** 误报豁免：占位符、测试假 key、文档示例 */
-const ALLOW = [
-  /sk-your-key-here/,
-  /sk-test-key/,
-  /sk-key\b/,
-  /sk-example/,
-  /sk-placeholder/,
-];
+const ALLOW = [/sk-your-key-here/, /sk-test-key/, /sk-key\b/, /sk-example/, /sk-placeholder/];
 
 function git(args) {
   try {

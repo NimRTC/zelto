@@ -12,13 +12,13 @@
 // 关键设计：测试目录必须是**真的 git 仓库**且**有真的提交**，
 // 否则 `collectChangedFiles` 拿不到 diff（读不到就说读不到，不假装）。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(
@@ -49,7 +49,10 @@ function git(...args: string[]): { stdout: string; status: number | null } {
 }
 
 /** 写一个切片文件（含 gate 需要的字段） */
-async function writeSlice(id: string, opts: { writes?: string[]; baseCommit?: string } = {}): Promise<void> {
+async function writeSlice(
+  id: string,
+  opts: { writes?: string[]; baseCommit?: string } = {},
+): Promise<void> {
   const dir = join(TEST_DIR, '.zelto', 'slices');
   await mkdir(dir, { recursive: true });
   await writeFile(
@@ -59,7 +62,7 @@ async function writeSlice(id: string, opts: { writes?: string[]; baseCommit?: st
       title: `Slice ${id}`,
       state: 'frozen',
       spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-      acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+      acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: opts.baseCommit ?? null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: [], contracts: [], tests: [] },
@@ -148,10 +151,7 @@ describe('zelto spec-check (acceptance)', { concurrency: false }, () => {
 
   it('reports a requirement as implemented when the path was touched', async () => {
     await writeSlice('impl-slice');
-    await writeSpec(
-      'impl-slice',
-      '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n',
-    );
+    await writeSpec('impl-slice', '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n');
     git('add', '-A');
     git('commit', '-m', 'impl slice setup');
 
@@ -160,10 +160,7 @@ describe('zelto spec-check (acceptance)', { concurrency: false }, () => {
 
     const result = zelto('spec-check', 'impl-slice');
     assert.equal(result.status, 0, `implemented should exit 0: ${result.stderr}`);
-    assert.ok(
-      result.stdout.includes('已实现'),
-      `Expected "implemented", got: ${result.stdout}`,
-    );
+    assert.ok(result.stdout.includes('已实现'), `Expected "implemented", got: ${result.stdout}`);
   });
 
   // ─── 未实现 → 退出码 1 ──────────────────────────────────────────────────
@@ -196,10 +193,7 @@ describe('zelto spec-check (acceptance)', { concurrency: false }, () => {
 
   it('reports scope creep but still exits 0', async () => {
     await writeSlice('creep-slice');
-    await writeSpec(
-      'creep-slice',
-      '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n',
-    );
+    await writeSpec('creep-slice', '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n');
     git('add', '-A');
     git('commit', '-m', 'creep slice setup');
 
@@ -247,10 +241,7 @@ describe('zelto spec-check (acceptance)', { concurrency: false }, () => {
 
   it('reports an abstract requirement as undetermined, not missing', async () => {
     await writeSlice('abstract-slice');
-    await writeSpec(
-      'abstract-slice',
-      '# 规格\n\n## 验收标准\n\n1. 解析器应当健壮。\n',
-    );
+    await writeSpec('abstract-slice', '# 规格\n\n## 验收标准\n\n1. 解析器应当健壮。\n');
     git('add', '-A');
     git('commit', '-m', 'abstract slice setup');
 
@@ -269,10 +260,7 @@ describe('zelto spec-check (acceptance)', { concurrency: false }, () => {
 
   it('--json returns a structured report', async () => {
     await writeSlice('json-slice');
-    await writeSpec(
-      'json-slice',
-      '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n',
-    );
+    await writeSpec('json-slice', '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n');
     git('add', '-A');
     git('commit', '-m', 'json slice setup');
 
@@ -306,10 +294,7 @@ describe('zelto spec-check (acceptance)', { concurrency: false }, () => {
 
   it('writes a conformance_checked event', async () => {
     await writeSlice('event-slice');
-    await writeSpec(
-      'event-slice',
-      '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n',
-    );
+    await writeSpec('event-slice', '# 规格\n\n## 验收标准\n\n1. `src/existing.ts` 应当被修改。\n');
     git('add', '-A');
     git('commit', '-m', 'event slice setup');
 

@@ -14,7 +14,16 @@
 //   - tag 打上了
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,7 +31,12 @@ const ZELTO = join(process.cwd(), 'dist', 'cli', 'index.js');
 
 function run(cmd, args, cwd, allowFail = false) {
   try {
-    return execFileSync(cmd, args, { cwd, encoding: 'utf-8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync(cmd, args, {
+      cwd,
+      encoding: 'utf-8',
+      timeout: 120_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
   } catch (err) {
     if (!allowFail) {
       console.error(`--- ${cmd} ${args.join(' ')} FAILED ---`);
@@ -80,8 +94,20 @@ try {
         integrationTestDir: 'tests/acceptance/v2/',
         status: 'planned',
         slices: [
-          { id: 'sl-a', module: 'm', title: 'A', writes: ['src/a.ts'], specPath: 'specs/slices/sl-a.md' },
-          { id: 'sl-b', module: 'm', title: 'B', writes: ['src/b.ts'], specPath: 'specs/slices/sl-b.md' },
+          {
+            id: 'sl-a',
+            module: 'm',
+            title: 'A',
+            writes: ['src/a.ts'],
+            specPath: 'specs/slices/sl-a.md',
+          },
+          {
+            id: 'sl-b',
+            module: 'm',
+            title: 'B',
+            writes: ['src/b.ts'],
+            specPath: 'specs/slices/sl-b.md',
+          },
         ],
       },
     ],
@@ -93,7 +119,10 @@ try {
   mkdirSync(slicesDir, { recursive: true });
   mkdirSync(join(repo, 'specs', 'slices'), { recursive: true });
 
-  for (const [id, file] of [['sl-a', 'src/a.ts'], ['sl-b', 'src/b.ts']]) {
+  for (const [id, file] of [
+    ['sl-a', 'src/a.ts'],
+    ['sl-b', 'src/b.ts'],
+  ]) {
     const slice = {
       id,
       title: id,
@@ -101,7 +130,7 @@ try {
       prerequisites: [],
       state: 'frozen',
       spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-      acceptance: { dir: `tests/acceptance/${id}`, frozenHash: null, oracleSrc: null },
+      acceptance: { dir: `tests/acceptance/${id}`, oracleSrc: null },
       baseCommit: null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: [], contracts: [], tests: [] },
@@ -136,7 +165,10 @@ try {
 
   // ── 6. 切片产物：在切片分支上提交 ──
   const versionTip = git(['rev-parse', 'version/v2'], repo);
-  for (const [id, file] of [['sl-a', 'src/a.ts'], ['sl-b', 'src/b.ts']]) {
+  for (const [id, file] of [
+    ['sl-a', 'src/a.ts'],
+    ['sl-b', 'src/b.ts'],
+  ]) {
     git(['checkout', '-b', `slice/${id}`, versionTip], repo);
     writeFileSync(join(repo, file), `export const ${id} = '${id}';\n`, 'utf-8');
     git(['add', '-A'], repo);
@@ -160,7 +192,10 @@ try {
   const mergeOut = run('node', [ZELTO, 'merge', '--target', 'version/v2'], repo, true);
   console.log(mergeOut.split('\n').slice(0, 25).join('\n'));
 
-  ok('主干**没有**拿到切片产物（合进了版本分支，不是主干）', !existsSync(join(repo, 'src', 'a.ts')));
+  ok(
+    '主干**没有**拿到切片产物（合进了版本分支，不是主干）',
+    !existsSync(join(repo, 'src', 'a.ts')),
+  );
 
   let versionHasA = false;
   try {

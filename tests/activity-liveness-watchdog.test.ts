@@ -4,25 +4,25 @@
 // 这里把判据锁死：active / stale / dead / finished 的边界，
 // 以及「同一切片最多自愈 3 次，超了就上报」的预算。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import {
   classifyLiveness,
+  DEFAULT_STALE_THRESHOLD_MS,
   formatIdle,
   lastActivityOf,
   lastOutputLine,
-  DEFAULT_STALE_THRESHOLD_MS,
 } from '../src/core/activity/liveness.js';
 import {
   decideRecovery,
-  readRecoveries,
-  recordRecovery,
-  recordEscalation,
   MAX_AUTO_RECOVERIES,
+  readRecoveries,
+  recordEscalation,
+  recordRecovery,
 } from '../src/core/activity/watchdog.js';
 
 const NOW = Date.now();
@@ -85,7 +85,10 @@ describe('D-30 · classifyLiveness', () => {
 
   it('无 pid 且启动时间已远超阈值 —— stale（老文件的时间戳就是唯一证据）', () => {
     const live = classifyLiveness(
-      { status: 'running', startedAt: new Date(NOW - DEFAULT_STALE_THRESHOLD_MS * 10).toISOString() },
+      {
+        status: 'running',
+        startedAt: new Date(NOW - DEFAULT_STALE_THRESHOLD_MS * 10).toISOString(),
+      },
       { now: NOW },
     );
     assert.equal(live.state, 'stale');
@@ -125,15 +128,30 @@ describe('D-30 · classifyLiveness', () => {
 describe('D-30 · 看门狗预算（3 次上限）', () => {
   it('没救过 —— recover', () => {
     assert.deepEqual(decideRecovery(null), { action: 'recover', recoveries: 0 });
-    assert.deepEqual(decideRecovery({ sliceId: 'x', count: 2, lastRecoveredAt: null, lastReason: null, escalated: false }), {
-      action: 'recover',
-      recoveries: 2,
-    });
+    assert.deepEqual(
+      decideRecovery({
+        sliceId: 'x',
+        count: 2,
+        lastRecoveredAt: null,
+        lastReason: null,
+        escalated: false,
+      }),
+      {
+        action: 'recover',
+        recoveries: 2,
+      },
+    );
   });
 
   it(`救过 ${MAX_AUTO_RECOVERIES} 次 —— escalate，不再默默恢复`, () => {
     assert.deepEqual(
-      decideRecovery({ sliceId: 'x', count: MAX_AUTO_RECOVERIES, lastRecoveredAt: null, lastReason: null, escalated: false }),
+      decideRecovery({
+        sliceId: 'x',
+        count: MAX_AUTO_RECOVERIES,
+        lastRecoveredAt: null,
+        lastReason: null,
+        escalated: false,
+      }),
       { action: 'escalate', recoveries: MAX_AUTO_RECOVERIES },
     );
   });
@@ -167,15 +185,15 @@ describe('D-30 · 看门狗预算（3 次上限）', () => {
       assert.equal(rec.lastReason, '第 4 次假死');
 
       // 账本是 append-only：再多一次不会改写旧行
-      const linesBefore = (await import('node:fs')).readFileSync(
-        join(dir, '.zelto', 'activity', 'recoveries', 's1.jsonl'),
-        'utf-8',
-      ).trim().split('\n');
+      const linesBefore = (await import('node:fs'))
+        .readFileSync(join(dir, '.zelto', 'activity', 'recoveries', 's1.jsonl'), 'utf-8')
+        .trim()
+        .split('\n');
       recordRecovery(dir, 's1', '又一次');
-      const linesAfter = (await import('node:fs')).readFileSync(
-        join(dir, '.zelto', 'activity', 'recoveries', 's1.jsonl'),
-        'utf-8',
-      ).trim().split('\n');
+      const linesAfter = (await import('node:fs'))
+        .readFileSync(join(dir, '.zelto', 'activity', 'recoveries', 's1.jsonl'), 'utf-8')
+        .trim()
+        .split('\n');
       assert.equal(linesAfter.length, linesBefore.length + 1);
       assert.deepEqual(linesAfter.slice(0, linesBefore.length), linesBefore);
     } finally {
@@ -189,10 +207,16 @@ describe('D-30 · 看门狗预算（3 次上限）', () => {
     await mkdir(legacyDir, { recursive: true });
     const { writeFile } = await import('node:fs/promises');
     try {
-      await writeFile(join(legacyDir, 's1.json'), JSON.stringify({
-        sliceId: 's1', count: 2, lastRecoveredAt: '2026-11-01T00:00:00.000Z',
-        lastReason: '旧格式记的', escalated: false,
-      }));
+      await writeFile(
+        join(legacyDir, 's1.json'),
+        JSON.stringify({
+          sliceId: 's1',
+          count: 2,
+          lastRecoveredAt: '2026-11-01T00:00:00.000Z',
+          lastReason: '旧格式记的',
+          escalated: false,
+        }),
+      );
       assert.equal(readRecoveries(dir, 's1').count, 2);
 
       const after = recordRecovery(dir, 's1', '新格式记的');
@@ -226,15 +250,29 @@ describe('ADR-074 世代过滤 —— 上一代被收走的会话文件不算本
     const { writeFile } = await import('node:fs/promises');
     try {
       // 上一代：06:01 起跑，pid 早已没了，status 仍是 running（进程死时没人写 failed）
-      await writeFile(join(sessions, 'old.json'), JSON.stringify({
-        sessionId: 'old', sliceId: 's1', status: 'running', pid: 48092,
-        startedAt: '2026-11-17T06:01:50.000Z', lastActivityAt: '2026-11-17T06:01:50.000Z',
-      }));
+      await writeFile(
+        join(sessions, 'old.json'),
+        JSON.stringify({
+          sessionId: 'old',
+          sliceId: 's1',
+          status: 'running',
+          pid: 48092,
+          startedAt: '2026-11-17T06:01:50.000Z',
+          lastActivityAt: '2026-11-17T06:01:50.000Z',
+        }),
+      );
       // 本轮：07:00 起跑
-      await writeFile(join(sessions, 'new.json'), JSON.stringify({
-        sessionId: 'new', sliceId: 's1', status: 'running', pid: 12345,
-        startedAt: '2026-11-17T07:00:00.000Z', lastActivityAt: '2026-11-17T07:00:05.000Z',
-      }));
+      await writeFile(
+        join(sessions, 'new.json'),
+        JSON.stringify({
+          sessionId: 'new',
+          sliceId: 's1',
+          status: 'running',
+          pid: 12345,
+          startedAt: '2026-11-17T07:00:00.000Z',
+          lastActivityAt: '2026-11-17T07:00:05.000Z',
+        }),
+      );
 
       const { readSliceLivenessRecord } = await import('../src/core/activity/liveness.js');
       // 不传世代：取 lastActivity 最新的那份 —— 本轮
@@ -271,10 +309,17 @@ describe('D-49：readSliceLivenessRecords 不按 status 过滤', () => {
     await mkdir(sessions, { recursive: true });
     const { writeFile } = await import('node:fs/promises');
     try {
-      await writeFile(join(sessions, 'timed-out.json'), JSON.stringify({
-        sessionId: 'timed-out', sliceId: 's1', status: 'timeout', pid: 12345,
-        startedAt: '2026-11-17T11:04:49.802Z', lastActivityAt: '2026-11-17T11:34:45.951Z',
-      }));
+      await writeFile(
+        join(sessions, 'timed-out.json'),
+        JSON.stringify({
+          sessionId: 'timed-out',
+          sliceId: 's1',
+          status: 'timeout',
+          pid: 12345,
+          startedAt: '2026-11-17T11:04:49.802Z',
+          lastActivityAt: '2026-11-17T11:34:45.951Z',
+        }),
+      );
 
       const { readSliceLivenessRecords } = await import('../src/core/activity/liveness.js');
       const recs = readSliceLivenessRecords(dir, 's1', '2026-11-17T11:04:49.829Z');
@@ -292,10 +337,17 @@ describe('D-49：readSliceLivenessRecords 不按 status 过滤', () => {
     await mkdir(sessions, { recursive: true });
     const { writeFile } = await import('node:fs/promises');
     try {
-      await writeFile(join(sessions, 'old.json'), JSON.stringify({
-        sessionId: 'old', sliceId: 's1', status: 'timeout', pid: 48092,
-        startedAt: '2026-11-17T06:01:50.000Z', lastActivityAt: '2026-11-17T06:31:50.000Z',
-      }));
+      await writeFile(
+        join(sessions, 'old.json'),
+        JSON.stringify({
+          sessionId: 'old',
+          sliceId: 's1',
+          status: 'timeout',
+          pid: 48092,
+          startedAt: '2026-11-17T06:01:50.000Z',
+          lastActivityAt: '2026-11-17T06:31:50.000Z',
+        }),
+      );
 
       const { readSliceLivenessRecords } = await import('../src/core/activity/liveness.js');
       const recs = readSliceLivenessRecords(dir, 's1', '2026-11-17T07:00:00.000Z');
@@ -312,10 +364,16 @@ describe('D-49：readSliceLivenessRecords 不按 status 过滤', () => {
     await mkdir(sessions, { recursive: true });
     const { writeFile } = await import('node:fs/promises');
     try {
-      await writeFile(join(sessions, 'other.json'), JSON.stringify({
-        sessionId: 'other', sliceId: 's2', status: 'timeout', pid: 1,
-        startedAt: '2026-11-17T11:04:49.802Z',
-      }));
+      await writeFile(
+        join(sessions, 'other.json'),
+        JSON.stringify({
+          sessionId: 'other',
+          sliceId: 's2',
+          status: 'timeout',
+          pid: 1,
+          startedAt: '2026-11-17T11:04:49.802Z',
+        }),
+      );
 
       const { readSliceLivenessRecords } = await import('../src/core/activity/liveness.js');
       const recs = readSliceLivenessRecords(dir, 's1', '2026-11-17T11:00:00.000Z');

@@ -138,7 +138,7 @@ function makeFixture(sliceId, writes) {
           frozenAt: null,
           boundaryHash: null,
         },
-        acceptance: { dir: `tests/acceptance/${sliceId}/`, frozenHash: null, oracleSrc: null },
+        acceptance: { dir: `tests/acceptance/${sliceId}/`, oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -284,15 +284,7 @@ test('续跑段写文件 → 产生 policy.decision 事件，且越界写入被�
     const runHook = (target) =>
       spawnSync(
         process.execPath,
-        [
-          hookPath,
-          'pretool',
-          '--project-root',
-          base,
-          '--slice',
-          sliceId,
-          '--zelto-pretool',
-        ],
+        [hookPath, 'pretool', '--project-root', base, '--slice', sliceId, '--zelto-pretool'],
         {
           cwd: base,
           encoding: 'utf-8',
@@ -312,7 +304,11 @@ test('续跑段写文件 → 产生 policy.decision 事件，且越界写入被�
 
     // 写集外的文件 → 拒绝
     const outside = runHook(path.join(base, 'other', 'evil.ts'));
-    assert.equal(outside.status, 0, `hook 必须正常退出（判定拒绝不是崩溃），实际：${outside.stderr}`);
+    assert.equal(
+      outside.status,
+      0,
+      `hook 必须正常退出（判定拒绝不是崩溃），实际：${outside.stderr}`,
+    );
     const outsideOut = JSON.parse(outside.stdout);
     assert.equal(
       outsideOut.hookSpecificOutput?.permissionDecision,
@@ -407,23 +403,14 @@ test('释放后预约被释放、钩子被撤掉', async () => {
 // 这里验证：续跑段调了 `enforceWriteSet`，且判成越界时切片退回 frozen。
 
 test('续跑段调用 enforceWriteSet（越界 → 退回 frozen，不进 gate）', () => {
-  const src = fs.readFileSync(
-    path.join(ROOT, 'src', 'cli', 'commands', 'question.ts'),
-    'utf-8',
-  );
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'cli', 'commands', 'question.ts'), 'utf-8');
 
   assert.ok(
     src.includes('enforceWriteSet'),
     'question.ts 必须调用 enforceWriteSet —— 续跑段也要有写集审计（ADR-139 决策三之二）',
   );
-  assert.ok(
-    src.includes('withinBounds'),
-    '必须用审计结论决定放不放行 —— 不看结论就等于没审计',
-  );
-  assert.ok(
-    src.includes('installResumeGuard'),
-    'question.ts 必须在续跑前装守卫',
-  );
+  assert.ok(src.includes('withinBounds'), '必须用审计结论决定放不放行 —— 不看结论就等于没审计');
+  assert.ok(src.includes('installResumeGuard'), 'question.ts 必须在续跑前装守卫');
 
   // 审计判成越界 → 不许进门禁。
   //
@@ -438,10 +425,7 @@ test('续跑段调用 enforceWriteSet（越界 → 退回 frozen，不进 gate�
 // ─── 验收标准 7：装守卫失败不许降级成「无守卫续跑」────────────────────
 
 test('装守卫失败 → 拒绝续跑（fail closed，不降级）', () => {
-  const src = fs.readFileSync(
-    path.join(ROOT, 'src', 'cli', 'commands', 'question.ts'),
-    'utf-8',
-  );
+  const src = fs.readFileSync(path.join(ROOT, 'src', 'cli', 'commands', 'question.ts'), 'utf-8');
 
   // 装守卫的 try/catch 里必须 `return 1`（拒绝）——
   // 而不是「catch 掉继续续跑」（那正是 C9 要防的 fail open）。
@@ -456,10 +440,7 @@ test('装守卫失败 → 拒绝续跑（fail closed，不降级）', () => {
     /return\s+1/.test(catchBlock),
     '装守卫失败必须 return 1（拒绝续跑）—— C9 写的是「预约缺失时 fail closed（一律拒绝）」',
   );
-  assert.ok(
-    !/fail open|降级|继续续跑/.test(catchBlock),
-    '不许把 fail closed 写成降级续跑',
-  );
+  assert.ok(!/fail open|降级|继续续跑/.test(catchBlock), '不许把 fail closed 写成降级续跑');
 });
 
 // ─── 验收标准 8：产物存在 ──────────────────────────────────────────────
@@ -473,10 +454,7 @@ test('产物存在：resume-guard.ts 与 dist/cli/commands/resume-guard.js', () 
     fs.existsSync(path.join(DIST, 'cli', 'commands', 'resume-guard.js')),
     'dist/cli/commands/resume-guard.js 必须已构建',
   );
-  assert.ok(
-    fs.existsSync(path.join(DIST, 'hook', 'index.js')),
-    'dist/hook/index.js 必须已构建',
-  );
+  assert.ok(fs.existsSync(path.join(DIST, 'hook', 'index.js')), 'dist/hook/index.js 必须已构建');
 });
 
 // ─── 验收标准 9：判定层零第三方依赖（C2）──────────────────────────────
@@ -501,11 +479,10 @@ test('本片不越界（改动只在写集内）', () => {
   const sliceWt = path.join(ROOT, '.zelto', 'worktrees', 'adr-139-resume-guard-reinstall');
   const target = fs.existsSync(sliceWt) ? sliceWt : ROOT;
 
-  const status = spawnSync(
-    'git',
-    ['status', '--porcelain', '--untracked-files=all'],
-    { cwd: target, encoding: 'utf-8' },
-  );
+  const status = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {
+    cwd: target,
+    encoding: 'utf-8',
+  });
   const changed = (status.stdout || '')
     .split(/\r?\n/)
     .filter(Boolean)

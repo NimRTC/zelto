@@ -13,12 +13,13 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { parseConfigYaml } from '../../../src/cli/commands/shared.js';
+import { type EventEnvelope, EventStream } from '../../../src/core/events/stream.js';
 import {
   buildAcceptanceCommand,
   classifyMissingTarget,
@@ -29,10 +30,8 @@ import {
   resolveAcceptance,
 } from '../../../src/core/gate/acceptance.js';
 import { GateExecutor } from '../../../src/core/gate/executor.js';
-import { SliceStore } from '../../../src/core/slice/store.js';
-import { EventStream, type EventEnvelope } from '../../../src/core/events/stream.js';
-import { parseConfigYaml } from '../../../src/cli/commands/shared.js';
 import type { GateConfig } from '../../../src/core/gate/types.js';
+import { SliceStore } from '../../../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-gate-acceptance-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, 'slices');
@@ -77,7 +76,10 @@ describe('resolveAcceptance', () => {
     await mkdir(join(TEST_DIR, 'tests', 'acceptance', 'slice-b'), { recursive: true });
     await writeFile(join(TEST_DIR, 'tests', 'acceptance', 'slice-b', 'case.test.ts'), '// ts\n');
     await mkdir(join(TEST_DIR, 'dist-test', 'tests', 'acceptance', 'slice-b'), { recursive: true });
-    await writeFile(join(TEST_DIR, 'dist-test', 'tests', 'acceptance', 'slice-b', 'case.test.js'), '// js\n');
+    await writeFile(
+      join(TEST_DIR, 'dist-test', 'tests', 'acceptance', 'slice-b', 'case.test.js'),
+      '// js\n',
+    );
     await mkdir(join(TEST_DIR, 'tests', 'acceptance', 'slice-empty'), { recursive: true });
   });
 
@@ -125,7 +127,10 @@ describe('resolveAcceptance', () => {
   });
 
   it('空路径 / 纯空白都算「没登记验收目标」', () => {
-    assert.equal(resolveAcceptance(undefined, TEST_DIR, 'dist-test').reason, '本片没有登记验收目标');
+    assert.equal(
+      resolveAcceptance(undefined, TEST_DIR, 'dist-test').reason,
+      '本片没有登记验收目标',
+    );
     assert.equal(resolveAcceptance('   ', TEST_DIR, 'dist-test').reason, '本片没有登记验收目标');
     assert.equal(resolveAcceptance('', TEST_DIR, 'dist-test').reason, '本片没有登记验收目标');
   });
@@ -134,7 +139,9 @@ describe('resolveAcceptance', () => {
 describe('buildAcceptanceCommand', () => {
   it('模板里有 {acceptance} 就替换成文件列表', () => {
     assert.equal(
-      buildAcceptanceCommand('node --test {acceptance}', ['dist-test/tests/acceptance/x/a.test.js']),
+      buildAcceptanceCommand('node --test {acceptance}', [
+        'dist-test/tests/acceptance/x/a.test.js',
+      ]),
       'node --test dist-test/tests/acceptance/x/a.test.js',
     );
   });
@@ -187,7 +194,10 @@ describe('displayPath', () => {
   });
 
   it('绝对路径换算成相对路径', () => {
-    assert.equal(displayPath(join(TEST_DIR, 'tests', 'acceptance', 'x'), TEST_DIR), 'tests/acceptance/x');
+    assert.equal(
+      displayPath(join(TEST_DIR, 'tests', 'acceptance', 'x'), TEST_DIR),
+      'tests/acceptance/x',
+    );
   });
 
   it('不在目录下的绝对路径原样返回', () => {
@@ -426,7 +436,9 @@ describe('GateExecutor — 切片级验收', () => {
     const evts = await events.read('pass-slice');
     const gateResults = evts.filter((e: EventEnvelope) => e.type === 'gate.result');
     assert.ok(gateResults.length > 0);
-    const withAcceptance = gateResults.find((e: EventEnvelope) => e.payload && 'acceptance' in e.payload);
+    const withAcceptance = gateResults.find(
+      (e: EventEnvelope) => e.payload && 'acceptance' in e.payload,
+    );
     assert.ok(withAcceptance, 'gate.result 事件里应当带上验收结论');
   });
 });

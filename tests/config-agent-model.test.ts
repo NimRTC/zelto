@@ -13,8 +13,8 @@
 //
 // 所以：agent 的模型单独配，不与 `llm.model` 混用；不配 = 用 Claude Code 自己的默认。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { parseConfigYaml } from '../src/cli/commands/shared.js';
 
 /** 加一段最小的 gate，让 parseConfigYaml 返回配置对象。 */
@@ -67,7 +67,12 @@ describe('parseConfigYaml — agent.model（agent 模型 ≠ 规格起草模型�
     // 不配 agent.model 时**不**隐式回落到 llm.model ——
     // 那正是「agent 秒退」这个坑的来源。
     const cfg = parseConfigYaml(
-      withGate(['llm:', '  provider: deepseek', '  model: deepseek-ai/DeepSeek-V3', '  apiKey: abc']),
+      withGate([
+        'llm:',
+        '  provider: deepseek',
+        '  model: deepseek-ai/DeepSeek-V3',
+        '  apiKey: abc',
+      ]),
     );
     assert.equal(cfg?.agent.model, undefined);
   });

@@ -1,4 +1,5 @@
 ﻿// D-69：切片提交的 Refs-Slice trailer 被 cmd.exe 静默吞掉
+
 //
 // 病灶（实测 nimrtc-zelto，2026-11-18）：切片的提交信息里
 // `Refs-Slice: <id>` 这一行不见了。
@@ -38,12 +39,12 @@
 //   4. 路径带空格时 add 的确实是那个路径；
 //   5. 回归防护：实现里不能再出现「把多行信息塞进 shell 字符串」这种写法。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, execSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -146,20 +147,14 @@ Refs-Slice: v9-demo"`,
   it('多个 -m 与单块多行信息等价（段落分隔是空行）', () => {
     writeFileSync(join(repo, 'a.txt'), 'a\n');
     git(['add', '-A'], repo);
-    execFileSync(
-      'git',
-      ['commit', '-m', 'subject\n\nbody\n\nRefs-Slice: v9-demo'],
-      { cwd: repo },
-    );
+    execFileSync('git', ['commit', '-m', 'subject\n\nbody\n\nRefs-Slice: v9-demo'], { cwd: repo });
     const oneBlock = git(['log', '-1', '--format=%B'], repo);
 
     writeFileSync(join(repo, 'b.txt'), 'b\n');
     git(['add', '-A'], repo);
-    execFileSync(
-      'git',
-      ['commit', '-m', 'subject', '-m', 'body', '-m', 'Refs-Slice: v9-demo'],
-      { cwd: repo },
-    );
+    execFileSync('git', ['commit', '-m', 'subject', '-m', 'body', '-m', 'Refs-Slice: v9-demo'], {
+      cwd: repo,
+    });
     const threeBlocks = git(['log', '-1', '--format=%B'], repo);
 
     assert.equal(oneBlock.replace(/\r\n/g, '\n'), threeBlocks.replace(/\r\n/g, '\n'));

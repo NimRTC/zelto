@@ -24,12 +24,12 @@
 //   3. worktree 里 submodule 必须被检出到**钉死的**那个 commit
 //   4. 主仓（`.git` 是目录）里的老路径不能因此坏掉（回归防护）
 
-import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { afterEach, describe, it } from 'node:test';
 
 import { WorktreeManager } from '../src/core/worktree/manager.js';
 

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { isTestFile, partitionTestFiles } from '../src/core/arch/test-files.js';
-import { scanArchitecture } from '../src/core/arch/scan.js';
+import { test } from 'node:test';
 import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { scanArchitecture } from '../src/core/arch/scan.js';
+import { isTestFile, partitionTestFiles } from '../src/core/arch/test-files.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 // ─── 测试文件识别 ──────────────────────────────────────────────────────────
@@ -71,9 +70,9 @@ const MODULES: ModuleSpec[] = [
 
 test('测试文件不产生依赖边（ADR-066）', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
-    'src/plugins/index.ts': "export const b = 1;\n",
-    'src/modules/frame.ts': "export const c = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
+    'src/plugins/index.ts': 'export const b = 1;\n',
+    'src/modules/frame.ts': 'export const c = 1;\n',
     // 测试引用了 src/modules —— 这不该成为架构边
     'src/plugins/tests/frame.test.ts': "import { c } from '../../modules/frame';\n",
   });
@@ -85,9 +84,9 @@ test('测试文件不产生依赖边（ADR-066）', () => {
 
 test('生产代码的依赖边照常产生', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     'src/plugins/index.ts': "import { a } from '../core/index';\nexport const b = a;\n",
-    'src/modules/frame.ts': "export const c = 1;\n",
+    'src/modules/frame.ts': 'export const c = 1;\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -97,9 +96,9 @@ test('生产代码的依赖边照常产生', () => {
 
 test('测试文件仍然归属到模块（不报「文件无归属」）', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
-    'src/plugins/index.ts': "export const b = 1;\n",
-    'src/plugins/tests/frame.test.ts': "export const t = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
+    'src/plugins/index.ts': 'export const b = 1;\n',
+    'src/plugins/tests/frame.test.ts': 'export const t = 1;\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -114,9 +113,9 @@ test('报告：无归属的测试文件不报「文件无归属」偏离（zelto
   // 不属于任何设计模块。若报 unmapped_file（deny），**每个切片**都会被
   // 自己的验收文件拦住门禁 —— 死锁。
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     'tests/acceptance/s1/acceptance.test.cjs': "console.log('ok');\n",
-    'src/loose.ts': "export const loose = 1;\n",
+    'src/loose.ts': 'export const loose = 1;\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -135,10 +134,10 @@ test('报告：无归属的测试文件不报「文件无归属」偏离（zelto
 
 test('覆盖统计：测试文件单独计数，不混进语言分母', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
-    'src/core/helper.ts': "export const h = 1;\n",
-    'src/plugins/tests/a.test.ts': "export const t = 1;\n",
-    'src/plugins/tests/b.test.ts': "export const t = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
+    'src/core/helper.ts': 'export const h = 1;\n',
+    'src/plugins/tests/a.test.ts': 'export const t = 1;\n',
+    'src/plugins/tests/b.test.ts': 'export const t = 1;\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -150,9 +149,9 @@ test('覆盖统计：测试文件单独计数，不混进语言分母', () => {
 
 test('报告：测试文件不再导致「未声明依赖」偏离', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
-    'src/plugins/index.ts': "export const b = 1;\n",
-    'src/modules/frame.ts': "export const c = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
+    'src/plugins/index.ts': 'export const b = 1;\n',
+    'src/modules/frame.ts': 'export const c = 1;\n',
     'src/plugins/tests/frame.test.ts': "import { c } from '../../modules/frame';\n",
   });
 
@@ -164,13 +163,13 @@ test('报告：测试文件不再导致「未声明依赖」偏离', () => {
 
 test('报告：测试造成的伪环消失', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     // plugins → modules（只由测试产生）
     'src/plugins/tests/frame.test.ts': "import { c } from '../../modules/frame';\n",
     // modules → plugins（生产代码，真实依赖）
     'src/modules/adapter.ts': "import { p } from '../../plugins/index';\n",
-    'src/plugins/index.ts': "export const p = 1;\n",
-    'src/modules/frame.ts': "export const c = 1;\n",
+    'src/plugins/index.ts': 'export const p = 1;\n',
+    'src/modules/frame.ts': 'export const c = 1;\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -192,7 +191,7 @@ const TEST_MODULE_SPECS: ModuleSpec[] = [
 
 test('全是测试文件的模块：声明的依赖不报「缺失依赖」（ADR-066）', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     'tests/unit/a.test.ts': "import { a } from '../../src/core/index';\nexport const t = a;\n",
   });
 
@@ -204,13 +203,18 @@ test('全是测试文件的模块：声明的依赖不报「缺失依赖」（AD
 
 test('生产模块的声明依赖缺失时仍然要报（不能误放行）', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     // src/core 声明依赖 src/plugins，但代码里没有这条边
-    'src/plugins/index.ts': "export const p = 1;\n",
+    'src/plugins/index.ts': 'export const p = 1;\n',
   });
 
   const specs: ModuleSpec[] = [
-    { name: 'src/core', description: '', filePatterns: ['src/core/**'], dependencies: ['src/plugins'] },
+    {
+      name: 'src/core',
+      description: '',
+      filePatterns: ['src/core/**'],
+      dependencies: ['src/plugins'],
+    },
     { name: 'src/plugins', description: '', filePatterns: ['src/plugins/**'], dependencies: [] },
   ];
 

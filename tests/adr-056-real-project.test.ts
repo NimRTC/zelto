@@ -9,18 +9,17 @@
 // 5. `version ship` 里 `save(旧对象)` 覆盖了 `updateVersionStatus` 写的状态
 // 6. `version deliver` 一路设到 delivered，越权宣布交付
 
-import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { detectCrossVersionConflicts } from '../src/core/sched/cross-version.js';
+import { after, describe, it } from 'node:test';
 import {
-  isPureTodoSkeleton,
   isAcceptancePath,
+  isPureTodoSkeleton,
   isUntouchedAcceptanceSkeleton,
 } from '../src/core/project/managed-acceptance.js';
+import { detectCrossVersionConflicts } from '../src/core/sched/cross-version.js';
 
 const TEST_DIR = mkdtempSync(join(tmpdir(), 'zelto-adr056-real-'));
 
@@ -29,8 +28,14 @@ const TEST_DIR = mkdtempSync(join(tmpdir(), 'zelto-adr056-real-'));
 describe('C++ 工件分类（真实项目验证补的）', () => {
   it('C++ 头文件判为 error 级（类型定义）', () => {
     const conflicts = detectCrossVersionConflicts([
-      { version: 'v1', writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/aggregator.hpp'] },
-      { version: 'v3', writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/aggregator.hpp'] },
+      {
+        version: 'v1',
+        writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/aggregator.hpp'],
+      },
+      {
+        version: 'v3',
+        writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/aggregator.hpp'],
+      },
     ]);
     assert.equal(conflicts.length, 1);
     assert.equal(conflicts[0].severity, 'error');
@@ -70,8 +75,14 @@ describe('C++ 工件分类（真实项目验证补的）', () => {
 
   it('改**不同**的头文件不算冲突（不因同类而误报）', () => {
     const conflicts = detectCrossVersionConflicts([
-      { version: 'v1', writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/aggregator.hpp'] },
-      { version: 'v3', writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/safety_check.hpp'] },
+      {
+        version: 'v1',
+        writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/aggregator.hpp'],
+      },
+      {
+        version: 'v3',
+        writes: ['src/modules/net_feedback/include/nimrtc/net_feedback/safety_check.hpp'],
+      },
     ]);
     assert.equal(conflicts.length, 0, '不同文件不重叠 → 无冲突');
   });
@@ -82,7 +93,10 @@ describe('C++ 工件分类（真实项目验证补的）', () => {
       { version: 'v2', writes: ['a/types.ts', 'b/types.ts'] },
     ]);
     assert.equal(conflicts.length, 2);
-    assert.ok(conflicts.every((c) => c.paths.length === 1), '每条冲突只对应一个具体路径');
+    assert.ok(
+      conflicts.every((c) => c.paths.length === 1),
+      '每条冲突只对应一个具体路径',
+    );
   });
 
   it('没有映射到工件的路径仍按路径重叠报 warning', () => {
@@ -118,7 +132,10 @@ test.todo("乙要成立");
   });
 
   it('有真断言的文件不算骨架', () => {
-    const withAssertion = SKELETON.replace('test.todo("甲要成立");', 'test("甲要成立", () => { assert.ok(true); });');
+    const withAssertion = SKELETON.replace(
+      'test.todo("甲要成立");',
+      'test("甲要成立", () => { assert.ok(true); });',
+    );
     assert.equal(isPureTodoSkeleton(withAssertion), false);
   });
 
@@ -196,10 +213,7 @@ test.todo("乙要成立");
       SKELETON.replace('test.todo("甲要成立");', 'test("甲要成立", () => {});'),
       'utf-8',
     );
-    assert.equal(
-      isUntouchedAcceptanceSkeleton('tests/acceptance/v2-z/', dir),
-      false,
-    );
+    assert.equal(isUntouchedAcceptanceSkeleton('tests/acceptance/v2-z/', dir), false);
   });
 
   it('非验收目录一律不豁免', () => {

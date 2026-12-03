@@ -9,17 +9,16 @@
 // 背景：修复前单引号的 deny 规则会被解析成带引号的字面量，glob 永不匹配，
 // 于是被更宽的 allow 规则捕获 —— 策略写得越严反而越容易被绕过。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { parsePolicyYaml, stripSurroundingQuotes } from '../src/core/policy/yaml.js';
-import { parsePolicyRules } from '../src/hook/pretool.js';
+import { describe, it } from 'node:test';
 import { evaluatePolicy } from '../src/core/policy/engine.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { parsePolicyYaml, stripSurroundingQuotes } from '../src/core/policy/yaml.js';
+import { parsePolicyRules } from '../src/hook/pretool.js';
 
 const HOOK_BIN = join(process.cwd(), 'dist', 'hook', 'index.js');
 

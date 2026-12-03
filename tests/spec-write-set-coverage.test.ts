@@ -17,12 +17,11 @@
 //
 // 这里覆盖三处的修法，外加一条「不许为了修误报而放松真判据」的反向测试。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { describe, it } from 'node:test';
+import { parseReferencedPaths } from '../src/core/spec/reference.js';
 import { parseMentionedPaths, parseScopePaths } from '../src/core/spec/scope.js';
 import { evaluateWriteSetCoverage, isInWriteSet } from '../src/core/spec/write-set.js';
-import { parseReferencedPaths } from '../src/core/spec/reference.js';
 
 const WRITES = [
   'examples/turn-server/**',
@@ -83,10 +82,7 @@ describe('ZD-006 apt-get install 里的 install 不是文件', () => {
     const mentioned = parseMentionedPaths(
       '参考脚本里包含 `apt-get install coturn`；验证方式：检索到该命令。',
     );
-    assert.ok(
-      !mentioned.includes('install'),
-      `install 被当成了文件：${JSON.stringify(mentioned)}`,
-    );
+    assert.ok(!mentioned.includes('install'), `install 被当成了文件：${JSON.stringify(mentioned)}`);
   });
 
   it('真正的 install 脚本（带路径）仍被识别', () => {

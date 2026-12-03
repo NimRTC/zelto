@@ -22,14 +22,14 @@
 //   1. 空会话 id 是合法占位（不是「参数不完整」）；
 //   2. `patchTask` 是补丁式的 —— 不会把别的写者写的字段冲掉。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { parseSupervisorArgs } from '../src/cli/commands/supervisor.js';
-import { patchTask, saveTask, loadTask } from '../src/cli/commands/task-store.js';
+import { loadTask, patchTask, saveTask } from '../src/cli/commands/task-store.js';
 
 describe('D-53 任务文件：补丁式写入', () => {
   it('patchTask 只改给的字段，不冲掉别的写者写的值', () => {
@@ -61,7 +61,11 @@ describe('D-53 任务文件：补丁式写入', () => {
       assert.equal(task.status, 'running');
     } finally {
       process.chdir(prevCwd);
-      try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 残留不致命 */ }
+      try {
+        rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        /* 残留不致命 */
+      }
     }
   });
 
@@ -73,7 +77,11 @@ describe('D-53 任务文件：补丁式写入', () => {
       assert.equal(patchTask('task-does-not-exist', { sessionId: 'x' }), null);
     } finally {
       process.chdir(prevCwd);
-      try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 残留不致命 */ }
+      try {
+        rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        /* 残留不致命 */
+      }
     }
   });
 });
@@ -81,24 +89,38 @@ describe('D-53 任务文件：补丁式写入', () => {
 describe('D-53 监督进程参数：空会话 id 是合法占位', () => {
   it('空串被接受', () => {
     const args = parseSupervisorArgs([
-      '--project-root', 'D:/proj',
-      '--task-id', 'task-s1-1',
-      '--slice-id', 's1',
-      '--session-id', '',
-      '--agent-command', 'agent',
-      '--work-dir', 'D:/wt',
+      '--project-root',
+      'D:/proj',
+      '--task-id',
+      'task-s1-1',
+      '--slice-id',
+      's1',
+      '--session-id',
+      '',
+      '--agent-command',
+      'agent',
+      '--work-dir',
+      'D:/wt',
     ]);
     assert.ok(args);
     assert.equal(args.sessionId, '');
   });
 
   it('参数整个缺失才是错误', () => {
-    assert.equal(parseSupervisorArgs([
-      '--project-root', 'D:/proj',
-      '--task-id', 'task-s1-1',
-      '--slice-id', 's1',
-      '--agent-command', 'agent',
-      '--work-dir', 'D:/wt',
-    ]), null);
+    assert.equal(
+      parseSupervisorArgs([
+        '--project-root',
+        'D:/proj',
+        '--task-id',
+        'task-s1-1',
+        '--slice-id',
+        's1',
+        '--agent-command',
+        'agent',
+        '--work-dir',
+        'D:/wt',
+      ]),
+      null,
+    );
   });
 });

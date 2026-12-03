@@ -23,15 +23,13 @@
 // 这两条都是**闸门误报**，修的时候必须同时守住反向判据
 // （真占位符仍要报、该授权没授权的文件仍要报）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import { findPlaceholders, hasPlaceholder } from '../src/core/spec/semantic/placeholder.js';
 import { evaluateWriteSetCoverage, isInWriteSet } from '../src/core/spec/write-set.js';
-import { parseMentionedPaths } from '../src/core/spec/scope.js';
 
 // ─────────────────────────── ZD-019 ───────────────────────────
 
@@ -46,11 +44,7 @@ describe('ZD-019 占位符检查不把 API 名当占位符', () => {
   });
 
   it('`createTodo` / `TODO_LIST` 这类标识符不算占位符', () => {
-    const spec = [
-      '## 设计',
-      '',
-      '- 新增 `createTodo` 接口，常量放在 `TODO_LIST` 里。',
-    ].join('\n');
+    const spec = ['## 设计', '', '- 新增 `createTodo` 接口，常量放在 `TODO_LIST` 里。'].join('\n');
     assert.deepEqual(findPlaceholders(spec), []);
   });
 
@@ -134,20 +128,12 @@ describe('ZD-020 glob 写集覆盖裸文件名', () => {
 
   it('D-4 覆盖判据不再误报（裸文件名在 glob 内）', () => {
     const coverage = evaluateWriteSetCoverage(['opus.cpp', 'opus_encoder.c'], WRITES, root);
-    assert.deepEqual(
-      coverage.uncovered,
-      [],
-      `误报未覆盖：${JSON.stringify(coverage.uncovered)}`,
-    );
+    assert.deepEqual(coverage.uncovered, [], `误报未覆盖：${JSON.stringify(coverage.uncovered)}`);
   });
 
   it('反向：不属实的覆盖仍然要报（不能为了修误报而放松真判据）', () => {
     const coverage = evaluateWriteSetCoverage(['engine_media.cpp'], WRITES, root);
-    assert.deepEqual(
-      coverage.uncovered,
-      ['engine_media.cpp'],
-      'glob 外的文件仍然必须报未覆盖',
-    );
+    assert.deepEqual(coverage.uncovered, ['engine_media.cpp'], 'glob 外的文件仍然必须报未覆盖');
   });
 
   it('反向：glob 前缀之外完全无关的名字仍然要报', () => {

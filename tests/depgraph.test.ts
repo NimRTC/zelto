@@ -1,5 +1,5 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { DependencyGraph, parseDependsOnArgs } from '../src/core/sched/depgraph.js';
 
 describe('DependencyGraph', () => {
@@ -195,8 +195,10 @@ describe('parseDependsOnArgs', () => {
 
   it('parses multiple --depends-on arguments', () => {
     const deps = parseDependsOnArgs([
-      '--depends-on', 'slice-b=slice-a',
-      '--depends-on', 'slice-c=slice-b',
+      '--depends-on',
+      'slice-b=slice-a',
+      '--depends-on',
+      'slice-c=slice-b',
     ]);
     assert.equal(deps.size, 2);
     assert.deepEqual(deps.get('slice-b'), ['slice-a']);

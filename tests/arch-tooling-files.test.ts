@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { isToolingFile, partitionToolingFiles } from '../src/core/arch/tooling-files.js';
-import { scanArchitecture } from '../src/core/arch/scan.js';
+import { test } from 'node:test';
 import { buildArchitectureReport } from '../src/core/arch/report.js';
+import { scanArchitecture } from '../src/core/arch/scan.js';
+import { isToolingFile, partitionToolingFiles } from '../src/core/arch/tooling-files.js';
 import type { ModuleSpec } from '../src/core/arch/types.js';
 
 // ─── 工具脚本识别 ──────────────────────────────────────────────────────────
@@ -74,10 +73,10 @@ test('报告：工具脚本不报「文件无归属」偏离（ADR-138）', () =
   // `tools/check_engine_layering.py` 不在任何设计模块的范围内，
   // 于是报 unmapped_file（deny）→ 门禁拦截 → 改工具脚本的切片自锁。
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     'tools/check_engine_layering.py': "import sys\nprint('check')\n",
     'scripts/api_freeze_scan.js': "console.log('scan');\n",
-    'src/loose.ts': "export const loose = 1;\n",
+    'src/loose.ts': 'export const loose = 1;\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -102,7 +101,7 @@ test('报告：工具脚本不报「文件无归属」偏离（ADR-138）', () =
 
 test('工具脚本在 scan.unmapped 里也不出现', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     'tools/check.py': "print('x')\n",
   });
 
@@ -118,7 +117,7 @@ test('模块内部的同名目录仍然照报无归属（不能误放行）', ()
   // （匹配到就是归属），所以要用一个**没被任何模块覆盖**的位置
   // 才能观察到「照报」。
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
     'src/orphan/tools/helper.py': "print('x')\n",
   });
 
@@ -140,8 +139,8 @@ test('工具脚本不产生依赖边（ADR-138）', () => {
   // 真实场景：`tools/check_engine_layering.py` 要读 `src/engine/src/**`
   // 才能检查分层。若这条边进了图，会伪造成「未声明依赖」甚至假环。
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
-    'tools/uses_core.py': "from index import a\nprint(a)\n",
+    'src/core/index.ts': 'export const a = 1;\n',
+    'tools/uses_core.py': 'from index import a\nprint(a)\n',
   });
 
   const scan = scanArchitecture(root, MODULES);
@@ -150,8 +149,8 @@ test('工具脚本不产生依赖边（ADR-138）', () => {
 
 test('覆盖统计：工具脚本仍计入文件数（排除的是偏离判定，不是文件存在）', () => {
   const root = makeProject({
-    'src/core/index.ts': "export const a = 1;\n",
-    'src/core/helper.ts': "export const h = 1;\n",
+    'src/core/index.ts': 'export const a = 1;\n',
+    'src/core/helper.ts': 'export const h = 1;\n',
     'tools/check.py': "print('x')\n",
     'scripts/scan.js': "console.log('x');\n",
   });

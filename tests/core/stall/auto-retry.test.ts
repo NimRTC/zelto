@@ -1,8 +1,8 @@
-import { describe, it, mock } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { store, events } from '../../../src/cli/commands/shared.js';
+import { describe, it, mock } from 'node:test';
 import { handleAgentFailure } from '../../../src/cli/commands/core-slice.js';
 import { markSliceStalled } from '../../../src/cli/commands/run-support.js';
+import { events, store } from '../../../src/cli/commands/shared.js';
 
 describe('handleAgentFailure — auto-retry logic', () => {
   function makeSliceData(id: string, autoResolved = 0) {
@@ -12,7 +12,7 @@ describe('handleAgentFailure — auto-retry logic', () => {
       title: 'test-slice',
       state: 'running' as const,
       spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-      acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+      acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: [], contracts: [], tests: [] },
@@ -167,7 +167,7 @@ describe('markSliceStalled — 停机的唯一落点（ADR-047）', () => {
       title: 'test-slice',
       state: 'running' as const,
       spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-      acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+      acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: null,
       drift: { detected: false, reason: null, at: null },
       trace: { requirements: [], contracts: [], tests: [] },

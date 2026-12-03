@@ -33,10 +33,10 @@
 // 这里守**结构** —— 有没有那个元素、那个类、那条 CSS 规则。
 // 断言都指向具体的代码形状，不是脆弱的字符串匹配。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -76,7 +76,7 @@ function viewOverviewBody(): string {
 
 /** 在一段 CSS 里找某个选择器的声明块。 */
 function rule(css: string, selector: string): string {
-  const idx = css.indexOf(selector + ' {');
+  const idx = css.indexOf(`${selector} {`);
   if (idx === -1) return '';
   const end = css.indexOf('}', idx);
   return css.slice(idx, end);
@@ -102,11 +102,7 @@ const RANK_CODE = stripComments(RANK_TS);
 describe('总览 · 信息架构：关键信息前置', () => {
   describe('折叠段落用原生 details/summary（渐进披露，不是删信息）', () => {
     it('有 collapsible 辅助函数 —— 它产出 <details class="fold">', () => {
-      assert.match(
-        APP_JS,
-        /function collapsible\(title, hint\)/,
-        '必须有 collapsible() 辅助函数',
-      );
+      assert.match(APP_JS, /function collapsible\(title, hint\)/, '必须有 collapsible() 辅助函数');
       assert.match(
         APP_JS,
         /el\('details',\s*'fold'\)/,
@@ -142,16 +138,8 @@ describe('总览 · 信息架构：关键信息前置', () => {
   describe('明细清单折叠（长尾信息收起来）', () => {
     it('版本计划段折叠 —— 原来 10 份计划表占 1563px', () => {
       const body = viewOverviewBody();
-      assert.match(
-        body,
-        /collapsible\(/,
-        'viewOverview 必须用 collapsible 折叠明细段落',
-      );
-      assert.match(
-        APP_JS,
-        /版本计划（/,
-        '版本计划段必须带份数标签（让折叠标题自带结论）',
-      );
+      assert.match(body, /collapsible\(/, 'viewOverview 必须用 collapsible 折叠明细段落');
+      assert.match(APP_JS, /版本计划（/, '版本计划段必须带份数标签（让折叠标题自带结论）');
     });
 
     it('基线切片段折叠 —— 原来 27 行占 1022px', () => {
@@ -170,11 +158,7 @@ describe('总览 · 信息架构：关键信息前置', () => {
       const start = APP_JS.indexOf('function renderNextActions');
       assert.notEqual(start, -1, '找不到 renderNextActions');
       const body = APP_JS.slice(start, start + 4000);
-      assert.match(
-        body,
-        /collapsible\(/,
-        'renderNextActions 必须把余项折叠（不能平铺）',
-      );
+      assert.match(body, /collapsible\(/, 'renderNextActions 必须把余项折叠（不能平铺）');
       assert.match(
         body,
         /pending\.groups|groupRestLocally/,
@@ -200,10 +184,7 @@ describe('总览 · 信息架构：关键信息前置', () => {
       const foldIdx = body.indexOf('collapsible(');
       assert.ok(cardIdx > -1, 'viewOverview 必须有状态卡');
       assert.ok(foldIdx > -1, 'viewOverview 必须有折叠段落');
-      assert.ok(
-        cardIdx < foldIdx,
-        '状态卡必须排在折叠明细之前 —— 否则「现在怎么样」又被埋了',
-      );
+      assert.ok(cardIdx < foldIdx, '状态卡必须排在折叠明细之前 —— 否则「现在怎么样」又被埋了');
     });
 
     it('异常节（要人管的）默认展开且排在明细之前', () => {
@@ -300,11 +281,7 @@ describe('总览 · 信息架构：关键信息前置', () => {
     });
 
     it('FACTS_KEY 把 draft 映射到 drafts —— 唯一的映射表', () => {
-      assert.match(
-        RANK_CODE,
-        /draft:\s*'drafts'/,
-        "FACTS_KEY 必须把 draft 类别映射到 drafts 字段",
-      );
+      assert.match(RANK_CODE, /draft:\s*'drafts'/, 'FACTS_KEY 必须把 draft 类别映射到 drafts 字段');
     });
 
     it('每一类的 priority 都有定义 —— 不能有 undefined', () => {
@@ -312,13 +289,20 @@ describe('总览 · 信息架构：关键信息前置', () => {
       // 类型上保证；但迭代时若拿错 key 就会 undefined。
       const table = RANK_TS.match(/PENDING_PRIORITY[^=]*=\s*\{[^}]*\}/);
       assert.ok(table, '找不到 PENDING_PRIORITY 表');
-      const kinds = ['stalled', 'draft', 'rerun', 'sign', 'requestSign', 'merge', 'version', 'autoResolved', 'sliceState', 'longRunning'];
+      const kinds = [
+        'stalled',
+        'draft',
+        'rerun',
+        'sign',
+        'requestSign',
+        'merge',
+        'version',
+        'autoResolved',
+        'sliceState',
+        'longRunning',
+      ];
       for (const k of kinds) {
-        assert.match(
-          table[0],
-          new RegExp(`\\b${k}:`),
-          `PENDING_PRIORITY 必须有 ${k} 的权重`,
-        );
+        assert.match(table[0], new RegExp(`\\b${k}:`), `PENDING_PRIORITY 必须有 ${k} 的权重`);
       }
     });
 
@@ -326,7 +310,18 @@ describe('总览 · 信息架构：关键信息前置', () => {
       // 标签表与优先级表必须**同样齐** —— 少一个就是漏一个类别。
       const labelTable = RANK_TS.match(/PENDING_KIND_LABEL[^=]*=\s*\{[^}]*\}/);
       assert.ok(labelTable, '找不到 PENDING_KIND_LABEL 表');
-      const kinds = ['stalled', 'draft', 'rerun', 'sign', 'requestSign', 'merge', 'version', 'autoResolved', 'sliceState', 'longRunning'];
+      const kinds = [
+        'stalled',
+        'draft',
+        'rerun',
+        'sign',
+        'requestSign',
+        'merge',
+        'version',
+        'autoResolved',
+        'sliceState',
+        'longRunning',
+      ];
       for (const k of kinds) {
         assert.match(
           labelTable[0],

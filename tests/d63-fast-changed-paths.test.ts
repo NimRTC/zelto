@@ -29,12 +29,12 @@
 //   3. 已修改 / 已暂存 / 已删除都要覆盖；
 //   4. 被 ignore 的文件不算（.gitignore 里的不该算「变了」）。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import { listChangedPaths } from '../src/core/sched/audit.js';
 

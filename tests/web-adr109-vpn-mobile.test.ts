@@ -42,6 +42,7 @@ let server: ChildProcess | null = null;
 interface Res {
   status: number;
   headers: Headers;
+  // biome-ignore lint/suspicious/noExplicitAny: 各端点响应形状不同，断言即真检查
   body: any;
   raw: string;
 }
@@ -56,6 +57,7 @@ async function req(
     body: options.body,
   });
   const raw = await res.text();
+  // biome-ignore lint/suspicious/noExplicitAny: 各端点响应形状不同，断言即真检查
   let body: any = null;
   try {
     body = JSON.parse(raw);

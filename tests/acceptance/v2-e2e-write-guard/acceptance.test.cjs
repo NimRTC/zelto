@@ -40,7 +40,14 @@ test('越界写入三 harness 判定一致为 deny', () => {
     worktreeRoot: WT,
     sliceId: 'v2-e2e-write-guard',
     writes: ['src/**'],
-    rules: [{ id: 'allow-src', match: { path: 'src/**', operation: 'write' }, action: 'allow', basis: 't' }],
+    rules: [
+      {
+        id: 'allow-src',
+        match: { path: 'src/**', operation: 'write' },
+        action: 'allow',
+        basis: 't',
+      },
+    ],
     policyVersion: 'sha256:test',
   };
   const payloads = [
@@ -84,7 +91,14 @@ test('非越界写入放行', () => {
     worktreeRoot: WT,
     sliceId: 'v2-e2e-write-guard',
     writes: ['src/**'],
-    rules: [{ id: 'allow-src', match: { path: 'src/**', operation: 'write' }, action: 'allow', basis: 't' }],
+    rules: [
+      {
+        id: 'allow-src',
+        match: { path: 'src/**', operation: 'write' },
+        action: 'allow',
+        basis: 't',
+      },
+    ],
     policyVersion: 'sha256:test',
   };
   const p = normalizePayload('claude-code', {

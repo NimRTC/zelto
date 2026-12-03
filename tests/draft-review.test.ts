@@ -6,24 +6,23 @@
 //
 // C3: 判定确定 —— 同样的输入永远得到同样的结论
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, mkdtemp } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
-
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import type { DesignFacts, PlanFacts, RequirementFacts } from '../src/core/review/index.js';
 import {
   buildDraftReview,
   comparePoints,
   diffOps,
   extractPoints,
-  renderUnifiedDiff,
-  renderFacts,
-  summarizeOps,
   RevisionStore,
+  renderFacts,
+  renderUnifiedDiff,
+  summarizeOps,
 } from '../src/core/review/index.js';
-import type { DesignFacts, PlanFacts, RequirementFacts } from '../src/core/review/index.js';
 
 // ─── 事实夹具 ────────────────────────────────────────────────────────────────
 
@@ -42,7 +41,12 @@ function design(overrides: Partial<DesignFacts> = {}): DesignFacts {
     title: '导出模块设计',
     body: '## 方案\n\n流式写出。\n',
     modules: [
-      { name: 'exporter', description: '负责导出', filePatterns: ['src/export/**'], dependencies: ['db'] },
+      {
+        name: 'exporter',
+        description: '负责导出',
+        filePatterns: ['src/export/**'],
+        dependencies: ['db'],
+      },
       { name: 'db', description: '负责读取', filePatterns: ['src/db/**'], dependencies: [] },
     ],
     ...overrides,
@@ -157,10 +161,13 @@ describe('决策点对齐', () => {
 
   it('文案变了算变更，消失的算移除', () => {
     const before = extractPoints('requirement', requirement());
-    const after = extractPoints('requirement', requirement({
-      acceptanceCriteria: ['导出的 CSV 列与订单一致', '导出失败要给出明确原因', '新的一条'],
-      spec: '# 目标\n\n导出订单。\n',
-    }));
+    const after = extractPoints(
+      'requirement',
+      requirement({
+        acceptanceCriteria: ['导出的 CSV 列与订单一致', '导出失败要给出明确原因', '新的一条'],
+        spec: '# 目标\n\n导出订单。\n',
+      }),
+    );
     const marked = comparePoints(before, after);
     const changed = marked.find((p) => p.label === '新的一条');
     assert.equal(changed?.status, 'added');
@@ -246,7 +253,10 @@ describe('RevisionStore — 修订快照', () => {
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
-function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+function runCli(
+  cwd: string,
+  ...args: string[]
+): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [CLI_SCRIPT, ...args], {
       cwd,
@@ -255,11 +265,18 @@ function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stder
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
-    setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 10000).unref();
+    setTimeout(() => {
+      child.kill();
+      reject(new Error('timeout'));
+    }, 10000).unref();
   });
 }
 
@@ -300,7 +317,11 @@ describe('zelto require show — 规划确认视图', () => {
   before(async () => {
     testDir = await mkdtemp(join(tmpdir(), 'zelto-show-'));
     await mkdir(join(testDir, '.zelto', 'requirements'), { recursive: true });
-    await writeFile(join(testDir, '.zelto', 'requirements', 'req-demo.md'), requirementMarkdown('req-demo'), 'utf-8');
+    await writeFile(
+      join(testDir, '.zelto', 'requirements', 'req-demo.md'),
+      requirementMarkdown('req-demo'),
+      'utf-8',
+    );
   });
 
   after(async () => {

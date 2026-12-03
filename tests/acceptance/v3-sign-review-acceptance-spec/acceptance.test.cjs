@@ -54,7 +54,9 @@ const ACCEPTANCE_MODULE = [
   join(ROOT, 'dist', 'core', 'gate', 'acceptance.js'),
 ].find((p) => existsSync(p));
 if (!ACCEPTANCE_MODULE) {
-  throw new Error('找不到 acceptance 编译产物（dist-test/ 或 dist/）—— 请先运行 `pnpm test` 或 `pnpm build`');
+  throw new Error(
+    '找不到 acceptance 编译产物（dist-test/ 或 dist/）—— 请先运行 `pnpm test` 或 `pnpm build`',
+  );
 }
 const { parseTestRunnerStats } = require(ACCEPTANCE_MODULE);
 
@@ -64,7 +66,9 @@ const EVALUATE_MODULE = [
   join(ROOT, 'dist', 'core', 'sign-review', 'evaluate.js'),
 ].find((p) => existsSync(p));
 if (!EVALUATE_MODULE) {
-  throw new Error('找不到 evaluate 编译产物（dist-test/ 或 dist/）—— 请先运行 `pnpm test` 或 `pnpm build`');
+  throw new Error(
+    '找不到 evaluate 编译产物（dist-test/ 或 dist/）—— 请先运行 `pnpm test` 或 `pnpm build`',
+  );
 }
 const { evaluateSignChecks } = require(EVALUATE_MODULE);
 
@@ -101,8 +105,12 @@ const CLI_SLICE = {
   id: 'cli-slice',
   title: 'v1-sign-review-cli mirror',
   state: 'completed',
-  spec: { path: 'specs/slices/cli-slice.md', frozenHash: 'sha256:abc', frozenAt: '2026-11-13T09:42:05.812Z' },
-  acceptance: { dir: 'tests/acceptance/cli-slice/', frozenHash: null, oracleSrc: null },
+  spec: {
+    path: 'specs/slices/cli-slice.md',
+    frozenHash: 'sha256:abc',
+    frozenAt: '2026-11-13T09:42:05.812Z',
+  },
+  acceptance: { dir: 'tests/acceptance/cli-slice/', oracleSrc: null },
   baseCommit: null,
   drift: { detected: false, reason: null, at: null },
   trace: {
@@ -147,9 +155,30 @@ const CLI_EVENTS = [
       sliceId: 'cli-slice',
       passed: true,
       results: [
-        { command: 'build', passed: true, exitCode: 0, durationMs: 1068, stderr: null, stdout: '\n> zelto@0.5.0 build\n> tsc\n\n' },
-        { command: 'build-tests', passed: true, exitCode: 0, durationMs: 1654, stderr: null, stdout: null },
-        { command: 'acceptance-cli', passed: true, exitCode: 0, durationMs: 1899, stderr: null, stdout: CLI_ACC_STDOUT },
+        {
+          command: 'build',
+          passed: true,
+          exitCode: 0,
+          durationMs: 1068,
+          stderr: null,
+          stdout: '\n> zelto@0.5.0 build\n> tsc\n\n',
+        },
+        {
+          command: 'build-tests',
+          passed: true,
+          exitCode: 0,
+          durationMs: 1654,
+          stderr: null,
+          stdout: null,
+        },
+        {
+          command: 'acceptance-cli',
+          passed: true,
+          exitCode: 0,
+          durationMs: 1899,
+          stderr: null,
+          stdout: CLI_ACC_STDOUT,
+        },
       ],
       retryCount: 0,
       totalDurationMs: 4625,
@@ -190,8 +219,12 @@ const CORE_SLICE = {
   id: 'core-slice',
   title: 'v1-sign-review-core mirror',
   state: 'completed',
-  spec: { path: 'specs/slices/core-slice.md', frozenHash: 'sha256:def', frozenAt: '2026-11-13T09:00:00.000Z' },
-  acceptance: { dir: 'tests/acceptance/core-slice/', frozenHash: null, oracleSrc: null },
+  spec: {
+    path: 'specs/slices/core-slice.md',
+    frozenHash: 'sha256:def',
+    frozenAt: '2026-11-13T09:00:00.000Z',
+  },
+  acceptance: { dir: 'tests/acceptance/core-slice/', oracleSrc: null },
   baseCommit: null,
   drift: { detected: false, reason: null, at: null },
   trace: {
@@ -221,9 +254,30 @@ const CORE_EVENTS = [
       sliceId: 'core-slice',
       passed: true,
       results: [
-        { command: 'build', passed: true, exitCode: 0, durationMs: 2559, stderr: null, stdout: '\n> zelto@0.5.0 build\n> tsc\n\n' },
-        { command: 'build-tests', passed: true, exitCode: 0, durationMs: 10516, stderr: null, stdout: null },
-        { command: 'acceptance-core', passed: true, exitCode: 0, durationMs: 201, stderr: null, stdout: CORE_ACC_STDOUT },
+        {
+          command: 'build',
+          passed: true,
+          exitCode: 0,
+          durationMs: 2559,
+          stderr: null,
+          stdout: '\n> zelto@0.5.0 build\n> tsc\n\n',
+        },
+        {
+          command: 'build-tests',
+          passed: true,
+          exitCode: 0,
+          durationMs: 10516,
+          stderr: null,
+          stdout: null,
+        },
+        {
+          command: 'acceptance-core',
+          passed: true,
+          exitCode: 0,
+          durationMs: 201,
+          stderr: null,
+          stdout: CORE_ACC_STDOUT,
+        },
       ],
       retryCount: 0,
       totalDurationMs: 13282,
@@ -240,13 +294,21 @@ const CORE_EVENTS = [
 ];
 
 function writeSlice(slice) {
-  writeFileSync(join(sandbox, '.zelto', 'slices', `${slice.id}.json`), JSON.stringify(slice, null, 2), 'utf-8');
+  writeFileSync(
+    join(sandbox, '.zelto', 'slices', `${slice.id}.json`),
+    JSON.stringify(slice, null, 2),
+    'utf-8',
+  );
 }
 
 function writeEvents(sliceId, events) {
   const dir = join(sandbox, '.zelto', 'events', sliceId);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf-8');
+  writeFileSync(
+    join(dir, 'events.jsonl'),
+    `${events.map((e) => JSON.stringify(e)).join('\n')}\n`,
+    'utf-8',
+  );
 }
 
 // 写集文件先落盘并提交进 HEAD —— 产物证据判 in-trunk，验收标准 2 的
@@ -254,10 +316,20 @@ function writeEvents(sliceId, events) {
 function initGitRepo(dir) {
   const git = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf-8' });
   const init = git(['init', '-q']);
-  if (init.error || init.status !== 0) throw new Error(`git init 失败：${init.stderr || init.error}`);
+  if (init.error || init.status !== 0)
+    throw new Error(`git init 失败：${init.stderr || init.error}`);
   const add = git(['add', '-A']);
   if (add.status !== 0) throw new Error(`git add 失败：${add.stderr}`);
-  const commit = git(['-c', 'user.email=zelto-test@local', '-c', 'user.name=zelto-test', 'commit', '-q', '-m', 'fixture']);
+  const commit = git([
+    '-c',
+    'user.email=zelto-test@local',
+    '-c',
+    'user.name=zelto-test',
+    'commit',
+    '-q',
+    '-m',
+    'fixture',
+  ]);
   if (commit.status !== 0) throw new Error(`git commit 失败：${commit.stderr}`);
 }
 
@@ -341,7 +413,9 @@ test('parse ℹ pass 6, # pass kept', () => {
 test('parse ignores ✔/✖ and other keys', () => {
   // ✔ 开头的是用例结果行，不是汇总行；ℹ tests / ℹ suites / ℹ cancelled 是
   // 其它键，不是 pass/fail/todo/skipped —— 都不该计入统计
-  const mixed = parseTestRunnerStats('✔ a (1ms)\n✖ b (2ms)\nℹ tests 6\nℹ suites 0\nℹ pass 6\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\n');
+  const mixed = parseTestRunnerStats(
+    '✔ a (1ms)\n✖ b (2ms)\nℹ tests 6\nℹ suites 0\nℹ pass 6\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\n',
+  );
   assert.equal(mixed.known, true);
   assert.equal(mixed.pass, 6);
   assert.equal(mixed.fail, 0);
@@ -365,14 +439,18 @@ test('cli-slice: spec reporter → 6/6', async () => {
   assert.equal(facts.gate.totalCount, 6, 'total 应为 pass+fail+todo+skipped = 6');
 
   // 越界在扩写集/重跑后已通过 gate（17:30 > 16:50）→ violations 清空（v2 已修）
-  assert.deepEqual(facts.writeSetAudit.violations, [], '越界在扩写集/重跑后已通过 gate，violations 应为空');
+  assert.deepEqual(
+    facts.writeSetAudit.violations,
+    [],
+    '越界在扩写集/重跑后已通过 gate，violations 应为空',
+  );
 
   const checks = evaluateSignChecks(facts);
   assert.equal(checks.length, 4);
   const by = byLabel(checks);
-  assert.equal(by['验收真跑过本片'].ok, true, '第二项（验收）应为 ok');
-  assert.equal(by['改动在写集内'].ok, true, '第三项（写集）应为 ok（v2 已修）');
-  assert.equal(by['产物真落地'].ok, true, '第四项（产物）应为 ok（写集文件已在 HEAD）');
+  assert.equal(by.验收真跑过本片.ok, true, '第二项（验收）应为 ok');
+  assert.equal(by.改动在写集内.ok, true, '第三项（写集）应为 ok（v2 已修）');
+  assert.equal(by.产物真落地.ok, true, '第四项（产物）应为 ok（写集文件已在 HEAD）');
 });
 
 // ─── 验收标准 3：v1-sign-review-core 真实事件流 → 结论与证据一致 ─────────────
@@ -392,10 +470,14 @@ test('core-slice: ℹ pass 5 → pass', async () => {
   assert.deepEqual(facts.writeSetAudit.violations, [], '无 violation 事件的切片仍为空清单');
 
   const by = byLabel(evaluateSignChecks(facts));
-  assert.equal(by['追溯链未断'].ok, true, '追溯 ok（trace 非空）');
-  assert.equal(by['验收真跑过本片'].ok, true, '验收项 ok —— core 片同样有可解析的验收证据（ℹ pass 5）');
-  assert.equal(by['改动在写集内'].ok, true, '写集项 ok（空清单）');
-  assert.equal(by['产物真落地'].ok, true, '产物项 ok（写集文件已在 HEAD）');
+  assert.equal(by.追溯链未断.ok, true, '追溯 ok（trace 非空）');
+  assert.equal(
+    by.验收真跑过本片.ok,
+    true,
+    '验收项 ok —— core 片同样有可解析的验收证据（ℹ pass 5）',
+  );
+  assert.equal(by.改动在写集内.ok, true, '写集项 ok（空清单）');
+  assert.equal(by.产物真落地.ok, true, '产物项 ok（写集文件已在 HEAD）');
 });
 
 // ─── 验收标准 4：--json 可 parse；非 TTY 与只读性不变；tsc --noEmit 退出 0 ──
@@ -406,7 +488,9 @@ test('json cli-slice: parseable, 6/6', () => {
   assert.equal(res.status, 0, `--json 应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
 
   let parsed;
-  assert.doesNotThrow(() => { parsed = JSON.parse(res.stdout); }, '--json 输出应能被 JSON.parse 解析');
+  assert.doesNotThrow(() => {
+    parsed = JSON.parse(res.stdout);
+  }, '--json 输出应能被 JSON.parse 解析');
 
   assert.ok(parsed.facts, '--json 应含 facts 段');
   assert.equal(parsed.facts.sliceId, 'cli-slice');
@@ -418,18 +502,26 @@ test('json cli-slice: parseable, 6/6', () => {
   assert.ok(Array.isArray(parsed.checks), '--json 应含 checks 段');
   assert.equal(parsed.checks.length, 4, '应有四项签字前确认项');
   const by = byLabel(parsed.checks);
-  assert.equal(by['验收真跑过本片'].ok, true, '验收项应为 ok');
-  assert.equal(by['改动在写集内'].ok, true, '写集项应为 ok');
-  assert.equal(by['产物真落地'].ok, true, '产物项应为 ok（git 沙箱内写集文件在 HEAD）');
+  assert.equal(by.验收真跑过本片.ok, true, '验收项应为 ok');
+  assert.equal(by.改动在写集内.ok, true, '写集项应为 ok');
+  assert.equal(by.产物真落地.ok, true, '产物项应为 ok（git 沙箱内写集文件在 HEAD）');
 });
 
 test('非 TTY 不挂死', () => {
   // spawnSync + 8s 超时：stdin/stdout/stderr 全走管道（非 TTY）。
   // 若实现里去等人输入，进程会卡到超时被 kill → res.error / res.signal 非空 → 断言失败。
   const res = runCLI(['sign', 'cli-slice', '--review'], { cwd: sandbox, timeoutMs: 8000 });
-  assert.equal(res.error, undefined, `进程卡死或启动失败（超时会被 kill 并置 error）：${res.error}`);
+  assert.equal(
+    res.error,
+    undefined,
+    `进程卡死或启动失败（超时会被 kill 并置 error）：${res.error}`,
+  );
   assert.equal(res.signal, null, `进程被信号终止（疑似挂死等待输入）：${res.signal}`);
-  assert.equal(res.status, 0, `非 TTY 下 --review 应直接退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
+  assert.equal(
+    res.status,
+    0,
+    `非 TTY 下 --review 应直接退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`,
+  );
   assert.ok(res.stdout.includes('签字前请确认四件事'), '非 TTY 下也应打印复查内容');
   assert.ok(res.stdout.includes('验收（门禁②）'), '输出应含验收段');
 });
@@ -460,10 +552,22 @@ test('只读性：不写文件不追加事件', () => {
   const beforeEvents = snapshotDir(eventsDir);
 
   const res = runCLI(['sign', 'cli-slice', '--review'], { cwd: sandbox });
-  assert.equal(res.status, 0, `--review 应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`);
+  assert.equal(
+    res.status,
+    0,
+    `--review 应退出 0，实际 ${res.status}：\n${res.stdout}${res.stderr}`,
+  );
 
-  assert.deepEqual(snapshotDir(slicesDir), beforeSlices, '.zelto/slices 在 --review 后不应有任何新增/修改');
-  assert.deepEqual(snapshotDir(eventsDir), beforeEvents, '.zelto/events 在 --review 后不应有任何新增/追加');
+  assert.deepEqual(
+    snapshotDir(slicesDir),
+    beforeSlices,
+    '.zelto/slices 在 --review 后不应有任何新增/修改',
+  );
+  assert.deepEqual(
+    snapshotDir(eventsDir),
+    beforeEvents,
+    '.zelto/events 在 --review 后不应有任何新增/追加',
+  );
 });
 
 test('tsc --noEmit 干净', () => {

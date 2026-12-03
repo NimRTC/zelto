@@ -18,17 +18,17 @@
 //
 // C1/C3：只读文件、纯计算；状态只落在文件里。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 import {
+  closeRunningRecord,
   judgeDuplicateAgent,
   readRunningRecordFiles,
-  closeRunningRecord,
 } from '../src/cli/commands/orphan-records.js';
 
 const ROOT = join(tmpdir(), `zelto-adr124-m2-${Date.now()}`);
@@ -88,7 +88,10 @@ describe('ADR-124 修法二 · 守卫判据', () => {
 
     await judgeDuplicateAgent(ROOT, 'd5-close');
 
-    const raw = JSON.parse(readFileSync(join(TASKS, 'task-d5-close.json'), 'utf-8')) as Record<string, unknown>;
+    const raw = JSON.parse(readFileSync(join(TASKS, 'task-d5-close.json'), 'utf-8')) as Record<
+      string,
+      unknown
+    >;
     assert.equal(raw.status, 'failed', '残留记录必须被收尾，否则下一轮守卫又撞上它');
     assert.ok(raw.completedAt, '收尾要写时间戳');
     assert.ok(String(raw.reason).includes('没有 pid 可查'), '收尾理由要说清为什么');
@@ -133,13 +136,18 @@ describe('ADR-124 修法二 · 守卫判据', () => {
 
     await judgeDuplicateAgent(ROOT, 'keep-pid');
 
-    const raw = JSON.parse(readFileSync(join(TASKS, 'task-keep-pid.json'), 'utf-8')) as Record<string, unknown>;
+    const raw = JSON.parse(readFileSync(join(TASKS, 'task-keep-pid.json'), 'utf-8')) as Record<
+      string,
+      unknown
+    >;
     assert.equal(raw.status, 'running', '拒绝时不得动现场 —— 它可能是活着的 agent');
   });
 
   it('一条 active 记录 → 拒绝（哪怕同目录还有别的 stale 无 pid 记录）', async () => {
     await writeSession('mixed-active', {
-      sliceId: 'mixed-active', status: 'running', pid: process.pid,
+      sliceId: 'mixed-active',
+      status: 'running',
+      pid: process.pid,
       lastActivityAt: new Date().toISOString(),
     });
     await writeTask('mixed-active', staleNoPidRecord('mixed-active'));
@@ -159,7 +167,9 @@ describe('ADR-124 修法二 · 守卫判据', () => {
 
   it('没有任何 running 记录 → 放行（没人管这一轮）', async () => {
     await writeSession('only-completed', {
-      sliceId: 'only-completed', status: 'completed', exitCode: 0,
+      sliceId: 'only-completed',
+      status: 'completed',
+      exitCode: 0,
     });
 
     const v = await judgeDuplicateAgent(ROOT, 'only-completed');
@@ -183,10 +193,7 @@ describe('ADR-124 修法二 · 记录读取与收尾', () => {
 
     const recs = readRunningRecordFiles(ROOT, 'both');
     assert.equal(recs.length, 2, '两个目录各一条');
-    assert.deepEqual(
-      recs.map((r) => r.kind).sort(),
-      ['session', 'task'],
-    );
+    assert.deepEqual(recs.map((r) => r.kind).sort(), ['session', 'task']);
     assert.ok(recs.every((r) => r.hasPid));
   });
 
@@ -210,15 +217,21 @@ describe('ADR-124 修法二 · 记录读取与收尾', () => {
 
   it('closeRunningRecord 只改状态字段，其他字段原样保留', async () => {
     await writeTask('preserve', {
-      sliceId: 'preserve', status: 'running', pid: 42,
-      exitCode: null, output: ['第一行'],
+      sliceId: 'preserve',
+      status: 'running',
+      pid: 42,
+      exitCode: null,
+      output: ['第一行'],
     });
 
     const recs = readRunningRecordFiles(ROOT, 'preserve');
     assert.equal(recs.length, 1);
     assert.equal(closeRunningRecord(recs[0], '收尾原因'), true);
 
-    const raw = JSON.parse(readFileSync(join(TASKS, 'task-preserve.json'), 'utf-8')) as Record<string, unknown>;
+    const raw = JSON.parse(readFileSync(join(TASKS, 'task-preserve.json'), 'utf-8')) as Record<
+      string,
+      unknown
+    >;
     assert.equal(raw.status, 'failed');
     assert.equal(raw.reason, '收尾原因');
     assert.equal(raw.pid, 42, 'pid 要留着 —— 它是现场的证据');

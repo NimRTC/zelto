@@ -10,21 +10,17 @@
 // 3. **验收骨架不算验证**。全是 todo 的验收文件退出码是 0，门禁不能把它
 //    当成「验收通过」（core/gate/acceptance.ts 的 verifyAcceptanceRanTests）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
-
-import {
-  buildDeterministicSliceSpec,
-  isUsableSpec,
-} from '../src/llm/generators/slice-spec.js';
-import { extractAcceptanceCriteria } from '../src/core/spec/trace-extract.js';
-import { buildAcceptanceSkeleton, writeAcceptanceSkeleton } from '../src/core/spec/skeleton.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { parseTestRunnerStats, verifyAcceptanceRanTests } from '../src/core/gate/acceptance.js';
+import { buildAcceptanceSkeleton, writeAcceptanceSkeleton } from '../src/core/spec/skeleton.js';
+import { extractAcceptanceCriteria } from '../src/core/spec/trace-extract.js';
+import { buildDeterministicSliceSpec, isUsableSpec } from '../src/llm/generators/slice-spec.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr034-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -69,7 +65,10 @@ describe('ADR-034 · 确定性降级规格', () => {
     const criteria = extractAcceptanceCriteria(spec);
     assert.equal(criteria.length, 0, `不该物化出任何验收条目，实际：${JSON.stringify(criteria)}`);
     assert.ok(spec.includes('## 验收标准'), '规格仍要有验收标准章节');
-    assert.ok(!/^\s*1\.\s/m.test(spec.split('## 验收标准')[1] ?? ''), '验收标准章节里不能有编号条目');
+    assert.ok(
+      !/^\s*1\.\s/m.test(spec.split('## 验收标准')[1] ?? ''),
+      '验收标准章节里不能有编号条目',
+    );
   });
 
   it('有需求条目时，验收标准由需求原文推导', () => {
@@ -104,12 +103,16 @@ describe('ADR-034 · 确定性降级规格', () => {
     assert.equal(isUsableSpec(''), false);
     assert.equal(isUsableSpec('# Slice: x\n\n## 目的\n\n做点事\n'), false, '缺验收标准章节');
     assert.equal(
-      isUsableSpec('# Slice: x\n\n## 目的\n\n做点事\n\n## 验收标准\n\n1. 完成这件事\n2. 全部测试通过\n'),
+      isUsableSpec(
+        '# Slice: x\n\n## 目的\n\n做点事\n\n## 验收标准\n\n1. 完成这件事\n2. 全部测试通过\n',
+      ),
       false,
       '全是套话',
     );
     assert.equal(
-      isUsableSpec('# Slice: x\n\n## 目的\n\n做点事\n\n## 验收标准\n\n1. 登录接口返回 401；验证方式：有对应测试\n'),
+      isUsableSpec(
+        '# Slice: x\n\n## 目的\n\n做点事\n\n## 验收标准\n\n1. 登录接口返回 401；验证方式：有对应测试\n',
+      ),
       true,
     );
   });
@@ -149,11 +152,17 @@ describe('ADR-034 · 验收测试骨架', () => {
     const spec = '# Slice: s\n\n## 验收标准\n\n1. 甲要成立；验证方式：测试\n';
     const result = writeAcceptanceSkeleton('tests/acceptance/x.test.ts', spec, 's', TEST_DIR);
     assert.equal(result.path, null);
-    assert.ok(result.reason, '应说明为什么没生成');    assert.equal(readFileSync(existing, 'utf-8'), '// 人写的\n');
+    assert.ok(result.reason, '应说明为什么没生成');
+    assert.equal(readFileSync(existing, 'utf-8'), '// 人写的\n');
   });
 
   it('规格里没有验收条目时如实报告，不硬造', () => {
-    const result = writeAcceptanceSkeleton('tests/acceptance/y/', '# Slice: s\n\n## 目的\n\n做事\n', 's', TEST_DIR);
+    const result = writeAcceptanceSkeleton(
+      'tests/acceptance/y/',
+      '# Slice: s\n\n## 目的\n\n做事\n',
+      's',
+      TEST_DIR,
+    );
     assert.equal(result.path, null);
     assert.ok(result.reason?.includes('验收标准') === true, result.reason ?? '');
   });
@@ -176,13 +185,25 @@ describe('ADR-034 · 验收统计判定', () => {
   });
 
   it('全是 todo 不算验证', () => {
-    const verdict = verifyAcceptanceRanTests({ pass: 0, fail: 0, todo: 3, skipped: 0, known: true });
+    const verdict = verifyAcceptanceRanTests({
+      pass: 0,
+      fail: 0,
+      todo: 3,
+      skipped: 0,
+      known: true,
+    });
     assert.equal(verdict.ok, false);
     assert.ok(verdict.reason?.includes('todo') === true, verdict.reason ?? '');
   });
 
   it('有真正跑过的用例才算验证', () => {
-    const verdict = verifyAcceptanceRanTests({ pass: 1, fail: 0, todo: 2, skipped: 0, known: true });
+    const verdict = verifyAcceptanceRanTests({
+      pass: 1,
+      fail: 0,
+      todo: 2,
+      skipped: 0,
+      known: true,
+    });
     assert.equal(verdict.ok, true);
   });
 });
@@ -240,7 +261,10 @@ describe('ADR-034 · zelto 命令', () => {
 
     const draftPath = join(TEST_DIR, '.zelto', 'drafts', 'specs', 'adr034-a.md');
     assert.ok(existsSync(draftPath), '草稿应落在 .zelto/drafts/specs/ 下');
-    assert.ok(!existsSync(join(TEST_DIR, 'specs', 'slices', 'adr034-a.md')), '草稿阶段不该有正式规格');
+    assert.ok(
+      !existsSync(join(TEST_DIR, 'specs', 'slices', 'adr034-a.md')),
+      '草稿阶段不该有正式规格',
+    );
 
     const skeleton = join(TEST_DIR, 'tests', 'acceptance', 'adr034-a', 'acceptance.test.cjs');
     assert.ok(existsSync(skeleton), '验收骨架应生成');
@@ -258,7 +282,14 @@ describe('ADR-034 · zelto 命令', () => {
   });
 
   it('确认后的规格能被冻结（追溯物化得出处）', async () => {
-    const created = await runCli('create', 'adr034-b', '--title', '冻结演示', '--requirement', 'R2: 冻结要成立');
+    const created = await runCli(
+      'create',
+      'adr034-b',
+      '--title',
+      '冻结演示',
+      '--requirement',
+      'R2: 冻结要成立',
+    );
     assert.equal(created.code, 0, `${created.stdout} ${created.stderr}`);
 
     await runCli('spec', 'draft', 'adr034-b');

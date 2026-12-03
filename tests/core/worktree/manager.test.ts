@@ -1,11 +1,23 @@
-import { describe, it, before, after } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, cpSync, readFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WorktreeManager, WorktreeError, WORKTREE_BASE_DIR } from '../../../src/core/worktree/index.js';
+import { after, before, describe, it } from 'node:test';
 import { verifyWorktreeSpecSync } from '../../../src/cli/commands/shared.js';
+import {
+  WORKTREE_BASE_DIR,
+  WorktreeError,
+  WorktreeManager,
+} from '../../../src/core/worktree/index.js';
 
 /** Create a throwaway git repo with one commit so worktree add can succeed. */
 function makeRepo(): string {
@@ -35,7 +47,10 @@ describe('WorktreeManager — path conventions', () => {
   });
 
   it('reports existence based on the filesystem', () => {
-    assert.equal(new WorktreeManager(join(tmpdir(), 'zelto-nonexistent-repo')).exists('demo'), false);
+    assert.equal(
+      new WorktreeManager(join(tmpdir(), 'zelto-nonexistent-repo')).exists('demo'),
+      false,
+    );
   });
 });
 
@@ -60,7 +75,8 @@ describe('WorktreeManager — create / list / remove', () => {
     assert.ok(info.baseCommit);
 
     const head = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
-      cwd: info.path, encoding: 'utf-8',
+      cwd: info.path,
+      encoding: 'utf-8',
     }).trim();
     assert.equal(head, 'slice/slice-a');
   });
@@ -199,7 +215,10 @@ describe('WorktreeManager — create / list / remove', () => {
     assert.equal(manager.exists('slice-d'), false);
 
     const list = await manager.list();
-    assert.equal(list.some((w) => w.sliceId === 'slice-d'), false);
+    assert.equal(
+      list.some((w) => w.sliceId === 'slice-d'),
+      false,
+    );
   });
 
   it('removes a worktree that has a linked node_modules', async () => {
@@ -484,13 +503,15 @@ describe('WorktreeManager — submodules (ADR-044)', () => {
       const info = await manager.create('align-sub');
 
       const recorded = execFileSync('git', ['ls-files', '-s', '--', subPath], {
-        cwd: info.path, encoding: 'utf-8',
+        cwd: info.path,
+        encoding: 'utf-8',
       });
       const target = recorded.match(/^160000 ([0-9a-f]{40})/)?.[1];
       assert.ok(target, 'should have a recorded gitlink');
 
       const head = execFileSync('git', ['rev-parse', 'HEAD'], {
-        cwd: join(info.path, subPath), encoding: 'utf-8',
+        cwd: join(info.path, subPath),
+        encoding: 'utf-8',
       }).trim();
       assert.equal(head, target, 'worktree submodule should sit on the recorded pointer');
     } finally {
@@ -523,7 +544,16 @@ describe('WorktreeManager — submodules (ADR-044)', () => {
 
     execFileSync(
       'git',
-      ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--name', 'gtest-lib', subOrigin, 'vendor/lib'],
+      [
+        '-c',
+        'protocol.file.allow=always',
+        'submodule',
+        'add',
+        '--name',
+        'gtest-lib',
+        subOrigin,
+        'vendor/lib',
+      ],
       { cwd: repo, stdio: 'ignore' },
     );
     execFileSync('git', ['commit', '-m', 'add submodule'], { cwd: repo });
@@ -593,17 +623,29 @@ describe('WorktreeManager — submodules (ADR-044)', () => {
       ['-c', 'protocol.file.allow=always', 'submodule', 'add', nestedOrigin, 'submodules/nested'],
       { cwd: topOrigin, stdio: 'ignore' },
     );
-    execFileSync('git', ['commit', '-m', 'add nested submodule'], { cwd: topOrigin, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'add nested submodule'], {
+      cwd: topOrigin,
+      stdio: 'ignore',
+    });
 
     // 把嵌套的克隆源改回 https —— 模拟真实工程（msquic 的 .gitmodules 就是 https）。
     // 这样如果代码没有显式覆盖克隆源，就会去联网（C3 禁止）。
     execFileSync(
       'git',
-      ['config', '-f', '.gitmodules', 'submodule.submodules/nested.url', 'https://example.invalid/nested.git'],
+      [
+        'config',
+        '-f',
+        '.gitmodules',
+        'submodule.submodules/nested.url',
+        'https://example.invalid/nested.git',
+      ],
       { cwd: topOrigin, stdio: 'ignore' },
     );
     execFileSync('git', ['add', '.gitmodules'], { cwd: topOrigin, stdio: 'ignore' });
-    execFileSync('git', ['commit', '-m', 'point nested at https'], { cwd: topOrigin, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'point nested at https'], {
+      cwd: topOrigin,
+      stdio: 'ignore',
+    });
 
     // 主仓：把顶层 submodule 加进来并初始化
     const repo = join(root, 'repo');
@@ -636,9 +678,14 @@ describe('WorktreeManager — submodules (ADR-044)', () => {
     execFileSync(
       'git',
       [
-        '-c', 'protocol.file.allow=always',
-        '-c', `submodule.submodules/nested.url=${nestedOrigin}`,
-        'submodule', 'update', '--init', 'submodules/nested',
+        '-c',
+        'protocol.file.allow=always',
+        '-c',
+        `submodule.submodules/nested.url=${nestedOrigin}`,
+        'submodule',
+        'update',
+        '--init',
+        'submodules/nested',
       ],
       { cwd: join(repo, 'vendor', 'top'), stdio: 'ignore' },
     );

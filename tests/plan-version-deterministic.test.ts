@@ -12,13 +12,13 @@
 //   3. 写集归一化 + 缺省规格路径
 //   4. `zelto plan version` 真的落盘，并且**双写**到被跟踪的 versions/（ADR-110）
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { createVersion } from '../src/core/version/create.js';
 import type { VersionPlan } from '../src/core/version/types.js';
 
@@ -33,7 +33,14 @@ function basePlan(): VersionPlan {
         dependsOn: [],
         description: '前置版本',
         slices: [
-          { id: 'v3-a', module: 'm', title: 'a', writes: ['src/a/**'], specPath: 'specs/slices/v3-a.md', state: 'draft' },
+          {
+            id: 'v3-a',
+            module: 'm',
+            title: 'a',
+            writes: ['src/a/**'],
+            specPath: 'specs/slices/v3-a.md',
+            state: 'draft',
+          },
         ],
         integrationTestDir: 'tests/version/v3',
         status: 'integrated',
@@ -48,7 +55,11 @@ function basePlan(): VersionPlan {
 describe('createVersion：确定性建版本', () => {
   it('加一整版，切片写集归一化，缺省规格路径按 id 推', () => {
     const plan = basePlan();
-    const { plan: next, version, problems } = createVersion(plan, {
+    const {
+      plan: next,
+      version,
+      problems,
+    } = createVersion(plan, {
       version: 'v4',
       dependsOn: ['v3'],
       description: '第一波',
@@ -138,7 +149,11 @@ describe('zelto plan version：CLI 端到端', () => {
     await mkdir(join(REPO, '.zelto', 'slices'), { recursive: true });
     await writeFile(join(REPO, '.zelto', 'config.yaml'), 'project:\n  name: test\n', 'utf-8');
     const plan = basePlan();
-    await writeFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), JSON.stringify(plan, null, 2), 'utf-8');
+    await writeFile(
+      join(REPO, '.zelto', 'versions', 'plan-test.json'),
+      JSON.stringify(plan, null, 2),
+      'utf-8',
+    );
   });
   after(async () => {
     await rm(REPO, { recursive: true, force: true });
@@ -169,18 +184,31 @@ describe('zelto plan version：CLI 端到端', () => {
       { cwd: REPO, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
 
-    const runtime = JSON.parse(await readFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), 'utf-8')) as VersionPlan;
+    const runtime = JSON.parse(
+      await readFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), 'utf-8'),
+    ) as VersionPlan;
     const v4 = runtime.versions.find((v) => v.version === 'v4');
     assert.ok(v4, '真源里有 v4');
-    assert.deepEqual(v4.slices.map((s) => s.id), ['v4-b']);
+    assert.deepEqual(
+      v4.slices.map((s) => s.id),
+      ['v4-b'],
+    );
 
     // ADR-110 决策六：被跟踪副本必须同步
     assert.ok(existsSync(join(REPO, 'versions', 'plan-test.json')), 'tracked 副本存在');
-    const tracked = JSON.parse(await readFile(join(REPO, 'versions', 'plan-test.json'), 'utf-8')) as VersionPlan;
-    assert.ok(tracked.versions.some((v) => v.version === 'v4'), '副本里也有 v4');
+    const tracked = JSON.parse(
+      await readFile(join(REPO, 'versions', 'plan-test.json'), 'utf-8'),
+    ) as VersionPlan;
+    assert.ok(
+      tracked.versions.some((v) => v.version === 'v4'),
+      '副本里也有 v4',
+    );
 
     // C4：事件留痕
-    const events = await readFile(join(REPO, '.zelto', 'events', 'draft-plan-plan-test', 'events.jsonl'), 'utf-8');
+    const events = await readFile(
+      join(REPO, '.zelto', 'events', 'draft-plan-plan-test', 'events.jsonl'),
+      'utf-8',
+    );
     assert.match(events, /draft\.revised/);
     assert.match(events, /"addedVersion":"v4"/);
   });
@@ -197,18 +225,36 @@ describe('zelto plan version：CLI 端到端', () => {
     );
     execFileSync(
       process.execPath,
-      [CLI, 'plan', 'version', 'plan-test', 'v6', '--description', '文件入口', '--depends-on', 'v4', '--slices-file', f],
+      [
+        CLI,
+        'plan',
+        'version',
+        'plan-test',
+        'v6',
+        '--description',
+        '文件入口',
+        '--depends-on',
+        'v4',
+        '--slices-file',
+        f,
+      ],
       { cwd: REPO, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    const runtime = JSON.parse(await readFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), 'utf-8')) as VersionPlan;
+    const runtime = JSON.parse(
+      await readFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), 'utf-8'),
+    ) as VersionPlan;
     const v6 = runtime.versions.find((v) => v.version === 'v6');
     assert.ok(v6);
-    assert.deepEqual(v6.slices.map((s) => s.id), ['v6-a', 'v6-b']);
+    assert.deepEqual(
+      v6.slices.map((s) => s.id),
+      ['v6-a', 'v6-b'],
+    );
     assert.deepEqual(v6.slices[0].writes, ['src/a/**'], '写集照样归一化');
     assert.equal(v6.slices[1].title, 'v6-b', '缺标题时不编，用 id');
   });
 
-  it('重复加同一版本 → 非零退出，计划不变', async () => {    let code = 0;
+  it('重复加同一版本 → 非零退出，计划不变', async () => {
+    let code = 0;
     try {
       execFileSync(
         process.execPath,
@@ -219,7 +265,9 @@ describe('zelto plan version：CLI 端到端', () => {
       code = (err as { status?: number }).status ?? 1;
     }
     assert.notEqual(code, 0);
-    const runtime = JSON.parse(await readFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), 'utf-8')) as VersionPlan;
+    const runtime = JSON.parse(
+      await readFile(join(REPO, '.zelto', 'versions', 'plan-test.json'), 'utf-8'),
+    ) as VersionPlan;
     assert.equal(runtime.versions.filter((v) => v.version === 'v4').length, 1);
     assert.ok(!runtime.versions.some((v) => v.slices.some((s) => s.id === 'v4-z')));
   });

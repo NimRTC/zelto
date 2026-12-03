@@ -15,11 +15,11 @@
 // 行为还会随版本变。而这里要验的是**zelto 这一侧**的判定逻辑，
 // mock agent 正好把 agent 那一侧的变量固定住。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { AcpAdapter } from '../src/adapters/acp/index.js';
@@ -75,11 +75,7 @@ async function runMock(opts: {
 
   // bundle：适配器读它拿提示词
   const bundlePath = opts.bundlePath ?? join(workDir, 'bundle.json');
-  writeFileSync(
-    bundlePath,
-    JSON.stringify({ instructions: '请写一个文件。' }),
-    'utf-8',
-  );
+  writeFileSync(bundlePath, JSON.stringify({ instructions: '请写一个文件。' }), 'utf-8');
 
   const agentCommand = [
     JSON.stringify(process.execPath),
@@ -134,11 +130,7 @@ describe('ACP 端到端 —— permission 回调上的写集判定（ADR-133 核
     });
 
     assert.match(outcome, /allow-once/, `应放行并选 allow_once，实际：${outcome}`);
-    assert.doesNotMatch(
-      outcome,
-      /allow-always/,
-      '**永不发 allow_always** —— 写集预约是逐写判定的',
-    );
+    assert.doesNotMatch(outcome, /allow-always/, '**永不发 allow_always** —— 写集预约是逐写判定的');
 
     const decisions = events.filter((e) => e.type === 'policy.decision');
     assert.equal(decisions.length, 1, '每次 permission 判定都要有一条事件（C4）');
@@ -146,11 +138,7 @@ describe('ACP 端到端 —— permission 回调上的写集判定（ADR-133 核
     assert.equal(payload.decision, 'allow');
     // harness 记的是**真实来源**（`acp:<command>`），不是硬编码的某一家
     // （ADR-083 §6 的「写假账」同形状）。
-    assert.match(
-      String(payload.harness),
-      /^acp:/,
-      'harness 应记成 acp:<command>',
-    );
+    assert.match(String(payload.harness), /^acp:/, 'harness 应记成 acp:<command>');
     assert.equal(payload.sliceId, 'slice-1');
     assert.equal(payload.runId, 'run-test-1');
   });
@@ -187,11 +175,7 @@ describe('ACP 端到端 —— permission 回调上的写集判定（ADR-133 核
       path: '/tmp/whatever',
       kind: 'some_future_kind',
     });
-    assert.match(
-      outcome,
-      /reject-once|cancelled/,
-      `未知类别必须拒绝，实际：${outcome}`,
-    );
+    assert.match(outcome, /reject-once|cancelled/, `未知类别必须拒绝，实际：${outcome}`);
   });
 
   it('只读工具 → 放行', async () => {
@@ -209,11 +193,7 @@ describe('ACP 端到端 —— permission 回调上的写集判定（ADR-133 核
     });
     // 版本不匹配时 agent 报 999，zelto 应当在 initialize 阶段就拒绝，
     // 于是根本不会走到 permission 请求 —— outcome 里不该出现 allow-once。
-    assert.doesNotMatch(
-      outcome,
-      /allow-once/,
-      `版本不匹配不得放行任何写入，实际：${outcome}`,
-    );
+    assert.doesNotMatch(outcome, /allow-once/, `版本不匹配不得放行任何写入，实际：${outcome}`);
   });
 
   it('agent 不请求 permission → 不产生判定事件', async () => {

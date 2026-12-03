@@ -7,10 +7,10 @@
 //
 // C3: 纯计算，不调模型、不触网
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
-import { resolveDependencyNames, moduleAliases } from '../src/core/arch/resolve.js';
+import { moduleAliases, resolveDependencyNames } from '../src/core/arch/resolve.js';
 import type { ModuleSpec, ScanResult } from '../src/core/arch/types.js';
 
 function scan(moduleFiles: Record<string, string[]>): ScanResult {

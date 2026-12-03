@@ -57,8 +57,11 @@ test('append 写入 3 事件：链式链接 + hash 可复算', async () => {
   }
 
   // 持久化内容同样可复算
-  const lines = fs.readFileSync(path.join(dir, 's1', 'events.jsonl'), 'utf8')
-    .split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const lines = fs
+    .readFileSync(path.join(dir, 's1', 'events.jsonl'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
   assert.equal(lines.length, 3);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -76,9 +79,13 @@ test('verifyChain：好链过、篡改后失败', async () => {
 
   // 篡改第二个事件的 hash
   const file = path.join(dir, 's2', 'events.jsonl');
-  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const lines = fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
   lines[1].hash = '0'.repeat(64);
-  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  fs.writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
 
   const stream2 = new EventStream(dir);
   const bad = await stream2.verifyChain('s2');
@@ -96,6 +103,9 @@ test('loadChain：数量与顺序与写入一致', async () => {
   }
   const chain = await stream.loadChain('s3');
   assert.equal(chain.length, 4);
-  assert.deepEqual(chain.map((e) => e.payload.i), [0, 1, 2, 3]);
+  assert.deepEqual(
+    chain.map((e) => e.payload.i),
+    [0, 1, 2, 3],
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });

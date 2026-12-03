@@ -42,17 +42,17 @@
 // 另钉住一条纪律：**兜底不改判定**。兜底只是让服务别死，
 // 判定照旧在 `core/` 里跑（纯计算、C3）。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import {
-  WebServer,
-  installCockpitCrashGuard,
   type CockpitCrashGuard,
   type CockpitCrashGuardOptions,
+  installCockpitCrashGuard,
+  WebServer,
 } from '../src/adapters/web/index.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-web-crash-guard-${Date.now()}`);
@@ -80,9 +80,7 @@ type GuardListener = (payload: unknown, promise?: unknown) => void;
  * 注意：抓到的必须是**被测那个 guard** 的监听器，
  * 不能另装一个来抓 —— 否则测的就不是被测对象了。
  */
-function installCapturing(
-  options: CockpitCrashGuardOptions = {},
-): {
+function installCapturing(options: CockpitCrashGuardOptions = {}): {
   guard: CockpitCrashGuard;
   fireException: GuardListener;
   fireRejection: GuardListener;
@@ -191,11 +189,11 @@ describe('驾驶舱崩溃兜底', () => {
       const healthy = await fetch(`${server.url}/api/health`);
       assert.equal(healthy.status, 200);
       const h1 = (await healthy.json()) as Record<string, unknown>;
-      assert.equal(h1['ok'], true);
-      assert.equal(h1['crashes'], 0);
-      assert.equal(h1['lastCrash'], null);
-      assert.equal(typeof h1['pid'], 'number');
-      assert.equal(typeof h1['uptimeSec'], 'number');
+      assert.equal(h1.ok, true);
+      assert.equal(h1.crashes, 0);
+      assert.equal(h1.lastCrash, null);
+      assert.equal(typeof h1.pid, 'number');
+      assert.equal(typeof h1.uptimeSec, 'number');
 
       // 2. 出过一次错后 —— **服务必须还在**
       fireException(new Error('模拟异常'));
@@ -203,12 +201,12 @@ describe('驾驶舱崩溃兜底', () => {
       const after = await fetch(`${server.url}/api/health`);
       assert.equal(after.status, 200, '出过错之后服务必须还能应答 —— 这正是本次要修的');
       const h2 = (await after.json()) as Record<string, unknown>;
-      assert.equal(h2['crashes'], 1);
-      const last = h2['lastCrash'] as Record<string, unknown>;
-      assert.equal(last['kind'], 'uncaughtException');
-      assert.match(String(last['message']), /模拟异常/);
+      assert.equal(h2.crashes, 1);
+      const last = h2.lastCrash as Record<string, unknown>;
+      assert.equal(last.kind, 'uncaughtException');
+      assert.match(String(last.message), /模拟异常/);
       // 栈**不**对外暴露（人要知道「出没出错」，不需要栈）
-      assert.equal(last['stack'], undefined);
+      assert.equal(last.stack, undefined);
     } finally {
       await server.stop();
       guard.dispose();
@@ -222,8 +220,8 @@ describe('驾驶舱崩溃兜底', () => {
       const res = await fetch(`${server.url}/api/health`);
       assert.equal(res.status, 200);
       const body = (await res.json()) as Record<string, unknown>;
-      assert.equal(body['crashes'], 0);
-      assert.equal(body['lastCrash'], null);
+      assert.equal(body.crashes, 0);
+      assert.equal(body.lastCrash, null);
     } finally {
       await server.stop();
     }
@@ -272,14 +270,8 @@ describe('驾驶舱崩溃兜底', () => {
       // 3. 两套提示的**语义**必须分开：
       //    - 连接断开 = 服务没了 = 该重新跑 zelto web
       //    - 出过错   = 服务还在 = 不必重启
-      assert.ok(
-        html.includes('服务仍在运行'),
-        '出错提示必须说清服务还在（否则人会误以为该重启）',
-      );
-      assert.ok(
-        html.includes('连不上 zelto 服务'),
-        '断连提示必须说清服务没了',
-      );
+      assert.ok(html.includes('服务仍在运行'), '出错提示必须说清服务还在（否则人会误以为该重启）');
+      assert.ok(html.includes('连不上 zelto 服务'), '断连提示必须说清服务没了');
     } finally {
       await server.stop();
     }

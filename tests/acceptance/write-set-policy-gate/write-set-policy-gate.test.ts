@@ -19,13 +19,13 @@
 //
 // C1: 状态只落在文件里。测试用真实 CLI 进程，不 mock。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
@@ -86,7 +86,7 @@ async function makeProject(dir: string, writes: string[]): Promise<void> {
     title: '写集不在 policy 覆盖内的切片',
     state: 'draft',
     spec: { path: 'specs/slices/bad-write-set.md', frozenHash: null, frozenAt: null },
-    acceptance: { dir: 'tests/acceptance/bad-write-set', frozenHash: null, oracleSrc: null },
+    acceptance: { dir: 'tests/acceptance/bad-write-set', oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['R1: 拒绝'], contracts: [], tests: [] },
@@ -189,7 +189,9 @@ describe('acceptance: write-set-policy-gate', { concurrency: false }, () => {
     const checked = events.filter((e) => e.type === 'spec.checked');
     assert.ok(checked.length > 0, '应当有 spec.checked 事件');
     assert.ok(
-      checked.some((e) => JSON.stringify(e.payload?.details ?? '').includes('第一次写文件就会被拒')),
+      checked.some((e) =>
+        JSON.stringify(e.payload?.details ?? '').includes('第一次写文件就会被拒'),
+      ),
       '事件里应当记着阻断原因',
     );
   });
@@ -212,18 +214,14 @@ describe('acceptance: write-set-policy-gate', { concurrency: false }, () => {
       await mkdir(noPolicyDir, { recursive: true });
       await mkdir(join(noPolicyDir, '.zelto', 'slices'), { recursive: true });
       await mkdir(join(noPolicyDir, 'specs', 'slices'), { recursive: true });
-      await writeFile(
-        join(noPolicyDir, 'specs', 'slices', 'bad-write-set.md'),
-        SPEC_MD,
-        'utf-8',
-      );
+      await writeFile(join(noPolicyDir, 'specs', 'slices', 'bad-write-set.md'), SPEC_MD, 'utf-8');
       // 只有切片与规格，**没有** policy/policy.yaml
       const slice = {
         id: 'bad-write-set',
         title: '没有策略的切片',
         state: 'draft',
         spec: { path: 'specs/slices/bad-write-set.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: 'tests/acceptance/bad-write-set', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: 'tests/acceptance/bad-write-set', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: ['R1: 拒绝'], contracts: [], tests: [] },

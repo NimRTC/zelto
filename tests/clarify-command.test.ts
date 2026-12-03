@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,7 +50,7 @@ describe('zelto clarify', () => {
   });
 
   it('rejects non-existent slice', async () => {
-    const { stdout, code } = await runCommand('clarify', 'no-such-slice', '--auto');
+    const { code } = await runCommand('clarify', 'no-such-slice', '--auto');
     assert.notEqual(code, 0);
   });
 

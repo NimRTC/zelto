@@ -23,12 +23,12 @@
 //   4. 真没 tag 时仍然记 null（不虚报）；
 //   5. `--no-tag` 时显式跳过优先（不因为「tag 已存在」就反悔）。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 function git(args: string[], cwd: string): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' });
@@ -96,7 +96,7 @@ function makeProject(dir: string): { baseCommit: string } {
         title: '片',
         state: 'completed',
         spec: { path: 'specs/slices/vx-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: 'tests/acceptance/vx-slice/', frozenHash: null, oracleSrc: null },
+        acceptance: { dir: 'tests/acceptance/vx-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -119,7 +119,10 @@ function makeProject(dir: string): { baseCommit: string } {
 }
 
 /** 跑一次 `zelto version ship vx` */
-function runShip(cwd: string, extra: string[] = []): { stdout: string; stderr: string; code: number } {
+function runShip(
+  cwd: string,
+  extra: string[] = [],
+): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
   const r = spawnSync('node', [cli, 'version', 'ship', 'vx', ...extra], { cwd, encoding: 'utf-8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
@@ -145,7 +148,9 @@ function resetVersionToIntegrated(dir: string): void {
 
 /** 读版本计划里 vx 的 tag 字段 */
 function readPlanTag(dir: string): string | undefined {
-  const plan = JSON.parse(readFileSync(join(dir, '.zelto', 'versions', 'plan-1.json'), 'utf-8')) as {
+  const plan = JSON.parse(
+    readFileSync(join(dir, '.zelto', 'versions', 'plan-1.json'), 'utf-8'),
+  ) as {
     versions: Array<{ version: string; tag?: string }>;
   };
   return plan.versions.find((v) => v.version === 'vx')?.tag;
@@ -200,11 +205,7 @@ describe('D-73：二次 ship 不应抹掉版本计划里的 tag 记录', () => {
     const second = runShip(repo);
     assert.equal(second.code, 0, `第二次 ship 应当成功：${second.stdout}\n${second.stderr}`);
 
-    assert.equal(
-      readPlanTag(repo),
-      'vx',
-      '二次 ship 不应抹掉计划里已有的 tag 记录（D-73）',
-    );
+    assert.equal(readPlanTag(repo), 'vx', '二次 ship 不应抹掉计划里已有的 tag 记录（D-73）');
   });
 
   it('二次 ship：事件里的 tag 不为 null', () => {
@@ -218,11 +219,7 @@ describe('D-73：二次 ship 不应抹掉版本计划里的 tag 记录', () => {
     const delivered = readDelivered(repo);
     assert.equal(delivered.length, 2, '应当有两条 version.delivered 事件');
     const last = delivered[1].payload as Record<string, unknown>;
-    assert.equal(
-      last.tag,
-      'vx',
-      '二次 ship 的事件里 tag 不应为 null —— tag 确实在 git 里',
-    );
+    assert.equal(last.tag, 'vx', '二次 ship 的事件里 tag 不应为 null —— tag 确实在 git 里');
   });
 
   it('计划 / 事件 / git 三方一致（不打架）', () => {
@@ -234,7 +231,8 @@ describe('D-73：二次 ship 不应抹掉版本计划里的 tag 记录', () => {
 
     const planTag = readPlanTag(repo);
     const delivered = readDelivered(repo);
-    const eventTag = (delivered[delivered.length - 1].payload as Record<string, unknown>).tag as string;
+    const eventTag = (delivered[delivered.length - 1].payload as Record<string, unknown>)
+      .tag as string;
 
     assert.equal(planTag, eventTag, '计划与事件对 tag 的说法必须一致');
 

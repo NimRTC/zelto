@@ -33,11 +33,11 @@
 //
 // C3：判定仍是确定性的 —— 只读文件，不调模型、不触网。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { collectPlanningDrafts } from '../src/core/pending/drafts.js';
 import { RequirementStore } from '../src/core/requirements/store.js';
@@ -77,10 +77,7 @@ describe('作废的草稿不再出现在待办里（ADR-146 决策三）', () =>
         !ids.includes('req-discarded'),
         `作废的需求不该出现在待办里 —— 实际：${JSON.stringify(ids)}`,
       );
-      assert.ok(
-        ids.includes('req-draft'),
-        `草稿该出现在待办里 —— 实际：${JSON.stringify(ids)}`,
-      );
+      assert.ok(ids.includes('req-draft'), `草稿该出现在待办里 —— 实际：${JSON.stringify(ids)}`);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

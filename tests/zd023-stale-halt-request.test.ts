@@ -16,11 +16,11 @@
  * 并说清怎么解除（`zelto halt --clear`）。
  */
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import '../src/cli/commands/index.js';
 import { commands } from '../src/cli/commands/shared.js';
@@ -44,11 +44,11 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
 
   /** 建一个最小的可跑切片（frozen）。 */
   async function makeSlice(id: string): Promise<void> {
-    await commands['create']([id, '--title', `Slice ${id}`, '--writes', 'src/**']);
+    await commands.create([id, '--title', `Slice ${id}`, '--writes', 'src/**']);
     // 冻结准入要求需求追溯（ADR-032）—— 没有它 freeze 会被拦下，
     // 于是后面 run 在状态检查处就返回了，**根本走不到暂停检查**。
-    await commands['set']([id, '--field', 'trace.requirements', '--value', 'ZD-023']);
-    await commands['freeze']([id]);
+    await commands.set([id, '--field', 'trace.requirements', '--value', 'ZD-023']);
+    await commands.freeze([id]);
     const raw = await import('node:fs').then((fs) =>
       fs.readFileSync(join(dir, '.zelto', 'slices', `${id}.json`), 'utf-8'),
     );
@@ -62,7 +62,7 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
     const halts = new HaltStore(join(dir, '.zelto'));
     await halts.request('all', 'human', '人工拉闸');
 
-    const code = await commands['run'](['zd023-a']);
+    const code = await commands.run(['zd023-a']);
     assert.equal(code, 1, '有全局暂停请求时应当拒绝起跑');
   });
 
@@ -71,7 +71,7 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
     const halts = new HaltStore(join(dir, '.zelto'));
     await halts.request('all', 'human', '人工拉闸');
 
-    await commands['run'](['zd023-b']);
+    await commands.run(['zd023-b']);
 
     const raw = await import('node:fs').then((fs) =>
       fs.readFileSync(join(dir, '.zelto', 'slices', 'zd023-b.json'), 'utf-8'),
@@ -81,7 +81,7 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
       parsed.state,
       'running',
       `拒绝起跑时不该把切片推到 running（实际 ${parsed.state}）—— ` +
-      `否则切片卡在 running 且没人能救`,
+        `否则切片卡在 running 且没人能救`,
     );
   });
 
@@ -94,7 +94,7 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
     assert.equal(existsSync(join(dir, '.zelto', 'halts', 'all.json')), false);
     // 解除后 run 不该再被这条暂停请求挡住（agent 起没起来是另一回事，
     // 这里只断言「不再因为暂停被拒」—— 干跑模式足够验这一点）。
-    const code = await commands['run'](['zd023-c', '--dry-run']);
+    const code = await commands.run(['zd023-c', '--dry-run']);
     assert.equal(code, 0, '解除暂停后不该再被暂停请求拦住');
   });
 
@@ -103,7 +103,7 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
     const halts = new HaltStore(join(dir, '.zelto'));
     await halts.request('zd023-d', 'human', '针对本片的暂停');
 
-    const code = await commands['run'](['zd023-d']);
+    const code = await commands.run(['zd023-d']);
     assert.equal(code, 1, 'scope=切片id 的暂停请求同样应当拦得住');
   });
 });
@@ -125,9 +125,9 @@ describe('ZD-023 补：暂停请求有 TTL —— 踩下刹车忘了松，不该
   });
 
   async function makeSlice(id: string): Promise<void> {
-    await commands['create']([id, '--title', `Slice ${id}`, '--writes', 'src/**']);
-    await commands['set']([id, '--field', 'trace.requirements', '--value', 'ZD-023']);
-    await commands['freeze']([id]);
+    await commands.create([id, '--title', `Slice ${id}`, '--writes', 'src/**']);
+    await commands.set([id, '--field', 'trace.requirements', '--value', 'ZD-023']);
+    await commands.freeze([id]);
   }
 
   /** 把 all.json 改写成「N 分钟前写下的」样子 */
@@ -146,7 +146,7 @@ describe('ZD-023 补：暂停请求有 TTL —— 踩下刹车忘了松，不该
     const halts = new HaltStore(join(dir, '.zelto'));
     await halts.request('all', 'human', '人工拉闸');
 
-    const code = await commands['run'](['zd023-ttl-a']);
+    const code = await commands.run(['zd023-ttl-a']);
     assert.equal(code, 1, '新鲜的暂停请求应当拦得住起跑');
   });
 
@@ -156,7 +156,7 @@ describe('ZD-023 补：暂停请求有 TTL —— 踩下刹车忘了松，不该
     await halts.request('all', 'human', '人工拉闸');
     backdate(31);
 
-    const code = await commands['run'](['zd023-ttl-b', '--dry-run']);
+    const code = await commands.run(['zd023-ttl-b', '--dry-run']);
     assert.equal(code, 0, '过期的暂停请求不该再拦住起跑');
   });
 
@@ -166,7 +166,7 @@ describe('ZD-023 补：暂停请求有 TTL —— 踩下刹车忘了松，不该
     await halts.request('all', 'human', '人工拉闸');
     const file = backdate(31);
 
-    await commands['run'](['zd023-ttl-c', '--dry-run']);
+    await commands.run(['zd023-ttl-c', '--dry-run']);
 
     assert.equal(
       existsSync(file),

@@ -11,12 +11,12 @@
 //   单元测试验「body 的渲染对不对」
 //   这里验「命令接上去之后行为对不对」
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(
@@ -57,7 +57,7 @@ interface SliceFile {
   spec: { path: string; frozenHash: string | null };
 }
 
-async function readSlice(id: string): Promise<SliceFile> {
+async function _readSlice(id: string): Promise<SliceFile> {
   const raw = await readFile(join(TEST_DIR, '.zelto', 'slices', `${id}.json`), 'utf-8');
   return JSON.parse(raw) as SliceFile;
 }
@@ -95,7 +95,7 @@ async function seedSignedSlice(id: string): Promise<void> {
     title: `${id} 的标题`,
     state: 'completed',
     spec: { path: specPath, frozenHash: 'sha256:fakehash', frozenAt: now, boundaryHash: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['r1'], contracts: [], tests: [] },
@@ -133,7 +133,7 @@ async function seedSignedSlice(id: string): Promise<void> {
   // 签字事件 —— 追溯块要引它（ADR-094 §6.3）
   await writeFile(
     join(eventDir, 'events.jsonl'),
-    JSON.stringify({
+    `${JSON.stringify({
       ts: now,
       runSeq: 1,
       slice: id,
@@ -141,7 +141,7 @@ async function seedSignedSlice(id: string): Promise<void> {
       type: 'sign.approved',
       actor: 'human',
       payload: { signId, sliceId: id },
-    }) + '\n',
+    })}\n`,
     'utf-8',
   );
 }
@@ -172,14 +172,8 @@ describe('zelto forge pr (acceptance)', { concurrency: false }, () => {
   it('without --open it only previews — no PR is created', () => {
     const result = zelto('forge', 'pr', SLICE_ID);
     assert.equal(result.status, 0, `preview should exit 0: ${result.stderr}`);
-    assert.ok(
-      result.stdout.includes('预览'),
-      `Expected a preview marker, got: ${result.stdout}`,
-    );
-    assert.ok(
-      result.stdout.includes('没有开 PR'),
-      `Expected "没有开 PR", got: ${result.stdout}`,
-    );
+    assert.ok(result.stdout.includes('预览'), `Expected a preview marker, got: ${result.stdout}`);
+    assert.ok(result.stdout.includes('没有开 PR'), `Expected "没有开 PR", got: ${result.stdout}`);
   });
 
   it('the preview writes no forge.pr_opened event', async () => {
@@ -206,10 +200,7 @@ describe('zelto forge pr (acceptance)', { concurrency: false }, () => {
     const result = zelto('forge', 'pr', SLICE_ID, '--print-body');
     assert.equal(result.status, 0);
     assert.ok(result.stdout.includes('<!-- zelto-trace'));
-    assert.ok(
-      !result.stdout.includes('PR 预览'),
-      'print-body must not print the preview wrapper',
-    );
+    assert.ok(!result.stdout.includes('PR 预览'), 'print-body must not print the preview wrapper');
   });
 
   it('the body says that merging happens in zelto, not on GitHub', () => {
@@ -242,9 +233,9 @@ describe('zelto forge pr (acceptance)', { concurrency: false }, () => {
     assert.equal(data.title, '[zelto] forge-demo 的标题');
     assert.equal(data.base, 'main');
     assert.equal(data.head, 'slice/forge-demo');
-    assert.equal(data.trace['schema'], 'zelto-trace/1');
-    assert.equal(data.trace['sliceId'], SLICE_ID);
-    assert.equal(data.trace['signId'], `sign-${SLICE_ID}-1`);
+    assert.equal(data.trace.schema, 'zelto-trace/1');
+    assert.equal(data.trace.sliceId, SLICE_ID);
+    assert.equal(data.trace.signId, `sign-${SLICE_ID}-1`);
     assert.ok(data.body.includes('<!-- zelto-trace'));
   });
 
@@ -254,7 +245,7 @@ describe('zelto forge pr (acceptance)', { concurrency: false }, () => {
     // 把签字请求改成 rejected —— 于是没有 approved 的请求
     const lockPath = join(TEST_DIR, '.zelto', 'locks', `sign-${SLICE_ID}-1.json`);
     const raw = JSON.parse(await readFile(lockPath, 'utf-8')) as Record<string, unknown>;
-    raw['status'] = 'rejected';
+    raw.status = 'rejected';
     await writeFile(lockPath, JSON.stringify(raw, null, 2), 'utf-8');
 
     // 事件流里的 sign.approved 也得去掉 —— 追溯块引的是事件
@@ -263,16 +254,13 @@ describe('zelto forge pr (acceptance)', { concurrency: false }, () => {
 
     const result = zelto('forge', 'pr', SLICE_ID, '--open');
     assert.equal(result.status, 1, 'unsigned slice must not be able to open a PR');
-    assert.ok(
-      result.stderr.includes('还没有签字'),
-      `Expected "还没有签字", got: ${result.stderr}`,
-    );
+    assert.ok(result.stderr.includes('还没有签字'), `Expected "还没有签字", got: ${result.stderr}`);
   });
 
   it('the preview still works for an unsigned slice', async () => {
     const lockPath = join(TEST_DIR, '.zelto', 'locks', `sign-${SLICE_ID}-1.json`);
     const raw = JSON.parse(await readFile(lockPath, 'utf-8')) as Record<string, unknown>;
-    raw['status'] = 'rejected';
+    raw.status = 'rejected';
     await writeFile(lockPath, JSON.stringify(raw, null, 2), 'utf-8');
 
     const result = zelto('forge', 'pr', SLICE_ID);
@@ -284,10 +272,7 @@ describe('zelto forge pr (acceptance)', { concurrency: false }, () => {
   it('forge pr on an unknown slice is an error', () => {
     const result = zelto('forge', 'pr', 'no-such-slice');
     assert.equal(result.status, 1);
-    assert.ok(
-      result.stderr.includes('NOT_FOUND'),
-      `Expected NOT_FOUND, got: ${result.stderr}`,
-    );
+    assert.ok(result.stderr.includes('NOT_FOUND'), `Expected NOT_FOUND, got: ${result.stderr}`);
   });
 
   it('forge without a subcommand is a usage error', () => {

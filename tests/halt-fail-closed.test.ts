@@ -5,11 +5,11 @@
  * 拉闸写 `.zelto/halts/` + `batch.halted` 事件，有副作用的参数必须先校验。
  */
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import '../src/cli/commands/index.js';
 import { commands } from '../src/cli/commands/shared.js';
@@ -29,31 +29,31 @@ describe('halt fail-closed', () => {
   });
 
   it('--help 只打印用法，不写暂停请求', async () => {
-    const code = await commands['halt'](['--help']);
+    const code = await commands.halt(['--help']);
     assert.equal(code, 0);
     assert.equal(existsSync(join(dir, '.zelto', 'halts')), false);
   });
 
   it('未知参数直接拒绝，不写暂停请求', async () => {
-    const code = await commands['halt'](['--bogus']);
+    const code = await commands.halt(['--bogus']);
     assert.equal(code, 1);
     assert.equal(existsSync(join(dir, '.zelto', 'halts')), false);
   });
 
   it('多余的位置参数直接拒绝，不写暂停请求', async () => {
-    const code = await commands['halt'](['all']);
+    const code = await commands.halt(['all']);
     assert.equal(code, 1);
     assert.equal(existsSync(join(dir, '.zelto', 'halts')), false);
   });
 
   it('--scope 缺值直接拒绝，不写暂停请求', async () => {
-    const code = await commands['halt'](['--scope']);
+    const code = await commands.halt(['--scope']);
     assert.equal(code, 1);
     assert.equal(existsSync(join(dir, '.zelto', 'halts')), false);
   });
 
   it('--list 与 --clear 互斥，同时出现直接拒绝', async () => {
-    const code = await commands['halt'](['--list', '--clear']);
+    const code = await commands.halt(['--list', '--clear']);
     assert.equal(code, 1);
     assert.equal(existsSync(join(dir, '.zelto', 'halts')), false);
   });

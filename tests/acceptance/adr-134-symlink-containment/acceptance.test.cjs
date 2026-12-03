@@ -26,9 +26,7 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const DIST = path.join(ROOT, 'dist');
 
-const { canonicalContainment, canonicalizeForContainment } = require(
-  path.join(DIST, 'hook', 'paths.js'),
-);
+const { canonicalContainment } = require(path.join(DIST, 'hook', 'paths.js'));
 const { judgeWriteTargets } = require(path.join(DIST, 'hook', 'pretool.js'));
 
 // ─── 写集（与切片规格一致）─────────────────────────────────────────────
@@ -231,11 +229,11 @@ test('canonicalContainment 区分 inside / escape / unresolvable 三种结果', 
     assert.equal(inside.kind, 'inside', 'worktree 内的真实文件必须在 inside');
     assert.equal(inside.rel, 'ok.ts');
 
-    const escape = canonicalContainment(path.join(wt, 'escape', 'secret.txt'), wt);
-    assert.equal(escape.kind, 'escape', '指向外部的链接必须判 escape');
+    const escaped = canonicalContainment(path.join(wt, 'escape', 'secret.txt'), wt);
+    assert.equal(escaped.kind, 'escape', '指向外部的链接必须判 escape');
 
     // 逃逸与解析失败是**两回事** —— reason 要能区分（ADR-134 决策三）。
-    assert.notEqual(escape.kind, 'unresolvable');
+    assert.notEqual(escaped.kind, 'unresolvable');
   } finally {
     cleanup(base);
   }
@@ -246,14 +244,19 @@ test('canonicalContainment 区分 inside / escape / unresolvable 三种结果', 
 test('src/hook/paths.ts 只 import node: 内置模块（零第三方依赖）', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src', 'hook', 'paths.ts'), 'utf-8');
   const imports = [...src.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
-  const external = imports.filter((i) => !i.startsWith('node:') && !i.startsWith('./') && !i.startsWith('../'));
+  const external = imports.filter(
+    (i) => !i.startsWith('node:') && !i.startsWith('./') && !i.startsWith('../'),
+  );
   assert.deepEqual(external, [], `paths.ts 不得有第三方依赖，实际：${external.join(', ')}`);
 });
 
 // ─── 验收标准 8：产物存在 ──────────────────────────────────────────────
 
 test('产物存在：src/hook/paths.ts 与 dist/hook/paths.js', () => {
-  assert.ok(fs.existsSync(path.join(ROOT, 'src', 'hook', 'paths.ts')), 'src/hook/paths.ts 必须在树上存在');
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'src', 'hook', 'paths.ts')),
+    'src/hook/paths.ts 必须在树上存在',
+  );
   assert.ok(fs.existsSync(path.join(DIST, 'hook', 'paths.js')), 'dist/hook/paths.js 必须已构建');
   assert.ok(
     fs.existsSync(path.join(DIST, 'hook', 'pretool.js')),

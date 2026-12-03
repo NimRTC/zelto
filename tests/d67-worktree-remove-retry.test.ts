@@ -15,12 +15,12 @@
 //   3. 重试耗尽仍失败 → 抛出（不静默吞掉）
 //   4. 目录在重试期间被别人删掉 → 视为成功
 
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
 
 import { WorktreeManager } from '../src/core/worktree/manager.js';
 

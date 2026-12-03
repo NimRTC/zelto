@@ -53,8 +53,8 @@
 //
 //   迁移期间的用法：每迁一份，跑一次 `--bootstrap` 把新口径并进登记表。
 
-import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -142,12 +142,10 @@ function readSuite(name) {
   const raw = readFileSync(file, 'utf-8');
   const sets = {};
   const setRe = /const\s+([A-Z_0-9]+)\s*=\s*new Set\(\[(.*?)\]\);/gs;
-  let m;
-  while ((m = setRe.exec(raw)) !== null) {
+  for (let m = setRe.exec(raw); m !== null; m = setRe.exec(raw)) {
     const items = [];
     const itemRe = /'([^']+)'/g;
-    let im;
-    while ((im = itemRe.exec(m[2])) !== null) items.push(im[1]);
+    for (let im = itemRe.exec(m[2]); im !== null; im = itemRe.exec(m[2])) items.push(im[1]);
     sets[m[1]] = items;
   }
 
@@ -365,8 +363,7 @@ function checkRegistry(registry, suites) {
     if (!wm) continue;
     const writeSet = [];
     const itemRe = /'([^']+)'/g;
-    let im;
-    while ((im = itemRe.exec(wm[1])) !== null) writeSet.push(im[1]);
+    for (let im = itemRe.exec(wm[1]); im !== null; im = itemRe.exec(wm[1])) writeSet.push(im[1]);
     for (const entry of registry.entries ?? []) {
       if (!entry.exempt?.[suite.name]) continue;
       if (!writeSet.includes(entry.path)) continue;
@@ -416,8 +413,7 @@ function findRedundant(registry, suites) {
     if (!wm) continue;
     const writeSet = [];
     const itemRe = /'([^']+)'/g;
-    let im;
-    while ((im = itemRe.exec(wm[1])) !== null) writeSet.push(im[1]);
+    for (let im = itemRe.exec(wm[1]); im !== null; im = itemRe.exec(wm[1])) writeSet.push(im[1]);
     for (const entry of registry.entries ?? []) {
       if (!entry.exempt?.[suite.name]) continue;
       if (writeSet.includes(entry.path)) {

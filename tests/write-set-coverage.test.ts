@@ -12,12 +12,12 @@
 //
 // 本测试守住：冻结时这个矛盾被拦下；修好写集后能正常冻结。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { parseMentionedPaths } from '../src/core/spec/scope.js';
 
@@ -94,7 +94,7 @@ async function writeSlice(id: string, writes: string[]): Promise<void> {
     title: `Slice ${id}`,
     state: 'draft',
     spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: ['req-1'], contracts: [], tests: [] },
@@ -230,11 +230,7 @@ describe('zelto freeze —— 规格与写集一致性（D-4）', () => {
   });
 
   it('规格没提到额外文件时不被拦（写集可超出规格）', async () => {
-    await writeSpec(
-      'coverage-extra',
-      ['src/engine/src/rtp_packetizer.cpp'],
-      [],
-    );
+    await writeSpec('coverage-extra', ['src/engine/src/rtp_packetizer.cpp'], []);
     await writeSlice('coverage-extra', [
       'src/engine/src/rtp_packetizer.cpp',
       'src/engine/src/engine_media.cpp',
@@ -299,7 +295,9 @@ describe('parseMentionedPaths —— 路径识别的白名单', () => {
 
   it('常见扩展名都被识别', () => {
     const paths = parseMentionedPaths(
-      ['`a.ts`', '`b.cpp`', '`c.h`', '`d.py`', '`e.yaml`', '`f.toml`', '`g.go`', '`h.rs`'].join(' '),
+      ['`a.ts`', '`b.cpp`', '`c.h`', '`d.py`', '`e.yaml`', '`f.toml`', '`g.go`', '`h.rs`'].join(
+        ' ',
+      ),
     );
     for (const p of ['a.ts', 'b.cpp', 'c.h', 'd.py', 'e.yaml', 'f.toml', 'g.go', 'h.rs']) {
       assert.ok(paths.includes(p), `${p} 应被识别，实际：${JSON.stringify(paths)}`);
@@ -360,8 +358,14 @@ describe('parseMentionedPaths —— 路径识别的白名单', () => {
 describe('parseMentionedPaths —— 花括号简写', () => {
   it('反引号里的 {hpp,cpp} 展开成两个路径', () => {
     const paths = parseMentionedPaths('新建 `src/engine/src/rtcp_processor.{hpp,cpp}`。');
-    assert.ok(paths.includes('src/engine/src/rtcp_processor.hpp'), `实际：${JSON.stringify(paths)}`);
-    assert.ok(paths.includes('src/engine/src/rtcp_processor.cpp'), `实际：${JSON.stringify(paths)}`);
+    assert.ok(
+      paths.includes('src/engine/src/rtcp_processor.hpp'),
+      `实际：${JSON.stringify(paths)}`,
+    );
+    assert.ok(
+      paths.includes('src/engine/src/rtcp_processor.cpp'),
+      `实际：${JSON.stringify(paths)}`,
+    );
   });
 
   it('展开后不再出现带花括号的伪路径', () => {

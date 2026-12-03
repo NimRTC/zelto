@@ -14,8 +14,8 @@
 //
 // 所以这个命令的核心断言是：**只改指定的那一处，且改动是可追溯的**。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import {
   applyPlanPatch,
   findDuplicateSliceIds,
@@ -88,10 +88,9 @@ describe('版本计划的确定性修正（zelto plan patch）', () => {
       assert.equal(result.changed[0].field, 'writes');
       assert.equal(result.changed[0].before, 'demo-agent-realtime/**');
       assert.equal(result.changed[0].after, 'examples/demo-agent-realtime/**');
-      assert.deepEqual(
-        result.plan.versions[1].slices[0].writes,
-        ['examples/demo-agent-realtime/**'],
-      );
+      assert.deepEqual(result.plan.versions[1].slices[0].writes, [
+        'examples/demo-agent-realtime/**',
+      ]);
     });
 
     it('写集统一正斜杠并去重', () => {
@@ -432,10 +431,10 @@ describe('版本计划的确定性修正（zelto plan patch）', () => {
 
   describe('normalizeWriteSet', () => {
     it('去空白、统一斜杠、去重、保序', () => {
-      assert.deepEqual(
-        normalizeWriteSet([' src/a.cpp ', 'src\\b.cpp', 'src/a.cpp', '']),
-        ['src/a.cpp', 'src/b.cpp'],
-      );
+      assert.deepEqual(normalizeWriteSet([' src/a.cpp ', 'src\\b.cpp', 'src/a.cpp', '']), [
+        'src/a.cpp',
+        'src/b.cpp',
+      ]);
     });
   });
 });

@@ -1,13 +1,13 @@
 // Tests for the write-set reservation store (C9 runtime credential)
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
-  ReservationStore,
   isProcessAlive,
+  ReservationStore,
   reapStaleReservations,
 } from '../../../src/core/sched/reservation.js';
 

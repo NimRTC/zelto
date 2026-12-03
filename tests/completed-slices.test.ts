@@ -7,16 +7,16 @@
 //
 // 口径全部锁在这里，不靠散落在各处的 if。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
   classifyDelivery,
-  deliveryLabel,
-  deliverySummaryLine,
   DELIVERY_ORDER,
   type DeliveryFacts,
   type DeliveryStatus,
+  deliveryLabel,
+  deliverySummaryLine,
 } from '../src/cli/commands/completed-slices.js';
 
 function facts(overrides: Partial<DeliveryFacts> = {}): DeliveryFacts {
@@ -55,10 +55,7 @@ describe('交付状态判定', () => {
   });
 
   it('没签过且分支还在 → 未发起签字', () => {
-    assert.equal(
-      classifyDelivery(facts({ signStatus: null, branchExists: true })),
-      'unsigned',
-    );
+    assert.equal(classifyDelivery(facts({ signStatus: null, branchExists: true })), 'unsigned');
   });
 
   it('签过又撤销且分支还在 → 未发起签字（批准作废了，等于没签）', () => {
@@ -71,10 +68,7 @@ describe('交付状态判定', () => {
   it('没签过且没分支 → 基线切片，不算「该签字却没人签」', () => {
     // 接管既有项目时 `project scan` 生成的基线切片：产物早就在主干上了，
     // 没东西可签。把它算成「待签字」会用历史切片淹掉真正的待办。
-    assert.equal(
-      classifyDelivery(facts({ signStatus: null, branchExists: false })),
-      'no-branch',
-    );
+    assert.equal(classifyDelivery(facts({ signStatus: null, branchExists: false })), 'no-branch');
   });
 
   it('分支已合入 HEAD 且没签过 → 已合入主干', () => {
@@ -108,7 +102,9 @@ describe('交付状态判定', () => {
 
   it('作废优先于一切 —— 不该再出现在任何待办里', () => {
     assert.equal(
-      classifyDelivery(facts({ sliceState: 'abandoned', signStatus: 'pending', branchExists: true })),
+      classifyDelivery(
+        facts({ sliceState: 'abandoned', signStatus: 'pending', branchExists: true }),
+      ),
       'abandoned',
     );
   });

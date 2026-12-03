@@ -1,13 +1,16 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { EventStream } from '../src/core/events/stream.js';
 import { SliceStore } from '../src/core/slice/store.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-events-cmd-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+const TEST_DIR = join(
+  tmpdir(),
+  `zelto-events-cmd-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+);
 const EVENTS_DIR = join(TEST_DIR, 'events');
 const SLICES_DIR = join(TEST_DIR, 'slices');
 
@@ -22,7 +25,7 @@ async function getEvents(
 
   // Capture console.log
   const origLog = console.log;
-  console.log = (...args: any[]) => {
+  console.log = (...args: unknown[]) => {
     lines.push(args.map(String).join(' '));
   };
 
@@ -58,9 +61,7 @@ async function getEvents(
       );
     } else {
       for (const evt of displayEvents) {
-        const time = evt.ts
-          ? new Date(evt.ts).toISOString().slice(11, 19)
-          : '--:--:--';
+        const time = evt.ts ? new Date(evt.ts).toISOString().slice(11, 19) : '--:--:--';
         lines.push(`  ${time}  ${evt.type.padEnd(24)} ${evt.actor ?? ''}`);
       }
       if (displayEvents.length < allEvents.length) {
@@ -70,14 +71,14 @@ async function getEvents(
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.toLowerCase().includes('not found') || msg.includes('ENOENT')) {
-      lines.push(options.json
-        ? JSON.stringify({ error: `Slice not found: ${id}` })
-        : `❌ Slice not found: ${id}`);
+      lines.push(
+        options.json
+          ? JSON.stringify({ error: `Slice not found: ${id}` })
+          : `❌ Slice not found: ${id}`,
+      );
       exitCode = 1;
     } else {
-      lines.push(options.json
-        ? JSON.stringify({ error: msg })
-        : `❌ Error: ${msg}`);
+      lines.push(options.json ? JSON.stringify({ error: msg }) : `❌ Error: ${msg}`);
       exitCode = 1;
     }
   } finally {

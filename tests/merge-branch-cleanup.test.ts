@@ -29,12 +29,12 @@
 //   2. **目标分支不被误删**（这是原来那个形式最危险的地方）；
 //   3. 没合入目标分支时，如实说「还有未合入的内容」，且**不删**任何分支。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { cleanupMergedSlices } from '../src/cli/commands/merge-runner.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-merge-branch-cleanup-${Date.now()}`);
@@ -96,7 +96,7 @@ async function writeSlice(id: string, writes: string[] = ['src/feature.ts']): Pr
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -339,9 +339,6 @@ describe('D-40：合并后的切片分支清理', () => {
       out.includes('not merged') || out.includes('未合入'),
       `应如实说「还有未合入的内容」，实际输出：${out}`,
     );
-    assert.ok(
-      !out.includes('merged elsewhere'),
-      `不该报「已合到别处」，实际输出：${out}`,
-    );
+    assert.ok(!out.includes('merged elsewhere'), `不该报「已合到别处」，实际输出：${out}`);
   });
 });

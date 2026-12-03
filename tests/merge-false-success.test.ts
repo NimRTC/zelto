@@ -14,12 +14,12 @@
 //
 // 这个测试守住：**合并没发生，就不能说成功，也不能退出 0。**
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const TEST_DIR = join(tmpdir(), `zelto-merge-false-success-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
@@ -59,7 +59,7 @@ async function writeSlice(id: string, writes: string[] = ['src/feature.ts']): Pr
     title: `Slice ${id}`,
     state: 'completed',
     spec: { path: `specs/slices/${id}.md`, frozenHash: 'hash', frozenAt: now },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: { requirements: [], contracts: [], tests: [] },
@@ -182,13 +182,7 @@ describe('D-11：合并的假成功', () => {
     const out = stdout + stderr;
 
     assert.notEqual(code, 0, `缺分支且产物不在目标分支时不该成功，实际输出：${out}`);
-    assert.ok(
-      out.includes('no-branch-at-all'),
-      `应点名是哪个切片缺分支，实际输出：${out}`,
-    );
-    assert.ok(
-      !out.includes('✅ Merge complete'),
-      `实际输出：${out}`,
-    );
+    assert.ok(out.includes('no-branch-at-all'), `应点名是哪个切片缺分支，实际输出：${out}`);
+    assert.ok(!out.includes('✅ Merge complete'), `实际输出：${out}`);
   });
 });

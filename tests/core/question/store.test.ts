@@ -1,10 +1,10 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { QuestionStore } from '../../../src/core/question/index.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { ParsedQuestion } from '../../../src/core/question/index.js';
+import { QuestionStore } from '../../../src/core/question/index.js';
 
 const parsed: ParsedQuestion = {
   type: 'choice',
@@ -85,7 +85,12 @@ describe('QuestionStore — file-backed queue (C1: 状态只在文件里)', () =
   });
 
   it('lists pending questions and filters by slice', async () => {
-    const a = await store.raise({ sliceId: 'slice-001', parsed, zeltoSessionId: 's1', agentSessionId: 'u1' });
+    const a = await store.raise({
+      sliceId: 'slice-001',
+      parsed,
+      zeltoSessionId: 's1',
+      agentSessionId: 'u1',
+    });
     await store.raise({ sliceId: 'slice-002', parsed, zeltoSessionId: 's2', agentSessionId: 'u2' });
 
     assert.equal((await store.listPending()).length, 2);

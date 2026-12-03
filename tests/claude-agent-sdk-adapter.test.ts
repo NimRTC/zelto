@@ -1,10 +1,11 @@
 // Tests for ClaudeAgentSdkAdapter
-import { describe, it, after } from 'node:test';
+
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, describe, it } from 'node:test';
 
 import { ClaudeAgentSdkAdapter } from '../src/adapters/claude-agent-sdk/index.js';
 
@@ -140,18 +141,12 @@ describe('ClaudeAgentSdkAdapter', () => {
 
   it('stop() on unknown session throws', async () => {
     const adapter = new ClaudeAgentSdkAdapter();
-    await assert.rejects(
-      adapter.stop('nonexistent-session'),
-      /not found/i,
-    );
+    await assert.rejects(adapter.stop('nonexistent-session'), /not found/i);
   });
 
   it('stop() throws with descriptive message', async () => {
     const adapter = new ClaudeAgentSdkAdapter();
-    await assert.rejects(
-      adapter.stop('unknown-123'),
-      /Session.*not found/i,
-    );
+    await assert.rejects(adapter.stop('unknown-123'), /Session.*not found/i);
   });
 
   it('events() returns iterable', async () => {
@@ -178,7 +173,9 @@ describe('ClaudeAgentSdkAdapter', () => {
     assert.equal(code, null);
   });
 
-  it('resume() does not throw for unknown session (graceful)', { skip: !canStartSession }, async () => {
+  it('resume() does not throw for unknown session (graceful)', {
+    skip: !canStartSession,
+  }, async () => {
     const adapter = new ClaudeAgentSdkAdapter({ cwd: liveCwd });
     const { sessionId } = await adapter.resume('nonexistent', 'patch content');
     // resume 会真的起一个会话；不收掉它，测试进程会一直挂着等它结束

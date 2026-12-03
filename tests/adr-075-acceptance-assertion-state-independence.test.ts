@@ -18,8 +18,8 @@
 //   1. 骨架里必须出现状态式的判据模板（ls-files / 在树上）；
 //   2. 骨架里**不得**出现「必须存在未提交改动」这类脆表述作为判据。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { buildAcceptanceSkeleton, WRITE_SET_ASSERTION_GUIDE } from '../src/core/spec/skeleton.js';
 
@@ -88,10 +88,7 @@ describe('ADR-075 · 骨架不得把脆判据当成正确写法', () => {
       const isCounterExample =
         /错（绑在历史上）/.test(before.split('\n').slice(-12).join('\n')) ||
         /对（任何状态都成立）/.test(before.split('\n').slice(-12).join('\n'));
-      assert.ok(
-        isCounterExample,
-        `脆判据必须只作为反例出现，不能被当成正确写法：${line.trim()}`,
-      );
+      assert.ok(isCounterExample, `脆判据必须只作为反例出现，不能被当成正确写法：${line.trim()}`);
     }
   });
 

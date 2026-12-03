@@ -13,12 +13,12 @@
 //   - BOM 文件（Windows PowerShell 写出来的 UTF-8）必须能解析
 //   - 规划期 LLM 的 token 只算一次（llm.called 与 budget.spent 是同一笔账的两面）
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 const SCRIPT = join(process.cwd(), 'scripts', 'token-report.mjs');
 
@@ -42,7 +42,7 @@ function writeEvents(
       payload: e.payload ?? {},
     }),
   );
-  const body = lines.join('\n') + '\n';
+  const body = `${lines.join('\n')}\n`;
   writeFileSync(join(dir, 'events.jsonl'), options.bom ? `\uFEFF${body}` : body, 'utf-8');
 }
 
@@ -122,7 +122,12 @@ describe('token-report 口径', () => {
       AGENT_SPENT,
       {
         type: 'llm.called',
-        payload: { model: 'deepseek', promptTokens: 5000, completionTokens: 1000, totalTokens: 6000 },
+        payload: {
+          model: 'deepseek',
+          promptTokens: 5000,
+          completionTokens: 1000,
+          totalTokens: 6000,
+        },
       },
       { type: 'budget.spent', payload: { amount: 0.002, reason: 'llm:deepseek' } },
     ]);
@@ -145,7 +150,12 @@ describe('token-report 口径', () => {
       AGENT_SPENT,
       {
         type: 'llm.called',
-        payload: { model: 'deepseek', promptTokens: 5000, completionTokens: 1000, totalTokens: 6000 },
+        payload: {
+          model: 'deepseek',
+          promptTokens: 5000,
+          completionTokens: 1000,
+          totalTokens: 6000,
+        },
       },
     ]);
 
@@ -287,9 +297,10 @@ describe('token-report 口径', () => {
 // 会在这里失败。
 
 describe('开销对比不随产品发布', () => {
-  const pkg = JSON.parse(
-    readFileSync(join(process.cwd(), 'package.json'), 'utf-8'),
-  ) as { files?: string[]; scripts?: Record<string, string> };
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf-8')) as {
+    files?: string[];
+    scripts?: Record<string, string>;
+  };
   const files = pkg.files ?? [];
 
   it('package.json 声明了 files 白名单', () => {
@@ -329,7 +340,13 @@ describe('开销对比不随产品发布', () => {
     const leaked = paths.filter((p) => /token-report/i.test(p));
     assert.deepEqual(leaked, [], `发布包里混进了：${leaked.join(', ')}`);
     // 顺带守住另一头：产物里也不该有 docs / specs
-    assert.equal(paths.some((p) => p.startsWith('docs/')), false);
-    assert.equal(paths.some((p) => p.startsWith('specs/')), false);
+    assert.equal(
+      paths.some((p) => p.startsWith('docs/')),
+      false,
+    );
+    assert.equal(
+      paths.some((p) => p.startsWith('specs/')),
+      false,
+    );
   });
 });

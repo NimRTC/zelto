@@ -1,13 +1,12 @@
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { Scheduler } from '../src/core/sched/engine.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { Scheduler } from '../src/core/sched/engine.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-sched-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, 'slices');
@@ -15,8 +14,18 @@ const EVENTS_DIR = join(TEST_DIR, 'events');
 
 const samplePolicy: PolicyConfig = {
   rules: [
-    { id: 'allow-src', match: { path: 'src/**/*.ts', operation: 'write' }, action: 'allow', basis: 'policy.yaml' },
-    { id: 'allow-tests', match: { path: 'tests/**/*.ts', operation: 'write' }, action: 'allow', basis: 'policy.yaml' },
+    {
+      id: 'allow-src',
+      match: { path: 'src/**/*.ts', operation: 'write' },
+      action: 'allow',
+      basis: 'policy.yaml',
+    },
+    {
+      id: 'allow-tests',
+      match: { path: 'tests/**/*.ts', operation: 'write' },
+      action: 'allow',
+      basis: 'policy.yaml',
+    },
   ],
   protected: [],
 };
@@ -149,7 +158,7 @@ describe('Scheduler — buildConstraints', () => {
       trace: { requirements: ['REQ-1'], contracts: ['CT-1'], tests: ['tests/feature.test.ts'] },
     });
     slice.spec.frozenHash = 'abc123';
-    slice.acceptance = { dir: 'tests/acceptance/constraint-test/', frozenHash: null, oracleSrc: null };
+    slice.acceptance = { dir: 'tests/acceptance/constraint-test/', oracleSrc: null };
 
     const bundle = scheduler.buildConstraints(slice);
 
@@ -245,6 +254,10 @@ describe('Scheduler — startRun 清停机分类', () => {
     // 读回来会触发终态自愈（abandoned 不该带停机分类），所以只断言：
     // 账本上没有「续跑」—— 迁移没成，事件就不能有。
     const evts = await events.read('conflict-run');
-    assert.equal(evts.filter((e) => e.type === 'run.resumed').length, 0, '迁移失败时不能留下续跑事件');
+    assert.equal(
+      evts.filter((e) => e.type === 'run.resumed').length,
+      0,
+      '迁移失败时不能留下续跑事件',
+    );
   });
 });

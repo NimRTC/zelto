@@ -1,7 +1,7 @@
 // Tests for Router
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { Router } from '../src/core/route/router.js';
 
 describe('Router', () => {
@@ -97,10 +97,7 @@ describe('Router', () => {
 
   it('throws on dispatch of unknown route', async () => {
     const router = new Router();
-    await assert.rejects(
-      () => router.dispatch('unknown', []),
-      /Unknown command/,
-    );
+    await assert.rejects(() => router.dispatch('unknown', []), /Unknown command/);
   });
 
   it('tracks route count', () => {

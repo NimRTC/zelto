@@ -16,15 +16,14 @@
 // 另外钉住「适配器把 runId 注入 agent 环境」—— 否则第 1 条在真实运行里
 // 永远不会成立（hook 是 agent 的子进程，只能从环境变量拿到它）。
 
-import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-
-import { appendDecisionEvent, buildContext, parseArgs } from '../src/hook/pretool.js';
-import { makeRunId } from '../src/core/sched/run-id.js';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
+import { makeRunId } from '../src/core/sched/run-id.js';
+import { appendDecisionEvent, parseArgs } from '../src/hook/pretool.js';
 
 let ROOT = '';
 
@@ -125,7 +124,10 @@ describe('ADR-130 —— 适配器把 runId 注入 agent 环境', () => {
     await adapter.waitForExit(sessionId);
 
     const out = adapter.getOutput(sessionId);
-    assert.ok(out.includes(`RUN=${runId}`), `agent 环境里应有 ZELTO_RUN_ID=${runId}，实际输出：${out}`);
+    assert.ok(
+      out.includes(`RUN=${runId}`),
+      `agent 环境里应有 ZELTO_RUN_ID=${runId}，实际输出：${out}`,
+    );
   });
 
   it('没给 runId：不注入 ZELTO_RUN_ID（不凭空造一个）', async () => {

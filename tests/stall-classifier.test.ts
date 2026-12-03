@@ -1,6 +1,7 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { classifyStall, isAutoResolvable, isSliceStalled } from '../src/core/stall/classifier.js';
+import type { StallClass } from '../src/core/stall/types.js';
 
 describe('StallClassifier', () => {
   it('classifies permission prompt', () => {
@@ -67,18 +68,28 @@ describe('StallClassifier', () => {
 describe('isSliceStalled', () => {
   it('returns false when stall.class is null', () => {
     const slice = { stall: { class: null, autoResolved: 0, gateRetries: 0 } };
-    assert.equal(isSliceStalled(slice as any), false);
+    assert.equal(isSliceStalled(slice), false);
   });
 
   it('returns true when stall.class is set', () => {
-    const slice = { stall: { class: 'cognitive_stuck', autoResolved: 0, gateRetries: 0 } };
-    assert.equal(isSliceStalled(slice as any), true);
+    const slice = {
+      stall: { class: 'cognitive_stuck' as const, autoResolved: 0, gateRetries: 0 },
+    };
+    assert.equal(isSliceStalled(slice), true);
   });
 
   it('returns true for any stall class', () => {
-    for (const cls of ['permission_prompt', 'environment_failure', 'context_exhaustion', 'budget_exhausted', 'plan_gate', 'gate_retry']) {
+    const classes: StallClass[] = [
+      'permission_prompt',
+      'environment_failure',
+      'context_exhaustion',
+      'budget_exhausted',
+      'plan_gate',
+      'gate_retry',
+    ];
+    for (const cls of classes) {
       const slice = { stall: { class: cls, autoResolved: 0, gateRetries: 0 } };
-      assert.equal(isSliceStalled(slice as any), true);
+      assert.equal(isSliceStalled(slice), true);
     }
   });
 });

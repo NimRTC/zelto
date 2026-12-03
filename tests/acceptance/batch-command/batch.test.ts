@@ -1,10 +1,10 @@
-import { describe, it, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readdir } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, afterEach, before, describe, it } from 'node:test';
 
 const ZELTO_CLI = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(tmpdir(), `zelto-accept-batch-${Date.now()}`);
@@ -47,7 +47,9 @@ async function setupSlice(
 
   const realHash = `sha256:${createHash('sha256').update(specBody).digest('hex')}`;
   const frozenHash = specFrozen
-    ? (overrides.specDrift ? 'sha256:stale-hash-from-another-freeze' : realHash)
+    ? overrides.specDrift
+      ? 'sha256:stale-hash-from-another-freeze'
+      : realHash
     : null;
 
   const slice = {
@@ -59,7 +61,7 @@ async function setupSlice(
       frozenHash,
       frozenAt: specFrozen ? new Date().toISOString() : null,
     },
-    acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+    acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
     baseCommit: null,
     drift: { detected: false, reason: null, at: null },
     trace: overrides.trace ?? {
@@ -125,8 +127,15 @@ gate:
     await setupSlice('batch-ok-b');
 
     const result = zelto('batch', 'batch-ok-a', 'batch-ok-b');
-    assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout} ${result.stderr}`);
-    assert.ok(result.stdout.includes('可以一起开工'), `Expected ready conclusion, got: ${result.stdout}`);
+    assert.equal(
+      result.status,
+      0,
+      `Expected exit 0, got ${result.status}: ${result.stdout} ${result.stderr}`,
+    );
+    assert.ok(
+      result.stdout.includes('可以一起开工'),
+      `Expected ready conclusion, got: ${result.stdout}`,
+    );
   });
 
   it('规格未冻结的切片被判阻断', async () => {
@@ -134,7 +143,10 @@ gate:
 
     const result = zelto('batch', 'batch-unfrozen');
     assert.equal(result.status, 1);
-    assert.ok(result.stdout.includes('不能开工'), `Expected blocked conclusion, got: ${result.stdout}`);
+    assert.ok(
+      result.stdout.includes('不能开工'),
+      `Expected blocked conclusion, got: ${result.stdout}`,
+    );
   });
 
   it('状态不对的切片被判阻断', async () => {
@@ -142,7 +154,10 @@ gate:
 
     const result = zelto('batch', 'batch-draft');
     assert.equal(result.status, 1);
-    assert.ok(result.stdout.includes('不能开工'), `Expected blocked conclusion, got: ${result.stdout}`);
+    assert.ok(
+      result.stdout.includes('不能开工'),
+      `Expected blocked conclusion, got: ${result.stdout}`,
+    );
   });
 
   it('规格漂移的切片被判阻断', async () => {
@@ -161,7 +176,10 @@ gate:
     const result = zelto('batch', 'batch-overlap-a', 'batch-overlap-b');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
     assert.ok(result.stdout.includes('写集重叠'), `Expected overlap report, got: ${result.stdout}`);
-    assert.ok(result.stdout.includes('降级为串行'), `Expected downgrade report, got: ${result.stdout}`);
+    assert.ok(
+      result.stdout.includes('降级为串行'),
+      `Expected downgrade report, got: ${result.stdout}`,
+    );
   });
 
   it('写集重叠时排成两个阶段', async () => {
@@ -172,7 +190,11 @@ gate:
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
 
     const parsed = JSON.parse(result.stdout);
-    assert.equal(parsed.phases.length, 2, `Expected 2 phases, got: ${JSON.stringify(parsed.phases)}`);
+    assert.equal(
+      parsed.phases.length,
+      2,
+      `Expected 2 phases, got: ${JSON.stringify(parsed.phases)}`,
+    );
     assert.equal(parsed.downgrades.length, 1);
     assert.equal(parsed.ready, true);
   });
@@ -184,15 +206,29 @@ gate:
     const result = zelto('batch', 'batch-json-a', 'batch-json-b', '--json');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stderr}`);
 
-    let parsed: any;
+    let parsed: {
+      ready?: boolean;
+      slices?: unknown[];
+      phases?: unknown[];
+      cycle?: unknown;
+      issues?: unknown[];
+      errorCount?: number;
+    };
     try {
-      parsed = JSON.parse(result.stdout);
+      parsed = JSON.parse(result.stdout) as {
+        ready?: boolean;
+        slices?: unknown[];
+        phases?: unknown[];
+        cycle?: unknown;
+        issues?: unknown[];
+        errorCount?: number;
+      };
     } catch {
       assert.fail(`Expected valid JSON, got: ${result.stdout}`);
     }
     assert.equal(parsed.ready, true);
-    assert.equal(parsed.slices.length, 2);
-    assert.equal(parsed.phases.length, 1);
+    assert.equal(parsed.slices?.length, 2);
+    assert.equal(parsed.phases?.length, 1);
     assert.equal(parsed.cycle, null);
     assert.ok(Array.isArray(parsed.issues));
     assert.equal(parsed.errorCount, 0);
@@ -204,10 +240,17 @@ gate:
     const result = zelto('batch', 'batch-json-bad', '--json');
     assert.equal(result.status, 1);
 
-    const parsed = JSON.parse(result.stdout);
+    const parsed = JSON.parse(result.stdout) as {
+      ready?: boolean;
+      errorCount?: number;
+      review?: { issues?: Array<{ code?: string }> };
+    };
     assert.equal(parsed.ready, false);
-    assert.ok(parsed.errorCount > 0);
-    assert.ok(parsed.review.issues.some((i: any) => i.code === 'spec_not_frozen'));
+    assert.ok((parsed.errorCount ?? 0) > 0);
+    assert.ok(
+      (parsed.review?.issues ?? []).some((i) => i.code === 'spec_not_frozen'),
+      '期望报 spec_not_frozen',
+    );
   });
 
   it('规格里的前置关系排进阶段', async () => {
@@ -221,7 +264,11 @@ gate:
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
 
     const parsed = JSON.parse(result.stdout);
-    assert.equal(parsed.phases.length, 2, `Expected 2 phases, got: ${JSON.stringify(parsed.phases)}`);
+    assert.equal(
+      parsed.phases.length,
+      2,
+      `Expected 2 phases, got: ${JSON.stringify(parsed.phases)}`,
+    );
     assert.deepEqual(parsed.phases[0], ['batch-dep-a']);
     assert.deepEqual(parsed.phases[1], ['batch-dep-b']);
   });
@@ -230,7 +277,14 @@ gate:
     await setupSlice('batch-ov-a', { writes: ['src/ov-a.ts'] });
     await setupSlice('batch-ov-b', { writes: ['src/ov-b.ts'] });
 
-    const result = zelto('batch', 'batch-ov-a', 'batch-ov-b', '--depends-on', 'batch-ov-b=batch-ov-a', '--json');
+    const result = zelto(
+      'batch',
+      'batch-ov-a',
+      'batch-ov-b',
+      '--depends-on',
+      'batch-ov-b=batch-ov-a',
+      '--json',
+    );
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
 
     const parsed = JSON.parse(result.stdout);
@@ -259,6 +313,9 @@ gate:
   it('找不到的切片直接报错退出', () => {
     const result = zelto('batch', 'batch-does-not-exist');
     assert.equal(result.status, 1);
-    assert.ok(result.stderr.includes('not found'), `Expected not-found error, got: ${result.stderr}`);
+    assert.ok(
+      result.stderr.includes('not found'),
+      `Expected not-found error, got: ${result.stderr}`,
+    );
   });
 });

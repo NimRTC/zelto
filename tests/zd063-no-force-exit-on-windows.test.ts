@@ -1,4 +1,5 @@
 ﻿// ZD-063：测试进程不许硬退（Windows + Node>=23 的 libuv 断言崩溃）
+
 //
 // ── 平台边界（2026-12-01 补）────────────────────────────────────────
 //
@@ -66,13 +67,13 @@
 //   3. 兜底在位：传了 `--test-timeout`，挂住的用例会报**超时**
 //      而不是让整个进程吊死。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 // 测试跑在 `dist-test/tests/` 下，仓库根要往上数两级。
 // （`import.meta.dirname` 在这里指向 `dist-test/tests`，不是仓库根。）
@@ -187,7 +188,7 @@ describe('ZD-063：测试进程不许硬退', () => {
   // 记录「1 次与 2 次的差别」这件事本身 —— 如果哪天 1 次也崩了，
   // 说明 Node 那边又变了，得重新查。
   it('对照组：1 次 fetch 不崩', async () => {
-    const server = createServer((req, res) => {
+    const server = createServer((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{}');
     });

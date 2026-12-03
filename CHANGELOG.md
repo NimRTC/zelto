@@ -566,6 +566,45 @@
   because the preparation phase has to build the worktree and sync
   submodules.
 
+- **验收摘要不再用可伪造的量**（ADR-156）。
+  大文件（>10MB）的验收摘要原本记 `weak:<size>:<mtime>` ——
+  守的是**元数据**不是内容：
+  - **可伪造**：`touch -r` 保持 mtime 不变 + 等长内容替换 → 摘要**逐字不变**
+    → 冻结校验形同虚设；
+  - **假漂移**：checkout / 复制 / 归档解包都改 mtime → 内容没动但摘要变了。
+
+  修法：取消弱摘要，所有文件一律算**内容哈希**；大文件用**分块读取**
+  （1MB 一块）避免一次性读进内存。分块哈希与整文件哈希算出的 sha256
+  **完全相同** —— 已有切片**不需要重新冻结**，也不会产生漂移。
+- **在仓库子目录里跑 CLI 不再报假漂移**（ADR-156）。
+  `computeBoundaryHash` 的 `repoRoot` 默认取 `process.cwd()`，
+  而 `acceptance.dir` 是**相对仓库根**的路径 —— 在子目录里解析不到 →
+  摘要变空 → 与冻结值不符。而门禁用 `ctx.repoRoot`（对的），
+  于是**门禁不报、drift 报**，两个出口结论相反（C3）。
+  修法：新增 `core/project/repo-root.ts` 的 `resolveRepoRoot()`（向上找含
+  `.git` 的祖先目录），所有调用点改用它。
+  > CLI 的 cwd 是**人的习惯**，不是契约 —— 把「人必须在哪个目录敲命令」
+  > 变成正确性前提，是把易用性换成一条隐形规则。
+- **`acceptance.frozenHash` 死字段已删除**（ADR-156）。
+  该字段**全仓库无任何读取者** —— 留着它「看起来像个有意义的契约」，
+  读 schema 的人会以为验收内容有第二道防线。两个 schema、
+  `SliceAcceptance` 类型与全部夹具一并清理；读时忽略残留字段。
+- **`spec.boundaryHash` 的 schema 描述与实现对齐**（ADR-156）——
+  补上 ADR-153 之后纳入的 `acceptance.dir` 内容摘要。
+- **端到端用例不再依赖运行环境**（ADR-156）。
+  `tests/web-dialable-addresses.test.ts` 硬性要求 CLI 输出「手机上打开」，
+  但容器里只有 `169.254.x` 链路本地地址（按设计被排除）→
+  CLI 行为**正确**，测试却无条件失败。现在无可对外网卡时 skip 并说明原因。
+- **lint 扫描范围补到 `src/ tests/ scripts/`**（ADR-156）。
+  原本 `biome check src/` —— `tests/` 与 `scripts/` **不在扫描范围**，
+  而 CI 跑的就是 `pnpm lint`。于是「改了断言却忘了改 import」这类
+  **静默失效**没人拦：断言其实没生效，但 CI 全绿。
+  实测存量约 1100 处，其中 `noUnusedImports`（71）与 `noUnusedVariables`（37）
+  是真正的 bug 面。
+  `noNonNullAssertion` 按语境处置：生产代码**要禁**，测试断言里是**惯用法**
+  —— 用 `overrides` 分目录关，不全局关。
+  JSON 格式化口径对齐（`expand: "always"`），与登记表的生成器一致。
+
 ### Infrastructure
 - **CI now runs on two platforms.** Linux (`ubuntu-latest`) runs the full
   `pnpm test` and is the main gate; Windows (`windows-latest`, Node 22,

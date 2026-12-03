@@ -10,16 +10,19 @@
 //    `result` 字段（问答回路依赖这段文本）；解析不出 JSON 时退回原始
 //    stdout 文本 —— 输出不丢。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm } from 'node:fs/promises';
 import { writeFileSync as writeFileSyncSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { extractClaudeJson, extractClaudeResult, parseClaudeUsage } from '../src/adapters/usage-parse.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { ClaudeAgentAdapter } from '../src/adapters/claude-agent/index.js';
 import { ClaudeAgentSdkAdapter } from '../src/adapters/claude-agent-sdk/index.js';
+import {
+  extractClaudeJson,
+  extractClaudeResult,
+  parseClaudeUsage,
+} from '../src/adapters/usage-parse.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr035-test-${Date.now()}`);
 

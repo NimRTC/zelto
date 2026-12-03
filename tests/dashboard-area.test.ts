@@ -5,14 +5,13 @@
 //
 // 口径与 dashboard-cost.ts 保持同源：同一份 costMap，聚合方式不同但取数一致。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-import { collectCosts } from '../src/cli/commands/dashboard-cost.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { aggregateByArea, type SliceData } from '../src/cli/commands/dashboard.js';
+import { collectCosts } from '../src/cli/commands/dashboard-cost.js';
 
 let workdir: string;
 let cwd: string;
@@ -31,7 +30,7 @@ function writeEvents(sliceId: string, events: Array<Record<string, unknown>>): v
       payload: e.payload ?? {},
     }),
   );
-  writeFileSync(join(dir, 'events.jsonl'), lines.join('\n') + '\n', 'utf-8');
+  writeFileSync(join(dir, 'events.jsonl'), `${lines.join('\n')}\n`, 'utf-8');
 }
 
 function slice(id: string, area: string): SliceData {
@@ -67,13 +66,22 @@ afterEach(() => {
 describe('按代码区域聚合', () => {
   it('同一区域的多片合到一起', () => {
     writeEvents('gate-a', [
-      { type: 'budget.spent', payload: { amount: 0.3, source: 'agent', inputTokens: 1000, outputTokens: 100 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.3, source: 'agent', inputTokens: 1000, outputTokens: 100 },
+      },
     ]);
     writeEvents('gate-b', [
-      { type: 'budget.spent', payload: { amount: 0.2, source: 'agent', inputTokens: 500, outputTokens: 50 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.2, source: 'agent', inputTokens: 500, outputTokens: 50 },
+      },
     ]);
 
-    const areas = aggregateByArea([slice('gate-a', 'core-gate'), slice('gate-b', 'core-gate')], collectCosts());
+    const areas = aggregateByArea(
+      [slice('gate-a', 'core-gate'), slice('gate-b', 'core-gate')],
+      collectCosts(),
+    );
     assert.equal(areas.length, 1);
     assert.equal(areas[0].key, 'core-gate');
     assert.equal(areas[0].slices, 2);
@@ -84,10 +92,16 @@ describe('按代码区域聚合', () => {
 
   it('按 token 从多到少排 —— 先看到最烧的模块', () => {
     writeEvents('cheap-slice', [
-      { type: 'budget.spent', payload: { amount: 0.01, source: 'agent', inputTokens: 10, outputTokens: 1 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.01, source: 'agent', inputTokens: 10, outputTokens: 1 },
+      },
     ]);
     writeEvents('heavy-slice', [
-      { type: 'budget.spent', payload: { amount: 0.9, source: 'agent', inputTokens: 9000, outputTokens: 900 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.9, source: 'agent', inputTokens: 9000, outputTokens: 900 },
+      },
     ]);
 
     const areas = aggregateByArea(
@@ -101,7 +115,10 @@ describe('按代码区域聚合', () => {
 
   it('没测到用量的切片计入片数，但不计入花费', () => {
     writeEvents('measured', [
-      { type: 'budget.spent', payload: { amount: 0.4, source: 'agent', inputTokens: 200, outputTokens: 20 } },
+      {
+        type: 'budget.spent',
+        payload: { amount: 0.4, source: 'agent', inputTokens: 200, outputTokens: 20 },
+      },
     ]);
     writeEvents('unmeasured', [{ type: 'run.started', payload: {} }]);
 

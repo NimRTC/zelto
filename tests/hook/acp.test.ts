@@ -7,17 +7,17 @@
 //   2. **不认识 ≠ 放行** —— 未知的工具类别且判不出写入目标 → 拒绝；
 //   3. **判定只在 `src/hook/`** —— 归一化与渲染是纯函数，不碰 I/O、不碰网络。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import {
+  type AcpPermissionOption,
   extractAcpChangedPaths,
   judgeAcpPermission,
   normalizeAcpToolCall,
   renderAcpPermission,
   selectAllowOnceOption,
   selectRejectOption,
-  type AcpPermissionOption,
 } from '../../src/hook/acp.js';
 import type { PreToolContext, PreToolVerdict } from '../../src/hook/pretool.js';
 
@@ -170,8 +170,8 @@ describe('ACP 归一化 —— title 兜底（实测 cursor-agent 把路径放�
       'src/old.ts',
     );
     assert.equal(
-      normalizeAcpToolCall({ kind: 'move', rawInput: {}, title: 'Move `a.ts`' })
-        .tool_input.file_path,
+      normalizeAcpToolCall({ kind: 'move', rawInput: {}, title: 'Move `a.ts`' }).tool_input
+        .file_path,
       'a.ts',
     );
   });
@@ -215,7 +215,10 @@ describe('ACP 归一化 —— title 兜底（实测 cursor-agent 把路径放�
   });
 
   it('title 缺失或空 → undefined（不炸）', () => {
-    assert.equal(normalizeAcpToolCall({ kind: 'edit', rawInput: {} }).tool_input.file_path, undefined);
+    assert.equal(
+      normalizeAcpToolCall({ kind: 'edit', rawInput: {} }).tool_input.file_path,
+      undefined,
+    );
     assert.equal(
       normalizeAcpToolCall({ kind: 'edit', rawInput: {}, title: '   ' }).tool_input.file_path,
       undefined,
@@ -223,19 +226,13 @@ describe('ACP 归一化 —— title 兜底（实测 cursor-agent 把路径放�
   });
 
   it('title 里的路径照样受写集判定约束（不是开后门）', () => {
-    const v = judgeAcpPermission(
-      { kind: 'edit', rawInput: {}, title: 'Edit `other/x.txt`' },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'edit', rawInput: {}, title: 'Edit `other/x.txt`' }, CTX);
     assert.equal(v.decision, 'deny', 'title 提取的路径同样要过写集');
     assert.equal(v.path, 'other/x.txt');
   });
 
   it('title 里的路径在写集内 → 放行', () => {
-    const v = judgeAcpPermission(
-      { kind: 'edit', rawInput: {}, title: 'Edit `src/a.ts`' },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'edit', rawInput: {}, title: 'Edit `src/a.ts`' }, CTX);
     assert.equal(v.decision, 'allow');
   });
 });
@@ -311,10 +308,7 @@ describe('ACP 归一化 —— Shell 命令在 title 里（实测 cursor-agent�
   });
 
   it('命令里的写目标照样能被静态分析判出', () => {
-    const v = judgeAcpPermission(
-      { kind: 'execute', rawInput: {}, title: '`rm -rf out`' },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'execute', rawInput: {}, title: '`rm -rf out`' }, CTX);
     // 写集是 src/**，out/ 在外面 → 拒绝。
     assert.equal(v.decision, 'deny');
   });
@@ -340,18 +334,12 @@ describe('ACP 归一化 —— Shell 命令在 title 里（实测 cursor-agent�
 
 describe('ACP 判定 —— 归一化只做翻译，判定内核一字不改', () => {
   it('写集内的写入 → 放行', () => {
-    const v = judgeAcpPermission(
-      { kind: 'edit', rawInput: { path: '/repo/wt/src/a.ts' } },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'edit', rawInput: { path: '/repo/wt/src/a.ts' } }, CTX);
     assert.equal(v.decision, 'allow');
   });
 
   it('写集外的写入 → 拒绝（理由取自判定内核）', () => {
-    const v = judgeAcpPermission(
-      { kind: 'edit', rawInput: { path: '/repo/wt/other/x.txt' } },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'edit', rawInput: { path: '/repo/wt/other/x.txt' } }, CTX);
     assert.equal(v.decision, 'deny');
     assert.equal(v.basis, 'slice:s1#writes');
   });
@@ -365,10 +353,7 @@ describe('ACP 判定 —— 归一化只做翻译，判定内核一字不改', (
   });
 
   it('逃出 worktree → 拒绝', () => {
-    const v = judgeAcpPermission(
-      { kind: 'edit', rawInput: { path: '/etc/passwd' } },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'edit', rawInput: { path: '/etc/passwd' } }, CTX);
     assert.equal(v.decision, 'deny');
   });
 
@@ -392,10 +377,7 @@ describe('ACP 判定 —— 归一化只做翻译，判定内核一字不改', (
   });
 
   it('未知类别但能找出路径 → 按写集判（不是直接拒）', () => {
-    const v = judgeAcpPermission(
-      { kind: 'other', rawInput: { path: '/repo/wt/src/a.ts' } },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'other', rawInput: { path: '/repo/wt/src/a.ts' } }, CTX);
     assert.equal(v.decision, 'allow');
   });
 
@@ -421,17 +403,14 @@ describe('ACP 判定 —— 只读命令不该被拦（实测发现：不然 age
 
   it('只读命令 → 放行', () => {
     for (const cmd of ['ls -la', 'cat src/a.ts', 'git status', 'npm test']) {
-      const v = judgeAcpPermission({ kind: 'execute', rawInput: {}, title: '`' + cmd + '`' }, CTX);
+      const v = judgeAcpPermission({ kind: 'execute', rawInput: {}, title: `\`${cmd}\`` }, CTX);
       assert.equal(v.decision, 'allow', `只读命令不该被拦：${cmd}`);
       assert.equal(v.basis, 'acp:no-write-target');
     }
   });
 
   it('有写目标的命令 → 照常按写集判', () => {
-    const v = judgeAcpPermission(
-      { kind: 'execute', rawInput: {}, title: '`rm -rf out`' },
-      CTX,
-    );
+    const v = judgeAcpPermission({ kind: 'execute', rawInput: {}, title: '`rm -rf out`' }, CTX);
     assert.equal(v.decision, 'deny');
     assert.equal(v.basis, 'slice:s1#writes');
   });
@@ -465,19 +444,13 @@ describe('ACP 输出渲染 —— 永不发 allow_always（ADR-133 决策四硬�
   it('放行时选 allow_once', () => {
     const out = renderAcpPermission(ALLOW, OPTIONS);
     assert.equal(out.outcome.outcome, 'selected');
-    assert.equal(
-      out.outcome.outcome === 'selected' ? out.outcome.optionId : null,
-      'allow-once',
-    );
+    assert.equal(out.outcome.outcome === 'selected' ? out.outcome.optionId : null, 'allow-once');
   });
 
   it('拒绝时选 reject_once', () => {
     const out = renderAcpPermission(DENY, OPTIONS);
     assert.equal(out.outcome.outcome, 'selected');
-    assert.equal(
-      out.outcome.outcome === 'selected' ? out.outcome.optionId : null,
-      'reject-once',
-    );
+    assert.equal(out.outcome.outcome === 'selected' ? out.outcome.optionId : null, 'reject-once');
   });
 
   it('**任何情况下**都不会选中 allow_always', () => {
@@ -494,10 +467,7 @@ describe('ACP 输出渲染 —— 永不发 allow_always（ADR-133 决策四硬�
     );
 
     const denyOut = renderAcpPermission(DENY, onlyAlways);
-    assert.notEqual(
-      denyOut.outcome.outcome === 'selected' ? denyOut.outcome.optionId : null,
-      'a',
-    );
+    assert.notEqual(denyOut.outcome.outcome === 'selected' ? denyOut.outcome.optionId : null, 'a');
   });
 
   it('没有 allow_once 选项时 → 不放行（fail closed）', () => {
@@ -528,18 +498,12 @@ describe('ACP 输出渲染 —— 永不发 allow_always（ADR-133 决策四硬�
 describe('ACP 选项挑选', () => {
   it('selectAllowOnceOption 只认 allow_once', () => {
     assert.equal(selectAllowOnceOption(OPTIONS), 'allow-once');
-    assert.equal(
-      selectAllowOnceOption([{ optionId: 'x', kind: 'allow_always' }]),
-      null,
-    );
+    assert.equal(selectAllowOnceOption([{ optionId: 'x', kind: 'allow_always' }]), null);
   });
 
   it('selectRejectOption 优先 reject_once，退而 reject_always', () => {
     assert.equal(selectRejectOption(OPTIONS), 'reject-once');
-    assert.equal(
-      selectRejectOption([{ optionId: 'x', kind: 'reject_always' }]),
-      'x',
-    );
+    assert.equal(selectRejectOption([{ optionId: 'x', kind: 'reject_always' }]), 'x');
   });
 
   it('reject_always 是允许的 —— 拒绝只会收紧，不会放宽', () => {
@@ -609,7 +573,12 @@ describe('ACP 三态路径提取（ADR-135 —— 读不全的改动集必须表
   it('move → 源与目标都算写目标；源在写集外 → 拒绝', () => {
     const paths = extractAcpChangedPaths({
       kind: 'edit',
-      content: [{ type: 'diff', changes: [{ operation: 'move', oldPath: 'other/source.ts', path: 'src/b.ts' }] }],
+      content: [
+        {
+          type: 'diff',
+          changes: [{ operation: 'move', oldPath: 'other/source.ts', path: 'src/b.ts' }],
+        },
+      ],
     });
     assert.deepEqual(paths, ['other/source.ts', 'src/b.ts']);
 
@@ -617,7 +586,12 @@ describe('ACP 三态路径提取（ADR-135 —— 读不全的改动集必须表
       {
         kind: 'edit',
         rawInput: {},
-        content: [{ type: 'diff', changes: [{ operation: 'move', oldPath: 'other/source.ts', path: 'src/b.ts' }] }],
+        content: [
+          {
+            type: 'diff',
+            changes: [{ operation: 'move', oldPath: 'other/source.ts', path: 'src/b.ts' }],
+          },
+        ],
       },
       CTX,
     );
@@ -627,7 +601,12 @@ describe('ACP 三态路径提取（ADR-135 —— 读不全的改动集必须表
   it('copy → 只有目标算写目标；源在写集外但目标在写集内 → 放行', () => {
     const paths = extractAcpChangedPaths({
       kind: 'edit',
-      content: [{ type: 'diff', changes: [{ operation: 'copy', oldPath: 'other/source.ts', path: 'src/b.ts' }] }],
+      content: [
+        {
+          type: 'diff',
+          changes: [{ operation: 'copy', oldPath: 'other/source.ts', path: 'src/b.ts' }],
+        },
+      ],
     });
     assert.deepEqual(paths, ['src/b.ts']);
 
@@ -635,7 +614,12 @@ describe('ACP 三态路径提取（ADR-135 —— 读不全的改动集必须表
       {
         kind: 'edit',
         rawInput: {},
-        content: [{ type: 'diff', changes: [{ operation: 'copy', oldPath: 'other/source.ts', path: 'src/b.ts' }] }],
+        content: [
+          {
+            type: 'diff',
+            changes: [{ operation: 'copy', oldPath: 'other/source.ts', path: 'src/b.ts' }],
+          },
+        ],
       },
       CTX,
     );
@@ -643,7 +627,10 @@ describe('ACP 三态路径提取（ADR-135 —— 读不全的改动集必须表
   });
 
   it('路径数 > 256 → unknown', () => {
-    const content = Array.from({ length: 257 }, (_, i) => ({ type: 'diff', path: `src/file${i}.ts` }));
+    const content = Array.from({ length: 257 }, (_, i) => ({
+      type: 'diff',
+      path: `src/file${i}.ts`,
+    }));
     assert.equal(extractAcpChangedPaths({ kind: 'edit', content }), 'unknown');
   });
 
@@ -666,12 +653,18 @@ describe('ACP 三态路径提取（ADR-135 —— 读不全的改动集必须表
 
 describe('ACP 路径形状判据（ADR-136 —— 形状非法的值必须上报为 unknown）', () => {
   it('rawInput 的 path 是 URL scheme → unknown，不是 []', () => {
-    const paths = extractAcpChangedPaths({ kind: 'edit', rawInput: { path: 'file:///etc/passwd' } });
+    const paths = extractAcpChangedPaths({
+      kind: 'edit',
+      rawInput: { path: 'file:///etc/passwd' },
+    });
     assert.equal(paths, 'unknown', '形状非法的值不能被静默忽略成「没有写目标」');
   });
 
   it('rawInput 的 path 以 ~ 开头 → unknown', () => {
-    const paths = extractAcpChangedPaths({ kind: 'edit', rawInput: { path: '~/../../etc/passwd' } });
+    const paths = extractAcpChangedPaths({
+      kind: 'edit',
+      rawInput: { path: '~/../../etc/passwd' },
+    });
     assert.equal(paths, 'unknown');
   });
 

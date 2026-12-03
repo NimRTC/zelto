@@ -1,11 +1,11 @@
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { describe, it } from 'node:test';
 import {
-  GlossaryStore,
   checkGlossaryUsage,
+  GlossaryStore,
   parseGlossary,
   renderGlossary,
 } from '../../../src/core/glossary/index.js';
@@ -35,7 +35,9 @@ describe('parseGlossary', () => {
   });
 
   it('skips entries without a term', () => {
-    const g = parseGlossary(JSON.stringify({ version: 1, terms: [{ meaning: 'x' }, { term: 'ok' }] }));
+    const g = parseGlossary(
+      JSON.stringify({ version: 1, terms: [{ meaning: 'x' }, { term: 'ok' }] }),
+    );
     assert.equal(g.terms.length, 1);
     assert.equal(g.terms[0].term, 'ok');
   });
@@ -45,7 +47,10 @@ describe('renderGlossary', () => {
   it('round-trips through parse', () => {
     const parsed = parseGlossary(renderGlossary(GLOSSARY));
     assert.equal(parsed.terms.length, 2);
-    assert.deepEqual(parsed.terms.map((t) => t.term), ['slice', 'worktree']);
+    assert.deepEqual(
+      parsed.terms.map((t) => t.term),
+      ['slice', 'worktree'],
+    );
   });
 });
 
@@ -97,7 +102,12 @@ describe('checkGlossaryUsage', () => {
   });
 
   it('handles an empty glossary', () => {
-    const report = checkGlossaryUsage('some text', { version: 1, updatedAt: '', updatedBy: '', terms: [] });
+    const report = checkGlossaryUsage('some text', {
+      version: 1,
+      updatedAt: '',
+      updatedBy: '',
+      terms: [],
+    });
     assert.equal(report.totalTerms, 0);
     assert.deepEqual(report.usedTerms, []);
   });
@@ -119,7 +129,10 @@ describe('GlossaryStore', () => {
     const dir = await mkdtemp(join(tmpdir(), 'zelto-glossary-'));
     try {
       const store = new GlossaryStore(dir);
-      await store.upsert({ term: 'slice', meaning: '切片', aliases: [], controlled: true }, 'human');
+      await store.upsert(
+        { term: 'slice', meaning: '切片', aliases: [], controlled: true },
+        'human',
+      );
       const read = await store.read();
       assert.ok(read);
       assert.equal(read!.terms.length, 1);
@@ -133,8 +146,14 @@ describe('GlossaryStore', () => {
     const dir = await mkdtemp(join(tmpdir(), 'zelto-glossary-'));
     try {
       const store = new GlossaryStore(dir);
-      await store.upsert({ term: 'slice', meaning: '切片', aliases: [], controlled: true }, 'human');
-      await store.upsert({ term: 'slice', meaning: '新的意思', aliases: [], controlled: true }, 'human');
+      await store.upsert(
+        { term: 'slice', meaning: '切片', aliases: [], controlled: true },
+        'human',
+      );
+      await store.upsert(
+        { term: 'slice', meaning: '新的意思', aliases: [], controlled: true },
+        'human',
+      );
       const read = await store.read();
       assert.equal(read!.terms.length, 1);
       assert.equal(read!.terms[0].meaning, '新的意思');
@@ -147,8 +166,14 @@ describe('GlossaryStore', () => {
     const dir = await mkdtemp(join(tmpdir(), 'zelto-glossary-'));
     try {
       const store = new GlossaryStore(dir);
-      await store.upsert({ term: 'slice', meaning: '切片', aliases: [], controlled: true }, 'human');
-      await store.upsert({ term: 'worktree', meaning: '目录', aliases: [], controlled: false }, 'human');
+      await store.upsert(
+        { term: 'slice', meaning: '切片', aliases: [], controlled: true },
+        'human',
+      );
+      await store.upsert(
+        { term: 'worktree', meaning: '目录', aliases: [], controlled: false },
+        'human',
+      );
       const after = await store.remove('slice', 'human');
       assert.ok(after);
       assert.equal(after.terms.length, 1);
@@ -162,7 +187,10 @@ describe('GlossaryStore', () => {
     const dir = await mkdtemp(join(tmpdir(), 'zelto-glossary-'));
     try {
       const store = new GlossaryStore(dir);
-      await store.upsert({ term: 'slice', meaning: '切片', aliases: [], controlled: true }, 'human');
+      await store.upsert(
+        { term: 'slice', meaning: '切片', aliases: [], controlled: true },
+        'human',
+      );
       const { readFile } = await import('node:fs/promises');
       const raw = JSON.parse(await readFile(store.path, 'utf-8'));
       assert.equal(raw.terms[0].term, 'slice');

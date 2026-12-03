@@ -17,11 +17,11 @@
 // **意见是强制的** —— 服务端强制，不只靠前端弹窗：
 // 不给意见就让人重跑 = 人自己也不清楚要改什么，重跑必然白跑。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { WebServer } from '../src/adapters/web/server.js';
 
@@ -137,15 +137,15 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
       body: { comment: '边界条件漏了一种情况' },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     // 片回到 frozen —— 规格不动，重跑即可
-    assert.equal(readSlice('rev-1')['state'], 'frozen');
+    assert.equal(readSlice('rev-1').state, 'frozen');
 
     // 签字请求记下了意见
     const sign = readSign('sr-rev');
-    assert.equal(sign['status'], 'revised');
-    assert.equal(sign['comment'], '边界条件漏了一种情况');
+    assert.equal(sign.status, 'revised');
+    assert.equal(sign.comment, '边界条件漏了一种情况');
   });
 
   it('退回重跑：意见必须给（不给就拒）', async () => {
@@ -155,7 +155,7 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
     const res = await req('POST', '/api/sign-requests/sr-rev-2/revise', { body: {} });
     assert.equal(res.status, 409, `不给意见必须被拒，实际 ${res.status}`);
     // 片的状态没被改
-    assert.equal(readSlice('rev-2')['state'], 'completed');
+    assert.equal(readSlice('rev-2').state, 'completed');
   });
 
   it('退回重跑：空白意见也算没给', async () => {
@@ -166,7 +166,7 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
       body: { comment: '   ' },
     });
     assert.equal(res.status, 409);
-    assert.equal(readSlice('rev-3')['state'], 'completed');
+    assert.equal(readSlice('rev-3').state, 'completed');
   });
 
   // ── 退回上游 ──────────────────────────────────────────────────────────
@@ -179,14 +179,14 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
       body: { comment: '方向不对 —— 需求理解错了' },
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.equal(res.body['ok'], true);
+    assert.equal(res.body.ok, true);
 
     // 片回到 draft —— 规格要改，得重新走门禁① + 冻结
-    assert.equal(readSlice('ret-1')['state'], 'draft');
+    assert.equal(readSlice('ret-1').state, 'draft');
 
     const sign = readSign('sr-ret');
-    assert.equal(sign['status'], 'returned');
-    assert.equal(sign['comment'], '方向不对 —— 需求理解错了');
+    assert.equal(sign.status, 'returned');
+    assert.equal(sign.comment, '方向不对 —— 需求理解错了');
   });
 
   it('退回上游：意见必须给（不给就拒）', async () => {
@@ -195,7 +195,7 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
 
     const res = await req('POST', '/api/sign-requests/sr-ret-2/return', { body: {} });
     assert.equal(res.status, 409);
-    assert.equal(readSlice('ret-2')['state'], 'completed');
+    assert.equal(readSlice('ret-2').state, 'completed');
   });
 
   // ── 已批准的签字被退回时，批准要作废 ──────────────────────────────────
@@ -221,8 +221,8 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     // 批准被撤销这件事必须**告诉人** —— 不然他会以为还签着
-    assert.equal(res.body['revokedApproval'], true);
-    assert.equal(readSlice('rev-4')['state'], 'frozen');
+    assert.equal(res.body.revokedApproval, true);
+    assert.equal(readSlice('rev-4').state, 'frozen');
   });
 
   // ── 事件流（C4）───────────────────────────────────────────────────────
@@ -236,20 +236,17 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
     });
 
     const events = readEvents('rev-5');
-    const revised = events.find((e) => e['type'] === 'sign.revised');
+    const revised = events.find((e) => e.type === 'sign.revised');
     assert.ok(revised, '必须有 sign.revised 事件');
-    const payload = revised['payload'] as Record<string, unknown>;
-    assert.equal(payload['comment'], '留个记录');
-    assert.equal(payload['via'], 'web');
+    const payload = revised.payload as Record<string, unknown>;
+    assert.equal(payload.comment, '留个记录');
+    assert.equal(payload.via, 'web');
   });
 
   // ── 安全防线 ──────────────────────────────────────────────────────────
 
   it('退回端点同样过三道防线（缺 token 被拒）', async () => {
-    for (const path of [
-      '/api/sign-requests/sr-rev/revise',
-      '/api/sign-requests/sr-rev/return',
-    ]) {
+    for (const path of ['/api/sign-requests/sr-rev/revise', '/api/sign-requests/sr-rev/return']) {
       const res = await fetch(`${baseUrl}${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -260,10 +257,7 @@ describe('驾驶舱的退回动作（ADR-094 §5.1）', () => {
   });
 
   it('退回端点只认 POST（GET 拿 405）', async () => {
-    for (const path of [
-      '/api/sign-requests/sr-rev/revise',
-      '/api/sign-requests/sr-rev/return',
-    ]) {
+    for (const path of ['/api/sign-requests/sr-rev/revise', '/api/sign-requests/sr-rev/return']) {
       const res = await req('GET', path);
       assert.equal(res.status, 405, `${path} 应当只认 POST，实际 ${res.status}`);
     }

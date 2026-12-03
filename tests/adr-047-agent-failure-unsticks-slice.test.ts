@@ -13,16 +13,15 @@
 // 修法不需要新增状态 —— 状态机本来就支持 `running --RUN_FINISH--> frozen`
 // （`src/core/slice/state.ts`），与 ADR-037 的越界回退是同一条退路。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import { Scheduler } from '../src/core/sched/engine.js';
-import { SliceStore } from '../src/core/slice/store.js';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import { EventStream } from '../src/core/events/stream.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
+import { Scheduler } from '../src/core/sched/engine.js';
+import { SliceStore } from '../src/core/slice/store.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr047-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -86,7 +85,7 @@ describe('ADR-047 · resume 把 running 迁回 frozen', () => {
     const evts = await events.read('resume-event');
     const changed = evts.find((e) => e.type === 'slice.state.changed');
     assert.ok(changed, '应当留下 slice.state.changed 事件');
-    assert.equal((changed?.payload as Record<string, unknown>).to, 'frozen');
+    assert.equal((changed.payload as Record<string, unknown>).to, 'frozen');
   });
 
   it('resume 不把已经 frozen 的切片弄坏', async () => {

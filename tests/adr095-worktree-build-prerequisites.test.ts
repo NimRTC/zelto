@@ -31,18 +31,14 @@
 //   8. 配置解析：`worktree.prepare.commands` 能被读出来（含 timeoutSec）
 //   9. 没配 `worktree.prepare` → 不跑任何命令（不产生行为变化）
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
-
-import {
-  WorktreeManager,
-  missingSubmoduleCommitMessage,
-} from '../src/core/worktree/manager.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { parseConfigYaml } from '../src/core/config/loader.js';
+import { missingSubmoduleCommitMessage, WorktreeManager } from '../src/core/worktree/manager.js';
 
 /** 造一个带初始提交的临时仓库。 */
 function makeRepo(): string {
@@ -129,15 +125,11 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
     mkdirSync(wt, { recursive: true });
 
     manager.prepareArtifacts(wt, [
-      { run: 'node -e "require(\'fs\').writeFileSync(\'cwd.txt\', process.cwd())"' },
+      { run: "node -e \"require('fs').writeFileSync('cwd.txt', process.cwd())\"" },
     ]);
 
     const written = readFileSync(join(wt, 'cwd.txt'), 'utf-8');
-    assert.equal(
-      pathNormalize(written),
-      pathNormalize(wt),
-      '准备命令必须在 worktree 目录里跑',
-    );
+    assert.equal(pathNormalize(written), pathNormalize(wt), '准备命令必须在 worktree 目录里跑');
   });
 
   it('产物是**重新生成**的，不是从主仓拷来的', () => {
@@ -148,7 +140,7 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
     writeFileSync(join(repo, 'generated.txt'), 'OLD');
 
     manager.prepareArtifacts(wt, [
-      { run: 'node -e "require(\'fs\').writeFileSync(\'generated.txt\', \'FRESH\')"' },
+      { run: "node -e \"require('fs').writeFileSync('generated.txt', 'FRESH')\"" },
     ]);
 
     assert.equal(
@@ -156,11 +148,7 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
       'FRESH',
       'worktree 里的产物应该是脚本重新生成的，不是主仓那份',
     );
-    assert.equal(
-      readFileSync(join(repo, 'generated.txt'), 'utf-8'),
-      'OLD',
-      '主仓那份不该被动',
-    );
+    assert.equal(readFileSync(join(repo, 'generated.txt'), 'utf-8'), 'OLD', '主仓那份不该被动');
   });
 
   it('失败 → 抛错，且**不放行**（agent 不开跑）', () => {
@@ -168,10 +156,7 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
     mkdirSync(wt, { recursive: true });
 
     assert.throws(
-      () =>
-        manager.prepareArtifacts(wt, [
-          { run: 'node -e "process.exit(3)"' },
-        ]),
+      () => manager.prepareArtifacts(wt, [{ run: 'node -e "process.exit(3)"' }]),
       (err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
         // 必须说清「agent 没有开跑」—— 否则人会去查 agent 的代码。
@@ -191,7 +176,7 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
     assert.throws(() =>
       manager.prepareArtifacts(wt, [
         { run: 'node -e "process.exit(1)"' },
-        { run: 'node -e "require(\'fs\').writeFileSync(\'second.txt\', \'x\')"' },
+        { run: "node -e \"require('fs').writeFileSync('second.txt', 'x')\"" },
       ]),
     );
 
@@ -209,9 +194,7 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
     const started = Date.now();
     // 一条会睡很久的命令；timeoutSec 给 1 秒。
     assert.throws(() =>
-      manager.prepareArtifacts(wt, [
-        { run: 'node -e "setTimeout(()=>{}, 60000)"', timeoutSec: 1 },
-      ]),
+      manager.prepareArtifacts(wt, [{ run: 'node -e "setTimeout(()=>{}, 60000)"', timeoutSec: 1 }]),
     );
 
     const elapsed = Date.now() - started;
@@ -230,8 +213,8 @@ describe('ADR-095 · 生成物清单（worktree.prepare）', () => {
     mkdirSync(wt, { recursive: true });
 
     const result = manager.prepareArtifacts(wt, [
-      { run: 'node -e "require(\'fs\').writeFileSync(\'a.txt\',\'a\')"' },
-      { run: 'node -e "require(\'fs\').writeFileSync(\'b.txt\',\'b\')"' },
+      { run: "node -e \"require('fs').writeFileSync('a.txt','a')\"" },
+      { run: "node -e \"require('fs').writeFileSync('b.txt','b')\"" },
     ]);
 
     assert.equal(result.ran.length, 2);

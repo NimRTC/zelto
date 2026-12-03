@@ -2,20 +2,18 @@
 // Tests the complete "create → freeze → check → run(dry-run) → events → summary" flow
 // Uses echo as mock agent; run phase is tested but gate/sign may vary by platform
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 const BASE_DIR = join(tmpdir(), `zelto-e2e-full-cycle-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
-function zelto(
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; code: number }> {
+function zelto(...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [CLI_SCRIPT, ...args], {
       cwd: BASE_DIR,
@@ -29,9 +27,7 @@ function zelto(
     child.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString();
     });
-    child.on('close', (code) =>
-      resolve({ stdout: stdout || stderr, stderr, code: code ?? 1 }),
-    );
+    child.on('close', (code) => resolve({ stdout: stdout || stderr, stderr, code: code ?? 1 }));
     child.on('error', reject);
   });
 }
@@ -152,10 +148,7 @@ describe('acceptance: e2e full lifecycle', { concurrency: false }, () => {
   it('step 6: events --tail shows only recent events', async () => {
     const result = await zelto('events', 'e2e-test-slice', '--tail', '1');
     assert.equal(result.code, 0);
-    assert.ok(
-      result.stdout.includes('showing last'),
-      `tail should show summary: ${result.stdout}`,
-    );
+    assert.ok(result.stdout.includes('showing last'), `tail should show summary: ${result.stdout}`);
   });
 
   it('step 7: summary includes slice in audit & metrics', async () => {
@@ -173,7 +166,7 @@ describe('acceptance: e2e full lifecycle', { concurrency: false }, () => {
   });
 
   it('step 8: run with echo agent (platform-dependent exit)', async () => {
-    const result = await zelto('run', 'e2e-test-slice');
+    const _result = await zelto('run', 'e2e-test-slice');
     // On some platforms echo exits 0, on others (Windows) it may not
     // The important thing is that run.started event was emitted
     const events = await readEvents('e2e-test-slice');
@@ -187,10 +180,12 @@ describe('acceptance: e2e full lifecycle', { concurrency: false }, () => {
     // With auto-gate-after-run, the slice may already be "completed".
     // At minimum, gate.executed event should exist (from auto-gate) or a state message.
     const events = await readEvents('e2e-test-slice');
-    const gateExecuted = events.filter((e) => e.type === 'gate.executed');
+    const _gateExecuted = events.filter((e) => e.type === 'gate.executed');
     // Gate may be skipped if already completed; just verify it doesn't crash
     assert.ok(
-      result.stdout.includes('running gate') || result.stdout.includes('Error') || result.stdout.includes('completed'),
+      result.stdout.includes('running gate') ||
+        result.stdout.includes('Error') ||
+        result.stdout.includes('completed'),
       `gate should at least attempt: ${result.stdout}`,
     );
   });

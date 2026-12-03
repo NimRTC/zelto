@@ -3,16 +3,15 @@
 // 亲和只改变同阶段内「谁先谁后」，不改变阶段划分；
 // 分组是确定性纯计算（C3）：同输入必得同分组，不调模型、不触网。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { describe, it } from 'node:test';
+import type { WriteSetMember } from '../src/core/sched/batch.js';
 import {
   affinityPrefixOf,
   affinityPreviousOf,
   planAffinityGroups,
   splitPhaseByAffinity,
 } from '../src/core/sched/batch.js';
-import type { WriteSetMember } from '../src/core/sched/batch.js';
 
 function member(id: string, writes: string[]): WriteSetMember {
   return { id, writes };
@@ -47,7 +46,10 @@ describe('planAffinityGroups — 分组规则', () => {
     const plan = planAffinityGroups(
       [member('a', ['src/a.ts']), member('b', ['src/b.ts'])],
       deps({}),
-      new Map([['a', ['mod-x']], ['b', ['mod-x']]]),
+      new Map([
+        ['a', ['mod-x']],
+        ['b', ['mod-x']],
+      ]),
     );
     assert.equal(plan.groups.get('a'), plan.groups.get('b'));
     assert.equal(plan.affinityGroups[0].reason, 'module');
@@ -71,10 +73,7 @@ describe('planAffinityGroups — 分组规则', () => {
     ];
     const first = planAffinityGroups(members, deps({ b: ['a'] }));
     const second = planAffinityGroups(members, deps({ b: ['a'] }));
-    assert.deepEqual(
-      [...first.groups.entries()].sort(),
-      [...second.groups.entries()].sort(),
-    );
+    assert.deepEqual([...first.groups.entries()].sort(), [...second.groups.entries()].sort());
     assert.deepEqual(first.affinityGroups, second.affinityGroups);
     for (const g of first.affinityGroups) {
       assert.deepEqual(g.members, [...g.members].sort());
@@ -85,10 +84,7 @@ describe('planAffinityGroups — 分组规则', () => {
 describe('affinityPrefixOf — 写集主前缀', () => {
   it('取前两段目录，众数决胜，票平取字典序最小', () => {
     assert.equal(affinityPrefixOf(['src/core/sched/engine.ts']), 'src/core');
-    assert.equal(
-      affinityPrefixOf(['src/core/a.ts', 'src/core/b.ts', 'docs/x.md']),
-      'src/core',
-    );
+    assert.equal(affinityPrefixOf(['src/core/a.ts', 'src/core/b.ts', 'docs/x.md']), 'src/core');
     assert.equal(affinityPrefixOf([]), null);
   });
 });
@@ -108,11 +104,7 @@ describe('affinityPreviousOf — 组内前序', () => {
 describe('splitPhaseByAffinity — 阶段内串行切分', () => {
   it('同组切片分散到不同轮，无组切片只在第 0 轮', () => {
     const plan = planAffinityGroups(
-      [
-        member('a', ['src/core/a.ts']),
-        member('b', ['src/core/b.ts']),
-        member('c', ['docs/c.md']),
-      ],
+      [member('a', ['src/core/a.ts']), member('b', ['src/core/b.ts']), member('c', ['docs/c.md'])],
       deps({}),
     );
     const rounds = splitPhaseByAffinity(['a', 'b', 'c'], plan.groups);
@@ -125,7 +117,10 @@ describe('splitPhaseByAffinity — 阶段内串行切分', () => {
   it('无命中（全 null）时返回原阶段单轮，与 ADR-019 语义一致', () => {
     const rounds = splitPhaseByAffinity(
       ['a', 'b'],
-      new Map([['a', null], ['b', null]]),
+      new Map([
+        ['a', null],
+        ['b', null],
+      ]),
     );
     assert.deepEqual(rounds, [['a', 'b']]);
   });

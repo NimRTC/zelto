@@ -5,11 +5,11 @@
 //
 // C1: 状态只在文件里 —— 暂停请求是 `.zelto/halts/<scope>.json`
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { HaltStore } from '../../../src/core/halt/index.js';
 
 describe('HaltStore — 文件化的拉闸请求（C1: 状态只在文件里）', () => {
@@ -181,10 +181,7 @@ describe('HaltStore — 暂停请求有 TTL（ZD-023 补）', () => {
       fromRequestedAt,
       'id 里的时间戳必须与 requestedAt 是同一刻 —— 否则 id 与时间戳会互相矛盾',
     );
-    assert.ok(
-      req.expiresAt !== null,
-      '默认 TTL 下 expiresAt 必有值',
-    );
+    assert.ok(req.expiresAt !== null, '默认 TTL 下 expiresAt 必有值');
     assert.equal(
       Date.parse(req.expiresAt as string) - fromId,
       30 * 60 * 1000,
@@ -250,7 +247,11 @@ describe('HaltStore — 暂停请求有 TTL（ZD-023 补）', () => {
     const req = await store.get('all');
     assert.ok(req, '旧请求应当能读出来');
     assert.ok(req?.expiresAt, '旧请求应当被回填 expiresAt');
-    assert.equal(store.isExpired(req as NonNullable<typeof req>), true, '31 分钟前的旧请求应当算过期');
+    assert.equal(
+      store.isExpired(req as NonNullable<typeof req>),
+      true,
+      '31 分钟前的旧请求应当算过期',
+    );
   });
 
   it('旧格式请求：requestedAt 坏掉时按「从现在起算」处理', async () => {
@@ -270,6 +271,10 @@ describe('HaltStore — 暂停请求有 TTL（ZD-023 补）', () => {
 
     const req = await store.get('all');
     assert.ok(req?.expiresAt, '应当被回填');
-    assert.equal(store.isExpired(req as NonNullable<typeof req>), false, '坏时间戳 → 当作没过期（fail closed）');
+    assert.equal(
+      store.isExpired(req as NonNullable<typeof req>),
+      false,
+      '坏时间戳 → 当作没过期（fail closed）',
+    );
   });
 });

@@ -7,24 +7,23 @@
 // 驾驶舱于是把噪声显示成「进度」。适配器按下面的判据把它压住，
 // 失败时再补回（运行成功的事实由退出码与 run.finished 记录，不需要噪声陪葬）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 
 import { isStartupNoise } from '../src/adapters/claude-agent/index.js';
 
 describe('ADR-074 isStartupNoise', () => {
   it('单行的 [claude-code:*] 诊断是噪声', () => {
     assert.equal(
-      isStartupNoise('[claude-code:unrecognized_model] {"model":"deepseek-v4-flash-anthropic","query_source":"sdk"}\n'),
+      isStartupNoise(
+        '[claude-code:unrecognized_model] {"model":"deepseek-v4-flash-anthropic","query_source":"sdk"}\n',
+      ),
       true,
     );
   });
 
   it('多行但全是 [claude-code:*] 也是噪声', () => {
-    assert.equal(
-      isStartupNoise('[claude-code:a] one\n[claude-code:b] two\n'),
-      true,
-    );
+    assert.equal(isStartupNoise('[claude-code:a] one\n[claude-code:b] two\n'), true);
   });
 
   it('混有真实输出就不算噪声', () => {

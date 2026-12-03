@@ -1,8 +1,8 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { VERSION, getVersionString } from '../src/cli/version.js';
+import { describe, it } from 'node:test';
+import { getVersionString, VERSION } from '../src/cli/version.js';
 
 describe('zelto version', () => {
   it('should export VERSION as a non-empty string', () => {

@@ -18,12 +18,12 @@
 //   2. 托管文件与预置脏**不算** agent 改的（D-29）；
 //   3. 采集失败返回 null，不阻断收尾（附加信息不是判据）。
 
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
 
 import { collectSliceProgress } from '../src/cli/commands/progress-collect.js';
 
@@ -54,7 +54,7 @@ const SLICE_JSON = JSON.stringify({
   title: '一片',
   state: 'running',
   spec: { path: 'specs/slices/s1.md', frozenHash: null, frozenAt: null },
-  acceptance: { dir: 'tests/acceptance/s1/', frozenHash: null, oracleSrc: null },
+  acceptance: { dir: 'tests/acceptance/s1/', oracleSrc: null },
   runs: [],
   clarifyRounds: 0,
   stall: { class: null, autoResolved: 0, gateRetries: 0 },
@@ -63,7 +63,11 @@ const SLICE_JSON = JSON.stringify({
 });
 
 function rm(root: string): void {
-  try { rmSync(root, { recursive: true, force: true, maxRetries: 3 }); } catch { /* 残留不致命 */ }
+  try {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    /* 残留不致命 */
+  }
 }
 
 /** 在临时目录里跑 —— store 读的是相对路径 `.zelto/slices/`。 */
@@ -179,14 +183,8 @@ describe('D-56 采集：托管文件不算 agent 改的', () => {
       );
 
       assert.ok(report);
-      assert.ok(
-        !report.changedFiles.includes('src/managed.js'),
-        '托管文件不该算 agent 改的',
-      );
-      assert.ok(
-        report.changedFiles.includes('src/agent.js'),
-        'agent 真正改的该被列出来',
-      );
+      assert.ok(!report.changedFiles.includes('src/managed.js'), '托管文件不该算 agent 改的');
+      assert.ok(report.changedFiles.includes('src/agent.js'), 'agent 真正改的该被列出来');
     } finally {
       rm(root);
     }

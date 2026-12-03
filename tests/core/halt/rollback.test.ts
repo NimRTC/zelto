@@ -8,21 +8,25 @@
 // C3: 判定确定 —— 只看状态机、预约的持有进程生死，没有模型参与
 // C4: 每个动作写 append-only 事件
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import { EventStream } from '../../../src/core/events/stream.js';
-import { SliceStore } from '../../../src/core/slice/store.js';
 import {
   findStuckRunningSlices,
   rollbackHaltedSlice,
   rollbackHaltedSlices,
 } from '../../../src/core/halt/index.js';
 import type { WriteReservation } from '../../../src/core/sched/reservation.js';
+import { SliceStore } from '../../../src/core/slice/store.js';
 
-function reservation(sliceId: string, pid: number, releasedAt: string | null = null): WriteReservation {
+function reservation(
+  sliceId: string,
+  pid: number,
+  releasedAt: string | null = null,
+): WriteReservation {
   return {
     sliceId,
     writes: ['src/**'],

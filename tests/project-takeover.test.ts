@@ -21,22 +21,24 @@
 //    人被引导确认了一份废规格，然后卡在下一步，还不知道问题出在哪。
 //    拦在「确认」这一道：那是人批准规格的瞬间，也是最后能改内容的瞬间。
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
-
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { baselineSliceId, planBaselineSlices } from '../src/core/project/baseline.js';
 import { initializeProject } from '../src/core/project/initializer.js';
 import { scanProject } from '../src/core/project/scanner.js';
-import { planBaselineSlices, baselineSliceId } from '../src/core/project/baseline.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-takeover-test-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
-function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stderr: string; code: number }> {
+function runCli(
+  cwd: string,
+  ...args: string[]
+): Promise<{ stdout: string; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = spawn('node', [CLI_SCRIPT, ...args], {
       cwd,
@@ -45,11 +47,18 @@ function runCli(cwd: string, ...args: string[]): Promise<{ stdout: string; stder
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (c: Buffer) => { stdout += c.toString(); });
-    child.stderr.on('data', (c: Buffer) => { stderr += c.toString(); });
+    child.stdout.on('data', (c: Buffer) => {
+      stdout += c.toString();
+    });
+    child.stderr.on('data', (c: Buffer) => {
+      stderr += c.toString();
+    });
     child.on('close', (code) => resolve({ stdout, stderr, code: code ?? 1 }));
     child.on('error', reject);
-    setTimeout(() => { child.kill(); reject(new Error('timeout')); }, 20000).unref();
+    setTimeout(() => {
+      child.kill();
+      reject(new Error('timeout'));
+    }, 20000).unref();
   });
 }
 
@@ -112,10 +121,16 @@ describe('接管既有项目 · 初始化能接管而不是静默失败', () => 
     await initializeProject(map, { autoDetect: true, policyTemplate: 'default' });
 
     const configPath = join(dir, '.zelto', 'config.yaml');
-    const original = (await readFile(configPath, 'utf-8')).replace('run: vitest run', 'run: my-own-test');
+    const original = (await readFile(configPath, 'utf-8')).replace(
+      'run: vitest run',
+      'run: my-own-test',
+    );
     await writeFile(configPath, original, 'utf-8');
 
-    const result = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(!result.updated.includes('.zelto/config.yaml'), '人改过的 config 不能被更新');
     assert.ok(
@@ -131,7 +146,10 @@ describe('接管既有项目 · 初始化能接管而不是静默失败', () => 
     const original = `# 我手写的策略\nrules: []\n`;
     await writeFile(policyPath, original, 'utf-8');
 
-    const result = await initializeProject(scanProject(dir), { autoDetect: true, policyTemplate: 'default' });
+    const result = await initializeProject(scanProject(dir), {
+      autoDetect: true,
+      policyTemplate: 'default',
+    });
 
     assert.ok(!result.updated.includes('policy/policy.yaml'), '人手写的 policy 不可被更新');
     const after = await readFile(policyPath, 'utf-8');
@@ -178,7 +196,8 @@ describe('接管既有项目 · 基线切片是追溯链的起点', () => {
     );
     // 登记时点的文件清单单独留在 plan 里，供人核对
     assert.ok(
-      srcCore!.files.some((f) => f.endsWith('a.ts')) && srcCore!.files.some((f) => f.endsWith('b.ts')),
+      srcCore!.files.some((f) => f.endsWith('a.ts')) &&
+        srcCore!.files.some((f) => f.endsWith('b.ts')),
       `基线切片应记下该模块现有文件，实际：${JSON.stringify(srcCore!.files)}`,
     );
   });
@@ -194,8 +213,14 @@ describe('接管既有项目 · 基线切片是追溯链的起点', () => {
     const plans = planBaselineSlices(map);
 
     const moduleNames = plans.map((p) => p.moduleName);
-    assert.ok(!moduleNames.includes('policy'), `policy/ 是 zelto 治理目录，不该成为模块：${moduleNames}`);
-    assert.ok(!moduleNames.includes('specs'), `specs/ 是 zelto 治理目录，不该成为模块：${moduleNames}`);
+    assert.ok(
+      !moduleNames.includes('policy'),
+      `policy/ 是 zelto 治理目录，不该成为模块：${moduleNames}`,
+    );
+    assert.ok(
+      !moduleNames.includes('specs'),
+      `specs/ 是 zelto 治理目录，不该成为模块：${moduleNames}`,
+    );
 
     // 写集里更不能出现保护域路径
     for (const p of plans) {
@@ -220,13 +245,16 @@ describe('接管既有项目 · 基线切片是追溯链的起点', () => {
     assert.equal(code, 0, `project init 应成功：\n${stdout}`);
 
     const slicesDir = join(dir2, '.zelto', 'slices');
-    const files = (await readFile(slicesDir + '/v0-src-core.json', 'utf-8'));
+    const files = await readFile(`${slicesDir}/v0-src-core.json`, 'utf-8');
     const slice = JSON.parse(files);
     assert.equal(slice.state, 'completed');
     assert.equal(slice.baseline, true);
     assert.ok(slice.trace.requirements.length > 0, '基线切片的追溯起点是「现状」');
     assert.ok(slice.traceWaiver, '基线切片要写明为何不需要契约追踪');
-    assert.ok(existsSync(join(dir2, 'specs', 'slices', 'v0-src-core.md')), '基线切片的规格文件要落盘');
+    assert.ok(
+      existsSync(join(dir2, 'specs', 'slices', 'v0-src-core.md')),
+      '基线切片的规格文件要落盘',
+    );
   });
 });
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 // 版本与依赖一致性校验 —— 发布前的最后一道闸。
 //
 // 挂在 prepublishOnly 上（ADR-108）。不一致时以非零退出码阻断发布，
@@ -54,11 +55,10 @@
 //
 // ── 脚本只读，不修改任何文件（验收标准）──
 import { existsSync, readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const _ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * 列出仓库里的**发布锚点** tag（纯 semver 形态 `v<major.minor.patch>`）。
@@ -208,11 +208,7 @@ function collectDeclared(segments) {
   return out;
 }
 
-const lockDeclared = collectDeclared([
-  'dependencies',
-  'devDependencies',
-  'optionalDependencies',
-]);
+const lockDeclared = collectDeclared(['dependencies', 'devDependencies', 'optionalDependencies']);
 
 if (lockDeclared.size === 0) {
   fail(`${lockPath} 的 importers["."] 里一条依赖声明都没有 —— 锁文件不完整。`);

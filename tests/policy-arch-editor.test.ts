@@ -8,12 +8,12 @@
 // `arch:` 段是**架构护栏的判定依据**，被一个看起来无关的命令静默抹掉，
 // 人明确写下的「已知例外」（如 `cycle: ask`）会无声消失。
 
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 
@@ -115,7 +115,17 @@ describe('D-30：policy edit / remove 不再抹掉 arch: 段', () => {
   });
 
   it('policy add 之后 arch: 段仍在', async () => {
-    await runCommand('policy', 'add', 'new-rule', '--path', 'docs/**', '--action', 'allow', '--basis', 'policy.yaml#new');
+    await runCommand(
+      'policy',
+      'add',
+      'new-rule',
+      '--path',
+      'docs/**',
+      '--action',
+      'allow',
+      '--basis',
+      'policy.yaml#new',
+    );
     assert.ok(readPolicy().includes('kind: cycle'), 'arch: 段被抹掉了');
   });
 
@@ -149,7 +159,9 @@ describe('zelto policy arch：列出现有护栏规则', () => {
   });
 
   it('list 在没有 arch: 段时不报错', async () => {
-    writePolicy('rules:\n  - id: only-rule\n    match: { path: "src/**" }\n    action: allow\n    basis: "policy.yaml#only-rule"\n');
+    writePolicy(
+      'rules:\n  - id: only-rule\n    match: { path: "src/**" }\n    action: allow\n    basis: "policy.yaml#only-rule"\n',
+    );
     const { code } = await runCommand('policy', 'arch', 'list');
     assert.equal(code, 0);
   });
@@ -158,8 +170,16 @@ describe('zelto policy arch：列出现有护栏规则', () => {
 describe('zelto policy arch：新增护栏规则', () => {
   it('add 之后 arch: 段多一条', async () => {
     const { code } = await runCommand(
-      'policy', 'arch', 'add', 'unmapped_file',
-      '--action', 'ask', '--basis', 'policy.yaml#arch', '--guidance', '先看看',
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--action',
+      'ask',
+      '--basis',
+      'policy.yaml#arch',
+      '--guidance',
+      '先看看',
     );
     assert.equal(code, 0);
     const content = readPolicy();
@@ -168,14 +188,35 @@ describe('zelto policy arch：新增护栏规则', () => {
   });
 
   it('add 不动 rules: 段', async () => {
-    await runCommand('policy', 'arch', 'add', 'unmapped_file', '--action', 'ask', '--basis', 'policy.yaml#arch');
+    await runCommand(
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--action',
+      'ask',
+      '--basis',
+      'policy.yaml#arch',
+    );
     const content = readPolicy();
     assert.ok(content.includes('id: keep-me'), 'rules: 段被动到了');
-    assert.ok(content.includes('reason: "Source directory agents may write"'), 'rules: 段的字段被动到了');
+    assert.ok(
+      content.includes('reason: "Source directory agents may write"'),
+      'rules: 段的字段被动到了',
+    );
   });
 
   it('add 不动注释、不动 anchors: 段', async () => {
-    await runCommand('policy', 'arch', 'add', 'unmapped_file', '--action', 'ask', '--basis', 'policy.yaml#arch');
+    await runCommand(
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--action',
+      'ask',
+      '--basis',
+      'policy.yaml#arch',
+    );
     const content = readPolicy();
     assert.ok(content.includes('这条例外是 ADR-025 承认的'), '注释被抹掉了');
     assert.ok(content.includes('anchors:'), 'anchors: 段被抹掉了');
@@ -183,7 +224,14 @@ describe('zelto policy arch：新增护栏规则', () => {
 
   it('add 重复 kind → 拒绝', async () => {
     const { code, stderr, stdout } = await runCommand(
-      'policy', 'arch', 'add', 'cycle', '--action', 'deny', '--basis', 'policy.yaml#arch',
+      'policy',
+      'arch',
+      'add',
+      'cycle',
+      '--action',
+      'deny',
+      '--basis',
+      'policy.yaml#arch',
     );
     assert.equal(code, 1);
     assert.ok(
@@ -194,13 +242,27 @@ describe('zelto policy arch：新增护栏规则', () => {
 
   it('add 非法 kind → 拒绝', async () => {
     const { code } = await runCommand(
-      'policy', 'arch', 'add', 'not_a_kind', '--action', 'ask', '--basis', 'policy.yaml#arch',
+      'policy',
+      'arch',
+      'add',
+      'not_a_kind',
+      '--action',
+      'ask',
+      '--basis',
+      'policy.yaml#arch',
     );
     assert.equal(code, 1);
   });
 
   it('add 缺 --action → 拒绝', async () => {
-    const { code } = await runCommand('policy', 'arch', 'add', 'unmapped_file', '--basis', 'policy.yaml#arch');
+    const { code } = await runCommand(
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--basis',
+      'policy.yaml#arch',
+    );
     assert.equal(code, 1);
   });
 
@@ -211,19 +273,30 @@ describe('zelto policy arch：新增护栏规则', () => {
 
   it('add 非法 --action → 拒绝', async () => {
     const { code } = await runCommand(
-      'policy', 'arch', 'add', 'unmapped_file', '--action', 'maybe', '--basis', 'policy.yaml#arch',
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--action',
+      'maybe',
+      '--basis',
+      'policy.yaml#arch',
     );
     assert.equal(code, 1);
   });
 
   it('add 之后提示下一步是 validate --update（改锚是人的决定）', async () => {
     const { stdout } = await runCommand(
-      'policy', 'arch', 'add', 'unmapped_file', '--action', 'ask', '--basis', 'policy.yaml#arch',
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--action',
+      'ask',
+      '--basis',
+      'policy.yaml#arch',
     );
-    assert.ok(
-      stdout.includes('validate --update'),
-      `必须告诉人下一步跑什么，实际输出：${stdout}`,
-    );
+    assert.ok(stdout.includes('validate --update'), `必须告诉人下一步跑什么，实际输出：${stdout}`);
   });
 });
 
@@ -336,10 +409,7 @@ describe('zelto policy validate --update', () => {
     const { code } = await runCommand('policy', 'validate', '--update');
     assert.equal(code, 0);
     // 没有锚点时不算失配 → 不需要重锚 → 不该凭空造一个锚点文件
-    assert.ok(
-      !existsSync(join(workDir, 'policy', 'lock.json')),
-      '没有失配时不该创建锚点文件',
-    );
+    assert.ok(!existsSync(join(workDir, 'policy', 'lock.json')), '没有失配时不该创建锚点文件');
   });
 
   it('validate --update --json 报出重锚状态', async () => {
@@ -406,7 +476,16 @@ describe('D-31：带 BOM 的 policy.yaml 不再静默失败', () => {
   });
 
   it('policy arch add 不产生重复的 arch: 段', async () => {
-    await runCommand('policy', 'arch', 'add', 'unmapped_file', '--action', 'ask', '--basis', 'policy.yaml#arch');
+    await runCommand(
+      'policy',
+      'arch',
+      'add',
+      'unmapped_file',
+      '--action',
+      'ask',
+      '--basis',
+      'policy.yaml#arch',
+    );
     const content = readPolicy();
     const occurrences = content.split('arch:').length - 1;
     assert.equal(occurrences, 1, `arch: 段出现了 ${occurrences} 次 —— 段没被识别，追加了一个新的`);
