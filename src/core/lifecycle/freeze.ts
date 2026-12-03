@@ -25,9 +25,10 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { hashContent } from '../io/atomic-write.js';
+import { hashContent, hashFileContent } from '../io/atomic-write.js';
 import { loadPolicy } from '../policy/data-access.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
+import { resolveRepoRoot } from '../project/repo-root.js';
 import { parseReferencedPaths } from '../spec/reference.js';
 import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
@@ -424,10 +425,14 @@ export function evaluateWriteSetAgainstPolicyAgainstProjectPolicy(
  * 表现为「规格刚冻结完就报 hash mismatch」。
  * 这种「同一个东西两份实现、格式悄悄不一样」的坑，
  * 是判定分叉的典型形态（C3）—— 所以这里**直接复用**同一个哈希函数。
+ *
+ * 相对路径按**仓库根**解析（ADR-156 决策 3）—— 规格路径在切片 JSON 里
+ * 存的是相对仓库根的形式（`specs/slices/<id>.md`），
+ * 若按 cwd 解析，在子目录跑 CLI 时就读不到 → 假漂移。
  */
 export function hashSpecFile(specPath: string): string | null {
   try {
-    return hashContent(readFileSync(specPath, 'utf-8'));
+    return hashContent(readFileSync(resolveSpecPath(resolveRepoRoot(), specPath), 'utf-8'));
   } catch {
     return null;
   }
@@ -438,12 +443,13 @@ export function hashSpecFile(specPath: string): string | null {
  *
  * 对 `acceptance.dir` 下每个普通文件算一个 `<相对路径>\0<摘要>`：
  *   - 不跟随符号链接（与 ADR-134 同口径）；
- *   - 大文件（> 10MB）用弱摘要（路径 + 大小 + mtime），避免哈希拖慢冻结/门禁；
+ *   - 一律算**内容哈希**，大文件用**分块读取**（ADR-156 决策 1）——
+ *     不用「size + mtime」弱摘要：那是可伪造的量（`touch -r` + 等长替换
+ *     可让摘要逐字不变），且 checkout/复制会改 mtime 而产生假漂移；
  *   - 目录不存储 / 为空 → 空数组（与「未设置」视为同一）。
  *
  * 结果按整项排序 —— 遍历顺序不影响最终哈希（C3 确定性）。
  */
-const ACCEPTANCE_STRONG_DIGEST_LIMIT = 10 * 1024 * 1024;
 
 function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: string): string[] {
   const raw = (dir ?? '').trim();
@@ -472,11 +478,9 @@ function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: stri
         walk(full);
       } else if (stats.isFile()) {
         const rel = relative(repoRoot, full).replace(/\\/g, '/');
-        const digest =
-          stats.size > ACCEPTANCE_STRONG_DIGEST_LIMIT
-            ? `weak:${stats.size}:${Math.trunc(stats.mtimeMs)}`
-            : hashContent(readFileSync(full, 'utf-8'));
-        found.push(`${rel}\u0000${digest}`);
+        // 分块哈希算出的 sha256 与整文件哈希**逐字相同** ——
+        // 所以这次改动**不会**让已有切片产生漂移，也不需要重新冻结。
+        found.push(`${rel}\u0000${hashFileContent(full)}`);
       }
     }
   };
@@ -500,6 +504,10 @@ function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: stri
  *
  * `repoRoot` 用于解析相对 `acceptance.dir`（C1：状态在文件里，不绑进程 cwd）。
  *
+ * 默认值是 `resolveRepoRoot()`（上溯 `.git`）而不是 `process.cwd()`
+ * —— ADR-156 决策 3：cwd 可能落在仓库子目录，此时验收目录解析不到，
+ * 摘要变空 → **假漂移**。「人在哪个目录敲命令」是习惯，不是契约。
+ *
  * 与 `frozenHash` 同前缀（`sha256:`），避免真假哈希分叉（见 ADR-075 §2）。
  */
 export function computeBoundaryHash(
@@ -508,12 +516,38 @@ export function computeBoundaryHash(
     spec: { gateCommands?: Array<{ name: string; run: string }> };
     acceptance?: { dir?: string | null } | null;
   },
-  repoRoot: string = process.cwd(),
+  repoRoot: string = resolveRepoRoot(),
 ): string {
   const writes = Array.from(new Set((slice.writes ?? []).map((w) => w.replace(/\\/g, '/')))).sort();
   const gate = (slice.spec.gateCommands ?? []).map((c) => `${c.name}\u0000${c.run}`);
   const acceptance = collectAcceptanceEntries(slice.acceptance?.dir, repoRoot);
   const payload = `${writes.join('\n')}\n--\n${gate.join('\n')}\n--\n${acceptance.join('\n')}`;
+  return hashContent(payload);
+}
+
+/**
+ * **旧算法**（ADR-092 原始口径）：只覆盖 `writes` + `spec.gateCommands`，
+ * **不含** `acceptance.dir` 的内容摘要。
+ *
+ * 存在的唯一理由：让 ADR-153 的一次性迁移脚本能**分辨**两种情况 ——
+ *
+ *   - 「算法升级了，但内容没动过」→ 旧算法重算 == 存的哈希 → 允许迁移；
+ *   - 「内容被人改过了」→ 旧算法重算 != 存的哈希 → **拒绝**迁移。
+ *
+ * 为什么必须在这里**具名保留**而不是在迁移脚本里现写一遍：
+ * 迁移脚本是唯一能重置冻结基线的地方 —— 它一旦自己抄一份算法，
+ * 抄错的方向恰恰是「误判成算法升级」→ 放行篡改。
+ * 单一真源在这里，脚本只调用。
+ *
+ * **不要在别处用这个函数** —— 它只服务于迁移校验。
+ */
+export function computeBoundaryHashV1(slice: {
+  writes: string[];
+  spec: { gateCommands?: Array<{ name: string; run: string }> };
+}): string {
+  const writes = Array.from(new Set((slice.writes ?? []).map((w) => w.replace(/\\/g, '/')))).sort();
+  const gate = (slice.spec.gateCommands ?? []).map((c) => `${c.name}\u0000${c.run}`);
+  const payload = `${writes.join('\n')}\n--\n${gate.join('\n')}`;
   return hashContent(payload);
 }
 

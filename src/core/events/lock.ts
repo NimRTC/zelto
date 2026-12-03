@@ -110,6 +110,21 @@ function readLockPayload(lockPath: string): LockPayload | null {
  * 年龄是唯一在两种情况下都可靠的判据。
  */
 export function isStaleLock(lockPath: string, staleMs: number = STALE_LOCK_MS): boolean {
+  return inspectStaleLock(lockPath, staleMs).stale;
+}
+
+/**
+ * 判陈旧 + **一并返回本轮读到的身份**（ADR-155 决策 5）。
+ *
+ * 为什么把身份一起返回：接管路径需要在「判陈旧」与「删除」之间做一次
+ * 身份比对（防 TOCTOU）。如果 `isStaleLock` 只回一个布尔，调用方就得
+ * **再读一次**文件才能拿到身份 —— 那第二次读到的可能已经是别人的锁，
+ * 比对就失去意义。所以读一次、两个结果一起给。
+ */
+function inspectStaleLock(
+  lockPath: string,
+  staleMs: number,
+): { stale: boolean; identity: LockPayload | null } {
   let payload: LockPayload | null = null;
   try {
     payload = readLockPayload(lockPath);
@@ -119,7 +134,54 @@ export function isStaleLock(lockPath: string, staleMs: number = STALE_LOCK_MS): 
   // 读不出内容 —— 文件正在被写（半截 JSON），或内容已损坏。
   // 这时按「锁文件存在但不可解析」处理：**先看年龄**，别急着接管。
   const age = payload ? Date.now() - payload.acquiredAt : ageOfFile(lockPath);
-  return age >= staleMs;
+  return { stale: age >= staleMs, identity: payload };
+}
+
+/**
+ * 尝试接管一把**陈旧锁** —— 带身份校验（ADR-155 决策 5）。
+ *
+ * **为什么必须有身份校验（TOCTOU）**：
+ *
+ * 判「陈旧」和「删除」之间有窗口：
+ *
+ *   A 进程：读到锁文件 → 判为陈旧（持有者已死）
+ *                    ← 此刻 B 进程 也判为陈旧，接管并写入了**新**身份
+ *   A 进程：unlinkSync(lockPath)        ← 删掉的是 **B 的锁**！
+ *
+ * 结果：A 和 B 都认为自己持有锁，两个进程同时进入临界区
+ * → 「读链尾 → 算 hash → 写」不再原子 → `runSeq` 重复、`prevHash` 对不上
+ * → 事件链断裂（C4 的追溯载体断链）。
+ *
+ * `release()` 早就做了这个校验（见 `makeHandle`），但接管路径没补 —— ADR-155 补齐。
+ *
+ * **校验怎么做**：接管前**重读**锁文件，与刚才判定陈旧时读到的身份比对。
+ * 不一致 → 锁已经被别人接管/换过了 → **放弃接管**（返回 false，不删任何东西），
+ * 交给下一轮重试。宁可多等一轮，也不能删掉别人的锁。
+ *
+ * @param expected 本轮判定陈旧时读到的身份（null = 读不出内容的损坏锁）
+ * @returns 是否已接管（true = 锁已被删除，下一轮可重新抢占）
+ */
+function tryTakeOverStaleLock(lockPath: string, expected: LockPayload | null): boolean {
+  // 重读当前身份，与判定陈旧时读到的一致才允许接管。
+  const current = readLockPayload(lockPath);
+
+  if (expected === null) {
+    // 判定陈旧时锁文件**读不出内容**（损坏 / 写了一半）。
+    // 这种锁没有身份可比 —— 但如果现在**能**读出身份，说明它已经被换过了
+    // （有人持锁并写了正常内容），放弃接管。
+    if (current !== null) return false;
+  } else if (current === null || !sameLockIdentity(current, expected)) {
+    // 身份变了（或读不出来了）—— 锁已经不是刚才那把了，放弃接管。
+    return false;
+  }
+
+  try {
+    unlinkSync(lockPath);
+  } catch {
+    // 锁刚被别人删掉 —— 下一轮重试时自然能重新抢占。
+    return false;
+  }
+  return true;
 }
 
 function ageOfFile(lockPath: string): number {
@@ -187,15 +249,21 @@ export function acquireEventLock(eventFile: string, options: LockOptions = {}): 
     // ── 锁已存在：判断是否陈旧 ───────────────────────────────────
     //
     // 陈旧锁自愈：持有者崩溃会让锁留在盘上，没有自愈就永久卡死。
-    // 自愈只删「已经陈旧的锁」；若此刻锁已被别的进程重新拿下，
-    // 读到的身份/年龄已经更新，本轮就不再接管，下一轮重试。
-    if (isStaleLock(lockPath, staleMs)) {
-      try {
-        unlinkSync(lockPath);
-      } catch {
-        // 忽略
+    //
+    // 接管前**必须做身份校验**（ADR-155 决策 5）：
+    // 判「陈旧」与「删除」之间存在 TOCTOU 窗口 —— 此刻锁可能已被
+    // 别的进程接管（身份已换），此时无条件 unlink 会**删掉别人的锁**，
+    // 让两个进程同时认为自己持锁 → 事件链可能并发写坏（C4 断链）。
+    //
+    // 所以：读一次、拿身份 → 判陈旧 → 删除前**重读比对**，不一致就放弃接管。
+    const inspected = inspectStaleLock(lockPath, staleMs);
+    if (inspected.stale) {
+      if (tryTakeOverStaleLock(lockPath, inspected.identity)) {
+        // 接管成功 → 下一轮重新抢占（`openSync(..., 'wx')` 现在能成功）
+        continue;
       }
-      continue;
+      // 放弃接管（锁已被别人换过 / 已被删掉）→ 落到下面的等待分支，
+      // 下一轮重试时自然会重新读到最新状态。
     }
 
     // ── 锁是活的：等到超时 ───────────────────────────────────────
