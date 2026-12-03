@@ -37,22 +37,42 @@ export const PROTECTED_PATTERNS: readonly string[] = [
   'yarn.lock',
 ];
 
-export function globToRegExp(pattern: string): RegExp {
-  const regexStr = pattern
+/**
+ * glob 模式 → 正则源码（不含 flag）。
+ *
+ * **大小写敏感**（ADR-155 决策 1）—— 与 core/policy/engine.ts 的 matchPath 同语义。
+ */
+function globToRegExpSource(pattern: string): string {
+  return pattern
     .replace(/\*\*\//g, '<<<DS>>>/')
     .replace(/\*\*/g, '<<<DSB>>>')
     .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '[^/]*')
     .replace(/<<<DS>>>\//g, '(.+/|)')
     .replace(/<<<DSB>>>/g, '.*');
-  // ADR-154：与 core/policy/engine.ts 同步 —— 全平台大小写不敏感。
-  return new RegExp(`^${regexStr}$`, 'i');
 }
 
+/**
+ * glob 模式匹配 —— **大小写敏感**（ADR-155 决策 1）。
+ *
+ * 与 core/policy/engine.ts 的 matchPath 同语义：共享原语必须敏感，
+ * 否则写集 `src/**` 会放行 `SRC/x.ts`（C9 失效）。
+ */
 export function matchPath(pattern: string, path: string): boolean {
-  return globToRegExp(pattern).test(path);
+  return new RegExp(`^${globToRegExpSource(pattern)}$`).test(path);
+}
+
+/**
+ * glob 模式匹配 —— **大小写不敏感**。
+ *
+ * **只给保护域用**（ADR-154 §5 决策 2 / ADR-155 决策 1）：
+ * 保护域是收紧方向，不敏感让 Windows 上的 `PACKAGE.JSON` 也被拦住；
+ * 写集是放行方向，不敏感会破坏 C9 —— 所以两者不能共用同一个原语。
+ */
+export function matchPathCaseInsensitive(pattern: string, path: string): boolean {
+  return new RegExp(`^${globToRegExpSource(pattern)}$`, 'i').test(path);
 }
 
 export function isProtectedPath(path: string): boolean {
-  return PROTECTED_PATTERNS.some((p) => matchPath(p, path));
+  return PROTECTED_PATTERNS.some((p) => matchPathCaseInsensitive(p, path));
 }

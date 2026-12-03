@@ -12,14 +12,14 @@
 // 这个测试就是那个对齐点：跑一批有代表性的 pattern × path 组合，
 // 逐个比较两边的结论。任何一个组合不一致就红。
 
-import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { describe, it } from 'node:test';
 import {
   pathInWriteSet as admissionPathInWriteSet,
   pathMatches,
 } from '../src/core/pathspec/index.js';
-import { pathInWriteSet as hookPathInWriteSet } from '../src/hook/pretool.js';
 import { matchPath as policyMatchPath } from '../src/core/policy/engine.js';
+import { pathInWriteSet as hookPathInWriteSet } from '../src/hook/pretool.js';
 
 /** 写集里可能出现的各种写法 */
 const PATTERNS = [
@@ -69,7 +69,9 @@ describe('write-set matching parity (ADR-014 §4)', () => {
         const admission = admissionPathInWriteSet(path, [pattern]);
         const runtime = hookPathInWriteSet(path, [pattern]);
         if (admission !== runtime) {
-          mismatches.push(`pattern="${pattern}" path="${path}" admission=${admission} runtime=${runtime}`);
+          mismatches.push(
+            `pattern="${pattern}" path="${path}" admission=${admission} runtime=${runtime}`,
+          );
         }
       }
     }
@@ -85,7 +87,9 @@ describe('write-set matching parity (ADR-014 §4)', () => {
         const viaWriteSet = pathMatches(path, pattern);
         const viaPolicy = policyMatchPath(pattern, path);
         if (viaWriteSet !== viaPolicy) {
-          mismatches.push(`pattern="${pattern}" path="${path}" writeSet=${viaWriteSet} policy=${viaPolicy}`);
+          mismatches.push(
+            `pattern="${pattern}" path="${path}" writeSet=${viaWriteSet} policy=${viaPolicy}`,
+          );
         }
       }
     }
@@ -108,5 +112,53 @@ describe('write-set matching parity (ADR-014 §4)', () => {
     assert.equal(hookPathInWriteSet('src/a.ts', ['src/**/*.ts']), true);
     assert.equal(admissionPathInWriteSet('src/core/a.ts', ['src/**/*.ts']), true);
     assert.equal(admissionPathInWriteSet('docs/a.md', ['src/**/*.ts']), false);
+  });
+});
+
+// ─── ADR-155：写集不得被大小写变体绕过（C9） ────────────────────────────────
+//
+// 病灶：ADR-154 把 `i` flag 加在了**共享**的 `matchPath` 上，
+// 而写集匹配走的正是它 —— 于是写集 `src/**` 放行了 `SRC/x.ts`。
+//
+// C9 说「写集预约运行时强制」：hook 逐写判定，越界即拒。
+// 大小写不敏感 ⇒ 越界路径被当作在写集内 ⇒ C9 实际失效。
+//
+// 这组是**反例**测试：修复前必须失败。
+
+describe('ADR-155：写集大小写边界（C9）', () => {
+  const CASES: Array<[writes: string[], path: string]> = [
+    [['src/**'], 'SRC/x.ts'],
+    [['src/**'], 'Src/Core/x.ts'],
+    [['src/core/**'], 'src/CORE/x.ts'],
+    [['docs/**'], 'DOCS/a.md'],
+    [['src/**/*.ts'], 'SRC/a.ts'],
+    [['src/**'], 'sRc/a.ts'],
+  ];
+
+  it('准入层不放行大小写变体', () => {
+    for (const [writes, path] of CASES) {
+      assert.equal(
+        admissionPathInWriteSet(path, writes),
+        false,
+        `准入层不应放行越界路径：writes=${writes.join(',')} path=${path}`,
+      );
+    }
+  });
+
+  it('运行时 hook 不放行大小写变体', () => {
+    for (const [writes, path] of CASES) {
+      assert.equal(
+        hookPathInWriteSet(path, writes),
+        false,
+        `运行时不应放行越界路径：writes=${writes.join(',')} path=${path}`,
+      );
+    }
+  });
+
+  it('大小写变体确实落在写集内（对照组：确保上两条不是因为别的理由才通过）', () => {
+    // 精确大小写仍然要放行 —— 否则上面两条可能只是「写集判定坏了」
+    // 而不是「大小写边界生效了」。
+    assert.equal(admissionPathInWriteSet('src/x.ts', ['src/**']), true);
+    assert.equal(hookPathInWriteSet('src/x.ts', ['src/**']), true);
   });
 });

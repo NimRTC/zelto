@@ -117,7 +117,7 @@ import { isZeltoManagedSpecPath } from './managed-spec.js';
 import { canonicalContainment, createAncestorRealpathCache, isCheckablePath } from './paths.js';
 import { isProtectedPath, matchPath, toPosix } from './protected.js';
 
-export { isProtectedPath, matchPath } from './protected.js';
+export { isProtectedPath, matchPath, matchPathCaseInsensitive } from './protected.js';
 
 /**
  * 把一次写入目标解析成「相对 worktree 的路径」。

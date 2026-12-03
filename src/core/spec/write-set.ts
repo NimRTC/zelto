@@ -26,7 +26,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
-import { matchPath, PROTECTED_PATTERNS } from '../policy/engine.js';
+import { matchPath, matchPathCaseInsensitive, PROTECTED_PATTERNS } from '../policy/engine.js';
 
 /** 一次写集判定的结果 */
 export interface WriteSetCheckResult {
@@ -91,16 +91,24 @@ export function writeSetHitsProtectedDomain(pattern: string): boolean {
   const prefix = literalPrefix(normalized);
 
   // 字面前缀命中保护域 → 整条写集都命中
+  //
+  // 用**大小写不敏感**的匹配（ADR-155 决策 1）：这是保护域判定，
+  // 收紧方向 —— Windows 上 `SCRIPTS/` 也必须被认出来，
+  // 否则写集就能靠大小写绕过「这块不许 agent 碰」。
   if (
     prefix &&
-    PROTECTED_PATTERNS.some((p) => matchPath(p, prefix) || matchPath(p, prefix.replace(/\/$/, '')))
+    PROTECTED_PATTERNS.some(
+      (p) =>
+        matchPathCaseInsensitive(p, prefix) ||
+        matchPathCaseInsensitive(p, prefix.replace(/\/$/, '')),
+    )
   ) {
     return true;
   }
 
   // 无通配符的整条路径直接判
   if (!normalized.includes('*') && !normalized.includes('?')) {
-    return PROTECTED_PATTERNS.some((p) => matchPath(p, normalized));
+    return PROTECTED_PATTERNS.some((p) => matchPathCaseInsensitive(p, normalized));
   }
 
   // 带通配符且前缀不命中：交给逐文件判定（运行时守卫会兜住）
@@ -127,22 +135,19 @@ export function writeSetEscapesRoot(pattern: string, projectRoot: string): boole
 }
 
 /**
- * glob 模式 → 正则（与 `core/policy/engine.ts` 的 matchPath 同一套语义）。
+ * glob 模式 → 正则 —— **复用 `core/policy/engine.ts` 的 `matchPath`**。
  *
- * 单独抽出来是因为「glob 写集的判定」在三处出现：字面前缀提取、
- * 覆盖判定、存在性核实。三处各抄一份的话，语义一旦漂移就会出现
- * 「准入层认为命中、运行时层认为不命中」。
+ * ADR-155 决策 3：这份实现曾是**第三份** glob 副本（与 core 的 `matchPath`、
+ * hook 的 `matchPath` 并存），且只有它不带 `i` flag —— 于是同一写集在不同层
+ * 给出不同结论（`core/pathspec` 放行 `SRC/x.ts`，这里不放行）。
+ *
+ * 现在只留两份（core + hook，hook 因为要能独立编译不能 import core），
+ * 由 `tests/protected-domain-parity.test.ts` 守住一致性。
+ *
+ * 本文件的三处用法（字面前缀提取、覆盖判定、存在性核实）都改为直接调
+ * `matchPath`，语义与之前**完全一致**（已核对：两份实现仅差 `i` flag，
+ * 而 `i` 已从共享原语移除）。
  */
-function globToRegExp(pattern: string): RegExp {
-  const regexStr = pattern
-    .replace(/\*\*\//g, '<<<DS>>>/')
-    .replace(/\*\*/g, '<<<DSB>>>')
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '[^/]*')
-    .replace(/<<<DS>>>\//g, '(.+/|)')
-    .replace(/<<<DSB>>>/g, '.*');
-  return new RegExp(`^${regexStr}$`);
-}
 
 /**
  * glob 写集是否命中了至少一个已有文件。
@@ -156,8 +161,6 @@ function globMatchesSomething(pattern: string, projectRoot: string): boolean {
   const scanRoot = resolve(projectRoot, prefix || '.');
 
   if (!existsSync(scanRoot)) return false;
-
-  const regex = globToRegExp(normalized);
 
   const stack: string[] = [scanRoot];
   let visited = 0;
@@ -175,7 +178,7 @@ function globMatchesSomething(pattern: string, projectRoot: string): boolean {
     for (const entry of entries) {
       const full = resolve(dir, entry);
       const rel = toPosix(relative(resolve(projectRoot), full));
-      if (regex.test(rel)) return true;
+      if (matchPath(normalized, rel)) return true;
       try {
         if (statSync(full).isDirectory()) stack.push(full);
       } catch {
@@ -251,7 +254,6 @@ function globCoversBasename(pattern: string, base: string, projectRoot: string):
   const scanRoot = resolve(projectRoot, prefix || '.');
   if (!existsSync(scanRoot)) return false;
 
-  const regex = globToRegExp(normalized);
   const skipDirs = new Set(['.git', 'node_modules', '.zelto']);
 
   const stack: string[] = [scanRoot];
@@ -281,7 +283,7 @@ function globCoversBasename(pattern: string, base: string, projectRoot: string):
         stack.push(full);
         continue;
       }
-      if (entry === base && regex.test(rel)) return true;
+      if (entry === base && matchPath(normalized, rel)) return true;
     }
   }
   return false;
@@ -485,7 +487,7 @@ export function isInWriteSet(
     const pattern = toPosix(raw.trim());
     if (!pattern) continue;
     if (pattern.includes('*') || pattern.includes('?')) {
-      if (globToRegExp(pattern).test(normalized)) return true;
+      if (matchPath(pattern, normalized)) return true;
       // glob + 裸文件名：核实 glob 覆盖的目录里确实有同名文件（ZD-020）
       //
       // 只对**裸文件名**（不含目录分隔符）做这个回退 ——
@@ -520,7 +522,7 @@ export function writeSetCoversDir(writes: string[], dir: string): boolean {
     if (pattern.includes('*') || pattern.includes('?')) {
       const prefix = literalPrefix(pattern).replace(/^\/+|\/+$/g, '');
       if (prefix && (target === prefix || target.startsWith(`${prefix}/`))) return true;
-      return globToRegExp(pattern).test(target);
+      return matchPath(pattern, target);
     }
     return (
       pattern === target || target.startsWith(`${pattern}/`) || pattern.startsWith(`${target}/`)

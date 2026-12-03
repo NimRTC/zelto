@@ -1,4 +1,11 @@
-export { checkAnchor, evaluatePolicy, hashPolicy, isProtectedPath, matchPath } from './engine.js';
+export {
+  checkAnchor,
+  evaluatePolicy,
+  hashPolicy,
+  isProtectedPath,
+  matchPath,
+  matchPathCaseInsensitive,
+} from './engine.js';
 export type {
   Anchor,
   ArchDeviationKind,

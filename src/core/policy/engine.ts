@@ -30,22 +30,57 @@ export const PROTECTED_PATTERNS: readonly string[] = [
   'yarn.lock',
 ];
 
-export function matchPath(pattern: string, path: string): boolean {
-  // Convert glob-like pattern to regex
-  // ** matches zero or more directory levels, * matches within a single segment
-  const regexStr = pattern
+/**
+ * glob 模式 → 正则源码（不含 flag）。
+ *
+ * **大小写敏感**（ADR-155 决策 1）。
+ *
+ * 为什么共享原语必须敏感：写集匹配与 policy 规则匹配都走这里，
+ * 而这两个方向都是**放行**方向 —— 大小写不敏感意味着
+ * 「写集 `src/**` 放行 `SRC/x.ts`」、「policy 的 deny 规则被大小写变体绕过」。
+ * 那等于 C9（写集运行时强制）失效。
+ *
+ * 需要不敏感语义的只有保护域 —— 那是**收紧**方向，
+ * 误伤代价是多报一次 deny，不违反 C5。见 {@link matchPathCaseInsensitive}。
+ */
+function globToRegExpSource(pattern: string): string {
+  return pattern
     .replace(/\*\*\//g, '<<<DS>>>/') // **/ → sentinel (keeps trailing / for later)
     .replace(/\*\*/g, '<<<DSB>>>') // bare ** → different sentinel
     .replace(/[.+?^${}()|[\]\\]/g, '\\$&') // escape all regex metacharacters
     .replace(/\*/g, '[^/]*')
     .replace(/<<<DS>>>\//g, '(.+/|)') // **/ → zero-or-more dirs (with optional /)
     .replace(/<<<DSB>>>/g, '.*'); // bare ** → any path
-  // ADR-154：全平台大小写不敏感（fail closed，跨平台一致）。
-  return new RegExp(`^${regexStr}$`, 'i').test(path);
+}
+
+/**
+ * glob 模式匹配 —— **大小写敏感**（ADR-155 决策 1）。
+ *
+ * 全代码库唯一的 glob 判定基准：写集匹配、policy 规则匹配都走它。
+ * 语义与 POSIX 一致：模式写什么就是什么。
+ */
+export function matchPath(pattern: string, path: string): boolean {
+  return new RegExp(`^${globToRegExpSource(pattern)}$`).test(path);
+}
+
+/**
+ * glob 模式匹配 —— **大小写不敏感**。
+ *
+ * **只给保护域用**（ADR-154 §5 决策 2 / ADR-155 决策 1）。
+ *
+ * 为什么保护域可以放宽而写集不行：两者方向相反。
+ *   - 保护域是**收紧**方向：不敏感 ⇒ `PACKAGE.JSON` 也被拦住（Windows 上
+ *     不敏感是必需的），代价只是「多报一次 deny」。
+ *   - 写集是**放行**方向：不敏感 ⇒ 越界路径被当作在写集内 ⇒ C9 失效。
+ *
+ * 与 {@link matchPath} 分开，是为了让「谁在用哪个口径」一眼可见。
+ */
+export function matchPathCaseInsensitive(pattern: string, path: string): boolean {
+  return new RegExp(`^${globToRegExpSource(pattern)}$`, 'i').test(path);
 }
 
 export function isProtectedPath(path: string): boolean {
-  return PROTECTED_PATTERNS.some((p) => matchPath(p, path));
+  return PROTECTED_PATTERNS.some((p) => matchPathCaseInsensitive(p, path));
 }
 
 export function hashPolicy(content: string): string {
