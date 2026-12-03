@@ -1,9 +1,45 @@
 * text=auto
-*.ts text diff=typescript
-*.json text
-*.md text
-*.yaml text
-*.yml text
+
+# ── 所有文本文件一律以 LF 检出 ───────────────────────────────────────────────
+#
+# 为什么：Windows 的 CI runner（`windows-latest`）预设 `core.autocrlf=true`，
+# 检出时会把文本文件转成 CRLF。而 biome 的 formatter 默认 `lineEnding=lf` ——
+# 检出成 CRLF 的文件，biome 会判「Formatter would have printed the following
+# content」，于是 `pnpm lint` 在 Windows 上**必红**。
+#
+# 现象与证据（2026-12-03）：
+#   - Linux 腿（build-and-test）绿，Windows 腿（build-and-test-windows）红在
+#     `Run pnpm lint`；
+#   - 日志里 20 处失败**全部**是 `Formatter would have printed`，
+#     **零**条 `lint/...` 规则告警 —— 不是代码问题，是行尾问题；
+#   - 本地复现：同一份内容，CRLF 检出 ⇒ biome FAIL，LF 检出 ⇒ biome PASS。
+#
+# 为什么要显式写 `eol=lf` 而不是依赖 `text=auto`：
+# `text=auto` 只保证「仓库里存的是 LF」，**不**保证「检出时还是 LF」——
+# 检出形态由检出方的 `core.autocrlf` 决定，而那是**环境**，不是契约。
+# 工具的判据不该依赖「人/机器碰巧配了什么」。
+#
+# 这条与下面 `*.sh` 的理由是同一条：**行尾是工具链的输入，必须钉死**。
+
+*.ts text eol=lf diff=typescript
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.jsx text eol=lf
+*.json text eol=lf
+*.jsonc text eol=lf
+*.md text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.yml text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.txt text eol=lf
+*.gitignore text eol=lf
+*.gitattributes text eol=lf
+*.editorconfig text eol=lf
+*.dockerignore text eol=lf
 
 # Shell 脚本必须保持 LF：core.autocrlf=true 会把它们检出成 CRLF，
 # 而 bash 读到行尾的 \r 会把它当成命令的一部分（`cd "$1"\r` 找不到目录）。
