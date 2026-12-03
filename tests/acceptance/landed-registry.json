@@ -817,6 +817,21 @@
       }
     },
     {
+      "path": "scripts/migrate-adr153-boundary.mjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
       "path": "scripts/register-adr146-paths.mjs",
       "owners": [],
       "exempt": {
@@ -2067,6 +2082,21 @@
       }
     },
     {
+      "path": "src/core/lifecycle/freeze.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
       "path": "src/core/lifecycle/gate.ts",
       "owners": [],
       "exempt": {
@@ -2197,6 +2227,21 @@
     },
     {
       "path": "src/core/policy/engine.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/policy/index.ts",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "always",
@@ -3082,6 +3127,36 @@
       }
     },
     {
+      "path": "tests/adr-153-acceptance-hash.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/adr-155-lock-takeover.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
       "path": "tests/adr-doc-code-parity.test.ts",
       "owners": [],
       "exempt": {
@@ -3402,6 +3477,21 @@
       }
     },
     {
+      "path": "tests/protected-domain-parity.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
       "path": "tests/report-analyzer.test.ts",
       "owners": [],
       "exempt": {
@@ -3551,6 +3641,21 @@
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "tests/write-set-parity.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
         "v4-tag-namespace-adr110": "always"
       }
     },
