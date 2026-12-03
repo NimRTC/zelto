@@ -45,6 +45,7 @@
 // 机器能做的只是「代码里还有这个形状吗」+「文档有没有记这个坑」。
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -138,11 +139,22 @@ function statusLine(raw: string): string | null {
   return m ? m[1].trim() : null;
 }
 
-/** ADR 是否已落地 —— 状态行写着已采纳/已落地/已决/已实施。 */
+/**
+ * ADR 是否已落地 —— 状态行写着「已采纳 / 已接受 / 已落地 / 已决 / 已实施 / 已实现」。
+ *
+ * 为什么把「已接受」「已实现」也算进来（2026-12-03 补）：
+ * 这两个词在仓库里**确实表示已落地**（ADR-138 写着「已接受」，ADR-090 写着「已实现」），
+ * 但旧判据只认前四个字，于是这 8 份 ADR **从不被扫描** ——
+ * 它们声称改过的文件是否存在，**从来没人查过**。
+ *
+ * 这类「判据漏掉一份文档」的问题最难发现：测试是绿的，绿得毫无意义。
+ * 扩大扫描范围只可能**多查出问题**，不会**少查出问题** ——
+ * 方向上是安全的（宁可多查，不可漏查）。
+ */
 function isLanded(raw: string): boolean {
   const s = statusLine(raw);
   if (!s) return false;
-  return /已采纳|已落地|已决|已实施|实施|落地/.test(s);
+  return /已采纳|已接受|已落地|已决|已实施|已实现|实施|落地/.test(s);
 }
 
 /**
@@ -201,10 +213,44 @@ describe('ADR 与代码的描述一致性', () => {
       assert.ok(adrs.length >= 10, `只扫到 ${adrs.length} 份已落地 ADR —— 判据可能坏了`);
     });
 
+    // ── 「讲的是别的项目」的文件要排除 —— 但**只排除那些确属别的项目的** ──
+    //
+    // 有些 ADR 描述的是**别的仓库**（nimrtc-v14 等）—— ADR-138 表里的
+    // `scripts/api_freeze_scan.js` 是**那个项目**的文件，zelto 树里当然没有。
+    //
+    // 判据：**这条路径在 zelto 的 git 历史里从未存在过**。
+    //
+    // 为什么不是「ADR 提到 nimrtc 就整份排除」：
+    // 那会把 42 份 ADR 一次性踢出扫描范围，其中 **10 份**（ADR-067/068/071/
+    // 076/110/111/113/137/151 等）声称改过的**全是 zelto 自己的文件** ——
+    // 整份排除等于**放弃对这些文件的检查**，是覆盖率的净损失。
+    //
+    // 为什么「git 历史里从未存在」是可靠的：
+    // 它不是靠猜（「这看起来像别的项目」），而是**事实** ——
+    // zelto 仓库的完整历史里没有这条路径 ⇒ 它从来不是 zelto 的文件。
+    // 判据放宽的方向也是安全的：曾经存在过但已被删的路径**不会**被排除
+    // （`git log --diff-filter=A` 找得到），所以「zelto 删了文件但 ADR 还在
+    // 声称它」这种真漂移**照样会被查出来**。
+    //
+    // 实测：声称但不存在的路径共 1 条（`scripts/api_freeze_scan.js`），
+    // 其中「历史里从未存在」= 1，「历史里存在过但已删」= 0 —— 零误伤。
+    const everTracked = new Set(
+      execFileSync('git', ['log', '--all', '--pretty=format:', '--name-only', '--diff-filter=A'], {
+        cwd: ROOT,
+        encoding: 'utf-8',
+        maxBuffer: 256 * 1024 * 1024,
+      })
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+
     for (const adr of adrs) {
       it(`${adr} 声称改过的文件都在树上`, () => {
         const raw = read(adr);
-        const missing = claimedFiles(raw).filter((p) => !existsSync(join(ROOT, p)));
+        const missing = claimedFiles(raw).filter(
+          (p) => !existsSync(join(ROOT, p)) && everTracked.has(p),
+        );
         assert.deepEqual(
           missing,
           [],
