@@ -224,12 +224,58 @@ describe('发布产物装出来能用', () => {
         /npm install -g zelto/,
         '还没发布时 README 不能教用户 `npm install -g zelto` —— 那条命令现在会失败',
       );
+      // ── 为什么这条也要查（2026-12-02 实测的假绿）────────────────────
+      //
+      // 上一条只查了 `npm install -g zelto`，**漏了短写法** `npm i -g zelto@0.7.1`
+      // 与 `npx zelto@0.7.1` —— 而 README 当时恰恰用的是短写法。
+      //
+      // 更糟的是：README 里那句「0.6.0 的 README 误写 not yet on npm」
+      // 让 `not.{0,30}npm` 这条**假绿**（它匹配到的是**引用旧版的话**，
+      // 不是「当前版本没发布」这个事实）。
+      //
+      // 教训：判据必须针对**用户会照着敲的命令**，而不是文档里的某句话。
+      // 「有没有教用户装一个不存在的版本」才是要拦的事。
+      //
+      // ── 判据必须是**版本感知**的 ──────────────────────────────────
+      //
+      // 不能一律禁掉 `npm i -g zelto` —— **已发布的版本是允许教的**
+      // （`npm i -g zelto@0.6.0` 现在就能用）。
+      // 要拦的只有「教用户装**当前这棵树的版本**」——
+      // 那棵树还没发出去，那条命令现在必失败。
+      const current = pkg.version.replace(/\./g, '\\.');
+      // 每个命令形态**自带**它的版本分隔符（`@` 或空白）——
+      // 不能统一拼 `@`，否则 `npx zelto@` 会变成 `npx zelto@@0.7.1`（永不匹配 = 假绿）。
+      const installForms = [
+        { re: /npm install -g zelto@?\s*/, label: 'npm install -g zelto' },
+        { re: /npm i -g zelto@?\s*/, label: 'npm i -g zelto' },
+        { re: /npx zelto@?\s*/, label: 'npx zelto@' },
+      ];
+      for (const form of installForms) {
+        // 形如 `npm i -g zelto@<x>` 的行：只有 x == 当前版本才该被拦。
+        assert.doesNotMatch(
+          readme,
+          new RegExp(`${form.re.source}${current}\\b`),
+          `还没发布时 README 不能教用户装 \`${form.label}@${pkg.version}\` —— ` +
+            `该版本尚未发到 npm，那条命令现在会失败` +
+            (status.npmVersion ? `（已发布的是 ${status.npmVersion}，那个可以教）` : ''),
+        );
+      }
+      // 无版本号的裸命令（`npm install -g zelto`）在没发布时一律禁。
+      assert.doesNotMatch(
+        readme,
+        /npm install -g zelto(?![@\s])/,
+        '还没发布时 README 不能教用户 `npm install -g zelto`（无版本号）—— ' +
+          '它装的是 npm 上的 latest，而 latest 不是当前这棵树',
+      );
     }
     assert.match(readme, new RegExp(`v${pkg.version.replace(/\./g, '\\.')}`));
   });
 
   it('中英文 README 的发布状态一致 —— 两版漂移了用户就会照着错的那版装', () => {
     const readmeZh = readFileSync(join(REPO_ROOT, 'README.zh-CN.md'), 'utf-8');
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf-8')) as {
+      version: string;
+    };
     const status = readReleaseStatus();
     if (status.published) {
       assert.match(readmeZh, /已发布到 npm|已发布到\s*npm/);
@@ -241,9 +287,26 @@ describe('发布产物装出来能用', () => {
       assert.match(readmeZh, /pnpm link --global|git clone/);
       assert.doesNotMatch(
         readmeZh,
-        /npm install -g zelto/,
-        '还没发布时 README 不能教用户 `npm install -g zelto` —— 那条命令现在会失败',
+        /npm install -g zelto(?![@\s])/,
+        '还没发布时 README 不能教用户 `npm install -g zelto`（无版本号）—— ' +
+          '它装的是 npm 上的 latest，而 latest 不是当前这棵树',
       );
+      // 短写法同样要查 —— 与英文版同一个坑（见上一条用例的说明）。
+      // 判据是**版本感知**的：已发布版本可以教，当前这棵树的版本不能教。
+      const current = pkg.version.replace(/\./g, '\\.');
+      const installForms = [
+        { re: /npm install -g zelto@?\s*/, label: 'npm install -g zelto' },
+        { re: /npm i -g zelto@?\s*/, label: 'npm i -g zelto' },
+        { re: /npx zelto@?\s*/, label: 'npx zelto@' },
+      ];
+      for (const form of installForms) {
+        assert.doesNotMatch(
+          readmeZh,
+          new RegExp(`${form.re.source}${current}\\b`),
+          `还没发布时 README 不能教用户装 \`${form.label}@${pkg.version}\` —— ` +
+            `该版本尚未发到 npm，那条命令现在会失败`,
+        );
+      }
     }
     const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf-8');
     if (status.published) {

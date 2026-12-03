@@ -1,4 +1,4 @@
-﻿# zelto — AI 编程驾驶舱
+# zelto — AI 编程驾驶舱
 
 [English](README.md) | 简体中文
 
@@ -12,8 +12,16 @@
 > **Status: v0.7.1 — pre-1.0.** CLI flags, config schema, and event format may change
 > without migration. Pin a commit if you need stability.
 >
-> v0.7.1 已发布到 npm：`npm i -g zelto@0.7.1`（或 `npx zelto@0.7.1`）。
-> `0.7.1` 取代 `0.6.0` —— 后者 tarball 里的 README 误写「尚未发布到 npm」。
+> **尚未发布到 npm。** npm 上最新的是 `0.6.0`（`npm i -g zelto@0.6.0`）。
+> 当前工作树是 `0.7.1`，**没有**发到 npm ——
+> 所以从 npm 装 `zelto@0.7.1` 会失败。
+> 发布状态的真源是 `release-status.json`；发布流水线在 publish 成功后把它翻成
+> `published: true`。要用当前这棵树，请从源码装：
+>
+> ```bash
+> git clone https://github.com/NimRTC/zelto && cd zelto
+> pnpm install && pnpm build && pnpm link --global
+> ```
 
 zelto 是一个 **AI 编程驾驶舱**（AI Programming Cockpit），不是 AI 编程助手。
 
@@ -73,7 +81,7 @@ clarify（澄清规格）→ draft + 验收骨架 → check（门禁①）→ fr
 - **策略引擎** — 规则匹配 + 保护域硬编码 + 路径逃逸检测 + 锚点校验，纯确定性
 - **门禁执行** — 双门禁：① 确定性检查（freeze 前）② 验收测试（run 后），支持重试
 - **并行准入** — 写集冲突检测，保证切片不会互相踩踏
-- **停机分类** — 9 类停机（权限确认、环境失败、上下文耗尽、认知卡壳、计划门禁、预算耗尽、门禁重试、agent 提问、人工拉闸）
+- **停机分类** — 10 类停机（权限确认、环境失败、上下文耗尽、认知卡壳、计划门禁、预算耗尽、门禁重试、agent 提问、人工拉闸、配额耗尽）
 - **签名管理** — 审批/拒绝/撤销工作流，待签队列（签字只改状态，合并需显式跑 `zelto merge`）
 - **事件流** — 72 种事件的 append-only JSONL 日志
 - **草稿评审** — `require/design/plan show <id>` 给出摘要、决策点（新增/移除/变更）与相对上一版的 diff；refine 前自动留快照（ADR-023）
@@ -86,10 +94,11 @@ clarify（澄清规格）→ draft + 验收骨架 → check（门禁①）→ fr
 ## 状态
 
 - **pre-1.0** — CLI 参数、配置格式与事件格式都可能变，不保证向后兼容。需要稳定请锁定版本。
-- **已发布到 npm** — `npm i -g zelto@0.7.1` 装到的就是这个版本的 CLI。
-  `0.6.0` 已被取代（其 README 误写「尚未发布到 npm」）。开发用途从源码安装：
+- **尚未发布到 npm** — npm 上最新的是 `0.6.0`（`npm i -g zelto@0.6.0`）。
+  当前工作树是 `0.7.1`，**没有**发到 npm，所以从 npm 装 `zelto@0.7.1` 会失败。
+  发布状态的真源是 `release-status.json`。要用当前这棵树，从源码装：
   `git clone` + `pnpm install && pnpm build && pnpm link --global`。
-- **两个执行器，默认带一个** — `claude-agent`（拉 CLI 进程）是默认；`claude-agent-sdk` 用 `--adapter claude-agent-sdk` 显式开启。策略与门禁层与 harness 无关，但在适配器写出来之前不吹更多。
+- **四个执行器，默认带一个** — `claude-agent`（拉 CLI 进程）是默认；`claude-agent-sdk`、`cursor-agent`、`acp` 用 `--adapter <name>` 显式开启。策略与门禁层与 harness 无关。
 
 ## 快速开始
 
@@ -182,7 +191,7 @@ zelto/
 │   │   ├── slice/      切片状态机（6 状态·文件持久化）
 │   │   ├── events/     append-only 事件流（72 种事件）
 │   │   ├── gate/       门禁执行器 + 签名管理器
-│   │   ├── stall/      停机分类器（9 类）
+│   │   ├── stall/      停机分类器（10 类）
 │   │   ├── sched/      并行准入 + 约束分发
 │   │   ├── clarify/    对话引擎（按缺失项生成结构化问题）
 │   │   ├── metrics/    度量收集

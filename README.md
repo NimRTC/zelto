@@ -12,8 +12,11 @@ English | [简体中文](README.zh-CN.md)
 > **Status: v0.7.1 — pre-1.0.** CLI flags, config schema, and event format may change
 > without migration. Pin a commit if you need stability.
 >
-> Install from npm: `npm i -g zelto@0.7.1` (or `npx zelto@0.7.1`). The `0.7.1` release
-> supersedes `0.6.0`, whose README mistakenly said "not yet on npm".
+> **Not published to npm yet.** The newest release on npm is `0.6.0`
+> (`npm i -g zelto@0.6.0`). The working tree is `0.7.1` — it is **not** on npm,
+> so installing `zelto@0.7.1` from npm will fail. `release-status.json` is the
+> source of truth for this; it is flipped to `published: true` by the release
+> pipeline after a successful publish. For the current tree, install from source:
 
 zelto is a local-first cockpit for AI coding agents. You write a slice spec, approve it,
 and zelto runs the agent unattended — then refuses to merge anything that doesn't pass
@@ -118,9 +121,11 @@ Protected paths are hard-coded outside policy reach, and `core/` has zero third-
   `claude-agent-sdk`, `cursor-agent`, and `acp` are opt-in via `--adapter <name>`.
   The policy/gate layer is harness-agnostic — every executor goes through the same
   write-set reservation and write-boundary audit.
-- **Install from npm.** `npm i -g zelto@0.7.1` gives you this version's CLI.
-  `0.6.0` is superseded (its README wrongly said "not yet on npm"). For development,
-  install from source:
+- **Not on npm yet.** The newest published release is `0.6.0` — install it with
+  `npm i -g zelto@0.6.0`. This working tree is `0.7.1` and has **not** been
+  published, so installing `zelto@0.7.1` from npm will fail. `release-status.json`
+  is the source of truth for which version is actually on npm. For the current
+  tree, install from source:
 
   ```bash
   git clone https://github.com/NimRTC/zelto && cd zelto
