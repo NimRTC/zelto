@@ -25,6 +25,7 @@ import type { EventType } from '../events/stream.js';
 import { computeBoundaryHash } from '../lifecycle/freeze.js';
 import { isProtectedPath } from '../policy/engine.js';
 import type { SliceStore } from '../slice/store.js';
+import { resolveRepoRoot } from './repo-root.js';
 import type { ProjectMap, ProjectModule } from './types.js';
 
 /** 一个待生成的基线切片 */
@@ -278,7 +279,7 @@ export async function registerBaselineSlices(
     slice.spec.path = specPath;
     slice.spec.frozenHash = `sha256:${createHash('sha256').update(specContent, 'utf-8').digest('hex')}`;
     slice.spec.frozenAt = new Date().toISOString();
-    slice.spec.boundaryHash = computeBoundaryHash(slice, process.cwd());
+    slice.spec.boundaryHash = computeBoundaryHash(slice, resolveRepoRoot());
     await deps.store.write(slice);
 
     await writeFile(specPath, specContent, 'utf-8');

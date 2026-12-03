@@ -97,7 +97,6 @@ export interface SliceSpec {
 
 export interface SliceAcceptance {
   dir: string;
-  frozenHash: string | null;
   oracleSrc: 'external' | 'human' | 'model-transcribed' | null;
 }
 
@@ -289,6 +288,13 @@ export class SliceStore {
     if (slice.spec && (slice.spec.boundaryHash === undefined || slice.spec.boundaryHash === null)) {
       slice.spec.boundaryHash = null;
     }
+    // `acceptance.frozenHash`（ADR-156 决策 2）：**死字段**，全仓库无任何读取者。
+    // 老切片的状态文件里还留着它 —— 读时摘掉，不让它再落回磁盘。
+    // 为什么不是「留着无害」：它看起来像个有意义的契约（"验收目录有独立冻结哈希"），
+    // 读 schema 的人会误以为验收内容有第二道防线 —— 实际上没有。
+    if (slice.acceptance && 'frozenHash' in slice.acceptance) {
+      delete (slice.acceptance as { frozenHash?: unknown }).frozenHash;
+    }
     // 终态自愈（ADR-041 §3.3）：已经 completed / abandoned 的切片不该还挂着停机分类。
     // 老状态文件是在清账规则落地之前写的 —— 读的时候顺手归正，
     // 免得人看状态得出「它还卡着」的错误结论。
@@ -413,7 +419,7 @@ export class SliceStore {
       title,
       state: 'draft',
       spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null, boundaryHash: null },
-      acceptance: { dir: `tests/acceptance/${id}/`, frozenHash: null, oracleSrc: null },
+      acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: opts?.baseCommit ?? null,
       drift: { detected: false, reason: null, at: null },
       trace: opts?.trace ?? { requirements: [], contracts: [], tests: [] },

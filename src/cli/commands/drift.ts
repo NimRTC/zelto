@@ -10,6 +10,7 @@
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, store } from './shared.js';
 
@@ -54,7 +55,7 @@ register('drift', async (args) => {
 
     // 1b. ADR-153：boundaryHash（writes + gateCommands + 验收文件内容）
     if (slice.spec.boundaryHash) {
-      const current = computeBoundaryHash(slice, process.cwd());
+      const current = computeBoundaryHash(slice, resolveRepoRoot());
       if (current !== slice.spec.boundaryHash) {
         issues.push({
           type: 'boundary.hash_mismatch',

@@ -11,6 +11,7 @@ import type { EventEnvelope } from '../../core/events/stream.js';
 import { EventStream } from '../../core/events/stream.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 import { appendBaselineRegisteredEvent } from '../../core/project/baseline.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { RequirementStore } from '../../core/requirements/store.js';
 import type { SliceData } from '../../core/slice/store.js';
 import { SliceStore } from '../../core/slice/store.js';
@@ -546,7 +547,7 @@ register('project', async (args) => {
       // 这件事永远判不出来（ADR-039 §2）。
       slice.spec.frozenHash = `sha256:${createHash('sha256').update(specContent, 'utf-8').digest('hex')}`;
       slice.spec.frozenAt = new Date().toISOString();
-      slice.spec.boundaryHash = computeBoundaryHash(slice, process.cwd());
+      slice.spec.boundaryHash = computeBoundaryHash(slice, resolveRepoRoot());
       await sliceStore.write(slice);
 
       writeFileSync(specPath, specContent, 'utf-8');

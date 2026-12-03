@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, resolveSpecDir, store } from './shared.js';
@@ -72,7 +73,9 @@ register('slice', async (args) => {
     let boundaryOk = '⬜ not pinned';
     if (slice.state === 'frozen' && slice.spec.boundaryHash) {
       boundaryOk =
-        computeBoundaryHash(slice, process.cwd()) === slice.spec.boundaryHash ? '✅' : '⚠️ changed';
+        computeBoundaryHash(slice, resolveRepoRoot()) === slice.spec.boundaryHash
+          ? '✅'
+          : '⚠️ changed';
     }
 
     const stateIcons: Record<string, string> = {
@@ -418,7 +421,7 @@ register('set', async (args) => {
     // 不再把它当成漂移，事件让「边界何时动过」可追溯。
     let boundaryChanged = false;
     if (isBoundaryField && slice.state === 'frozen') {
-      slice.spec.boundaryHash = computeBoundaryHash(slice, process.cwd());
+      slice.spec.boundaryHash = computeBoundaryHash(slice, resolveRepoRoot());
       await store.write(slice);
       boundaryChanged = true;
     }

@@ -20,7 +20,7 @@
         "frozenAt": { "type": ["string", "null"] },
         "boundaryHash": {
           "type": ["string", "null"],
-          "description": "冻结时 writes + spec.gateCommands 的规范化摘要（ADR-092）。null = 未钉边界（老切片）。"
+          "description": "冻结时 writes + spec.gateCommands + acceptance.dir 下所有文件内容的规范化摘要（ADR-092 / ADR-153 / ADR-156）。null = 未钉边界（老切片）。"
         }
       }
     },
@@ -28,7 +28,6 @@
       "type": "object",
       "properties": {
         "dir": { "type": "string" },
-        "frozenHash": { "type": ["string", "null"] },
         "oracleSrc": { "type": ["string", "null"], "enum": [null, "external", "human", "model-transcribed"] }
       }
     },

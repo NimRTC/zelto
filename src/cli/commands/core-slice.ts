@@ -58,6 +58,7 @@ import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 // ADR-086：冻结编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
 import { computeBoundaryHash, freezeSlice } from '../../core/lifecycle/freeze.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
 import {
   decideRunWatchdog,
@@ -1145,7 +1146,7 @@ register('check', async (args) => {
     }
 
     if (slice.spec.boundaryHash) {
-      const current = computeBoundaryHash(slice, process.cwd());
+      const current = computeBoundaryHash(slice, resolveRepoRoot());
       if (current !== slice.spec.boundaryHash) {
         issues.push(
           'Boundary hash mismatch (writes, gateCommands or acceptance tests changed after freeze)',
@@ -1323,7 +1324,7 @@ register('clarify', async (args) => {
       const specHash = hashSpecFile(afterConverge.spec.path);
       afterConverge.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
       afterConverge.spec.frozenAt = new Date().toISOString();
-      afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, process.cwd());
+      afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, resolveRepoRoot());
       await store.write(afterConverge);
       await store.transit(id, 'FREEZE');
       await events.append(id, 'spec.frozen', 'zelto', {
@@ -1389,7 +1390,7 @@ register('clarify', async (args) => {
     const specHash = hashSpecFile(afterConverge.spec.path);
     afterConverge.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
     afterConverge.spec.frozenAt = new Date().toISOString();
-    afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, process.cwd());
+    afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, resolveRepoRoot());
     await store.write(afterConverge);
     await store.transit(id, 'FREEZE');
     await events.append(id, 'spec.frozen', 'human', {
@@ -2724,7 +2725,7 @@ register('start', async (args) => {
       const specHash = hashSpecFile(specPath);
       current.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
       current.spec.frozenAt = new Date().toISOString();
-      current.spec.boundaryHash = computeBoundaryHash(current, process.cwd());
+      current.spec.boundaryHash = computeBoundaryHash(current, resolveRepoRoot());
       await store.write(current);
       await store.transit(id, 'FREEZE');
       await events.append(id, 'spec.frozen', 'cli', {

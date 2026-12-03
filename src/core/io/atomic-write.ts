@@ -29,7 +29,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
@@ -59,6 +59,47 @@ export class WriteVerificationError extends Error {
 /** 内容哈希（与 `core/policy/engine.ts` 的锚点算法保持同一形态） */
 export function hashContent(content: string): string {
   return `sha256:${createHash('sha256').update(content, 'utf-8').digest('hex')}`;
+}
+
+/**
+ * 文件内容哈希 —— **分块读取**（ADR-156 决策 1）。
+ *
+ * ## 为什么分块
+ *
+ * 替代方案是「整个文件读进内存再哈希」，那在几百 MB 的文件上会顶爆内存。
+ * 分块读取每次只驻留一块，内存占用恒定。
+ *
+ * ## 为什么不用「弱摘要」（size + mtime）
+ *
+ * 弱摘要守的是**元数据**，不是内容：
+ *   - `touch -r` 保持 mtime 不变 + 等长内容替换 → 摘要**逐字不变** → 伪造得逞；
+ *   - checkout / 复制 / 解包改了 mtime → 内容没动但摘要变了 → 假漂移。
+ *
+ * 弱摘要是「用可伪造的量冒充内容」。追溯链宁可慢，不能松。
+ *
+ * ## 摘要值与整文件哈希**完全相同**
+ *
+ * 分块只是**读取方式**不同，不是摘要算法不同 —— 依次喂进同一个
+ * sha256 流与一次性喂入，结果逐字一致。所以已经冻结的切片
+ * **不需要因为这个改动而重新冻结**，也不会产生漂移。
+ *
+ * C2：只用 Node 内置 `crypto` / `fs`。
+ * C3：纯文件读取与哈希计算，不调模型、不触网。
+ */
+export function hashFileContent(path: string, chunkSize: number = 1024 * 1024): string {
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(chunkSize);
+  const fd = openSync(path, 'r');
+  try {
+    for (;;) {
+      const bytesRead = readSync(fd, buffer, 0, chunkSize, null);
+      if (bytesRead <= 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return `sha256:${hash.digest('hex')}`;
 }
 
 /**

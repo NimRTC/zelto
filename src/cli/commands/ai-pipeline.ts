@@ -18,6 +18,7 @@ import type { DesignDoc } from '../../core/design/types.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 // ADR-147 决策一：草稿的确认/作废搬进 core —— CLI 与 Web 驾驶舱调同一份。
 import { confirmDraft, discardDraft } from '../../core/pending/draft-actions.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import {
   compareRegression,
   hasRegression,
@@ -1903,7 +1904,7 @@ register('version', async (args) => {
 
         sliceData.spec.frozenHash = hashSpecFile(specPath) ?? `sha256:${Date.now()}`;
         sliceData.spec.frozenAt = new Date().toISOString();
-        sliceData.spec.boundaryHash = computeBoundaryHash(sliceData, process.cwd());
+        sliceData.spec.boundaryHash = computeBoundaryHash(sliceData, resolveRepoRoot());
         await sliceStore.write(sliceData);
         await sliceStore.transit(sliceDef.id, 'FREEZE');
         await events.append(sliceDef.id, 'spec.frozen', 'cli', {
