@@ -215,10 +215,15 @@ export function classifyLiveness(
     };
   }
 
+  // 到这里 `idleMs !== null` ⟹ `lastActivity !== null`（两者是同一个表达式算出来的）。
+  // 但**「必然」不该由 `!` 承担** —— 断言一失效就是运行时崩。
+  // 显式守卫：拿不到时间戳就退化成「没有活动时间」。
+  const lastActivityAt = lastActivity === null ? null : new Date(lastActivity).toISOString();
+
   if (idleMs >= threshold) {
     return {
       state: 'stale',
-      lastActivityAt: new Date(lastActivity!).toISOString(),
+      lastActivityAt,
       idleMs,
       pid,
       reason:
@@ -230,7 +235,7 @@ export function classifyLiveness(
 
   return {
     state: 'active',
-    lastActivityAt: new Date(lastActivity!).toISOString(),
+    lastActivityAt,
     idleMs,
     pid,
     reason: `${formatIdle(idleMs)} 前还有动静`,

@@ -1163,7 +1163,13 @@ register('stall', async (args) => {
     try {
       const s = await store.read(sid);
       if (!showAutoResolved && isSliceStalled(s)) {
-        stalled.push({ id: sid, stallClass: s.stall.class!, autoResolved: s.stall.autoResolved });
+        stalled.push({
+          id: sid,
+          // `stall.class` 在「已停机」时必然有值 —— 但断言不该承担这件事：
+          // 拿不到就退化成 '(resolved)'，与下面那个分支的写法一致。
+          stallClass: s.stall.class ?? '(stalled)',
+          autoResolved: s.stall.autoResolved,
+        });
       } else if (showAutoResolved && s.stall.autoResolved > 0) {
         stalled.push({
           id: sid,

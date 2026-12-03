@@ -749,7 +749,7 @@ export async function ensureWorktree(
   //
   // 所以：**起跑前**必须确认 worktree 里的规格副本与主仓真源一致。
   // 不一致 → 直接拦下，不让 agent 拿着旧规格去干活。
-  const specSync = verifyWorktreeSpecSync(id, info.path, slice.spec.path, slice.spec.frozenHash);
+  const specSync = verifyWorktreeSpecSync(info.path, slice.spec.path, slice.spec.frozenHash);
   if (!specSync.ok) {
     await events.append(id, 'slice.drift_detected', 'zelto', {
       sliceId: id,
@@ -781,7 +781,6 @@ export async function ensureWorktree(
  *   由门禁①另行报，这里**不**重复报 —— 两件事、两处出口。
  */
 export function verifyWorktreeSpecSync(
-  sliceId: string,
   worktreePath: string,
   specPath: string,
   frozenHash: string | null,
@@ -945,7 +944,7 @@ export function resolveAgentCommand(
   override: string | undefined,
   cfg: { agent: { command: string; acp?: { command?: string } } },
 ): string {
-  if (override && override.trim()) return override.trim();
+  if (override?.trim()) return override.trim();
   if (adapterType === 'cursor-agent') return DEFAULT_CURSOR_COMMAND;
   // ADR-133：ACP 走**独立**的命令来源（`agent.acp.command`）。
   //
@@ -966,7 +965,7 @@ export function resolveAgentCommand(
  */
 export function resolveAcpCommand(cfg: { agent: { acp?: { command?: string } } }): string {
   const configured = cfg.agent.acp?.command;
-  if (configured && configured.trim()) return configured.trim();
+  if (configured?.trim()) return configured.trim();
   return DEFAULT_ACP_COMMAND;
 }
 

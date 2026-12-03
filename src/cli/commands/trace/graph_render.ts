@@ -315,7 +315,10 @@ export function topologicalSort(graph: DepGraph): string[] {
 
   const result: string[] = [];
   while (queue.length > 0) {
-    const name = queue.shift()!;
+    // `shift()` 返回 `string | undefined` —— 这里显式守卫而不是用 `!`：
+    // 队列非空时它必然有值，但「必然」不该由断言承担（断言一失效就是运行时崩）。
+    const name = queue.shift();
+    if (name === undefined) break;
     result.push(name);
 
     for (const dependent of adjacency.get(name) ?? []) {

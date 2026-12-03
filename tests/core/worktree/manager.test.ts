@@ -691,7 +691,7 @@ describe('D-47：规格副本对齐校验', () => {
     const cwd = process.cwd();
     try {
       process.chdir(repo);
-      const result = verifyWorktreeSpecSync('demo', wt, specPath, null);
+      const result = verifyWorktreeSpecSync(wt, specPath, null);
       assert.equal(result.ok, true, result.reason);
     } finally {
       process.chdir(cwd);
@@ -710,7 +710,7 @@ describe('D-47：规格副本对齐校验', () => {
     const cwd = process.cwd();
     try {
       process.chdir(repo);
-      const result = verifyWorktreeSpecSync('demo', wt, specPath, null);
+      const result = verifyWorktreeSpecSync(wt, specPath, null);
       assert.equal(result.ok, false, '旧副本必须被拦下');
       assert.match(result.reason, /旧版/);
     } finally {
@@ -728,7 +728,7 @@ describe('D-47：规格副本对齐校验', () => {
     const cwd = process.cwd();
     try {
       process.chdir(repo);
-      const result = verifyWorktreeSpecSync('demo2', wt, specPath, null);
+      const result = verifyWorktreeSpecSync(wt, specPath, null);
       assert.equal(result.ok, false);
       assert.match(result.reason, /没有规格副本/);
     } finally {

@@ -171,6 +171,15 @@ export interface ExecutorAdapter {
    * `initialize`, `session`, `authenticating`. Null when the session is not
    * in a startup phase (the agent can already do something else).
    *
+   * **存在的理由**：agent 的**启动阶段**（加载 MCP server、鉴权、读上下文文件）
+   * **不是工具调用** —— 所以它不发 `tool_call`，也就不会喂 `markProgress`。
+   * 于是「空转超时」（没有进展就这么久就杀）会把一个**正常启动但比较慢**的
+   * agent 当成「卡住了」杀掉 —— 而它被杀的时候**一行代码都还没写**。
+   *
+   * 启动阶段**豁免**空转超时（不是延长它 —— 那要引入魔法数字）。
+   * 豁免的依据是「阶段是否结束」这个**协议事实**，
+   * 而阶段**只从真实信号来**（被等待的协议请求），**绝不用计时器**。
+   *
    * **Why optional**: only the ACP adapter has this concept — the hook-route
    * adapters have no protocol handshake to observe. Forcing them to
    * implement it would mean inventing a `null` for a capability they do not
@@ -180,6 +189,8 @@ export interface ExecutorAdapter {
    * CLI): a *read* of the current state changes no behaviour. ADR-141
    * rejected putting a behaviour difference on the port; this is the other
    * kind — like `getUsage` / `markProgress` / `getLiveUsage`.
+   *
+   * 返回的字符串是**给人看的**阶段名（如 `'initialize'` / `'session'`）。
    */
   getStartupPhase?(sessionId: string): string | null;
 
@@ -236,26 +247,6 @@ export interface ExecutorAdapter {
    * 与 `getUsage` 同一个原则：没数据不等于没花钱。
    */
   getLiveUsage?(sessionId: string): AdapterUsage | null;
-
-  /**
-   * 当前处于哪个**启动阶段**（ADR-143）；不在启动阶段 → null。
-   *
-   * 存在的理由：agent 的**启动阶段**（加载 MCP server、鉴权、读上下文文件）
-   * **不是工具调用** —— 所以它不发 `tool_call`，也就不会喂 `markProgress`。
-   * 于是「空转超时」（没有进展就这么久就杀）会把一个**正常启动但比较慢**的
-   * agent 当成「卡住了」杀掉 —— 而它被杀的时候**一行代码都还没写**。
-   *
-   * 启动阶段**豁免**空转超时（不是延长它 —— 那要引入魔法数字）。
-   * 豁免的依据是「阶段是否结束」这个**协议事实**，
-   * 而阶段**只从真实信号来**（被等待的协议请求），**绝不用计时器**。
-   *
-   * **可选方法**：hook 路线的三个 adapter 没有这个概念 ——
-   * 为它们编一个 `null` 就是「假装有这个能力」。
-   * 不实现 = 没有这个能力（调用方要判存在性）。
-   *
-   * 返回的字符串是**给人看的**阶段名（如 `'initialize'` / `'session'`）。
-   */
-  getStartupPhase?(sessionId: string): string | null;
 
   /**
    * 这一轮续跑**实际用哪条**通道（ADR-140）；不适用时 → null。

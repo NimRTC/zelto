@@ -717,13 +717,13 @@ export async function executeSlicesParallel(
     }
 
     try {
-      let sessionId: string | undefined;
-      ({ sessionId } = await adapter.start({
+      // `sessionId` 只被赋值一次 —— 用 `const`（不是 `let`）。
+      const { sessionId } = await adapter.start({
         sliceId: st.id,
         prompt: bundlePath,
         // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
         runId: makeRunId(st.id, runStartedAts[i], 0),
-      }));
+      });
       st.sessionId = sessionId;
       st.status = 'running';
     } catch (err) {

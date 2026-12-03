@@ -356,7 +356,8 @@ export async function writePatchFiles(
   const writtenFiles: string[] = [];
   let seq = 1;
   for (const sliceId of orderedSliceIds) {
-    const lines = sliceGroups.get(sliceId)!;
+    const lines = sliceGroups.get(sliceId);
+    if (lines === undefined) continue;
     const patchContent = `${lines.map((l) => l.content).join('\n')}\n`;
 
     const seqStr = String(seq).padStart(3, '0');

@@ -192,9 +192,6 @@ main {
   padding: 0 20px;
   max-width: 1200px;
 }
-#banner .notice {
-  margin: 10px 0;
-}
 /* 连接状态条 —— 独占一行，在动作横幅上方 */
 #conn {
   margin: 0 20px 8px;
@@ -298,15 +295,6 @@ details[open] > .fold-sum::before {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
-}
-.kv.cost-line dt {
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--muted);
-}
-.kv.cost-line dd {
-  margin: 0;
-  font-size: 13px;
 }
 
 table {
@@ -652,6 +640,12 @@ nav button.danger:hover {
   margin: 10px 0;
   border-radius: 0 6px 6px 0;
 }
+/* `#banner .notice` 特异性 (0,1,1) 高于 `.notice` (0,1,0) ——
+   所以它排在 `.notice` **之后**（biome 的 noDescendingSpecificity
+   要求特异性按升序排列，避免「读者以为顺序决定胜负」的错觉）。 */
+#banner .notice {
+  margin: 10px 0;
+}
 .notice.bad {
   border-left-color: var(--bad);
 }
@@ -685,6 +679,17 @@ pre {
 }
 .kv dd {
   margin: 0;
+}
+/* `.kv.cost-line dt` 特异性 (0,2,1) 高于 `.kv dt` (0,1,1) ——
+   排在后面，它才会真的盖住基础样式。 */
+.kv.cost-line dt {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--muted);
+}
+.kv.cost-line dd {
+  margin: 0;
+  font-size: 13px;
 }
 .tag {
   display: inline-block;

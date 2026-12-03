@@ -36,7 +36,17 @@ export async function showPolicyRuleCommand(options: ShowOptions): Promise<numbe
     return 1;
   }
 
-  const rule = result.rule!;
+  const rule = result.rule;
+  if (!rule) {
+    // `result.found` 为真时 `rule` 必然有值 —— 但断言不该承担这件事。
+    // 拿不到就当作「没找到」处理（与上面那个分支一致），而不是崩掉。
+    if (json) {
+      writeOutput({ found: false, error: result.message }, undefined, { json: true });
+    } else {
+      console.error(`${colors.red('✗')} ${result.message}`);
+    }
+    return 1;
+  }
 
   if (json) {
     writeOutput({ found: true, rule }, undefined, { json: true });

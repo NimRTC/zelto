@@ -152,7 +152,9 @@ function collectDependencyClosure(modules: DesignModule[], sliceModuleName: stri
   if (own) queue.push(...own.dependencies);
 
   while (queue.length > 0) {
-    const name = queue.shift()!;
+    // `shift()` 返回 `string | undefined` —— 显式守卫，不用 `!`。
+    const name = queue.shift();
+    if (name === undefined) break;
     if (closure.has(name)) continue;
     closure.add(name);
     const dep = byName.get(name);

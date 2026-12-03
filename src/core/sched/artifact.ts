@@ -132,8 +132,12 @@ export function detectArtifactConflicts(
     for (let j = i + 1; j < sliceIds.length; j++) {
       const a = sliceIds[i];
       const b = sliceIds[j];
-      const artifactsA = sliceArtifacts.get(a)!;
-      const artifactsB = sliceArtifacts.get(b)!;
+      // `sliceIds` 来自 `sliceArtifacts.keys()`，所以这两个键必然存在 ——
+      // 但「必然」不该由 `!` 承担（断言一失效就是运行时崩）。
+      // 显式守卫：拿不到就跳过这一对（退化成「不报冲突」，不崩）。
+      const artifactsA = sliceArtifacts.get(a);
+      const artifactsB = sliceArtifacts.get(b);
+      if (!artifactsA || !artifactsB) continue;
 
       for (const [artifactName, mappingA] of artifactsA) {
         const mappingB = artifactsB.get(artifactName);

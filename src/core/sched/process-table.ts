@@ -194,7 +194,9 @@ export function findDescendants(rows: ProcessRow[], rootPid: number): ProcessRow
   const stack = [...(childrenOf.get(rootPid) ?? [])];
   const seen = new Set<number>([rootPid]);
   while (stack.length > 0) {
-    const r = stack.pop()!;
+    // `pop()` 返回 `T | undefined` —— 显式守卫，不用 `!`。
+    const r = stack.pop();
+    if (r === undefined) break;
     if (seen.has(r.pid)) continue;
     seen.add(r.pid);
     out.push(r);

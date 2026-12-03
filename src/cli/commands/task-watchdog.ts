@@ -89,11 +89,11 @@ export async function findTaskRunConclusion(
   } catch {
     return { hasRun: false, conclusion: null };
   }
-  const hasStarted = stream.some((e) => {
+  const startedEvent = stream.find((e) => {
     const p = (e.payload ?? {}) as Record<string, unknown>;
     return e.type === 'run.started' && p.runId === task.runId;
   });
-  if (!hasStarted) return { hasRun: false, conclusion: null };
+  if (!startedEvent) return { hasRun: false, conclusion: null };
   const conclusion = findRunConclusion(stream, task.runId);
   if (conclusion) return { hasRun: true, conclusion };
   // 起跑后**已经被别的路径收过尾**的也算「有结论」：看门狗的自动恢复、
@@ -101,10 +101,7 @@ export async function findTaskRunConclusion(
   // 但它们的语义就是「这一轮结束了」。时间判据：起跑之后有任意一条
   // run.aborted / run.finished 且**不晚于**任务文件的最后一次活动 ——
   // 那就是这一轮（或更晚的一轮）的结论，不能再假装「没结论」重复接管。
-  const startedAt = stream.find((e) => {
-    const p = (e.payload ?? {}) as Record<string, unknown>;
-    return e.type === 'run.started' && p.runId === task.runId;
-  })!;
+  const startedAt = startedEvent;
   const legacy = stream.find(
     (e) =>
       (e.type === 'run.finished' || e.type === 'run.aborted') &&

@@ -178,7 +178,11 @@ async function readMaxRetries(repoRoot: string): Promise<number | null> {
       if (inAgent) {
         if (/^\S/.test(line)) break; // 离开 agent: 段
         const m = /^\s+maxRetries:\s*(\d+)/.exec(line);
-        if (m) return Number.parseInt(m[1]!, 10);
+        if (m) {
+          const raw = m[1];
+          if (raw === undefined) return null;
+          return Number.parseInt(raw, 10);
+        }
       }
     }
     return null;

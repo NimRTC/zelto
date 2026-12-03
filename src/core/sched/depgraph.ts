@@ -150,7 +150,9 @@ export class DependencyGraph {
     let _processed = 0;
 
     while (queue.length > 0) {
-      const current = queue.shift()!;
+      // `shift()` 返回 `string | undefined` —— 显式守卫，不用 `!`。
+      const current = queue.shift();
+      if (current === undefined) break;
       _processed++;
 
       const currentPhase = phaseNodes.find((n) => n.sliceId === current)?.phase ?? 0;

@@ -235,8 +235,9 @@ export class Scheduler {
     // Collect relevant policy rules (exclude deny-all defaults, include specific rules)
     const relevantRules = this.policy.rules.filter((r) => {
       // Include rules that match the slice's write paths or are general allow/deny
-      if (!r.match.path) return true;
-      return slice.writes.some((w) => pathMatches(w, r.match.path!));
+      const pattern = r.match.path;
+      if (!pattern) return true;
+      return slice.writes.some((w) => pathMatches(w, pattern));
     });
 
     return {

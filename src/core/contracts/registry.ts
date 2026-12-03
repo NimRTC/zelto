@@ -58,8 +58,9 @@ export class ContractRegistry {
   async get(name: string): Promise<ContractSchema | null> {
     // Try exact filename first
     const exactFile = `${name}.json`;
-    if (this.cache.has(exactFile)) {
-      return this.cache.get(exactFile)!;
+    const cached = this.cache.get(exactFile);
+    if (cached !== undefined) {
+      return cached;
     }
 
     // Try loading from disk

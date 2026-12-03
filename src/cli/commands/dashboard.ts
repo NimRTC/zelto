@@ -390,9 +390,10 @@ function renderTty(
     for (const s of stalled) {
       const loc = [s.planTitle, s.version, s.module].filter(Boolean).join('/') || '';
       const locStr = loc ? colors.dim(` (${loc})`) : '';
-      lines.push(
-        `    ${colors.red('❌')} ${colors.bold(s.id)} ${colors.yellow(s.stallClass!)}${locStr}`,
-      );
+      // `stallClass` 可能是 null（还没分类）—— 那就不显示分类，
+      // 而不是拿 `!` 断言它一定在（断言一失效就是运行时崩）。
+      const stallLabel = s.stallClass ? colors.yellow(s.stallClass) : '';
+      lines.push(`    ${colors.red('❌')} ${colors.bold(s.id)} ${stallLabel}${locStr}`);
       lines.push(`       ${colors.dim('→')} zelto resume ${s.id}`);
     }
     lines.push('');
@@ -965,7 +966,8 @@ ${releases
     for (const s of relSlices) {
       const mk = s.module && !isDirModule(s.module) ? s.module : areaDef(s.area).label;
       if (!modMap.has(mk)) modMap.set(mk, [0, 0, 0]);
-      const a = modMap.get(mk)!;
+      const a = modMap.get(mk);
+      if (a === undefined) continue;
       a[1]++;
       if (s.state === 'completed') a[0]++;
       const sc = costMap.get(s.id);
@@ -1064,7 +1066,8 @@ ${plans
   for (const s of slices) {
     if (!areaMap.has(s.area)) areaMap.set(s.area, new Map());
     const mk = s.module && !isDirModule(s.module) ? s.module : '';
-    const mm = areaMap.get(s.area)!;
+    const mm = areaMap.get(s.area);
+    if (mm === undefined) continue;
     if (!mm.has(mk)) mm.set(mk, []);
     mm.get(mk)?.push(s);
   }

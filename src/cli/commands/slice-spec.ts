@@ -87,7 +87,10 @@ async function buildSpecInput(id: string): Promise<SliceSpecInput> {
     // 模型看不到「验收口径」与「测试形态」，规格的验收标准就得自己编。
     requirementAspects: details
       .filter((d) => (d.aspects?.length ?? 0) > 1)
-      .map((d) => ({ id: d.id, aspects: d.aspects! })),
+      // `aspects` 刚被 `filter` 判过长度 > 1 —— 但那不等于它一定在
+      // （TypeScript 不会从 `.length` 推回 `!`）。用 flatMap 把
+      // 「没有 aspects」的情况直接略过，而不是靠断言。
+      .flatMap((d) => (d.aspects ? [{ id: d.id, aspects: d.aspects }] : [])),
     // 设计上下文（ZD-032）—— 本片所属模块的路径与依赖事实。
     // 读不到就降级为 null（规格少点上下文，但不阻断起草）。
     designContext: await loadDesignContext(ctx.module, slice.writes ?? [], requirementIds),

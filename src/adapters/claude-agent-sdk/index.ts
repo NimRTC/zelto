@@ -16,7 +16,7 @@
 //   - ANTHROPIC_API_KEY environment variable (or configured API key)
 //   - @anthropic-ai/claude-agent-sdk installed
 
-import { startup } from '@anthropic-ai/claude-agent-sdk';
+import { type Options, startup } from '@anthropic-ai/claude-agent-sdk';
 // ADR-149 决策一：信封构造走共享上链原语，保证字段序与 hash 算法
 // 与 core 那份逐字一致（两份实现漂移 = 算不出同一个 hash）。
 import { buildChainedEnvelope, type ChainEnvelope } from '../../core/events/chain.js';
@@ -227,7 +227,7 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
     const sessionId = `sdk-${spec.sliceId}-${Date.now()}${retryCount > 0 ? `-retry-${retryCount}` : ''}`;
 
     // Build SDK options
-    const sdkOptions: Record<string, unknown> = {
+    const sdkOptions: Options = {
       cwd: this.cwd,
       permissionMode: this.permissionMode,
     };
@@ -275,8 +275,11 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
     // actually tears down the spawned Claude Code process. Without it, stop()
     // and the timeout timer would only clear local bookkeeping while the
     // child process kept running (and kept the event loop alive).
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const warm = await startup({ options: { ...sdkOptions, abortController } as any });
+    //
+    // `Options` 里本来就有 `abortController` —— 这里**不需要** `as any`
+    // （曾经用 `as any` 是因为 `sdkOptions` 被声明成 `Record<string, unknown>`；
+    //  改成 `Options` 后断言就没了，类型检查还能真的查一遍字段名）。
+    const warm = await startup({ options: { ...sdkOptions, abortController } as Options });
 
     // Send the prompt
     const gen = warm.query(spec.prompt);

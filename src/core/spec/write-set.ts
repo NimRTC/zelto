@@ -162,7 +162,9 @@ function globMatchesSomething(pattern: string, projectRoot: string): boolean {
   const stack: string[] = [scanRoot];
   let visited = 0;
   while (stack.length > 0 && visited < 5000) {
-    const dir = stack.pop()!;
+    // `pop()` 返回 `string | undefined` —— 显式守卫，不用 `!`。
+    const dir = stack.pop();
+    if (dir === undefined) break;
     visited++;
     let entries: string[];
     try {
@@ -255,7 +257,9 @@ function globCoversBasename(pattern: string, base: string, projectRoot: string):
   const stack: string[] = [scanRoot];
   let visited = 0;
   while (stack.length > 0 && visited < 5000) {
-    const dir = stack.pop()!;
+    // `pop()` 返回 `string | undefined` —— 显式守卫，不用 `!`。
+    const dir = stack.pop();
+    if (dir === undefined) break;
     visited++;
     let entries: string[];
     try {
@@ -324,7 +328,9 @@ function findSameNameElsewhere(pattern: string, projectRoot: string, limit = 5):
   let visited = 0;
 
   while (stack.length > 0 && visited < 20000 && found.length < limit) {
-    const dir = stack.pop()!;
+    // `pop()` 返回 `string | undefined` —— 显式守卫，不用 `!`。
+    const dir = stack.pop();
+    if (dir === undefined) break;
     visited++;
     let entries: string[];
     try {

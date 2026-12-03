@@ -264,26 +264,26 @@ function formatAcceptance(facts: SignReviewFacts): string {
   const g = facts.gate;
   if (!g.acceptanceRan) {
     return (
-      colors.red('✗') +
+      `${colors.red('✗')}` +
       ' gate.result 事件没有 acceptance 记录 —— 本片没有真正被验收过' +
       scopeSuffix(g.scope)
     );
   }
   if (!g.acceptancePassed) {
     return (
-      colors.red('✗') +
+      `${colors.red('✗')}` +
       ` acceptance 跑过但未通过（${g.passCount}/${g.totalCount}）` +
       scopeSuffix(g.scope)
     );
   }
   if (g.totalCount > 0) {
     return (
-      colors.green('✓') +
+      `${colors.green('✓')}` +
       ` ${g.passCount}/${g.totalCount} passed · 跑的是本片验收文件` +
       scopeSuffix(g.scope)
     );
   }
-  return colors.green('✓') + ' acceptance 通过（本片验收文件）' + scopeSuffix(g.scope);
+  return `${colors.green('✓')} acceptance 通过（本片验收文件）${scopeSuffix(g.scope)}`;
 }
 
 /**

@@ -141,7 +141,7 @@ export function renderGlossary(glossary: Glossary): string {
       controlled: t.controlled,
     })),
   };
-  return JSON.stringify(file, null, 2) + '\n';
+  return `${JSON.stringify(file, null, 2)}\n`;
 }
 
 /**

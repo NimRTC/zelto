@@ -157,7 +157,7 @@ export async function routeAndExecute(
   for (const step of plan.steps) {
     stepIndex++;
     const argsDisplay = step.args
-      .map((a) => (a.length > 60 ? a.slice(0, 60) + '...' : a))
+      .map((a) => (a.length > 60 ? `${a.slice(0, 60)}...` : a))
       .join(' ');
 
     console.log(`\n── Step ${stepIndex}: zelto ${step.command} ${argsDisplay} ──`);
