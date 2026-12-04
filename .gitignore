@@ -36,6 +36,8 @@ test_out.txt
 test_err.txt
 test-out.txt
 test-err.txt
+# 快测的 TAP 输出（CI 用它断言「真的跑了测试」）
+test-output.tap
 run*.txt
 unmapped.txt
 arch-dump.json

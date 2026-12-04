@@ -671,6 +671,31 @@
   —— 用 `overrides` 分目录关，不全局关。
   JSON 格式化口径对齐（`expand: "always"`），与登记表的生成器一致。
 
+- **Windows CI 的跨平台覆盖曾经是空的** —— 曾经绿灯，但一个测试都没跑；
+  现在跑不到测试就**必须红**。
+  - **病灶**（实测 run 47084723406，2026-12-03）：Windows job 跑的是
+    `node --test "dist-test/tests/**/*.test.js"`，而 `pnpm build` **只产 `dist/`** ——
+    `dist-test/`（单元测试产物）只由 `tsc -p tsconfig.test.json` 产，
+    而那一步**只在 `scripts/test.mjs` 里**。于是全新 runner 上
+    `dist-test/` **根本不存在** → glob 匹配到 0 个文件 →
+    日志里是 `# tests 0 / # pass 0 / # fail 0`。
+  - **为什么这件事要紧**：所谓「跨平台覆盖」**名存实亡** ——
+    而 Windows 特有的坑（路径大小写、CRLF、盘符、worktree 删除失败）
+    恰恰是这个 job 存在的理由。**绿灯不代表验过，只代表没被验。**
+  - **修法**（两道防线）：
+    ① 新增 `scripts/test-quick.mjs` —— 它**自己编译 `dist-test/`**、
+    复制静态资源、收集测试文件、跑测试；
+    ② **0 个测试就失败** —— 收集到 0 个测试文件、或 TAP 里没有
+    「tests <正整数>」这一行，都**必须红**。
+    一个声称「跑了测试」的 job，若实际跑了 0 个，它报绿就是在说假话。
+  - CI 里再加一道断言（`grep -qE 'tests [1-9][0-9]*'`）——
+    免得将来有人把脚本换回裸 glob。断言**不写死前缀**：
+    Node 的 TAP 报告器有 `# tests N`（经典式）与 `ℹ tests N`（Node 22 默认
+    reporter）两种，只认一种 → 换 Node 版本就静默失效。
+  - 另加一道防线：**慢测试名单必须与 `scripts/filter-tests.mjs` 一致** ——
+    两处漂移会让 Windows CI 跑的集合与本地不是同一个东西
+    （读源码比对，不改既有行为）。
+
 - **发布闸门被换小了**（ADR-108）。`prepublishOnly` 曾经被改成只剩
   `node scripts/version-check.mjs` —— 原来的「清理 → 构建 → 全量测试」三步
   整个没了，于是 `npm publish` 之前**不构建、不跑测试**。现已恢复成
@@ -751,6 +776,12 @@
   trailer, path separators, leftover locks, `cmd` pipe characters, a BOM
   header) only ever surface on Windows, so both platforms have to be in
   CI for them to surface at all.
+  - **注意**：Windows job 一开始是**空转**的 ——
+    它跑 `node --test "dist-test/tests/**/*.test.js"`，而 `pnpm build` 只产 `dist/`，
+    `dist-test/` 根本不存在 → glob 匹配 0 个文件 → `# tests 0 / # pass 0`。
+    所谓「跨平台覆盖」名存实亡（那是 2026-11-23 加 job 时的状态；
+    2026-12-03 实测发现，**修法**见上面 `### Fixed` 里的
+    「Windows CI 的跨平台覆盖曾经是空的」那条）。
 - **A no-model "out-of-bounds write gets blocked" end-to-end test**
   (`tests/guard-deny-e2e.test.ts`). It builds a temporary project and
   worktree, drives the `PreToolUse` judgement with a synthetic

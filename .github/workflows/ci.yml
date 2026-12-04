@@ -98,8 +98,35 @@ jobs:
       - run: pnpm build
         shell: bash
 
-      - run: pnpm test:quick
+      # ── 跨平台快测 ──────────────────────────────────────────────────
+      #
+      # 2026-12-03 之前这里跑的是 `node --test "dist-test/tests/**/*.test.js"`，
+      # 而 `pnpm build` 只产 `dist/` —— `dist-test/` 根本不存在，
+      # glob 匹配到 0 个文件，于是日志里是：
+      #
+      #   # tests 0 / # pass 0 / # fail 0
+      #
+      # **全绿，但一个测试都没跑**（run 47084723406 实测）。
+      # 所谓「跨平台覆盖」名存实亡 —— 而 Windows 特有的坑
+      # （路径大小写、CRLF、盘符、worktree 删除失败）恰恰是这个 job 的意义。
+      #
+      # `scripts/test-quick.mjs` 自己会：编译 `dist-test/` → 收集测试文件
+      # → **0 个就失败** → 跑测试。所以这个 job 现在**不可能再空转**。
+      - name: Cross-platform quick tests
         shell: bash
+        run: |
+          pnpm test:quick
+          # 第二道防线：断言真的跑了测试（脚本已拦，这里再钉一道，
+          # 免得将来有人把脚本换回裸 glob）。
+          #
+          # 注意：**不写死前缀** —— Node 的 TAP 报告器有两种摘要前缀：
+          # `# tests N`（经典式）与 `ℹ tests N`（Node 22 默认 reporter）。
+          # 实测本机写出来的是后者。只认一种 → 换 Node 版本就静默失效。
+          if ! grep -qE 'tests [1-9][0-9]*' test-output.tap; then
+            echo "::error::Windows job 没有跑到任何测试 —— 跨平台覆盖是空的"
+            exit 1
+          fi
+          grep -E 'tests |pass |fail ' test-output.tap | tail -8
 
       - run: pnpm lint
         shell: bash
