@@ -1365,6 +1365,8 @@ export class WebApi {
         {
           own: Map<string, { hash: string; subject: string }> | null;
           anc: Map<string, { hash: string; subject: string }> | null;
+          /** Fix 2：所属版本分支存不存在（null = 不知道） */
+          branchPresent: boolean | null;
         }
       >();
       for (const v of plan.versions) {
@@ -1385,7 +1387,11 @@ export class WebApi {
         } else {
           anc = null;
         }
-        artifactByVersion.set(v.version, { own, anc });
+        // Fix 2：所属版本分支存不存在 —— 用来区分「分支不存在」
+        // 与「分支在、这一片还没合并」。每个版本问一次（不是每片一次）。
+        const branchPresent =
+          (await defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo)) ?? null;
+        artifactByVersion.set(v.version, { own, anc, branchPresent });
       }
 
       plans.push({
@@ -1395,13 +1401,20 @@ export class WebApi {
         scope,
         label,
         versions: plan.versions.map((v) => {
-          const artifacts = artifactByVersion.get(v.version) ?? { own: null, anc: null };
+          const artifacts = artifactByVersion.get(v.version) ?? {
+            own: null,
+            anc: null,
+            branchPresent: null,
+          };
           const own = artifacts.own;
           const anc = artifacts.anc;
+          const branchPresent = artifacts.branchPresent;
           const rows = v.slices.map((s) => {
             const actual = byId.get(s.id) ?? null;
             const hit = own?.get(s.id) ?? null;
             const ancHit = own !== null && hit === null ? (anc?.get(s.id) ?? null) : null;
+            const artifactOnBranch = own === null ? null : hit !== null;
+            const artifactOnAncestor = own === null ? null : anc === null ? null : ancHit !== null;
             return {
               id: s.id,
               title: s.title,
@@ -1423,15 +1436,30 @@ export class WebApi {
                * （`.zelto/` 被忽略 → 恒为 false）；这一项问的是「产物在分支上了没」
                * —— 那才是「这版做完没有」的真凭据。
                */
-              artifactOnBranch: own === null ? null : hit !== null,
+              artifactOnBranch,
               artifactCommit: hit?.hash ?? null,
               artifactSubject: hit?.subject ?? null,
               /**
                * ADR-126r2：产物在**祖先版本分支**上（栈式版本的本版形态）。
                * 与 `artifactOnBranch` 并排展示 —— 不合成一个百分比。
                */
-              artifactOnAncestor: own === null ? null : anc === null ? null : ancHit !== null,
+              artifactOnAncestor,
               artifactAncestorCommit: ancHit?.hash ?? null,
+              /**
+               * Fix 2：查不到时的**原因**。
+               *
+               * 把一个扁平的 false 拆成三种可行动的事实：
+               * - `not-merged-yet`：还没合并 —— 正常推进，不用管
+               * - `branch-missing`：所属版本分支不存在 —— 要先建分支
+               * - `misplaced`：产物在别的分支上 —— 归属错位，要查
+               * - `unknown`：拿不到证据
+               */
+              artifactMissReason: artifactMissReasonFor({
+                artifactOnBranch,
+                artifactOnAncestor,
+                branchPresent,
+                ancKnown: anc !== null,
+              }),
             };
           });
           return {
@@ -2478,6 +2506,39 @@ export class WebApi {
  */
 function rootLabelOf(root: CockpitRoot): string {
   return root.label ?? 'root';
+}
+
+/**
+ * 「分支上查不到」的原因（Fix 2）。
+ *
+ * 把一个扁平的 false 拆成三种**可行动**的事实 ——
+ * 「还没合并」（正常，不用管）/「分支不存在」（要先建分支）/
+ * 「归属错位」（要查）。混成一个 false 会让人把常态当成病。
+ *
+ * @param artifactOnBranch 产物在所属分支上吗（null = 不知道）
+ * @param artifactOnAncestor 产物在祖先分支上吗（null = 不知道）
+ * @param branchPresent 所属版本分支存不存在（null = 不知道）
+ * @param ancKnown 祖先分支上的证据拿没拿到（false = 拿不到）
+ */
+function artifactMissReasonFor(input: {
+  artifactOnBranch: boolean | null;
+  artifactOnAncestor: boolean | null;
+  branchPresent: boolean | null;
+  ancKnown: boolean;
+}): 'not-merged-yet' | 'branch-missing' | 'misplaced' | 'unknown' | null {
+  // 有产物（或在祖先上）→ 没有「查不到」这回事
+  if (input.artifactOnBranch === true) return null;
+  if (input.artifactOnAncestor === true) return null;
+  // 拿不到证据 → 说「未知」，不说「没有」（ADR-081 的口径）
+  if (input.artifactOnBranch === null) return 'unknown';
+  // 所属版本分支根本不存在 → 产物没有落点（要先建分支）
+  if (input.branchPresent === false) return 'branch-missing';
+  // 祖先分支的证据拿不到 → 连祖先都查不了，不知道
+  if (!input.ancKnown) return 'unknown';
+  // 分支存不存在都不知道 → 不敢断言「还没合并」（拿不知道的事实说话）
+  if (input.branchPresent === null) return 'unknown';
+  // 分支在、祖先上也没有 → 产物确实还不在所属分支上（正常推进）
+  return 'not-merged-yet';
 }
 
 /** 把一条总览行标注上它来自哪个根（以及它出现过的其它根）。 */

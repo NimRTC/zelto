@@ -82,6 +82,16 @@ export function commitExists(commit: string, repoRoot: string): boolean {
 export interface BranchIndex {
   /** 所有本地分支名（不含 `refs/heads/` 前缀） */
   branches: Set<string>;
+  /**
+   * 所有**远端跟踪分支**名（不含 `refs/remotes/` 前缀）。
+   *
+   * 与 `branches` **分开存**，不混进同一个集合 ——
+   * 合并判据看本地（远端 ref 不可直接合，且 `origin/slice/x` ≠ `slice/x`），
+   * 而「这个分支存不存在」本地+远端都算。
+   *
+   * 病灶：仓库里 18 个远端分支对只查 `refs/heads/` 的查找一律不可见。
+   */
+  remoteBranches: Set<string>;
   /** 已合入 HEAD 的分支名 */
   mergedIntoHead: Set<string>;
   /** 按 ref 缓存的「已合入该 ref 的分支」 */
@@ -89,10 +99,13 @@ export interface BranchIndex {
 }
 
 /**
- * 建一份分支索引 —— 两次 git 调用答完「有哪些分支」「哪些已合入 HEAD」。
+ * 建一份分支索引 —— 三次 git 调用答完「有哪些分支」「哪些已合入 HEAD」。
  *
  * `git branch --merged HEAD` 与 `git merge-base --is-ancestor <branch> HEAD`
  * 是同一件事（前者是后者的批量形式）—— 所以判据没变，只是问法批量化。
+ *
+ * 「本地分支」与「远端跟踪分支」**分两个集合**（不混）：
+ * 合并判据用本地，查存在性两个都看 —— 见 {@link BranchIndex}。
  */
 export function buildBranchIndex(repoRoot: string): BranchIndex {
   const branches = new Set<string>();
@@ -108,6 +121,7 @@ export function buildBranchIndex(repoRoot: string): BranchIndex {
   }
   return {
     branches,
+    remoteBranches: listRemoteBranches(repoRoot),
     mergedIntoHead: listBranchesMergedInto('HEAD', repoRoot),
     mergedCache: new Map(),
   };
@@ -236,9 +250,83 @@ export function listBranchesMergedInto(ref: string, repoRoot: string): Set<strin
   return merged;
 }
 
-/** 分支是否存在 */
+/**
+ * 列出全部**远端跟踪分支** —— **一次 git 调用**。
+ *
+ * ── 为什么需要它 ────────────────────────────────────────────────────────
+ *
+ * 病灶（实测 nimrtc，2026-12-04）：仓库里有 **11 个本地分支、18 个远端分支**。
+ * 只查 `refs/heads/` 的查找对那 18 个远端分支**一律说「不存在」**：
+ *
+ * ```
+ * refs/heads/origin/release/1.3        → 找不到
+ * rev-parse --verify origin/release/1.3 → 找得到
+ * ```
+ *
+ * 症状是驾驶舱上「分支上查不到」—— 人明明看见 `origin/slice/xxx`
+ * 在远端，zelto 却说那个分支不存在。
+ *
+ * ── 为什么**不能**把它们混进 `branches` ─────────────────────────────────
+ *
+ * `BranchIndex.branches` 的语义是「**这个切片还有没有分支可合**」。
+ * 切片分支恒为 `slice/<id>`（本地），而远端跟踪分支叫
+ * `origin/slice/<id>` —— **两个不同的名字**。混进去不会让任何
+ * `branches.has('slice/<id>')` 变真，只会多出一批永远匹配不上的名字，
+ * 并让「合没合进目标」的判断语义变浑（远端 ref 不可直接合）。
+ *
+ * 所以：**合并判据看本地，查存在性看本地+远端**。两件事分开。
+ */
+export function listRemoteBranches(repoRoot: string): Set<string> {
+  const branches = new Set<string>();
+  const res = git(
+    ['-c', 'core.quotePath=false', 'for-each-ref', '--format=%(refname:short)', 'refs/remotes/'],
+    repoRoot,
+  );
+  if (res.ok) {
+    for (const line of res.stdout.split('\n')) {
+      const b = line.trim();
+      if (b) branches.add(b);
+    }
+  }
+  return branches;
+}
+
+/**
+ * 分支是否存在 —— **本地或远端跟踪分支都算**。
+ *
+ * ── 为什么要改 ──────────────────────────────────────────────────────────
+ *
+ * 原来只查 `refs/heads/<branch>`，于是**远端跟踪分支一律查不到**：
+ * `branchExists('origin/release/1.3')` 说「不存在」，而那条分支明明在。
+ *
+ * 判据口径：「这个分支名能不能在仓库里找到一个 ref 指向它」。
+ * 用 `rev-parse --verify <name>` 而不是 `refs/heads/<name>` ——
+ * 前者按 git 的 ref 解析规则找（`refs/heads/` → `refs/remotes/` → `refs/tags/`），
+ * 后者只认本地分支。**两者对本地分支的结论一致**（同一个 ref），
+ * 所以这不是放宽判据，是把判据补全。
+ *
+ * ⚠️ 但 `branch/<name>` 这种带斜杠的写法要小心 ——
+ * `rev-parse --verify` 遇到无法解析的名字会**退化成「当作文件名」**并
+ * 可能成功。所以这里额外要求它**解析成 commit**（`^{commit}`），
+ * 拿不到 commit 就说「不存在」。
+ *
+ * ⚠️ **与 `cli/commands/merge-executor.ts` 里的同名函数口径不同，别混用**：
+ * 那边的 `branchExists` **只查本地分支**，因为它判定的是
+ * 「这个切片还有没有分支**可合**」—— 远端跟踪 ref（`origin/slice/x`）
+ * 不可直接合，而且跟本地切片分支（`slice/x`）**是两个名字**。
+ * 本函数判的是「这个分支存不存在」（给人看的 / 收集待办），
+ * 那边远端也算。
+ *
+ * **两份的口径差是故意的**，不是漂移 —— 改任何一边之前先想清楚用途。
+ */
 export function branchExists(branch: string, repoRoot: string): boolean {
-  return git(['rev-parse', '--verify', `refs/heads/${branch}`], repoRoot).ok;
+  if (!branch.trim()) return false;
+  // 本地分支先查（绝大多数情况命中，省掉一次远端解析）
+  if (git(['rev-parse', '--verify', `refs/heads/${branch}`], repoRoot).ok) return true;
+  // 再查远端跟踪分支 —— `refs/remotes/<branch>`。
+  // 注意这里**显式**加 `refs/remotes/` 前缀，而不是裸 `<branch>`：
+  // 裸名字会让 rev-parse 退化到「当文件名试」，把「不存在」说成「存在」。
+  return git(['rev-parse', '--verify', `refs/remotes/${branch}^{commit}`], repoRoot).ok;
 }
 
 /**

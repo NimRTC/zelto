@@ -141,7 +141,28 @@ export function commitExists(commit: string, repoRoot: string): boolean {
   return git(['rev-parse', '--verify', `${commit}^{commit}`], repoRoot).ok;
 }
 
-/** 分支是否存在 */
+/**
+ * 分支是否存在 —— **只查本地分支**（`refs/heads/`）。
+ *
+ * ⚠️ **与 `core/git/facts.ts` 里的同名函数口径不同，别混用**：
+ *
+ * | | 本函数 | `core/git/facts.ts` 的 `branchExists` |
+ * |---|---|---|
+ * | 查本地分支 | ✅ | ✅ |
+ * | 查远端跟踪分支 | ❌ | ✅（2026-12-04 加的） |
+ * | 用在哪 | **合并安全判定** | 展示 / 待办收集 |
+ *
+ * 为什么合并这一处**必须**只看本地：
+ * 「这个切片还有没有分支可合」问的是**能不能从本地 ref 合**。
+ * 远端跟踪 ref（`origin/slice/x`）**不可直接合**，
+ * 而且它跟本地切片分支（`slice/x`）**是两个名字** ——
+ * 把它算成「分支存在」会让合并走上一条它其实没有分支的路径。
+ *
+ * 「这个分支存不存在」（给人看的）则是另一件事，那边远端也算 ——
+ * 见 `core/git/facts.ts`。
+ *
+ * 两份实现的**口径差是故意的**，不是漂移 —— 改任何一边之前先想清楚用途。
+ */
 export function branchExists(branch: string, repoRoot: string): boolean {
   return git(['rev-parse', '--verify', `refs/heads/${branch}`], repoRoot).ok;
 }
@@ -754,6 +775,62 @@ async function syncVersionPlanAfterMerge(ctx: {
   }
 }
 
+/**
+ * 本地没有这条切片分支时，从远端把它拉成一条**本地分支**。
+ *
+ * ── 为什么需要 ──────────────────────────────────────────────────────────
+ *
+ * 病灶（实测 nimrtc，2026-12-04）：`origin/slice/r2-fec-ulpfec-flexfec`
+ * 在远端存在，**本地分支已被删**（worktree 清理时删的）。
+ * 合并于是报「分支不存在」—— 而产物明明还在远端 ref 上。
+ *
+ * 人看到这句话只能自己去查「产物是不是已经合过了」，
+ * 而答案是「在远端，拉下来就能合」。
+ *
+ * ── 动作 ────────────────────────────────────────────────────────────────
+ *
+ * `git fetch <remote> <branch>:refs/heads/<branch>` —— 把远端分支**拉成
+ * 同名的本地分支**。之后合并走的还是本地 ref，**安全判定一概不变**
+ * （基点漂移、能否 fast-forward 都是问本地 ref 的关系）。
+ *
+ * ⚠️ 为什么用 `fetch` 而不是直接合 `origin/slice/x`：
+ * 远端跟踪 ref 是**只读快照**，且 merge-base 判定会带上「远端可能领先」
+ * 的歧义。拉成本地分支后，合并的判据与合并本地分支完全一致 ——
+ * 没有第二条代码路径要维护。
+ *
+ * @returns 拉取成功返回远端 ref 名（用于日志）；失败返回 null
+ */
+function fetchRemoteSliceBranch(branch: string, repoRoot: string): string | null {
+  // 远端名从 remote-tracking ref 里找 —— 不写死 'origin'：
+  // 仓库可能有多个远端（实测 nimrtc 有 `origin` 与 `https-origin`）。
+  const remotes = git(['remote'], repoRoot);
+  if (!remotes.ok) return null;
+  const remoteNames = remotes.stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const remote of remoteNames) {
+    // 先看这个远端有没有这条分支（`ls-remote` 问远端，不动本地状态）
+    const listed = git(['ls-remote', '--heads', remote, `refs/heads/${branch}`], repoRoot);
+    if (!listed.ok) continue;
+    const hasRemoteBranch = listed.stdout.split('\n').some((l) => l.trim().length > 0);
+    if (!hasRemoteBranch) continue;
+
+    // 拉成本地分支
+    const fetched = git(
+      ['fetch', '--no-tags', remote, `refs/heads/${branch}:refs/heads/${branch}`],
+      repoRoot,
+    );
+    if (!fetched.ok) continue;
+
+    // 确认本地分支真的出来了
+    const verify = git(['rev-parse', '--verify', `refs/heads/${branch}`], repoRoot);
+    if (verify.ok) return `${remote}/${branch}`;
+  }
+  return null;
+}
+
 async function executePhase(
   phase: MergePhase,
   byId: Map<string, MergeSliceInfo>,
@@ -794,17 +871,32 @@ async function executePhase(
 
     const branchExists = git(['rev-parse', '--verify', `refs/heads/${info.branch}`], targetDir).ok;
     if (!branchExists) {
-      log(`  ❌ ${id}: 分支 "${info.branch}" 不存在，无法合并。`);
-      conflicts.push({ sliceId: id, files: [], message: `分支 "${info.branch}" 不存在` });
-      await options.events.append(id, 'merge.conflict', 'zelto', {
-        phase: phase.phase,
-        sliceId: id,
-        files: [],
-        resolution: 'failed',
-        message: `分支 "${info.branch}" 不存在`,
-        target: targetLabel,
-      });
-      continue;
+      // ── Fix 3：本地分支不在，但远端有 —— 先拉下来再合 ──────────────
+      //
+      // 病灶（实测 nimrtc，2026-12-04）：`origin/slice/r2-fec-ulpfec-flexfec`
+      // 在远端存在，**本地分支已被删**。这时合并直接报「分支不存在」——
+      // 而产物明明还在（就在远端 ref 上）。
+      //
+      // 为什么这里**可以**认远端（而 `branchExists` 那边刻意只看本地）：
+      // 那边问的是「有没有分支**可合**」（安全判定 —— 远端 ref 不可直接合）；
+      // 这里问的是「产物**在哪**」—— 远端 ref 上有产物，那就是产物。
+      // 关键动作是**先 fetch 出本地分支**，之后走的还是本地 ref，
+      // 合并的安全判定（基点漂移、能否 fast-forward）一概不变。
+      const remoteRef = fetchRemoteSliceBranch(info.branch, targetDir);
+      if (!remoteRef) {
+        log(`  ❌ ${id}: 分支 "${info.branch}" 不存在，无法合并。`);
+        conflicts.push({ sliceId: id, files: [], message: `分支 "${info.branch}" 不存在` });
+        await options.events.append(id, 'merge.conflict', 'zelto', {
+          phase: phase.phase,
+          sliceId: id,
+          files: [],
+          resolution: 'failed',
+          message: `分支 "${info.branch}" 不存在`,
+          target: targetLabel,
+        });
+        continue;
+      }
+      log(`  ℹ️  ${id}: 本地无 "${info.branch}"，已从远端拉取（${remoteRef}）。`);
     }
 
     // 基点漂移检测：base 不再等于目标 ref → 目标分支已前进（ADR-056 §3.3）

@@ -530,6 +530,38 @@ function artifactCell(planIndex, id) {
         ' —— 产物已随栈进入本版';
       return b3;
     }
+    // ── Fix 2：把「查不到」拆成三种可行动的事实 ────────────────────
+    //
+    // 病灶（实测 nimrtc，2026-12-04）：三片 v8 切片一律显示
+    // 「⚠ 分支上查不到」。但「还没合并」（正常推进）与
+    // 「所属分支不存在」（要先建分支）是完全不同的两件事 ——
+    // 扁平成一个告警，会把常态当成病，也会让人忽略真正要管的那个。
+    const reason = p.artifactMissReason;
+    if (reason === 'not-merged-yet') {
+      const nb = el('span', 'muted small', '尚未合并');
+      nb.title =
+        '这一片还没合并进所属版本分支（' +
+        (p.versionBranch || '?') +
+        '）—— 产物确实还不在分支上。正常推进即可，不用管。';
+      return nb;
+    }
+    if (reason === 'branch-missing') {
+      const mb = el('span', 'badge live-stale', '⚠ 版本分支不存在');
+      mb.title =
+        '所属版本分支（' +
+        (p.versionBranch || '?') +
+        '）在本地和远端都找不到 —— 产物没有落点。要先把这条分支建出来。';
+      return mb;
+    }
+    if (reason === 'misplaced') {
+      const pb = el('span', 'badge live-stale', '⚠ 归属错位');
+      pb.title =
+        '所属版本分支（' +
+        (p.versionBranch || '?') +
+        '）存在，但这一片的产物提交不在它上面，祖先分支上也没有' +
+        ' —— 可能合到了别的分支（归属错位）。要查产物实际落在哪。';
+      return pb;
+    }
     const b2 = el('span', 'badge live-stale', '⚠ 分支上查不到');
     b2.title =
       '所属版本分支（' +
@@ -658,6 +690,8 @@ function buildPlanIndex(coverage) {
           artifactSubject: row.artifactSubject,
           artifactOnAncestor: row.artifactOnAncestor,
           artifactAncestorCommit: row.artifactAncestorCommit,
+          // Fix 2：查不到的原因（'not-merged-yet' / 'branch-missing' / 'misplaced' / 'unknown'）
+          artifactMissReason: row.artifactMissReason,
           versionBranch: v.branch,
         };
       }
