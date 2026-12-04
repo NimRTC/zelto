@@ -50,6 +50,7 @@ import {
   readSessionLiveness,
   readSliceLivenessRecords,
 } from '../../core/activity/index.js';
+import { budgetGateUnavailableMessage } from '../../core/budget/gate-availability.js';
 import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
 import { budgetInterceptionMessage } from '../../core/budget/runtime-guard.js';
 import { ClarifyEngine, type LlmQuestionGenerator } from '../../core/clarify/engine.js';
@@ -57,6 +58,7 @@ import { detectSliceType } from '../../core/gate/types.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 // ADR-086：冻结编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
 import { computeBoundaryHash, freezeSlice } from '../../core/lifecycle/freeze.js';
+import { findShadowedRules, renderShadowedRules } from '../../core/policy/shadowed-rules.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
@@ -75,6 +77,10 @@ import { evaluateWriteSet } from '../../core/spec/write-set.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 import { advisoryViolations, judgeTrace, traceCountsOf } from '../../core/trace/index.js';
 import type { WorktreeInfo } from '../../core/worktree/index.js';
+import {
+  probeSubmoduleContents,
+  renderSubmoduleStatus,
+} from '../../core/worktree/submodule-probe.js';
 import { generateClarifyQuestions } from '../../llm/generators/clarify.js';
 import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
 // ADR-124 修法二：重复 agent 守卫要读**两个目录**的全部 running 记录，
@@ -95,6 +101,7 @@ import {
   checkBudget,
   createRuntimeBudgetGuard,
   detectDefaultWrites,
+  diagnoseRuntimeBudgetGate,
   gateCommandsForSlice,
   gateScopeForSlice,
   handleAgentFailure,
@@ -122,6 +129,7 @@ import {
   removeWorktree,
   resolveAcpCommand,
   resolveAgentCommand,
+  resolvePricePerKToken,
   store,
   validateAdapterName,
   worktreeManager,
@@ -1099,6 +1107,35 @@ register('check', async (args) => {
       for (const a of policyVerdict.advisories) advisories.push(a);
     }
 
+    // ── ZD-069 修法 D：被保护域遮蔽的策略规则 → **明确告知** ────────────
+    //
+    // 病灶（NimRTC R7，2026-12-03）：policy.yaml 里有一条明确允许
+    // `scripts/**` 的规则（`allow-write-6`，reason 写着
+    // "Source directory — agents may write"）——
+    // 但 `scripts/**` 在内核保护域里，那条规则**永远不会生效**，
+    // 而没有任何一处告诉项目。
+    //
+    // 静默失效的规则比**缺失**的规则更危险：缺失的规则会让人知道
+    // 「`scripts/` 不在允许范围」，而一条写着"may write"的死规则
+    // 会让人**信了它** —— 然后 agent 第一次写文件就被拒。
+    //
+    // 这里**只提示、不阻断**（不改行为）：保护域的优先级本来就是这样，
+    // 变的只是「失效」从静默变成可见。
+    //
+    // 只在项目自己的策略（source === 'project'）上查 ——
+    // zelto 的兜底策略是给 TypeScript 项目用的，不该在这里报警。
+    try {
+      const loaded = loadPolicyConfig();
+      if (loaded.source === 'project') {
+        const shadowed = findShadowedRules(loaded);
+        for (const line of renderShadowedRules(shadowed)) {
+          console.log(line);
+        }
+      }
+    } catch {
+      /* 策略读不出来 —— 不阻断，也不报警（没判据就不编结论） */
+    }
+
     // Validate acceptance test path exists
     // 提示级而不是阻断级：验收测试跑不跑得通是门禁②的事（ADR-032 §3.2），
     // 门禁①只管「追溯到没追溯」与「规格写没写清楚」。
@@ -1946,7 +1983,27 @@ register('run', async (args) => {
           if (failures.length > 8) {
             console.error(`     … 还有 ${failures.length - 8} 个`);
           }
-          console.error('     这些依赖在 worktree 里可能是空的 —— 门禁可能会因此失败。');
+          // ── ZD-068 修法 B：**说事实，不说「可能」** ──────────────────
+          //
+          // 原来那句「这些依赖在 worktree 里可能是空的 —— 门禁可能会因此失败」
+          // 是个**猜测**，而且实测**猜错了**（NimRTC R4：产物完整可用，
+          // build 通过、2778 个 ctest 全绿、验收 9 条全过）。
+          //
+          // 猜测的代价很大：它让人以为「产物可能是废的」→
+          // 倾向放弃这一片、重写规格、重跑一遍 → 超支 5 倍的钱白花，
+          // 再重跑一轮就是 10 倍。
+          //
+          // 现在**实际检查**每个 submodule 目录里有没有源码，
+          // 然后说事实：有内容 → 不影响门禁；是空的 → 门禁会失败。
+          // 「可能」这个词本身就该从这条消息里消失 —— **能检查就别猜**。
+          for (const line of renderSubmoduleStatus(
+            probeSubmoduleContents(
+              worktree.path,
+              failures.map((f) => f.path),
+            ),
+          )) {
+            console.error(line);
+          }
         }
       } else {
         console.log(`  Worktree:      (none — not a git repository, running in current directory)`);
@@ -2219,6 +2276,40 @@ register('run', async (args) => {
       budgetLimitUsd !== null
         ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
         : null;
+
+    // ── ZD-068：**开跑前就说清楚「运行中没有闸门」** ──────────────────
+    //
+    // 病灶（NimRTC Track R，三轮连撞）：`budgetLimitUsd: 6` 看着像一道闸门，
+    // 实际是**事后统计** —— 因为闸门造不出来（缺 pricing / 缺 streamJson），
+    // 而**没有任何一处告诉人这件事**。
+    //
+    // 实测三轮的超支倍数：2.5 倍（$15.34）、5 倍（$30.61）、2 倍（$12.32）。
+    // 每次都不一样 —— 因为闸门**从来没开过火**。
+    //
+    // 现在在开跑前说一句：上限是「跑完后的复判」，不是「花到就停」。
+    // 这不是指责配置错了（缺配置是合法选择），只是让它**可见**。
+    //
+    // 注意「不限」（`budgetLimitUsd: 0`）**不报警** —— 那是明确的人为意图。
+    if (budgetLimitUsd !== null && !budgetGuard) {
+      const availability = diagnoseRuntimeBudgetGate({
+        adapter,
+        limitUsd: budgetLimitUsd,
+        hasPricing: resolvePricePerKToken(config.llm?.model, config.llm?.pricing) !== null,
+        // 只有 shell 适配器受 streamJson 影响；其它适配器原生支持运行中用量。
+        streamJson: config.agent.streamJson === true || adapterType !== 'claude-agent',
+      });
+      if (!availability.available && availability.reason === 'not_measurable') {
+        for (const line of budgetGateUnavailableMessage({
+          sliceId: id,
+          limitUsd: budgetLimitUsd,
+          cause: availability.cause,
+          ...(adapterType ? { adapterType } : {}),
+        })) {
+          console.error(line);
+        }
+        console.error('');
+      }
+    }
 
     while (attempt <= maxRetries) {
       // 活进程看门狗（ADR-074）：CLI 先死、agent 变孤儿、会话文件换壳……

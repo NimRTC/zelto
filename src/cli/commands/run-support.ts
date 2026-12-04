@@ -11,6 +11,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkSliceGateGuard, describeGuardKinds } from '../../core/arch/guard-wiring.js';
 import { BudgetCollector } from '../../core/budget/collector.js';
+import {
+  type BudgetGateAvailability,
+  diagnoseBudgetGate,
+} from '../../core/budget/gate-availability.js';
 import { RuntimeBudgetGuard } from '../../core/budget/runtime-guard.js';
 import { GateExecutor } from '../../core/gate/executor.js';
 import { resolveScope } from '../../core/gate/scope.js';
@@ -989,4 +993,36 @@ export function createRuntimeBudgetGuard(opts: {
     return usage ? { costUsd: usage.costUsd } : null;
   });
   return guard.enabled ? guard : null;
+}
+
+/**
+ * 造一个运行中预算闸门，**并说清造不出来的原因**（ZD-068）。
+ *
+ * 为什么单独一个函数（而不是改 `createRuntimeBudgetGuard` 的返回形状）：
+ *   改返回形状会动到三处调用点（单片前台 / 并行 / 后台监督），
+ *   而它们真正需要的只是「能不能拦」——
+ *   「为什么造不出来」只用于**开跑前的那一句告知**。
+ *   所以：闸门照旧从 `createRuntimeBudgetGuard` 拿，
+ *   原因从本函数拿，两者互不影响。
+ *
+ * ZD-068 的病灶正是「造不出来却**没人说**」：
+ *   实测三轮连撞（超支 2.5 倍 / 5 倍 / 2 倍），每次都是
+ *   `budgetLimitUsd: 6` 看着像闸门，实际**从来没开过火**，
+ *   而人直到超支才从数字里反推出来。
+ *
+ * @param hasPricing 是否配了单价（折算金额的前提）
+ * @param streamJson shell 适配器是否开了 stream-json（其它适配器传 true）
+ */
+export function diagnoseRuntimeBudgetGate(opts: {
+  adapter: ExecutorAdapter;
+  limitUsd: number;
+  hasPricing: boolean;
+  streamJson: boolean;
+}): BudgetGateAvailability {
+  return diagnoseBudgetGate({
+    limitUsd: opts.limitUsd,
+    canReportUsage: typeof opts.adapter.getLiveUsage === 'function',
+    hasPricing: opts.hasPricing,
+    streamJson: opts.streamJson,
+  });
 }

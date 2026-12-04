@@ -109,23 +109,75 @@ export function auditFailedMessage(ctx: MessageContext, error: string): string[]
  * 预算耗尽。
  *
  * 与写集越界同构：这一轮不算数，但切片没废 —— 停在 frozen 等人处理。
+ *
+ * ── ZD-068 修法 B：**说事实，不说「可能」** ──────────────────────────
+ *
+ * 病灶（NimRTC Track R，2026-12-02，R4 切片）：
+ *   agent 跑了 7673s，烧了 $15.34（上限 $6.00，超 2.5 倍），
+ *   产物**完整可用**（人手工验证：build 通过、2778 个 ctest 全绿、
+ *   验收 9 条全过、写集 100% 合规）。
+ *
+ *   但提示里说的是「这些依赖在 worktree 里**可能是**空的 ——
+ *   门禁**可能**会因此失败」—— 是个**猜测**，而且猜错了。
+ *
+ *   猜测的代价很大：它让人以为「产物可能是废的」→
+ *   倾向**放弃这一片、重写规格、重跑一遍** →
+ *   超支 2.5 倍的钱白花，再重跑一轮就是 5 倍。
+ *   （R2 那次超支 5 倍，正是这个提示形状的代价。）
+ *
+ * 修法：把「产物落地了没有」**实际检查**出来，然后说事实：
+ *   - 有改动 → 「产物已落地：N 个文件有改动」+ 明确的下一步（补跑门禁）；
+ *   - 没有改动 → 「worktree 里没有改动」+ 明确的下一步（重跑）。
+ *
+ * 关键：**「可能」这个词本身就该从这条消息里消失** —— 能检查就别猜。
  */
 export function budgetExhaustedMessage(
   ctx: MessageContext,
   spent: number,
   limit?: number,
+  /**
+   * 产物落地的**实际**事实（ZD-068）。
+   *
+   * 传 null = 没查（不知道）→ 那就不说产物的事，只说超支。
+   * 宁可不说，也不要猜。
+   */
+  artifacts?: { changedFileCount: number; changedFiles: string[] } | null,
 ): string[] {
   const { sliceId } = ctx;
   const amount = `$${spent.toFixed(2)}`;
   const limitStr =
     limit !== undefined && Number.isFinite(limit) ? ` / 上限 $${limit.toFixed(2)}` : '';
+
+  // 产物状态 —— 有事实才说（ZD-068）。
+  const artifactLines: string[] = [];
+  if (artifacts && artifacts.changedFileCount > 0) {
+    const shown = artifacts.changedFiles.slice(0, 5);
+    artifactLines.push(
+      `   产物已落地：${artifacts.changedFileCount} 个文件有改动` +
+        (shown.length > 0
+          ? `（${shown.join('、')}${artifacts.changedFiles.length > shown.length ? ' …' : ''}）`
+          : ''),
+    );
+    artifactLines.push(`   → 门禁未跑（超预算不进 gate）。产物在 worktree 里，人工补跑即可：`);
+    artifactLines.push(`     zelto gate ${sliceId}`);
+  } else if (artifacts) {
+    artifactLines.push(`   worktree 里没有改动 —— 产物**没有**落地，这一轮白跑了。`);
+    artifactLines.push(
+      `   → 调高 budgetLimitUsd 后重跑：zelto resume ${sliceId} → zelto run ${sliceId}`,
+    );
+  }
+
   if (ctx.compact) {
     return [
       `⛔ ${sliceId}: 预算耗尽（${amount}${limitStr}）— 未进入 gate`,
       `   切片停在 frozen，等人处理`,
+      ...artifactLines,
     ];
   }
-  return [`⛔ Slice "${sliceId}" 预算耗尽（${amount}${limitStr}）—— 未进入 gate，等人处理。`];
+  return [
+    `⛔ Slice "${sliceId}" 预算耗尽（${amount}${limitStr}）—— 未进入 gate，等人处理。`,
+    ...artifactLines,
+  ];
 }
 
 /**

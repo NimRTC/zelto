@@ -411,7 +411,34 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
   write(`✅ Agent completed successfully (${elapsedSec}s)`);
 
   if (cost.exhausted) {
-    printOutcome(budgetExhaustedMessage({ sliceId }, cost.spent, cost.limit), write);
+    // ── ZD-068 修法 B：说**实际**的产物状态，不说「可能」 ─────────────
+    //
+    // 病灶（NimRTC R4/R2/R5 三轮连撞）：超预算时提示里说的是
+    // 「这些依赖在 worktree 里**可能是**空的 —— 门禁**可能**会因此失败」。
+    //
+    // 那是**猜测**，而且实测**猜错了**（产物完整可用：build 通过、
+    // ctest 全绿、验收全过、写集 100% 合规）。
+    //
+    // 猜测的代价：让人以为产物是废的 → 放弃这一片、重写规格、
+    // 重跑一遍 → 超支的钱白花（第二轮超支 5 倍正是这么来的）。
+    //
+    // 现在把「产物落地了没有」**实际查**出来：
+    // `progress.changedFiles` 就是 git 事实（写集内实际改了哪些文件）。
+    //
+    // 注意 `progress` 可能是 null（采集失败）→ 那就**不说**产物的事。
+    // 宁可不说，也不要猜。
+    //
+    // 用局部变量取一次：TypeScript 没法跟着闭包里的赋值走
+    // （`progress` 在 `progressPayload` 里被赋值），
+    // 直接在三元里读会被窄化成 `never`。
+    const report = progress as ProgressReport | null;
+    const artifacts = report
+      ? {
+          changedFileCount: report.changedFiles.length,
+          changedFiles: report.changedFiles,
+        }
+      : null;
+    printOutcome(budgetExhaustedMessage({ sliceId }, cost.spent, cost.limit, artifacts), write);
     return {
       ok: true,
       state: 'frozen',

@@ -66,25 +66,66 @@ export function parseScopePathsWithDrops(content: string): {
       continue;
     }
 
-    // 反引号分支：路径是第 2 组；平路径分支：路径是第 4 组（整行）。
-    const p = (match[2] ?? match[4] ?? '').trim();
-    let cleaned: string;
-    if (match[2]) {
-      cleaned = p;
+    // ── 收集本条目里的**全部**候选路径 ────────────────────────────────
+    //
+    // ZD-066：一条 bullet 里可以有**多个**路径。
+    //
+    //   病灶（NimRTC R1，2026-12-02）：
+    //   规格「范围」章节写「- `src/engine/CMakeLists.txt`、`tests/CMakeLists.txt`（构建接线）」，
+    //   解析器**只收进第一个**，第二个被静默丢弃。
+    //
+    //   根因：正则 `` `([^`]+)`(.+)? `` 的第 2 组只能装**一个**反引号段，
+    //   第二个反引号段落进第 3 组（被当成「尾部说明」）——
+    //   从未参与路径收集。而 `dropped` 的兜底只看第一个候选，
+    //   于是第二个路径**连 dropped 都进不去** → 静默。
+    //
+    //   为什么这很严重：`--refreeze` 时写集 **100% 来自本解析器的输出**
+    //   （ADR-122 决策 1），所以这不是「解析得不完整」，
+    //   而是**静默缩小 C9 的授权边界** —— 规格里写了、人以为授权了、
+    //   实际上 agent 改那个文件会被写集守卫拦下。
+    //   报错信息还把矛头指向**规格**（「规格提到 X，但它不在写集里」），
+    //   而规格是**对的** —— 人会被引去改一份正确的规格（返工死循环）。
+    //
+    //   修法：一条 bullet 内的**全部**反引号段都算候选路径。
+    //   （与 ZD-020 / ZD-024 同取向：改在**解析层** ——
+    //     这里是唯一能拿到确切证据的地方。）
+    const candidates: string[] = [];
+
+    if (match[2] !== undefined) {
+      // 反引号分支：收**本行全部**反引号段。
+      // 注意不能只看 match[2] —— 第二个反引号段落在 match[3]（尾部说明）里，
+      // 必须把 match[3] 里的段也一并收进来，所以直接扫整行。
+      for (const seg of line.matchAll(/`([^`\n]+)`/g)) {
+        const cand = seg[1].trim();
+        // 含空白的反引号段是**命令 / 短语**（ZD-006），不是路径。
+        // 「`node --test tests/acceptance/x/acceptance.test.cjs`」是一整条命令，
+        // 当成路径会报「它不在写集里」。
+        if (!cand || /\s/.test(cand)) continue;
+        candidates.push(cand);
+      }
     } else {
+      // 平路径分支：整行截断（ADR-122 语义不变）。
+      const p = (match[4] ?? '').trim();
       // ADR-122：从第一个「空白 / 全角空白 / 全角括号」处截断，
       // 只留路径 token。覆盖：对齐空格 + （中文括注）、` - 说明`、tab 对齐。
-      cleaned = p.split(/[\s\u3000（(]/)[0] ?? '';
+      let cleaned = p.split(/[\s\u3000（(]/)[0] ?? '';
       // 兼容尾部 ` - 说明`（上面已按空格截断，这里只是显式保留原有语义）
       if (!cleaned) cleaned = p.replace(/\s+[-—–]\s+.*$/, '').trim();
+      candidates.push(cleaned);
     }
-    // 平路径必须**像路径**才收：`- Read the config file` 是散文说明，不是写集。
-    // 判据：含路径分隔符，或带已知代码/文档扩展名。
-    if (cleaned && !paths.includes(cleaned) && (match[2] || looksLikePath(cleaned))) {
-      paths.push(cleaned);
-    } else if (cleaned && /[/\\]/.test(cleaned)) {
-      // 「像路径却没被收集」—— 原样记下行，让人当场决定是补还是改说明
-      dropped.push(line.trim());
+
+    // 逐个候选走「像路径吗 → 去重 → 入列 / 进 dropped」的逻辑。
+    for (const cand of candidates) {
+      if (!cand) continue;
+      // 平路径必须**像路径**才收：`- Read the config file` 是散文说明，不是写集。
+      // 判据：含路径分隔符，或带已知代码/文档扩展名。
+      // 反引号分支**不需要**这道判据（人明确用反引号标了它）。
+      if (!paths.includes(cand) && (match[2] !== undefined || looksLikePath(cand))) {
+        paths.push(cand);
+      } else if (/[/\\]/.test(cand)) {
+        // 「像路径却没被收集」—— 原样记下行，让人当场决定是补还是改说明
+        dropped.push(line.trim());
+      }
     }
   }
 

@@ -1152,7 +1152,22 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         inLlmPricingSection = true;
       } else if (inLlmPricingSection) {
         // Parse model-level pricing entries
-        const modelMatch = trimmed.match(/^([\w.-]+):\s*$/);
+        //
+        // ZD-068：模型名里**可能带斜杠**（`deepseek-ai/DeepSeek-V3`、
+        // `anthropic/claude-sonnet-4` 这类「厂商/模型」写法）。
+        //
+        // 原来的 `^([\w.-]+):\s*$` **不允许斜杠** → 这类模型名**匹配不上** →
+        // `currentPricingModel` 不被设置 → `inputPer1k` / `outputPer1k`
+        // 落不到任何档上 → `llm.pricing` **静默为空** →
+        // 运行中预算闸门**永远造不出来**（`resolvePricePerKToken` 返回 null）。
+        //
+        // 这比「配错了」更糟：配了单价、却因为模型名带斜杠而**没生效**，
+        // 而没有任何一处会报错 —— 人只看到「闸门拦不住」。
+        //
+        // 修法：允许斜杠（以及 `:` 之外的一切常见模型名字符）。
+        // 判据仍要求行尾只有一个冒号（`key:`），所以不会把
+        // `inputPer1k: 0.00027` 误当成模型名。
+        const modelMatch = trimmed.match(/^([^\s:]+):\s*$/);
         if (modelMatch) {
           currentPricingModel = modelMatch[1];
           llmPricing[currentPricingModel] = { inputPer1k: 0, outputPer1k: 0 };

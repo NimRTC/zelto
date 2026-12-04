@@ -16,9 +16,22 @@
 //
 // 判定分成两路（两者不可混为一谈）：
 //
-//   - **写集本身有问题** → 阻断：写集要写进保护域（policy/**、.zelto/**、
-//     AGENTS.md、.cursor/rules/**）、或者路径逃出项目根。这是**运行前**
-//     就能确定、且一定会出事的问题 —— 拦住它才是门禁①的价值。
+//   - **写集本身有问题** → 阻断：写集要写进**保护域**、或者路径逃出项目根。
+//     这是**运行前**就能确定、且一定会出事的问题 —— 拦住它才是门禁①的价值。
+//
+//     ⚠️ **保护域的清单不在这里**（ZD-069）：真源是
+//     `core/policy/engine.ts` 的 `PROTECTED_PATTERNS`，**唯一真源**。
+//     本文件通过 `writeSetHitsProtectedDomain()` **派生**判定，
+//     不维护第二份枚举 ——
+//
+//     原来这里手写着「policy/**、.zelto/**、AGENTS.md、.cursor/rules/**」
+//     四条，而内核后来往 `PROTECTED_PATTERNS` 里加了 `scripts/**`、
+//     `.github/workflows/**`、`package.json`、各种 lock 文件。
+//     于是两层判定**漂移**了：准入层放行、运行时 hook 逐条 deny ——
+//     切片能冻结、能起 agent，agent 却在第一次写文件时被拒。
+//     「准入层本该拦住的那一刀，拦在了 agent 跑完之后。」
+//
+//     现在判定从 `PROTECTED_PATTERNS` 派生 → **漂移不可能发生**。
 //
 //   - **写集路径还不存在** → 提示：这是 agent 要**新建**的文件。
 //     门禁①不替 agent 判断「该不该建」，只是把清单摆给人看。
@@ -488,6 +501,38 @@ export function isInWriteSet(
     if (!pattern) continue;
     if (pattern.includes('*') || pattern.includes('?')) {
       if (matchPath(pattern, normalized)) return true;
+
+      // ── ZD-069 修法 C：`目录/**` 也要覆盖**目录本身** ──────────────────
+      //
+      // 病灶（NimRTC R7，2026-12-03）：agent 执行 `mkdir -p
+      // tests/acceptance/v1-4x-r7-measurement` 被拒，理由是
+      // 「写入目标 tests/acceptance/v1-4x-r7-measurement 不在写集内
+      //   （允许：tests/acceptance/v1-4x-r7-measurement/**）」。
+      //
+      // 写集里明明有那个目录的 `/**`，而 agent 写的是**裸目录名**
+      // （没有结尾的 `/**`，也没有具体文件名）——
+      // `**` 只匹配**目录下的条目**，不匹配目录本身。
+      //
+      // 这与 `resolveAcceptance()` **不一致**：验收那边
+      // （`existsSync` + `isDirectory()`）会把裸目录当作合法的验收目标。
+      // 同一个路径，在**验收解析**里是「目录」语义、在**写集判定**里是
+      // 「不匹配」→ agent 还得再问一次「这个目录怎么建」。
+      //
+      // 修法：**写集条目**形如 `目录/**` 时，额外覆盖**裸目录名**本身。
+      //
+      // 为什么这不算「放松真判据」：
+      //   放行的是「mkdir 这个目录」，**不是**「往这个目录里写文件」。
+      //   往里写文件仍然要匹配 `目录/**` → 写集边界没松。
+      //   而且这一条只影响**目录**（写集条目以 `/**` 结尾），
+      //   不影响任何文件路径。
+      if (pattern.endsWith('/**')) {
+        // `目录/**` → 目录本身
+        const dirPattern = pattern.slice(0, -'/**'.length);
+        if (dirPattern && normalized === dirPattern) {
+          return true;
+        }
+      }
+
       // glob + 裸文件名：核实 glob 覆盖的目录里确实有同名文件（ZD-020）
       //
       // 只对**裸文件名**（不含目录分隔符）做这个回退 ——
