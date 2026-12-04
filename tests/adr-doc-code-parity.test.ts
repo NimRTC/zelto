@@ -50,6 +50,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { COMMAND_CATALOG } from '../src/cli/commands/catalog.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -333,6 +334,99 @@ describe('ADR 与代码的描述一致性', () => {
         /setAttribute\('role'|setAttribute\('tabindex'/,
         '`<tr>` 上不得挂 role / tabindex —— 那会毁掉表格语义',
       );
+    });
+  });
+  describe('通用：CLI 命令数量不许与文档漂移', () => {
+    // ── 病灶（实测 2026-12-03）────────────────────────────────────────
+    //
+    //   `src/cli/commands/catalog.ts` 里有 **67** 个命令，
+    //   而 5 处文档说的是 **59**：
+    //
+    //     docs/zelto-场景功能地图.md  「cli/ CLI 命令实现（59 个命令）」
+    //     docs/zelto-项目目标.md       「59 个命令的学习成本」（×4 处）
+    //
+    //   漂了 8 个。
+    //
+    // ── 为什么这条不能靠人记着 ─────────────────────────────────────────
+    //
+    //   这跟 ADR-109 那次漂移是**同一个病**：改了代码没回头看文档，
+    //   而且漏了之后**没有任何地方会报错** ——
+    //   「59 个命令」和「67 个命令」读起来一样顺。
+    //
+    //   而命令数量是**产品定位的论据**（`docs/zelto-项目目标.md` 用它论证
+    //   「交互成本高，要压日常交互密度」）—— 数字错了，那个论断就站不住。
+    //
+    // ── 判据 ─────────────────────────────────────────────────────────
+    //
+    //   **真源是 catalog.ts**（`docs/zelto-项目目标.md` 自己写的：
+    //   「`src/cli/commands/catalog.ts` 是唯一真源」）。
+    //   文档里凡是「N 个命令」这种写法，N 必须等于真源里的条目数。
+    //
+    //   为什么扫「N 个命令」这个形状而不是逐个点名那 5 处：
+    //   逐个点名 = 又一份要人维护的清单（ADR-116 的同一个病）。
+    //   扫形状 = **新增文档里的同一说法也会被管住**。
+    it('文档里说的命令数量必须等于 catalog.ts 的真实条目数', () => {
+      // 真源是 `COMMAND_CATALOG` 本身 —— **import 它**，不要去数源码里的
+      // `name:` 出现次数。
+      //
+      // 为什么（实测踩过的坑）：`name:` 这个形状在 catalog.ts 里**不止一处** ——
+      // 除了命令条目，`CommandInfo` 接口的字段声明也是 `name: string`，
+      // 加上别处的用法，直接数文本会数出**错的数**。
+      // 数字错了，这条判据就变成了「文档必须等于一个假数」——
+      // 那比没有判据更坏（它会逼着人把文档改成假数字）。
+      //
+      // 真源是**导出的数据**，import 它就对了。
+      const real = COMMAND_CATALOG.length;
+      assert.ok(real >= 40, `只数到 ${real} 个命令 —— 判据可能坏了`);
+
+      // 文档里「N 个命令」的写法 —— 数字后面必须紧跟「个命令」
+      // （「59 个命令」「59 个命令的学习成本」都能命中）。
+      const docs = [
+        'docs/zelto-场景功能地图.md',
+        'docs/zelto-项目目标.md',
+        'docs/zelto-技术架构.md',
+        'docs/zelto-开工包.md',
+        'README.md',
+        'README.zh-CN.md',
+      ];
+      for (const doc of docs) {
+        if (!existsSync(join(ROOT, doc))) continue;
+        const raw = read(doc);
+        // 正则要盖住「N+ 个命令」这种写法 ——
+        //
+        // 实测踩到的坑（2026-12-04）：`docs/zelto-开工包.md` 写的是
+        // 「CLI 实现（40+ 个命令）」，而原来的 `/(\d+)\s*个命令/g`
+        // **匹配不到** —— 中间的 `+` 挡住了。那处数字漂了 27 个，却没人管。
+        //
+        // 判据的立意是「扫形状而不是点名」（ADR-116 的同一个病），
+        // 那就必须把**同形状的变体**也盖住 ——
+        // 否则漏一个变体，这条判据就只守住了一部分形状。
+        for (const m of raw.matchAll(/(\d+)(\+?)\s*个命令/g)) {
+          if (m[2] === '+') {
+            // 「40+ 个命令」是**下界**说法 —— 它不声称精确值。
+            // 但它仍然得**对**：catalog 里有 67 个命令时，
+            // 「40+ 个」不算错（67 ≥ 40）；可 catalog 只有 30 个时，
+            // 「40+ 个」就是**假话**。
+            //
+            // 判据：N+ 这个下界必须 **≤** 真实数量。
+            // 反过来（「真实数量比 N 大就报错」）是错的 ——
+            // 「40+」在 67 个命令时依然是真的。
+            assert.ok(
+              Number(m[1]) <= real,
+              `${doc} 说「${m[1]}+ 个命令」，但 catalog.ts 里只有 ${real} 个 —— ` +
+                `「${m[1]}+」是下界，下界比实际还大就是说假话。`,
+            );
+            continue;
+          }
+          assert.equal(
+            Number(m[1]),
+            real,
+            `${doc} 说「${m[1]} 个命令」，但 catalog.ts 里是 ${real} 个 —— ` +
+              `命令数量是产品定位的论据，数字错了那个论断就站不住。` +
+              `（改文档，或改 catalog.ts —— 但别让它们漂着）`,
+          );
+        }
+      }
     });
   });
 });

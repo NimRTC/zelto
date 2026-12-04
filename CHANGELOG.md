@@ -348,6 +348,72 @@
   no longer writes "验收过了" where gate② has not passed — **saying
   something false is worse than having no traceability chain at all**.
 
+- **发布前的依赖一致性校验**（ADR-108）。`scripts/version-check.mjs` 现在校验
+  `package.json` 与 `pnpm-lock.yaml` 的依赖声明**逐条一致**（每条依赖的存在性 +
+  版本范围字符串），并在仓库里出现 `package-lock.json` / `npm-shrinkwrap.json` 时
+  直接失败。脚本挂在 `prepublishOnly` 末尾，**发布前跑，不装任何东西**。
+- **`version-check.mjs` 缺失依赖时给人话**：改用动态 `import()` 加载 `js-yaml`，
+  装不上时输出可读错误，而不是抛 Node 的 `ERR_MODULE_NOT_FOUND` 堆栈。
+
+- **写集 ↔ 合并实际改动的对账**（ADR-128 决策一，人拍板 2026-12-02）。
+  写集是**人批准过的边界**（C9：写集预约运行时强制），
+  而计划里的写集一直是**当初填计划时的名义值** —— 没有任何机制在合并那一刻
+  把它与「这一片到底改了什么」对账。
+  - **病灶**（ADR-127 实测）：逐片核对「计划里的 `writes` 与合并时实际带进
+    `version/v3` 的文件」，**7 片没有一片对得上** ——
+    计划写 3 条的片实际带进 15 个文件；计划里写的文件在版本分支上
+    **根本不存在**；计划里写的文件在合并提交里**没被改过**。
+  - **修法**（三条）：
+    ① 计划 schema 加 `mergeCommit` 字段 —— 钉死「这一片是哪一次合并
+    带进版本分支的」；
+    ② `zelto plan patch --slice <id> --merge-commit <sha|none>` ——
+    人确认后把证据钉进计划（写 `draft.revised` 事件，C4）；
+    ③ `zelto plan check-writesets <plan-id>` —— 确定性校验：
+    取该合并提交相对**第一父**的差集，与计划写集比较，
+    不一致就**列出差异并失败**。
+  - **不让 `merge` 自动改写集**：写集是**人批准过的边界**，
+    自动改把它变成「事后追认」—— 追溯链上「批准的是这个边界」这句话
+    就消失了（ADR-121 同一原则）。分工是
+    `merge` 留证据 → `plan patch` 人确认后修正 → `check-writesets` 查出不一致。
+  - **差集包含 `docs/` 与 `specs/`**（决策二）—— 文档切片时这两类文件
+    本来就是写集的一部分，排除反而失真。
+  - **历史切片不补**（决策三）—— 只对显式钉过 `--merge-commit` 的切片校验；
+    不为历史切片补写事件（不能手改事件流，C4）。
+  - **结论是三态**，不是布尔：不一致（失败）/ 查不到合并提交（不算失败，
+    但必须说出来 —— 「不知道」不等于「没问题」）/ 全对。
+    查不到提交时对账模块返回 `null` 而不是空数组。
+  - **`*` 与 `**` 的区别保留**：`src/*` 不覆盖 `src/deep/a.txt` ——
+    写集是粗粒度授权（`src/**` 常见），但 `*` 的作者明确说了「只这一层」，
+    把它当 `**` 就是替人放宽了授权边界。
+  - **差集用 `--no-renames`**（2026-12-04 补）——
+    `git diff` 默认开 rename detection，重命名**只报新路径**、旧路径消失。
+    而计划里的写集是**人填计划时的名义值**，重命名场景下人填的通常是
+    **旧路径** → 旧路径算「没兑现」、新路径算「越界」，**两处都报**，
+    而实际那次合并就是一次干净的重命名。
+    语义上「这次合并动过的路径」应该同时包含删掉的旧路径与加的新路径。
+  - **「哪一次合并提交」要指准**（2026-12-04 补）——
+    事件流里的 `merge.completed` 与 `merge.phase_complete` 的 `mergeCommit`
+    都是**目标分支的 tip**，不是「该片自己的那个合并提交」。
+    拿 `merge.completed` 的 sha 对账**每一片**，算出来是「**所有片**的
+    总差集」→ 除最后一片外**全部假报越界**，命令变成「必然红」。
+    正确的取法：`git log --merges --grep "Merge slice <id>"`
+    （`--no-ff` 时产生，message 带 `Refs-Slice: <id>` trailer）；
+    `sequential_ff` 策略下没有合并提交，此时目标分支 tip 就是该片的合并点。
+    命令的提示文案已改成指向这个真取法。
+  - 验证：`tests/adr-128-write-set-reconciliation.test.ts`（13 个用例）。
+- **构建锁的持有者信息与只读诊断入口**（ZD-041）。
+  锁目录里现在写 `owner.json`（`pid` / `startedAt` / `hostname` / 标签），
+  `scripts/build-lock.mjs` 另导出 `inspectBuildLock(root)` ——
+  一条只读调用报出「锁在不在 / 持有者是谁 / 活着还是死了 / 心跳新不新鲜 /
+  能不能接管」，供诊断用（ZD-043 的雏形）。
+- **发布前的依赖一致性校验**（ADR-108）。`scripts/version-check.mjs` 现在校验
+  `package.json` 与 `pnpm-lock.yaml` 的依赖声明**逐条一致**（每条依赖的存在性 +
+  版本范围字符串），并在仓库里出现 `package-lock.json` / `npm-shrinkwrap.json` 时
+  直接失败。脚本挂在 `prepublishOnly` 末尾，**发布前跑，不装任何东西**。
+- **`version-check.mjs` 缺失依赖时给人话**：改用动态 `import()` 加载 `js-yaml`，
+  装不上时输出可读错误，而不是抛 Node 的 `ERR_MODULE_NOT_FOUND` 堆栈。
+
+
 ### Fixed
 - **总览页是「所有段落平铺」—— 等于没有首屏**（ADR-145）。
   实测本仓（152 片切片）：**总览页高 5257px = 视口的 5.1 倍**，
@@ -605,6 +671,78 @@
   —— 用 `overrides` 分目录关，不全局关。
   JSON 格式化口径对齐（`expand: "always"`），与登记表的生成器一致。
 
+- **发布闸门被换小了**（ADR-108）。`prepublishOnly` 曾经被改成只剩
+  `node scripts/version-check.mjs` —— 原来的「清理 → 构建 → 全量测试」三步
+  整个没了，于是 `npm publish` 之前**不构建、不跑测试**。现已恢复成
+  `pnpm clean && pnpm build && pnpm test && node scripts/version-check.mjs`。
+  闸门只能加，不能换小。
+- **假 npm 锁文件**（ADR-108）。仓库里那个 `package-lock.json` 是从 pnpm 本地
+  store 生成的**假锁文件**（`resolved` 指向 `../../../node_modules/.pnpm/...`，
+  且**零个** `integrity` 哈希）—— `npm ci` 在别的机器上必然失败。本仓库用
+  pnpm，真锁文件是 `pnpm-lock.yaml`。假文件已删除。
+- **README 与 `package.json` 的版本号对不上**。`package.json` 是 `0.7.1`，
+  而中英文 README 都还写 `v0.6.0`。两处 README 现已更新到 `v0.7.1`，并
+  同步了发布措辞。
+- **发布状态真源与现实一致**。`release-status.json` 现在是
+  `published: false` —— `0.7.1` 还没发到 npm（npm 上只有 `0.6.0`），
+  之前的 `published: true` + `npmVersion: 0.6.0` 说的是另一个版本的事。
+
+- **死持有者会锁死所有后续构建/测试**（ZD-041）。
+  - **病灶**（实测 nimrtc v1.4 驾驶舱联调，2026-11-25）：
+    `acquireBuildLock()` 原来只有一条判据 —— **mtime 超过 10 分钟就当陈旧锁接管**。
+    锁目录一旦被 `mkdirSync` 建出来，mtime 就**再也不变** ——
+    它不再代表「有人在干活」，只代表「曾经有人来过」。
+    实测 4 个 `test.mjs` 进程在拿到锁目录之后**全部死亡**（0 children），
+    而它们的父 `cmd` 还活着，从进程树上看不出异常 ——
+    纯空转在 `sleepSync(200)` 的轮询里，要等 15 分钟超时才抛错。
+    **工作树完全停滞 15 分钟。**
+  - **同一条判据的另一半**：长任务被误判成死锁 ——
+    一次真实的全量测试可能跑满十几分钟，期间 mtime 也不变。
+    所以「mtime 旧」既可能是死锁，也可能是长任务 —— **判据不足**。
+  - **修法**：抢锁前 `process.kill(pid, 0)` **探活** ——
+    ESRCH 即判死、**立即接管**；EPERM 判**活**（不许误抢活人的锁）。
+    这条把「死持有者」与「长任务」**区分开**了：活着就不接管，
+    哪怕它已经跑了 40 分钟。
+  - **心跳降级为诊断信息**（每 30 秒触碰锁目录 mtime）——
+    它现在**不是**接管判据。原来打算用「探活失败 **且** 心跳停了才判死」
+    来挡 pid 复用，但那样会让这个修复**修不好**：
+    崩溃的进程留下的锁 mtime 是「刚刚」，宽限期 90 秒里新来的构建照样被卡住，
+    而实测症状是「停滞 15 分钟」。pid 复用在「探活」这条判据下**不是问题** ——
+    复用的新进程若活着，探活就返回「活着」。
+  - **异机持有者不许接管**（2026-12-04 补）——
+    pid 是**本机**的进程号。在共享网络文件系统、或 PID 命名空间不同的容器里，
+    本机 `process.kill(远端pid, 0)` 会返回 **ESRCH**，
+    但那个进程**可能好好地活着** → 判「已死」就会抢走活人的锁
+    → 两个进程同时写 `dist/`（**比死锁更糟**）。
+    `owner.json` 里记了 `hostname` 却从不校验，就是这个坑的伏笔；
+    现在异机持有者**不接管**（退化成 mtime 兜底）。
+  - 验证：`tests/zd-041-042-build-lock-liveness.test.ts`（9 个用例）。
+- **并发测试互抢锁，等待过程完全静默**（ZD-042）。
+  - **病灶**（同一次联调）：4 个并行的 `npm test`（不同终端/会话）
+    全都 `mkdirSync` 失败 → 空转等锁，**没有任何一行输出**
+    （既不说「在等谁」，也不说「等了多久」）。
+    人看到的现象是「测试卡住了」，而不是「测试在排队」。
+  - **修法**：等锁时**必须说话** —— 等过 5s / 30s / 60s 各打一行：
+    `⏳ 已在等待构建锁 30s（持有者 pid 12345（活着，host，开始于 …）npm test，已持有约 8m12s）`。
+    超时时的报错也带上持有者信息。
+- **发布闸门被换小了**（ADR-108）。`prepublishOnly` 曾经被改成只剩
+  `node scripts/version-check.mjs` —— 原来的「清理 → 构建 → 全量测试」三步
+  整个没了，于是 `npm publish` 之前**不构建、不跑测试**。现已恢复成
+  `pnpm clean && pnpm build && pnpm test && node scripts/version-check.mjs`。
+  闸门只能加，不能换小。
+- **假 npm 锁文件**（ADR-108）。仓库里那个 `package-lock.json` 是从 pnpm 本地
+  store 生成的**假锁文件**（`resolved` 指向 `../../../node_modules/.pnpm/...`，
+  且**零个** `integrity` 哈希）—— `npm ci` 在别的机器上必然失败。本仓库用
+  pnpm，真锁文件是 `pnpm-lock.yaml`。假文件已删除。
+- **README 与 `package.json` 的版本号对不上**。`package.json` 是 `0.7.1`，
+  而中英文 README 都还写 `v0.6.0`。两处 README 现已更新到 `v0.7.1`，并
+  同步了发布措辞。
+- **发布状态的取值纠正到与现实一致**。`release-status.json` 现在是
+  `published: false` —— `0.7.1` 还没发到 npm（npm 上只有 `0.6.0`），
+  之前的 `published: true` + `npmVersion: 0.6.0` 说的是另一个版本的事。
+  （真源机制本身是 `0.6.0` 建立的，这一条改的是**取值**。）
+
+
 ### Infrastructure
 - **CI now runs on two platforms.** Linux (`ubuntu-latest`) runs the full
   `pnpm test` and is the main gate; Windows (`windows-latest`, Node 22,
@@ -624,33 +762,6 @@
   as a `policy.violation` event; and a path that is both in the write-set
   and allowed by the policy is let through — the counter-example that
   proves the denial is not a blanket "deny everything".
-
-## [0.7.1] — 未发布（Unreleased）
-
-### Added
-- **发布前的依赖一致性校验**（ADR-108）。`scripts/version-check.mjs` 现在校验
-  `package.json` 与 `pnpm-lock.yaml` 的依赖声明**逐条一致**（每条依赖的存在性 +
-  版本范围字符串），并在仓库里出现 `package-lock.json` / `npm-shrinkwrap.json` 时
-  直接失败。脚本挂在 `prepublishOnly` 末尾，**发布前跑，不装任何东西**。
-- **`version-check.mjs` 缺失依赖时给人话**：改用动态 `import()` 加载 `js-yaml`，
-  装不上时输出可读错误，而不是抛 Node 的 `ERR_MODULE_NOT_FOUND` 堆栈。
-
-### Fixed
-- **发布闸门被换小了**（ADR-108）。`prepublishOnly` 曾经被改成只剩
-  `node scripts/version-check.mjs` —— 原来的「清理 → 构建 → 全量测试」三步
-  整个没了，于是 `npm publish` 之前**不构建、不跑测试**。现已恢复成
-  `pnpm clean && pnpm build && pnpm test && node scripts/version-check.mjs`。
-  闸门只能加，不能换小。
-- **假 npm 锁文件**（ADR-108）。仓库里那个 `package-lock.json` 是从 pnpm 本地
-  store 生成的**假锁文件**（`resolved` 指向 `../../../node_modules/.pnpm/...`，
-  且**零个** `integrity` 哈希）—— `npm ci` 在别的机器上必然失败。本仓库用
-  pnpm，真锁文件是 `pnpm-lock.yaml`。假文件已删除。
-- **README 与 `package.json` 的版本号对不上**。`package.json` 是 `0.7.1`，
-  而中英文 README 都还写 `v0.6.0`。两处 README 现已更新到 `v0.7.1`，并
-  同步了发布措辞。
-- **发布状态真源与现实一致**。`release-status.json` 现在是
-  `published: false` —— `0.7.1` 还没发到 npm（npm 上只有 `0.6.0`），
-  之前的 `published: true` + `npmVersion: 0.6.0` 说的是另一个版本的事。
 
 ## [0.6.0] — 2026-11-18
 

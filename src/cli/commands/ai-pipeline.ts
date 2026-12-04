@@ -1004,6 +1004,7 @@ register('plan', async (args) => {
     f.out(
       '       zelto plan patch <id> --version <v> [--add-slice <id> | --remove-slice <id> | --slice <id> --write <p>...]',
     );
+    f.out('       zelto plan check-writesets <id>   写集对账（ADR-128）');
     return 1;
   }
 
@@ -1106,6 +1107,12 @@ register('plan', async (args) => {
   if (subcmd === 'patch') {
     const { planPatch } = await import('./plan-patch.js');
     return planPatch(args.slice(1));
+  }
+
+  // ADR-128：写集对账（计划里的写集 ↔ 合并提交实际改了什么）
+  if (subcmd === 'check-writesets') {
+    const { planCheckWriteSets } = await import('./plan-check-writesets.js');
+    return planCheckWriteSets(args.slice(1));
   }
 
   if (subcmd === 'add-version') {

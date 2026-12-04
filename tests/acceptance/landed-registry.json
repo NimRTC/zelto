@@ -7,10 +7,85 @@
   "$prefixLegend": "前缀豁免（`p.startsWith(prefix)`）—— 口径比精确匹配大，单独列出。",
   "entries": [
     {
+      "path": ".github/workflows/ci.yml",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": ".gitignore",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": ".tmp-inject.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": ".tmp-probe-tooling.ts",
       "owners": [],
       "exempt": {
         "adr-136-checkable-path-shape": "always"
+      }
+    },
+    {
+      "path": ".tmp-probe2.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": ".tmp-probe3.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -464,7 +539,15 @@
       "path": "docs/adr/adr-128-writeset-must-carry-merge-commit.md",
       "owners": [],
       "exempt": {
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists"
       }
     },
     {
@@ -754,6 +837,21 @@
       "exempt": {
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/zelto-下一步优化方向.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
@@ -1206,6 +1304,21 @@
         "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "scripts/test-quick.mjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
@@ -1783,6 +1896,21 @@
       }
     },
     {
+      "path": "src/cli/commands/gate-sign.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "src/cli/commands/hook-install.ts",
       "owners": [],
       "exempt": {
@@ -1827,7 +1955,15 @@
       "path": "src/cli/commands/merge-executor.ts",
       "owners": [],
       "exempt": {
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists"
       }
     },
     {
@@ -1954,10 +2090,33 @@
       }
     },
     {
+      "path": "src/cli/commands/plan-check-writesets.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "src/cli/commands/plan-patch.ts",
       "owners": [],
       "exempt": {
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists"
       }
     },
     {
@@ -2006,7 +2165,27 @@
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/run-messages.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -2392,6 +2571,36 @@
       }
     },
     {
+      "path": "src/core/budget/gate-availability.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/budget/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "src/core/contracts/registry.ts",
       "owners": [],
       "exempt": {
@@ -2547,7 +2756,11 @@
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists"
       }
     },
     {
@@ -2602,7 +2815,12 @@
         "v1-acceptance-triage": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v2-adr-trace": "exists"
       }
     },
     {
@@ -2774,7 +2992,14 @@
       "owners": [],
       "exempt": {
         "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always"
+        "adr-136-checkable-path-shape": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -3158,6 +3383,21 @@
       }
     },
     {
+      "path": "src/core/spec/scope.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "src/core/spec/write-set.ts",
       "owners": [],
       "exempt": {
@@ -3247,7 +3487,15 @@
       "path": "src/core/version/patch.ts",
       "owners": [],
       "exempt": {
-        "v4-tag-namespace-adr110": "always"
+        "v4-tag-namespace-adr110": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists"
       }
     },
     {
@@ -3263,6 +3511,36 @@
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/version/write-set-reconciliation.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/worktree/submodule-probe.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -4753,6 +5031,21 @@
       }
     },
     {
+      "path": "tests/adr-128-write-set-reconciliation.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "tests/adr-129-run-identity.test.ts",
       "owners": [],
       "exempt": {
@@ -5278,6 +5571,21 @@
       }
     },
     {
+      "path": "tests/artifact-miss-reason.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "tests/artifact.test.ts",
       "owners": [],
       "exempt": {
@@ -5377,6 +5685,21 @@
         "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/branch-lookup-remote.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
@@ -8475,6 +8798,21 @@
       }
     },
     {
+      "path": "tests/zd-041-042-build-lock-liveness.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "tests/zd002-llm-overflow-fallback.test.ts",
       "owners": [],
       "exempt": {
@@ -8754,6 +9092,36 @@
         "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/zd066-scope-multipath-bullet.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/zd067-gate-state-transition-truthfulness.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"

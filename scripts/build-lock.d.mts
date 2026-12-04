@@ -1,18 +1,67 @@
 // `scripts/build-lock.mjs` 的类型声明（ADR-080）。
 //
 // 锁的实现见 `build-lock.mjs` —— 那里有完整的设计说明。
+//
+// ZD-041 / ZD-042 之后新增：持有者信息（`owner.json`）、
+// 持有者探活、心跳、等锁可见性，以及只读的诊断入口。
 
 /** 锁目录名（放在仓库根下） */
 export declare const LOCK_NAME: string;
 
+/** 持有者信息文件名（放在锁目录里） */
+export declare const OWNER_FILE: string;
+
+/** 锁持有者信息 */
+export interface LockOwner {
+  /** 持有者进程 id */
+  pid: number;
+  /** 持有开始时刻（ISO 时间） */
+  startedAt: string;
+  /** 持有者所在主机 */
+  hostname: string;
+  /** 持有者标签（给人看的，如 `npm test`） */
+  label?: string;
+}
+
+/** 锁的当前状态（只读诊断） */
+export interface BuildLockStatus {
+  /** 锁目录是否存在 */
+  exists: boolean;
+  /** 锁目录 mtime（毫秒时间戳）；不存在时为 null */
+  mtimeMs: number | null;
+  /** 持有者信息；读不到时为 null */
+  owner: LockOwner | null;
+  /** 持有者是否活着；读不到持有者时为 null */
+  ownerAlive: boolean | null;
+  /** 是否判为陈旧锁（可被接管） */
+  stale: boolean;
+  /**
+   * 心跳是否新鲜（距上次触碰 < 心跳间隔的 3 倍）。
+   *
+   * 心跳**不是**接管判据 —— 它是**诊断信息**，
+   * 用来区分「持有者活着但在跑长任务」与「持有者崩了」。
+   *
+   * ⚠️ **同步持锁时不可靠**：心跳用 `setInterval` 实现，而 Node 的定时器
+   * 在同步阻塞期间不 tick（实测：同步阻塞 1.2 秒 → tick 0 次）。
+   * `build.mjs` / `test.mjs` 的回调全是同步的 —— 所以心跳实际从不触发，
+   * 长构建上这个字段会报 `false` 而真相是「心跳没机会跑」。
+   * 要判断「持有者是不是卡住了」，看 `ownerAlive`（那个是准的）。
+   */
+  heartbeatFresh: boolean | null;
+}
+
 /**
  * 拿构建锁。拿不到就**等**，等不到（超时）就抛错。
  *
+ * 等锁期间会**打印进度**（ZD-042）：等过 5s / 30s / 60s 各打一行，
+ * 报出持有者 pid、已持有多久、已等多久 —— 不再静默空转。
+ *
  * @param root 仓库根目录
  * @param timeoutMs 等不到锁就放弃的上限（毫秒）
+ * @param label 持有者标签（给人看的）
  * @returns 锁目录路径（release 时传回去）
  */
-export declare function acquireBuildLock(root: string, timeoutMs?: number): string;
+export declare function acquireBuildLock(root: string, timeoutMs?: number, label?: string): string;
 
 /** 放锁 */
 export declare function releaseBuildLock(lockDir: string): void;
@@ -21,5 +70,33 @@ export declare function releaseBuildLock(lockDir: string): void;
  * 在锁内跑一段逻辑。
  *
  * **异常时也放锁** —— 锁漏了会把后面的构建永久卡住。
+ *
+ * 持锁期间每 30 秒发一次心跳（触碰锁目录 mtime）——
+ * 把「长任务静止」与「死锁」区分开（ZD-041）。
+ *
+ * ⚠️ **回调必须是同步的** —— 返回值不许是 Promise。
+ *
+ *   实现里是 `try { return fn() } finally { releaseBuildLock(lock) }`，
+ *   **不 await**。所以传 async 回调的话，锁会在 promise settle
+ *   **之前**就被释放 —— 症状是「锁形同虚设」：两个进程同时写 `dist/`。
+ *
+ *   类型上用 `T extends PromiseLike<unknown> ? never` 把这条路堵死 ——
+ *   编译期就报错，而不是等到有人踩。
+ *
+ *   （当前 3 个调用点 —— `build.mjs` / `test.mjs` / `test-quick.mjs` ——
+ *   全是同步回调，所以这是**防未来**，不是修现状。）
  */
-export declare function withBuildLock<T>(root: string, fn: () => T, timeoutMs?: number): T;
+export declare function withBuildLock<T>(
+  root: string,
+  fn: () => T extends PromiseLike<unknown> ? never : T,
+  timeoutMs?: number,
+): T;
+
+/** 这个 pid 还活着吗（ESRCH 才算死；EPERM 算活） */
+export declare function isProcessAlive(pid: number): boolean;
+
+/** 把毫秒渲染成「8m12s」这样人能读的样子 */
+export declare function formatDuration(ms: number): string;
+
+/** 查锁的当前状态 —— 只读，不改任何东西 */
+export declare function inspectBuildLock(root: string): BuildLockStatus;

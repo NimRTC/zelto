@@ -10,6 +10,27 @@ export interface VersionSlice {
   specPath: string;
   state?: string;
   /**
+   * 合并提交（ADR-128 决策一）。
+   *
+   * 钉死「这一片是哪一次合并带进版本分支的」——
+   * 于是「计划里的写集」可以与「合并提交实际改了什么」**对账**。
+   *
+   * 为什么需要它（ADR-127 实测 7 片没一片对得上）：
+   * 写集是**当初填计划时的名义值**，而合并提交是**事实**。
+   * 两份真源彼此不校验，于是写集只是一句「打算改」，
+   * 而不是「改了什么」的证据。而写集是**人批准过的边界**（C9 运行时强制）——
+   * 批准的是哪个边界必须可查。
+   *
+   * 怎么来的：`zelto merge` 写 `merge.completed` 事件（payload 里有
+   * `mergeCommit`）；人用 `zelto plan patch --slice <id> --merge-commit <sha>`
+   * 把它钉进计划。**不让 merge 自动改计划**（ADR-128 §决策）——
+   * 自动回写会让「批准的是这个边界」这句话消失。
+   *
+   * 钉了它才参与对账（`zelto plan check-writesets`）——
+   * 历史切片不补（ADR-128 决策三）。
+   */
+  mergeCommit?: string;
+  /**
    * 备注 —— 「这片归哪一版、依据是哪个 ADR、落在哪个提交」。
    *
    * 人写的自由文本（ADR-127）。

@@ -249,6 +249,19 @@ function parsePlanPatch(args: string[]): PlanPatch {
       current.patch.note = value;
       i++;
     }
+    if (arg === '--merge-commit') {
+      // ADR-128 决策一：钉死「这一片是哪一次合并带进版本分支的」。
+      //
+      // `--merge-commit none` 清掉（这片还没合并 / 要重新指一个）。
+      //
+      // 为什么不让 `merge` 自动钉：
+      // 写集是**人批准过的边界**；自动改把它变成「事后追认」，
+      // 追溯链上「批准的是这个边界」这句话就消失了（ADR-121 同一原则）。
+      const value = args[i + 1];
+      if (!value || value.startsWith('--')) continue;
+      current.patch.mergeCommit = value === 'none' ? null : value;
+      i++;
+    }
   }
 
   for (const seg of segments) {
@@ -268,6 +281,11 @@ function parsePlanPatch(args: string[]): PlanPatch {
       };
       // ADR-127：`note` 也要能带过来（`--add-slice` 也能指定备注）
       if (seg.patch.note !== undefined) slice.note = seg.patch.note;
+      // ADR-128：合并提交也要能带过来
+      // （新加的片若指着一个已存在的合并提交，就能立刻参与对账）
+      if (seg.patch.mergeCommit !== undefined && seg.patch.mergeCommit !== null) {
+        slice.mergeCommit = seg.patch.mergeCommit;
+      }
       v.addSlices = [...(v.addSlices ?? []), slice];
       continue;
     }
@@ -285,7 +303,7 @@ export async function planPatch(args: string[]): Promise<number> {
   if (!id || id.startsWith('--')) {
     f.error(
       'USAGE',
-      'Usage: zelto plan patch <plan-id> --version <v> [--add-slice <id> ...] [--remove-slice <id>] [--move-slice <id> --from <version>] [--remove-version] [--slice <id> --write <p> ... --slice-state <s> --slice-note <text>] [--tag <name|none>] [--base-commit <sha|none>]',
+      'Usage: zelto plan patch <plan-id> --version <v> [--add-slice <id> ...] [--remove-slice <id>] [--move-slice <id> --from <version>] [--remove-version] [--slice <id> --write <p> ... --slice-state <s> --slice-note <text> --merge-commit <sha|none>] [--tag <name|none>] [--base-commit <sha|none>]',
     );
     return 1;
   }

@@ -313,7 +313,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '<design-id>',
     summary: '从设计生成版本计划并创建切片规格',
     detail:
-      'list, show <id>, confirm <id>, add-version <id> <d>, patch <id> --version <v> [--add-slice <id> | --slice <id> --write <p>...]',
+      'list, show <id>, confirm <id>, add-version <id> <d>, patch <id> --version <v> [--add-slice <id> | --slice <id> --write <p>...], check-writesets <id>',
   },
   {
     name: 'plan-patch',
@@ -321,7 +321,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '<plan-id>',
     summary: '确定性修正已确认版本计划的切片清单（不经 LLM）',
     detail:
-      '--version, --add-slice, --remove-slice, --move-slice <id> --from <v>, --slice, --write, --slice-state, --slice-note, --info, --yes',
+      '--version, --add-slice, --remove-slice, --move-slice <id> --from <v>, --slice, --write, --slice-state, --slice-note, --merge-commit <sha|none>, --info, --yes',
   },
   {
     name: 'version',

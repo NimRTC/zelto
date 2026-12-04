@@ -60,6 +60,16 @@ export interface SlicePatch {
    * 不传 = 不改备注。
    */
   note?: string;
+  /**
+   * 合并提交（ADR-128 决策一）。
+   *
+   * 钉死「这一片是哪一次合并带进版本分支的」——
+   * 于是写集可以与「合并提交实际改了什么」对账。
+   *
+   * 传 `null` = 清掉（这片还没有合并提交，或要重新指一个）。
+   * 不传 = 不改。
+   */
+  mergeCommit?: string | null;
 }
 
 /** 一个版本层面的修正 */
@@ -447,6 +457,32 @@ export function applyPlanPatch(plan: VersionPlan, patch: PlanPatch): PlanPatchRe
           after: sPatch.note,
         });
         target.note = sPatch.note;
+      }
+
+      // ── 合并提交（ADR-128 决策一）──
+      //
+      // 钉死「这一片是哪一次合并带进版本分支的」。
+      // 钉了它才参与写集对账（`zelto plan check-writesets`）。
+      //
+      // 传 `null` = 清掉（这片还没合并 / 要重新指一个）。
+      // 不传 = 不改。
+      if (sPatch.mergeCommit !== undefined) {
+        const before = target.mergeCommit ?? '(无)';
+        const after = sPatch.mergeCommit ?? '(无)';
+        if (before !== after) {
+          changed.push({
+            version: vPatch.version,
+            slice: target.id,
+            field: 'mergeCommit',
+            before,
+            after,
+          });
+          if (sPatch.mergeCommit === null) {
+            delete target.mergeCommit;
+          } else {
+            target.mergeCommit = sPatch.mergeCommit;
+          }
+        }
       }
     }
   }
