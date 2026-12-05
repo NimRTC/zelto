@@ -90,9 +90,11 @@ describe('admit command', () => {
     assert.ok(result.reason?.includes('draft'));
   });
 
-  it('detects write-set conflicts between concurrent slices', async () => {
+  // ADR-157 §3.2：准入期硬拦收窄到**契约层**（类型定义 / API 契约）。
+  // 普通代码路径重叠不再挡准入 —— 合并期 `git merge-tree` 实测兜底。
+  it('detects contract-layer write-set conflicts between concurrent slices', async () => {
     const running = store.create('running-slice', 'Running', {
-      writes: ['src/**/*.ts'],
+      writes: ['src/core/types.ts'],
       trace: { requirements: ['R4: 运行中的切片要参与写集冲突判定'], contracts: [], tests: [] },
     });
     running.state = 'frozen';
@@ -102,7 +104,7 @@ describe('admit command', () => {
     await store.transit('running-slice', 'RUN_START');
 
     const candidate = store.create('conflict-slice', 'Conflict', {
-      writes: ['src/**/*.ts'],
+      writes: ['src/core/types.ts'],
       trace: { requirements: ['R5: 写集重叠的切片应被挡住'], contracts: [], tests: [] },
     });
     candidate.state = 'frozen';

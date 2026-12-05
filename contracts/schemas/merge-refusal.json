@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Merge Refusal Code Table",
+  "description": "Thin schema for the merge-refusal code table (ADR-158). It constrains the ENUMS ONLY — the shape of each refusal entry lives in the TypeScript type (src/core/merge/refusal.ts), which is the single source of truth. Copying the structure here would create two sources of truth and guarantee drift. The enums here must stay in sync with RefusalCode / RefusalActor in that file; tests/adr-158-refusal-classification.test.ts enforces it.",
+  "type": "object",
+  "required": ["code", "actor"],
+  "properties": {
+    "code": {
+      "type": "string",
+      "description": "Stable refusal reason code. Machine-readable — front-ends must NOT parse human-readable text (ADR-147 decision 12). Changing a code breaks consumers, so it is explicitly versioned.",
+      "enum": [
+        "slice-not-found",
+        "invalid-strategy",
+        "not-signed",
+        "ownership-ambiguous",
+        "ownership-unresolved",
+        "target-divergent",
+        "artifacts-missing",
+        "worktree-dirty",
+        "merge-conflict",
+        "merge-failed",
+        "plan-build-failed",
+        "no-slices-merged",
+        "nothing-to-merge"
+      ]
+    },
+    "actor": {
+      "type": "string",
+      "description": "First attribution layer: who must act. 'human' = a person must act; 'system' = git facts block it and no code change will help; 'none' = not a refusal at all (nothing to merge).",
+      "enum": ["human", "system", "none"]
+    }
+  }
+}

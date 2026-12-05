@@ -1000,6 +1000,67 @@ pre {
   font-size: 12px;
   margin: 8px 0 0;
 }
+
+/* ADR-158 决策八：合并拒绝**按码分色**。
+   —— 人一眼要能分出「该我动手」与「系统得先解决」。
+   —— 分组之间要有层次，否则一屏全是拒绝就分不清轻重。 */
+.refusal-box {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.refusal-group {
+  margin-bottom: 10px;
+}
+.refusal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.refusal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+/* 原因码 —— 契约的一部分，要**看得见**（人报障时会报码）。 */
+.refusal-code {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #21262d;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.refusal-slice {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+.refusal-msg {
+  font-size: 12px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+/* 冲突文件清单 —— 人得知道**去改哪儿**。 */
+.refusal-files {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+/* 修法命令 —— 人能自己敲的那条。 */
+.refusal-remedy {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+}
 .modal-foot {
   padding: 12px 16px;
   border-top: 1px solid var(--border);

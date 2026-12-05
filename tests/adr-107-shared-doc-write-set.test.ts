@@ -179,9 +179,11 @@ describe('ADR-107 · admit() 只按硬冲突拦', () => {
     assert.deepEqual(result.blockedBy, []);
   });
 
-  it('共享代码文件 → 准入被拒', async () => {
-    await store.write(makeSlice('code-a', ['src/engine/src/only-a.cpp']));
-    await store.write(makeSlice('code-b', ['src/engine/src/only-a.cpp']));
+  // ADR-157 §3.2：准入期硬拦收窄到**契约层**（类型定义 / API 契约）。
+  // 普通代码文件不再挡准入 —— 合并期 `git merge-tree` 实测兜底。
+  it('共享契约层文件 → 准入被拒', async () => {
+    await store.write(makeSlice('code-a', ['src/core/types.ts']));
+    await store.write(makeSlice('code-b', ['src/core/types.ts']));
     await markRunning('code-a');
 
     const scheduler = new Scheduler(store, events, EMPTY_POLICY);
@@ -189,6 +191,22 @@ describe('ADR-107 · admit() 只按硬冲突拦', () => {
 
     assert.equal(result.decision, 'blocked');
     assert.ok(result.blockedBy.includes('code-a'));
+  });
+
+  it('ADR-157: 共享普通代码文件 → 准入放行（合并期实测兜底）', async () => {
+    await store.write(makeSlice('plain-a', ['src/engine/src/only-a.cpp']));
+    await store.write(makeSlice('plain-b', ['src/engine/src/only-a.cpp']));
+    await markRunning('plain-a');
+
+    const scheduler = new Scheduler(store, events, EMPTY_POLICY);
+    const result = await scheduler.admit('plain-b');
+
+    assert.equal(
+      result.decision,
+      'admitted',
+      '普通代码文件重叠应放行 —— 拦住它就是让公共文件把并行度打塌（ADR-157 §1.2）',
+    );
+    assert.deepEqual(result.blockedBy, []);
   });
 
   it('软重叠进 sched.admitted 事件留痕（C4）', async () => {

@@ -9,6 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { EventStream } from '../../core/events/stream.js';
+import { type MergeTreePreview, mergeTreePreview } from '../../core/git/facts.js';
 import { isUntouchedAcceptanceSkeleton } from '../../core/project/managed-acceptance.js';
 import { isZeltoManagedSpecPath, isZeltoStatePath } from '../../core/project/managed-paths.js';
 import { clearUntrackedManagedSpecs } from '../../core/project/untracked-specs.js';
@@ -304,6 +305,30 @@ function pathExistsInRef(path: string, ref: string, repoRoot: string): boolean {
   const res = git(['ls-tree', '-r', '--name-only', ref, '--', path], repoRoot);
   if (!res.ok) return false;
   return res.stdout.split('\n').some((l) => l.trim().length > 0);
+}
+
+/**
+ * 合并前真冲突预演（ADR-157 §3.1）。
+ *
+ * 问 git「这条切片分支合到目标 ref 上会不会撞」——
+ * 用 `git merge-tree --write-tree --name-only` 做**只读**三方合并，
+ * 不碰工作区、索引与 ref。
+ *
+ * 返回 null 表示**判不了**（git 版本不够 / 拿不到 tip），
+ * 调用方据此走真实合并，让真实合并的失败来暴露冲突 ——
+ * **判不了 ≠ 判为安全**（ADR-157 §6.1 的 fail closed 纪律）。
+ */
+function previewMergeConflict(
+  branch: string,
+  repoRoot: string,
+  targetRef: string,
+): MergeTreePreview | null {
+  const targetTip = refCommit(repoRoot, targetRef);
+  const sliceTip = refCommit(repoRoot, branch);
+  if (!targetTip || !sliceTip) return null;
+
+  const preview = mergeTreePreview(targetTip, sliceTip, repoRoot);
+  return preview.determinable ? preview : null;
 }
 
 /**
@@ -893,6 +918,9 @@ async function executePhase(
           resolution: 'failed',
           message: `分支 "${info.branch}" 不存在`,
           target: targetLabel,
+          // ADR-157 §7：不是冲突，是「找不到分支」—— 显式区分
+          detectedBy: 'merge',
+          mergedSoFar: [...merged],
         });
         continue;
       }
@@ -925,6 +953,54 @@ async function executePhase(
       ? ['merge', '--no-ff', info.branch, '-m', `Merge slice ${id}\n\nRefs-Slice: ${id}`]
       : ['merge', '--ff-only', info.branch];
 
+    // ── ADR-157 §3.1：合并前先做真冲突预演 ──────────────────────────
+    //
+    // 为什么在**合并前**而不是合并后：
+    // 预演用 `git merge-tree --write-tree` 做一次只读三方合并，
+    // 不碰工作区、索引与 ref。冲突能在**动手之前**被看见，
+    // 目标分支保持合并前的可构建状态（决策八）。
+    //
+    // 为什么这不替代 C9：写集预约管的是「每片能写哪些文件」，
+    // 预演管的是「两片能不能合到一起」—— 两个独立的边界（§6.4）。
+    //
+    // 判不了（git 版本不够 / 无共同祖先）→ **不预演**，走真实合并，
+    // 由真实合并的失败来暴露冲突（fail closed：判不了 ≠ 判为安全）。
+    const preview = previewMergeConflict(info.branch, targetDir, targetRef);
+
+    if (preview?.determinable && !preview.clean) {
+      const message =
+        `合并预演发现冲突（${preview.conflictFiles.length} 个文件）：` +
+        (preview.conflictFiles.length > 0
+          ? preview.conflictFiles.slice(0, 5).join(', ')
+          : '（未列出文件名）');
+      await options.events.append(id, 'merge.conflict', 'zelto', {
+        phase: phase.phase,
+        sliceId: id,
+        files: preview.conflictFiles,
+        resolution: 'conflict',
+        message,
+        target: targetLabel,
+        // ADR-157 §7：新增字段（事件类型不变）
+        detectedBy: 'merge-tree',
+        // 决策八：记清「已合入了哪些片」—— 否则事后看到「一半合一半没合」
+        // 不知道分界在哪
+        mergedSoFar: [...merged],
+      });
+      conflicts.push({ sliceId: id, files: preview.conflictFiles, message });
+      log(`  ❌ ${id}: 合并预演发现冲突，已跳过该片（目标分支未改动）。`);
+      log(`     ${message}`);
+      if (preview.conflictFiles.length > 0) {
+        log('     冲突文件：');
+        for (const f of preview.conflictFiles.slice(0, 10)) log(`       - ${f}`);
+        if (preview.conflictFiles.length > 10) {
+          log(`       …（共 ${preview.conflictFiles.length} 个）`);
+        }
+      }
+      log(`     产物仍留在 worktree，可手工解决后重跑。`);
+      // 决策八：**继续下片** —— 冲突是这一片的问题，不是整批的问题。
+      continue;
+    }
+
     const res = git(args, targetDir);
     if (!res.ok) {
       const files = conflictedFiles(targetDir);
@@ -939,6 +1015,10 @@ async function executePhase(
         resolution: files.length > 0 ? 'conflict' : 'failed',
         message,
         target: targetLabel,
+        // ADR-157 §7：冲突是在**真实合并**里发现的（不是预演）
+        detectedBy: 'merge',
+        // 决策八：记清「已合入了哪些片」
+        mergedSoFar: [...merged],
       });
       conflicts.push({ sliceId: id, files, message });
       log(`  ❌ ${id}: 合并失败，目标分支已恢复原状。`);
@@ -962,11 +1042,16 @@ async function executePhase(
           log(
             `          cp "${blocked[0]}" /tmp/ && git -C "${targetDir}" clean -f -- ${blocked[0]}`,
           );
-          return;
+          // ADR-157 决策八：这是**工作区脏**类阻塞（不是冲突），
+          // 目标分支状态与合并无关 —— 继续下片是对的。
+          continue;
         }
       }
       log(`     手动解决：git merge ${info.branch}`);
-      return;
+      // ADR-157 决策八：冲突是**这一片**的问题，同 phase 其它片与它无关 ——
+      // 继续下片，不因一片冲突拖死整批。
+      // 已合入的片**不回滚**（`git merge --abort` 只回滚那一次失败的合并）。
+      continue;
     }
 
     merged.push(id);
@@ -983,4 +1068,128 @@ async function executePhase(
       `  ✅ ${id} 已合入${targetLabel === 'main' ? '' : ` ${targetLabel}`}（${useMergeCommit ? '合并提交' : 'fast-forward'}）`,
     );
   }
+}
+
+/**
+ * 暂存挡路的改动 —— ADR-158 决策五的一键修（`worktree-dirty`）。
+ *
+ * ── 为什么不是「`git stash` 一下」────────────────────────────────────
+ *
+ * 合并守卫（`executeMergePlan` 里的前置守卫）**豁免**了一批路径：
+ * zelto 自己管理的规格副本（`specs/slices/**`）、还全是 todo 的验收骨架、
+ * 以及待合分支没动过的 zelto 状态文件。
+ *
+ * 而裸 `git stash`（不带 pathspec）会把**这些也一起暂存** ——
+ * 规格副本没了（追溯链的出处！）、状态文件没了（运行时的账没了）。
+ * 那不是「解开卡点」，是**制造新的损坏**。
+ *
+ * 所以这里**逐路径**暂存：只暂存真正挡路的那几条，
+ * 判据与守卫**逐条一致**（同一批 predicate、同一批豁免）。
+ *
+ * ── 为什么 stash 而不是 commit ───────────────────────────────────────
+ *
+ * **自动 commit = 替人签字** —— zelto 的立身之本是「不替你签字」，
+ * 自动提交同理（ADR-018 的精神延伸）。
+ * `git stash` 是**可逆**的（`git stash pop` 能完整撤销），
+ * 所以它不触发二次确认（ADR-158 决策五：按可逆性分）。
+ *
+ * ── 未跟踪文件怎么办 ─────────────────────────────────────────────────
+ *
+ * `git stash` 默认**不管**未跟踪文件（`--include-untracked` 才管）。
+ * 但未跟踪文件也能挡路（git 拒绝覆盖它们）。
+ *
+ * 对未跟踪文件**不暂存** —— 暂存它等于删掉一份人写的东西（虽然在 stash 里，
+ * 但 `git stash pop` 之前工作区里没有它，人会以为文件丢了）。
+ * 这里**只报告、不动它**，让人自己决定（删 / 提交 / 改名）。
+ *
+ * @param options.targetDir 目标工作目录（版本集成目录或主仓）
+ * @param options.repoRoot 仓库根（判 submodule 用）
+ * @param options.targetRef 目标 ref
+ * @param options.candidateRefs 待合分支的 ref（判 zelto 状态文件会不会被覆盖）
+ * @returns 暂存了哪些路径、留下了哪些（未跟踪）、以及错误
+ */
+export function stashBlockingChanges(options: {
+  targetDir: string;
+  repoRoot: string;
+  targetRef: string;
+  candidateRefs: string[];
+}): { stashed: string[]; leftUntracked: string[]; error?: string } {
+  const { targetDir, repoRoot, targetRef, candidateRefs } = options;
+  const status = git(['status', '--porcelain'], targetDir);
+  if (!status.ok) {
+    return { stashed: [], leftUntracked: [], error: status.stderr || '读不到工作区状态。' };
+  }
+  if (status.stdout.trim().length === 0) {
+    return { stashed: [], leftUntracked: [] };
+  }
+
+  const entries = status.stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  // ⚠️ 必须用 parsePorcelainStatus —— 它先切掉状态码再 trim。
+  // 自己写 `line.trim().slice(3)` 会把行首空格吃掉、整行左移一位，路径首字符丢失。
+  const paths = parsePorcelainStatus(status.stdout);
+
+  const trackedBlocking: string[] = [];
+  const leftUntracked: string[] = [];
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    const path = paths[i] ?? '';
+    if (!path) continue;
+
+    // 未跟踪文件 —— **不暂存**（见上面的理由），只报告。
+    if (entry.startsWith('??')) {
+      leftUntracked.push(path);
+      continue;
+    }
+
+    // 豁免：与合并守卫**同一批** predicate。
+    if (isZeltoManagedSpecPath(path)) continue;
+    if (isUntouchedAcceptanceSkeleton(path, targetDir)) continue;
+    if (
+      isZeltoStatePath(path) &&
+      !pathDiffersFromAnyRef(path, targetRef, candidateRefs, repoRoot)
+    ) {
+      continue;
+    }
+    if (isSubmoduleOnlyDirty(targetDir, path)) continue;
+    if (isSubmodulePointerMismatch(targetDir, path)) continue;
+
+    trackedBlocking.push(path);
+  }
+
+  if (trackedBlocking.length === 0) {
+    return { stashed: [], leftUntracked };
+  }
+
+  // 逐路径 stash —— `git stash push -- <path>...`
+  //
+  // 为什么不一次全 stash：那样会把豁免路径也卷进去（见函数头）。
+  // 为什么不循环单条 stash：那样会留下多个 stash 条目，pop 时容易搞混。
+  //
+  // ── 为什么每个路径加 `:(literal)` ────────────────────────────────
+  //
+  // git 的 pathspec **默认是 glob**：`**`、`?`、`[` 都有特殊含义。
+  // 所以 `git stash push -- "f[1].txt"` 实际会命中 **`f1.txt`** ——
+  // 把一个**没挡路**的文件也暂存了。
+  //
+  // 那不是小毛病：暂存会把人写的改动从工作区拿走。
+  // 静默暂存了不该暂存的文件 = 人以为改动还在，实际不在。
+  //
+  // `:(literal)` 是 git 的 pathspec magic —— **关闭**通配，
+  // 路径按字面匹配。（实测：加 `:(literal)` 后只暂存 `f[1].txt`，
+  // `f1.txt` 留在工作区。）
+  const literalPaths = trackedBlocking.map((p) => `:(literal)${p}`);
+  const res = git(['stash', 'push', '--', ...literalPaths], targetDir);
+  if (!res.ok) {
+    return {
+      stashed: [],
+      leftUntracked,
+      error: res.stderr || res.stdout || 'git stash 失败。',
+    };
+  }
+
+  return { stashed: trackedBlocking, leftUntracked };
 }

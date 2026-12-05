@@ -168,10 +168,12 @@ gate:
     assert.ok(result.stdout.includes('偏离'), `Expected drift report, got: ${result.stdout}`);
   });
 
-  it('写集重叠的切片被降级为串行，而不是整批阻断', async () => {
+  // ADR-157 §3.2：降级（拆成先后两个阶段）只留给**契约层**重叠。
+  // 普通代码路径重叠不再降级 —— 合并期 `git merge-tree` 实测兜底。
+  it('契约层写集重叠的切片被降级为串行，而不是整批阻断', async () => {
     // D2=A：写集冲突不再整批 abort —— 冲突的切片拆成先后两个阶段，批次继续跑。
-    await setupSlice('batch-overlap-a', { writes: ['src/shared/**'] });
-    await setupSlice('batch-overlap-b', { writes: ['src/shared/component.ts'] });
+    await setupSlice('batch-overlap-a', { writes: ['src/core/**'] });
+    await setupSlice('batch-overlap-b', { writes: ['src/core/types.ts'] });
 
     const result = zelto('batch', 'batch-overlap-a', 'batch-overlap-b');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
@@ -182,9 +184,25 @@ gate:
     );
   });
 
+  it('ADR-157: 普通代码路径重叠不再降级（允许并行，合并期实测兜底）', async () => {
+    await setupSlice('batch-code-a', { writes: ['src/shared/**'] });
+    await setupSlice('batch-code-b', { writes: ['src/shared/component.ts'] });
+
+    const result = zelto('batch', 'batch-code-a', 'batch-code-b');
+    assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
+    assert.ok(
+      result.stdout.includes('写集重叠'),
+      `Expected overlap report (放行但要报出来), got: ${result.stdout}`,
+    );
+    assert.ok(
+      !result.stdout.includes('降级为串行'),
+      `不该降级 —— 那会把并行度打塌（ADR-157 §1.2）, got: ${result.stdout}`,
+    );
+  });
+
   it('写集重叠时排成两个阶段', async () => {
-    await setupSlice('batch-overlap2-a', { writes: ['src/shared2/**'] });
-    await setupSlice('batch-overlap2-b', { writes: ['src/shared2/component.ts'] });
+    await setupSlice('batch-overlap2-a', { writes: ['src/core/**'] });
+    await setupSlice('batch-overlap2-b', { writes: ['src/core/types.ts'] });
 
     const result = zelto('batch', 'batch-overlap2-a', 'batch-overlap2-b', '--json');
     assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
@@ -196,6 +214,23 @@ gate:
       `Expected 2 phases, got: ${JSON.stringify(parsed.phases)}`,
     );
     assert.equal(parsed.downgrades.length, 1);
+    assert.equal(parsed.ready, true);
+  });
+
+  it('ADR-157: 普通代码路径重叠时排在一个阶段（并行度上升）', async () => {
+    await setupSlice('batch-par-a', { writes: ['src/shared/**'] });
+    await setupSlice('batch-par-b', { writes: ['src/shared/component.ts'] });
+
+    const result = zelto('batch', 'batch-par-a', 'batch-par-b', '--json');
+    assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
+
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(
+      parsed.phases.length,
+      1,
+      `普通代码路径重叠应进同一阶段, got: ${JSON.stringify(parsed.phases)}`,
+    );
+    assert.equal(parsed.downgrades.length, 0);
     assert.equal(parsed.ready, true);
   });
 

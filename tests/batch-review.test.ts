@@ -166,15 +166,33 @@ describe('planBatchPhases — 依赖分阶段', () => {
 });
 
 describe('evaluateBatchConflicts — 同阶段冲突', () => {
-  it('同阶段写集重叠时判 error', () => {
+  // ADR-157 §3.2：硬拦收窄到契约层 —— 普通代码路径重叠不再判 error。
+  it('同阶段契约层写集重叠时判 error', () => {
+    const members = [
+      makeMember('a', { writes: ['src/core/types.ts'] }),
+      makeMember('b', { writes: ['src/core/types.ts'] }),
+    ];
+    const issues = evaluateBatchConflicts(members, [['a', 'b']]);
+    const writeSetIssues = issues.filter((i) => i.code === 'write_set_overlap');
+    assert.equal(writeSetIssues.length, 1);
+    assert.equal(writeSetIssues[0].severity, 'error');
+  });
+
+  it('ADR-157: 同阶段普通代码路径重叠 → 放行但报出来（warning）', () => {
     const members = [
       makeMember('a', { writes: ['src/shared.ts'] }),
       makeMember('b', { writes: ['src/shared.ts'] }),
     ];
     const issues = evaluateBatchConflicts(members, [['a', 'b']]);
-    assert.equal(issues.length, 1);
-    assert.equal(issues[0].code, 'write_set_overlap');
-    assert.equal(issues[0].severity, 'error');
+    const errors = issues.filter((i) => i.severity === 'error');
+    assert.equal(
+      errors.length,
+      0,
+      '普通代码路径重叠不该判 error —— 那会把并行度打塌（ADR-157 §1.2）',
+    );
+    const deferred = issues.filter((i) => i.code === 'deferred_write_overlap');
+    assert.equal(deferred.length, 1, '但要报出来 —— 人得看得见这两片碰了同一批文件');
+    assert.equal(deferred[0].severity, 'warning');
   });
 
   it('同阶段写集不重叠时无冲突', () => {

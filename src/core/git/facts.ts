@@ -50,6 +50,48 @@ export function git(args: string[], cwd: string, timeoutMs = 60_000): GitResult 
   }
 }
 
+/**
+ * 执行 git 命令并**带回退出码**。
+ *
+ * 为什么需要单独一份：`git()` 把「非 0」压成 `ok: false`，
+ * 但 ADR-157 的合并预演判据**恰恰是退出码本身** ——
+ * `git merge-tree --write-tree` 的 0（干净）/ 1（冲突）/ 其它（判不了）
+ * 三态必须分得开，压成布尔就丢了这个区分。
+ *
+ * 退出码取不到时返回 `null`（= 判不了），**不返回 0** ——
+ * 「不知道」与「干净」必须分得开（ADR-033 的同一原则）。
+ */
+export function gitWithExitCode(
+  args: string[],
+  cwd: string,
+  timeoutMs = 60_000,
+): { exitCode: number | null; stdout: string; stderr: string } {
+  try {
+    const stdout = execFileSync('git', args, {
+      cwd,
+      encoding: 'utf-8',
+      timeout: timeoutMs,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { exitCode: 0, stdout, stderr: '' };
+  } catch (err) {
+    const e = err as {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      message?: string;
+      status?: number;
+      code?: string;
+    };
+    // `status` 是退出码；取不到时（如 ENOENT —— git 不存在）返回 null。
+    const exitCode = typeof e.status === 'number' ? e.status : null;
+    return {
+      exitCode,
+      stdout: e.stdout ? String(e.stdout) : '',
+      stderr: e.stderr ? String(e.stderr) : (e.message ?? ''),
+    };
+  }
+}
+
 /** commit 是否存在于仓库中 */
 export function commitExists(commit: string, repoRoot: string): boolean {
   return git(['rev-parse', '--verify', `${commit}^{commit}`], repoRoot).ok;
@@ -514,4 +556,199 @@ export function worktreeHasChangesAt(worktreePath: string | null): boolean {
     // 读不到状态就不算有改动 —— 宁可漏报也不误报
     return false;
   }
+}
+
+// ─── ADR-157：合并期真冲突预演（`git merge-tree --write-tree`）────────────────
+
+/**
+ * `git merge-tree --write-tree` 需要 git ≥ 2.38。
+ *
+ * 2.38 之前只有 `--trivial-merge` 模式，而**那个模式遇到冲突时退出码仍是 0** ——
+ * 不检查版本就调 `merge-tree` 的工具，在老 git 上拿到的不是「报错」，
+ * 而是**一个自信的「合并是干净的」的错误答案**。
+ *
+ * 所以版本判据是**硬门槛**，不是「优化项」。
+ */
+export const MERGE_TREE_MIN_GIT_VERSION = { major: 2, minor: 38 };
+
+/**
+ * 解析 `git --version` 的输出，取版本号。
+ *
+ * 输出形如 `git version 2.49.0.windows.1` —— 取前两段（major.minor），
+ * 后缀（`.windows.1`）不参与比较。
+ */
+function parseGitVersion(stdout: string): { major: number; minor: number } | null {
+  const m = /git version (\d+)\.(\d+)/.exec(stdout);
+  if (!m) return null;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return null;
+  return { major, minor };
+}
+
+/**
+ * git 版本探测结果 —— **按进程缓存**（同一轮里问一次就够）。
+ *
+ * 不缓存的话，每次合并每片都要起一个 `git --version` 子进程；
+ * 该文件已有 `BranchIndex` / `refTree` 的缓存先例，纪律一致。
+ */
+let cachedGitVersion: { major: number; minor: number } | null | undefined;
+
+/** 取 git 版本（按进程缓存）。取不到返回 null（= 判不了）。 */
+export function gitVersion(repoRoot: string): { major: number; minor: number } | null {
+  if (cachedGitVersion !== undefined) return cachedGitVersion;
+  const res = git(['--version'], repoRoot);
+  cachedGitVersion = res.ok ? parseGitVersion(res.stdout) : null;
+  return cachedGitVersion;
+}
+
+/** 重置版本缓存 —— 只给测试用（同一进程里要测不同版本的行为）。 */
+export function resetGitVersionCache(): void {
+  cachedGitVersion = undefined;
+}
+
+/**
+ * 当前 git 是否支持 `merge-tree --write-tree`（≥ 2.38）。
+ *
+ * 判不出来（git 不存在 / 输出格式不认识）→ **false**。
+ *
+ * 「判不了」必须落在「不支持」这一侧（fail closed）——
+ * ADR-157 §6.1 的降级纪律：判不了 ≠ 判为安全。
+ */
+export function gitSupportsMergeTree(repoRoot: string): boolean {
+  const version = gitVersion(repoRoot);
+  if (!version) return false;
+  const { major, minor } = MERGE_TREE_MIN_GIT_VERSION;
+  if (version.major !== major) return version.major > major;
+  return version.minor >= minor;
+}
+
+/**
+ * 合并预演的结果。
+ *
+ * 三态是**关键**：干净 / 有冲突 / 判不了。
+ * 「判不了」必须与「干净」分开（ADR-033 的同一原则）——
+ * 把判不了当成干净，等于把真冲突放行。
+ */
+export interface MergeTreePreview {
+  /** 能不能判（false = git 版本不够 / 命令跑不动 / 退出码非 0、1） */
+  determinable: boolean;
+  /** 判得出来时：合并是否干净 */
+  clean: boolean;
+  /** 冲突文件清单（相对仓库根） */
+  conflictFiles: string[];
+  /** 合并结果的 tree OID（git 写进对象库的那个） */
+  treeOid: string | null;
+  /** 判不出来时的原因（人可读） */
+  reason?: string;
+}
+
+/**
+ * 合并预演 —— 用 `git merge-tree --write-tree --name-only` 问 git
+ * 「这两个 ref 合到一起会不会撞」。
+ *
+ * **不碰**工作区、索引与 ref（只往对象库写一个不可达的 tree 对象），
+ * 是纯只读预演（C3：确定性、不调模型、不触网）。
+ *
+ * 退出码语义：
+ * - **0** → 干净，stdout 第一行是合并结果的 tree OID；
+ * - **1** → 有冲突，stdout 第一行是 tree OID，其后每行是冲突文件名；
+ * - **其它** → git 自己都跑不动（典型 128 = 无共同祖先）→ **判不了**。
+ *
+ * ⚠️ `--name-only` 与 `--write-tree` **同在 git 2.38 引入**（不是 2.40）——
+ * 核对过 git 官方文档与 2.38 release notes。
+ */
+export function mergeTreePreview(
+  targetTip: string,
+  sliceTip: string,
+  repoRoot: string,
+): MergeTreePreview {
+  if (!gitSupportsMergeTree(repoRoot)) {
+    return {
+      determinable: false,
+      clean: false,
+      conflictFiles: [],
+      treeOid: null,
+      reason:
+        `git 版本低于 ${MERGE_TREE_MIN_GIT_VERSION.major}.${MERGE_TREE_MIN_GIT_VERSION.minor}，` +
+        `merge-tree --write-tree 不可用（老版本只有 --trivial-merge，遇到冲突退出码仍是 0）`,
+    };
+  }
+
+  // 两个 tip 必须都真实存在 —— 否则**判不了**。
+  //
+  // 为什么必须先查：`git merge-tree` 遇到一个**不存在**的对象时，
+  // 退出码是 **1**（`not something we can merge`）——
+  // 与「有冲突」的退出码**一模一样**。
+  // 不先查就会把「ref 不存在」误判成「合出来会撞」，
+  // 而 ADR-158 的 `merge-conflict` 码是**要人去解冲突**的 ——
+  // 让人去解一个根本不存在的冲突，比误报更糟（ADR-157 §6.1 的 fail closed：
+  // 判不了就不能落到「有冲突」这一侧）。
+  if (!commitExists(targetTip, repoRoot) || !commitExists(sliceTip, repoRoot)) {
+    return {
+      determinable: false,
+      clean: false,
+      conflictFiles: [],
+      treeOid: null,
+      reason: 'merge-tree 的输入 ref 不存在（拿不到 tip）',
+    };
+  }
+
+  const res = gitWithExitCode(
+    [
+      '-c',
+      'core.quotePath=false',
+      'merge-tree',
+      '--write-tree',
+      '--name-only',
+      targetTip,
+      sliceTip,
+    ],
+    repoRoot,
+  );
+
+  // 退出码取不到 → 判不了
+  if (res.exitCode === null) {
+    return {
+      determinable: false,
+      clean: false,
+      conflictFiles: [],
+      treeOid: null,
+      reason: res.stderr.trim() || 'merge-tree 未能执行',
+    };
+  }
+
+  if (res.exitCode !== 0 && res.exitCode !== 1) {
+    // git 拒绝合并（无共同祖先等）—— 判不了，不是「干净」
+    return {
+      determinable: false,
+      clean: false,
+      conflictFiles: [],
+      treeOid: null,
+      reason: res.stderr.trim() || `merge-tree 退出码 ${res.exitCode}`,
+    };
+  }
+
+  // 输出格式（ADR-157 §7.1）：
+  //   第一行 = tree OID
+  //   其后 = 冲突文件名（--name-only 形态，每行一个）
+  // 末段可能还有信息行（`Auto-merging …` / `CONFLICT (content): …`）
+  const lines = res.stdout.split('\n');
+  const treeOid = lines[0]?.trim() || null;
+
+  const conflictFiles: string[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    // 信息行不是文件名 —— 判据：信息行以 `Auto-merging ` / `CONFLICT ` 开头
+    if (line.startsWith('Auto-merging ') || line.startsWith('CONFLICT ')) continue;
+    conflictFiles.push(line);
+  }
+
+  return {
+    determinable: true,
+    clean: res.exitCode === 0,
+    conflictFiles,
+    treeOid,
+  };
 }

@@ -362,3 +362,190 @@ describe('merge orchestration — acceptance', () => {
     }
   });
 });
+
+// ─── ADR-157：合并期真冲突预演（决策八）────────────────────────────────
+//
+// 这一组守的是**行为变更**，不是判据本身（判据在 merge-tree-preview.test.ts）：
+//
+// 1. 冲突在**真实合并动手之前**就被发现（`detectedBy: 'merge-tree'`），
+//    目标分支保持合并前的可构建状态；
+// 2. **冲突片跳过，同 phase 其它片继续合并**（决策八）——
+//    这是与旧行为（一片冲突拖死整批）的区别；
+// 3. `merge.conflict` 事件记清 `mergedSoFar`（已合入了哪些片）。
+describe('ADR-157 — 合并期预演与批次处置', () => {
+  it('冲突在真实合并之前被捕获，目标分支保持合并前状态', async () => {
+    const repo = makeRepo();
+    try {
+      // 两片都改 shared.txt 的同一处 —— 真冲突
+      git(repo, ['checkout', '-b', 'slice/one']);
+      writeFileSync(join(repo, 'shared.txt'), 'from one\n');
+      git(repo, ['add', 'shared.txt']);
+      git(repo, ['commit', '-m', 'one']);
+      git(repo, ['checkout', 'main']);
+
+      git(repo, ['checkout', '-b', 'slice/two']);
+      writeFileSync(join(repo, 'shared.txt'), 'from two\n');
+      git(repo, ['add', 'shared.txt']);
+      git(repo, ['commit', '-m', 'two']);
+      git(repo, ['checkout', 'main']);
+
+      // main 也改同一处 —— 于是 main 与 slice/two 撞上
+      writeFileSync(join(repo, 'shared.txt'), 'from main\n');
+      git(repo, ['add', 'shared.txt']);
+      git(repo, ['commit', '-m', 'main moves on']);
+
+      const slices = new Map<string, SliceData>([
+        ['one', makeSlice('one', ['shared.txt'])],
+        ['two', makeSlice('two', ['shared.txt'])],
+      ]);
+      const plan = await buildMergePlan({
+        ids: ['one', 'two'],
+        slices,
+        specDir: join(repo, 'specs', 'slices'),
+      });
+      plan.strategy = 'merge_commit';
+      for (const phase of plan.phases) phase.strategy = 'merge_commit';
+
+      const events = new EventStream(mkdtempSync(join(tmpdir(), 'zelto-merge-adv157-')));
+      const logs: string[] = [];
+      const result = await executeMergePlan(
+        plan,
+        [
+          { id: 'one', branch: 'slice/one', baseCommit: null },
+          { id: 'two', branch: 'slice/two', baseCommit: null },
+        ],
+        { events, repoRoot: repo, log: (m: string) => logs.push(m) },
+      );
+
+      assert.ok(result.conflicts.length > 0, '应报告冲突');
+      assert.ok(
+        result.conflicts.flatMap((c) => c.files).includes('shared.txt'),
+        '冲突清单应含 shared.txt',
+      );
+
+      // 目标工作区干净 —— 预演是只读的
+      assert.equal(git(repo, ['status', '--porcelain']).trim(), '', '工作区应保持干净');
+      // MERGE_HEAD 不该存在（预演没动过索引）
+      let mergeHead = '';
+      try {
+        mergeHead = git(repo, ['rev-parse', '--verify', 'MERGE_HEAD']).trim();
+      } catch {
+        mergeHead = '';
+      }
+      assert.equal(mergeHead, '', 'MERGE_HEAD 不该存在');
+
+      const log = await events.read('two');
+      const conflictEvent = log.find((e) => e.type === 'merge.conflict');
+      assert.ok(conflictEvent, '应有 merge.conflict 事件');
+      assert.equal(
+        conflictEvent!.payload.detectedBy,
+        'merge-tree',
+        '冲突应被标记为预演发现（真实合并还没动手）',
+      );
+      assert.ok(
+        logs.some((l) => l.includes('合并预演发现冲突')),
+        `日志应说明是预演发现的，实际：${logs.join(' | ')}`,
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('决策八：冲突片跳过，同 phase 其它片继续合并', async () => {
+    const repo = makeRepo();
+    try {
+      // 切片 id 决定同 phase 内的处理顺序（topologicalSort 按 sliceId 排序）：
+      // `alpha` 排在 `zulu` 之前 —— 冲突发生时 `alpha` 已经合入了，
+      // `mergedSoFar` 才真的记得到东西。
+      //
+      // good 片：独立文件，与谁都不撞
+      git(repo, ['checkout', '-b', 'slice/alpha']);
+      writeFileSync(join(repo, 'good.txt'), 'good\n');
+      git(repo, ['add', 'good.txt']);
+      git(repo, ['commit', '-m', 'good']);
+      git(repo, ['checkout', 'main']);
+
+      // bad 片：与 main 撞同一处
+      git(repo, ['checkout', '-b', 'slice/zulu']);
+      writeFileSync(join(repo, 'shared.txt'), 'from bad\n');
+      git(repo, ['add', 'shared.txt']);
+      git(repo, ['commit', '-m', 'bad']);
+      git(repo, ['checkout', 'main']);
+
+      writeFileSync(join(repo, 'shared.txt'), 'from main\n');
+      git(repo, ['add', 'shared.txt']);
+      git(repo, ['commit', '-m', 'main moves on']);
+
+      const slices = new Map<string, SliceData>([
+        ['alpha', makeSlice('alpha', ['good.txt'])],
+        ['zulu', makeSlice('zulu', ['shared.txt'])],
+      ]);
+      const plan = await buildMergePlan({
+        ids: ['alpha', 'zulu'],
+        slices,
+        specDir: join(repo, 'specs', 'slices'),
+      });
+      plan.strategy = 'merge_commit';
+      for (const phase of plan.phases) phase.strategy = 'merge_commit';
+
+      const events = new EventStream(mkdtempSync(join(tmpdir(), 'zelto-merge-adv157b-')));
+      const result = await executeMergePlan(
+        plan,
+        [
+          { id: 'alpha', branch: 'slice/alpha', baseCommit: null },
+          { id: 'zulu', branch: 'slice/zulu', baseCommit: null },
+        ],
+        { events, repoRoot: repo },
+      );
+
+      assert.ok(
+        result.merged.includes('alpha'),
+        '不冲突的片应照样合并（决策八：一片冲突不拖死整批）',
+      );
+      assert.ok(!result.merged.includes('zulu'), '冲突的片不该算已合入');
+      assert.ok(result.conflicts.length > 0, '冲突片应被报告');
+      assert.ok(existsInRepo(repo, 'good.txt'), '不冲突的片的产物应真的在目标分支上');
+
+      // mergedSoFar 记清「已合入了哪些片」
+      const log = await events.read('zulu');
+      const conflictEvent = log.find((e) => e.type === 'merge.conflict');
+      assert.ok(conflictEvent, '应有 merge.conflict 事件');
+      const mergedSoFar = conflictEvent!.payload.mergedSoFar as string[] | undefined;
+      assert.ok(Array.isArray(mergedSoFar), 'mergedSoFar 应是数组');
+      assert.ok(
+        mergedSoFar!.includes('alpha'),
+        `mergedSoFar 应记清已合入的片，实际：${JSON.stringify(mergedSoFar)}`,
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('不冲突的片不被误报 —— 预演不产生 merge.conflict', async () => {
+    const repo = makeRepo();
+    try {
+      const ok = makeBranch(repo, 'slice/ok', 'ok.txt', 'ok\n');
+      const slices = new Map<string, SliceData>([['ok', makeSlice('ok', ['ok.txt'])]]);
+      const plan = await buildMergePlan({
+        ids: ['ok'],
+        slices,
+        specDir: join(repo, 'specs', 'slices'),
+      });
+      plan.strategy = 'merge_commit';
+      for (const phase of plan.phases) phase.strategy = 'merge_commit';
+
+      const events = new EventStream(mkdtempSync(join(tmpdir(), 'zelto-merge-adv157c-')));
+      const result = await executeMergePlan(plan, [{ id: 'ok', branch: ok, baseCommit: null }], {
+        events,
+        repoRoot: repo,
+      });
+
+      assert.deepEqual(result.merged, ['ok']);
+      assert.deepEqual(result.conflicts, [], '不冲突的片不该报冲突');
+      const log = await events.read('ok');
+      assert.ok(!log.some((e) => e.type === 'merge.conflict'), '不该产生 merge.conflict 事件');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});

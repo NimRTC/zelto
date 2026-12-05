@@ -45,7 +45,6 @@
 // 机器能做的只是「代码里还有这个形状吗」+「文档有没有记这个坑」。
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -219,38 +218,122 @@ describe('ADR 与代码的描述一致性', () => {
     // 有些 ADR 描述的是**别的仓库**（nimrtc-v14 等）—— ADR-138 表里的
     // `scripts/api_freeze_scan.js` 是**那个项目**的文件，zelto 树里当然没有。
     //
-    // 判据：**这条路径在 zelto 的 git 历史里从未存在过**。
+    // ── 判据的方向必须反过来 ────────────────────────────────────────────────
     //
-    // 为什么不是「ADR 提到 nimrtc 就整份排除」：
+    // **旧判据（方向是反的）**：先问「这条路径在 zelto 的 git 历史里存在过吗」，
+    // 不存在就**跳过**。于是「从未存在过」同时是两条路的判据 ——
+    //   - 「这确实是别的项目的文件」（该跳过）——
+    //   - 「这是**新** ADR 把路径写错了」（该报出来）——
+    // 两条路**共用一个判据** ⇒ **旁路**。
+    //
+    // 为什么这条检查的价值全在「文档声称改过的文件**真的存在**」，
+    // 而旧判据给了一个「静默跳过」的口子：
+    // 「这条路径在 zelto 的 git 历史里从未存在过」就跳过
+    // ⇒ 「新 ADR 把路径写错了」和「这确实是别的项目的文件」共用一个判据。
+    // 前者被**静默跳过**，防线出现旁路。
+    //
+    // **实测（2026-12-04）**：旧判据把 **13 条**路径判成「别的项目」，
+    // 其中 **12 条其实是 zelto 自己的文件**（且**全都存在于树上**）——
+    // 旧判据把 12 个真文件排除在检查之外，是**覆盖率的净损失**。
+    // 真正属于别的项目的只有 **1 条**。
+    //
+    // 那 12 条被排除的原因（`git log --diff-filter=A` 只看**新增**的文件）：
+    //   - 目录形态的路径（`src/core/glossary/`）**永远**不在历史里；
+    //   - **修改**出来的文件（`src/core/sched/merge-plan.ts`）也不在。
+    //
+    // ── 新判据（正面登记）──────────────────────────────────────────────────
+    //
+    // **默认「报出来」**，只对**正面登记**为「确属别的项目」的路径豁免。
+    //
+    // 豁免表是**人写的**，每条都要写明**出处**：
+    //   - 它属于哪个项目（`project`）——
+    //   - 出处那份 ADR（`adr`）—— **那份 ADR 必须真的提到那个项目**，
+    //     不许「登记时就写错」。
+    //
+    // 为什么不用「ADR 提到 nimrtc 就整份排除」：
     // 那会把 42 份 ADR 一次性踢出扫描范围，其中 **10 份**（ADR-067/068/071/
     // 076/110/111/113/137/151 等）声称改过的**全是 zelto 自己的文件** ——
     // 整份排除等于**放弃对这些文件的检查**，是覆盖率的净损失。
+    const FOREIGN_PATHS: { path: string; adr: string; project: string }[] = [
+      {
+        path: 'scripts/api_freeze_scan.js',
+        adr: 'docs/adr/adr-138-tooling-scripts-are-not-architecture.md',
+        project: 'nimrtc-v14',
+      },
+    ];
+
+    const foreignPaths = new Set(FOREIGN_PATHS.map((f) => f.path));
+
+    // 豁免表自身的自检 —— 表是「人写的」，所以它自己也会写错。
+    // 每条豁免都必须站得住：出处那份 ADR 必须真的提到那个项目。
+    it('豁免表每一条都要站得住 —— 出处 ADR 必须真的提到那个项目', () => {
+      for (const f of FOREIGN_PATHS) {
+        const raw = read(f.adr);
+        assert.ok(
+          raw.includes(f.project),
+          `${f.path} 被登记为「${f.project} 的文件」，但出处 ${f.adr} 里没提到「${f.project}」—— ` +
+            `豁免登记错了，或出处 ADR 变了（豁免要跟着改）`,
+        );
+      }
+    });
+
+    // ── 回归：判据不许给「路径写错」开后门（2026-12-04 补）───────────────
     //
-    // 为什么「git 历史里从未存在」是可靠的：
-    // 它不是靠猜（「这看起来像别的项目」），而是**事实** ——
-    // zelto 仓库的完整历史里没有这条路径 ⇒ 它从来不是 zelto 的文件。
-    // 判据放宽的方向也是安全的：曾经存在过但已被删的路径**不会**被排除
-    // （`git log --diff-filter=A` 找得到），所以「zelto 删了文件但 ADR 还在
-    // 声称它」这种真漂移**照样会被查出来**。
+    // 病灶：旧判据用「这条路径在 zelto 的 git 历史里从未存在过」当作豁免条件，
+    // 于是**新 ADR 把路径写错时也会被静默跳过** ——
+    // 「文档 - 代码一致」这条唯一防线出现旁路。
     //
-    // 实测：声称但不存在的路径共 1 条（`scripts/api_freeze_scan.js`），
-    // 其中「历史里从未存在」= 1，「历史里存在过但已删」= 0 —— 零误伤。
-    const everTracked = new Set(
-      execFileSync('git', ['log', '--all', '--pretty=format:', '--name-only', '--diff-filter=A'], {
-        cwd: ROOT,
-        encoding: 'utf-8',
-        maxBuffer: 256 * 1024 * 1024,
-      })
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
+    // 为什么这条测试不能靠「现有 ADR 恰好没写错」来保证：
+    // 现有 ADR 全对，只说明**过去**没人写错，不说明**判据**能抓住写错。
+    // 判据的旁路要**构造一个写错的路径**来证伪。
+    it('判据不许给「拼错的新路径」开后门 —— 从未存在过的路径必须被报出来', () => {
+      // 一个从未存在过的路径（真实 typo 形状）
+      const typo = 'src/adapters/web/apis.ts';
+      assert.ok(
+        !existsSync(join(ROOT, typo)),
+        `这条测试用的路径必须在树上不存在，否则测不到「跳过」这条旁路：${typo}`,
+      );
+      assert.ok(
+        !foreignPaths.has(typo),
+        `这条测试用的路径不能被登记为豁免，否则测不到旁路：${typo}`,
+      );
+
+      // 构造一份「声称改过这个路径」的 ADR 文本，走同一套抽取逻辑
+      const fakeAdr = [
+        '# ADR-999 测试用',
+        '',
+        '## 状态',
+        '已接受',
+        '',
+        '## 修改',
+        '',
+        '| 文件 | 改动 |',
+        '| --- | --- |',
+        `| \`${typo}\` | 新增（不存在的路径） |`,
+        '',
+      ].join('\n');
+
+      const claimed = claimedFiles(fakeAdr);
+      assert.ok(claimed.includes(typo), `抽取逻辑没认出 ${typo} —— 判据可能坏了，测不到旁路`);
+
+      // 核心断言：**未登记**的路径一律算「缺失」，不许被静默跳过
+      const missing = claimed.filter((p) => !existsSync(join(ROOT, p)) && !foreignPaths.has(p));
+      assert.deepEqual(
+        missing,
+        [typo],
+        `从未存在过且未登记豁免的路径必须被报出来 —— 旧判据会把它静默跳过`,
+      );
+    });
 
     for (const adr of adrs) {
       it(`${adr} 声称改过的文件都在树上`, () => {
         const raw = read(adr);
+        // 判据方向：**默认「报出来」**，只对**正面登记**为「确属别的项目」
+        // 的路径豁免。不再问「git 历史里有没有这条路径」——
+        // 那个问法把「从未存在过」同时当成「该跳过」和「该报出来」的判据，
+        // 于是「新 ADR 把路径写错了」会被**静默跳过**。
         const missing = claimedFiles(raw).filter(
-          (p) => !existsSync(join(ROOT, p)) && everTracked.has(p),
+          (p) => !existsSync(join(ROOT, p)) && !foreignPaths.has(p),
         );
         assert.deepEqual(
           missing,

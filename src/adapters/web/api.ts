@@ -12,8 +12,8 @@
 // 需要的判定调 core 里已经存在的纯函数。
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import {
   classifyLivenessAsync,
   lastOutputLine,
@@ -90,9 +90,25 @@ import {
 import { VersionStore } from '../../core/version/store.js';
 import type { Version, VersionPlan } from '../../core/version/types.js';
 import { WorktreeManager } from '../../core/worktree/manager.js';
+// ADR-134 同口径：符号链接感知的路径包含性 ——
+// 与写集守卫（`src/hook/pretool.ts`）**同一份实现**，不另写一套。
+import { canonicalContainment } from '../../hook/paths.js';
 // ADR-147 决策一：merge / ship 拉起 CLI 进程 —— 判定不分叉（C3）。
 import { runCli } from './cli-actions.js';
 import { launchRun } from './throttle.js';
+
+/**
+ * 规格正文的大小上限（字节）。
+ *
+ * 规格是给人看的 markdown，**正常只有几 KB**（实测最大的几 KB 级）。
+ * 1 MB 是**刻意宽松**的上限：远大于正常规格，又小到不可能是「仓库里的大文件」。
+ *
+ * 为什么需要上限：这个只读端点在 `--host` 放开后是**同网段可达**的
+ * （ADR-109 决策二）—— 没有上限，一次 GET 就能把一个超大文件读进内存。
+ * 超限当作「读不到」，返回 null（不返回半截内容 ——
+ * 半截内容会让人误以为那就是规格全文）。
+ */
+const SPEC_MAX_BYTES = 1024 * 1024;
 
 export interface SliceSummary {
   id: string;
@@ -294,6 +310,28 @@ interface SliceWorkspace {
 interface SliceLocation {
   scope?: CockpitScope;
   label?: string | null;
+}
+
+/**
+ * 合并拒绝的结构化载荷（ADR-158）。
+ *
+ * **为什么自己定义而不用 `core/merge/refusal.ts` 的 `MergeRefusal`**：
+ * 那边的类型带 `remedyAction` 的**判别联合**（`type` 字段 + 各自动作自己的字段）。
+ * 而这里要跨 JSON 边界 —— 中间隔着 `runCli` 的 `JSON.parse`，
+ * 联合类型在解析后就不再是联合了（运行时只有 `type` 字段能判别）。
+ *
+ * 所以这里用**扁平**的形状：`type` 是字符串，具体字段用可选的索引签名。
+ * 前端按 `type` 分派，遇到不认识的类型就**明确报「未知动作」**——
+ * 而不是默默不显示按钮（ADR-158 决策二）。
+ */
+interface MergeRefusalPayload {
+  sliceId?: string;
+  code: string;
+  actor: 'human' | 'system' | 'none';
+  message: string;
+  remedy?: string;
+  remedyAction?: { type: string; [key: string]: unknown };
+  files?: string[];
 }
 
 export class WebApi {
@@ -630,6 +668,30 @@ export class WebApi {
    * 根定位跟详情页走同一份 `resolveWorkspace`（ADR-112）——
    * 同一个 id 在版本目录里也有副本时，看到的必须是同一根上的规格。
    * 读不到就返回 null —— 不编造规格内容。
+   *
+   * ── 路径防线（ADR-134 同口径）──────────────────────────────────────────
+   *
+   * **为什么不能只做词法校验**：词法归一化看不见符号链接 ——
+   * 根内一个指向根外的链接，词法上仍「在根内」，而 `readFile` **会跟随它**。
+   * 于是「读规格」这条只读端点变成一条**任意文件读取**通道。
+   *
+   * 实测（2026-12-04）：根内 `specs/slices/evil.md` 指向根外的文件时，
+   * 词法 `relative()` 判「在根内」（通过），而 `readFile` 读到了**根外**的内容。
+   *
+   * 所以这里用**符号链接感知的 containment**（`canonicalContainment`，
+   * 与写集守卫同一份实现 —— ADR-134 决策二）：
+   * 逃逸（`escape`）与解析不出（`unresolvable`）**一律拒绝**。
+   *
+   * **为什么 fail closed**：解析不出（悬空链接 / ELOOP / 权限）时，
+   * 猜一个「大概在里面」的答案是**拿不知道的事实说话** ——
+   * 与 ADR-081「拿不到证据说「未知」，不说「没有」」同一原则。
+   *
+   * ── 大小上限 ───────────────────────────────────────────────────────────
+   *
+   * 规格正文是给人看的 markdown，**正常只有几 KB**。
+   * 不设上限，一次 `GET` 就能把整个仓库（甚至根外的大文件）读进内存 ——
+   * 这个端点在绑定面放开后是**同网段可达**的（ADR-109 决策二）。
+   * 超限就当作「读不到」，不返回半截内容（半截内容会让人误判规格全文）。
    */
   async sliceSpec(id: string, loc: SliceLocation = {}): Promise<string | null> {
     const ws = await this.resolveWorkspace(id, loc);
@@ -637,10 +699,16 @@ export class WebApi {
     const slice = await ws.store.read(id);
     if (!slice?.spec?.path) return null;
     const full = join(ws.root.dir, slice.spec.path);
-    const rel = relative(ws.root.dir, full);
-    // 路径穿越防线：spec.path 必须落在根内（Windows 上 join 用 \，不能按 / 前缀判）
-    if (rel.startsWith('..') || isAbsolute(rel)) return null;
+
+    // 符号链接感知的包含性判定 —— 逃逸与解析不出都拒绝（fail closed）。
+    const containment = canonicalContainment(full, ws.root.dir);
+    if (containment.kind !== 'inside') return null;
+
     try {
+      // 大小上限：先看大小，超限不读 —— 避免把大文件读进内存。
+      const info = await stat(full);
+      if (!info.isFile()) return null;
+      if (info.size > SPEC_MAX_BYTES) return null;
       return await readFile(full, 'utf-8');
     } catch {
       return null;
@@ -2175,6 +2243,8 @@ export class WebApi {
     targetLabel?: string | null;
     strategy?: string | null;
     slices?: string[];
+    /** 结构化的拒绝码（ADR-158）—— 预览也会撞上同样的门 */
+    refusals?: MergeRefusalPayload[];
   }> {
     if (ids.length === 0) {
       return { ok: false, reason: '没有要合并的切片。' };
@@ -2184,7 +2254,13 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, ['merge', 'plan', ...ids, '--json']);
     if (!run.ok) {
-      return { ok: false, reason: run.reason ?? '生成合并计划失败。' };
+      // ADR-158：CLI 失败时也可能给出结构化的拒绝码（预览撞的是同一批门）。
+      const failed = run.data as { refusals?: MergeRefusalPayload[] } | undefined;
+      return {
+        ok: false,
+        reason: run.reason ?? '生成合并计划失败。',
+        ...(failed?.refusals ? { refusals: failed.refusals } : {}),
+      };
     }
     const data = run.data as
       | {
@@ -2194,9 +2270,16 @@ export class WebApi {
           targetLabel?: string | null;
           strategy?: string | null;
           slices?: string[];
+          refusals?: MergeRefusalPayload[];
         }
       | undefined;
-    if (data?.error) return { ok: false, reason: data.error };
+    if (data?.error) {
+      return {
+        ok: false,
+        reason: data.error,
+        ...(data.refusals ? { refusals: data.refusals } : {}),
+      };
+    }
     return {
       ok: true,
       reason: '合并预览已生成。',
@@ -2225,6 +2308,16 @@ export class WebApi {
     merged?: string[];
     conflicts?: Array<{ sliceId: string; files: string[]; message: string }>;
     abortReason?: string | null;
+    /**
+     * 逐片的拒绝原因（ADR-158）。
+     *
+     * **为什么不再只靠 `reason`**：`reason` 是人话（自由文本），
+     * 前端要按「谁该动手」分色、要给「一键修」按钮，就得**解析人话** ——
+     * 那正是 ADR-147 决策十二要消除的链。
+     * CLI 现在给出**结构化**的 `refusals`（含 `code` / `actor` /
+     * `remedy` / `remedyAction`），前端直接用。
+     */
+    refusals?: MergeRefusalPayload[];
   }> {
     if (ids.length === 0) {
       return { ok: false, reason: '没有要合并的切片。' };
@@ -2234,12 +2327,15 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, ['merge', ...ids, '--json']);
     if (!run.ok) {
-      // CLI 失败时也可能给出结构化结论（冲突明细）—— 有就带上，
+      // CLI 失败时也可能给出结构化结论（冲突明细、拒绝码）—— 有就带上，
       // 让人知道**为什么**失败，而不是只看到一个「失败」。
+      //
+      // ADR-158：优先用 `refusals`（结构化），`reason` 只是人话摘要。
       const data = run.data as
         | {
             conflicts?: Array<{ sliceId: string; files: string[]; message: string }>;
             abortReason?: string;
+            refusals?: MergeRefusalPayload[];
           }
         | undefined;
       return {
@@ -2247,6 +2343,7 @@ export class WebApi {
         reason: run.reason ?? '合并失败。',
         ...(data?.conflicts ? { conflicts: data.conflicts } : {}),
         ...(data?.abortReason !== undefined ? { abortReason: data.abortReason } : {}),
+        ...(data?.refusals ? { refusals: data.refusals } : {}),
       };
     }
 
@@ -2255,6 +2352,52 @@ export class WebApi {
       ok: true,
       reason: `合并完成：${data?.merged?.length ?? 0} 片已合入。`,
       merged: data?.merged ?? [],
+    };
+  }
+
+  /**
+   * 暂存挡路的改动 —— ADR-158 决策五的一键修（`worktree-dirty`）。
+   *
+   * **为什么走 CLI 进程**：暂存要用的判据（哪些路径挡路、哪些豁免）
+   * 与合并守卫**同一份** —— 判据在 CLI 侧。两边各写一份，
+   * 就会出现「合并说 A 挡路、暂存说 B 挡路」—— 暂存了不该暂存的。
+   *
+   * **为什么只暂存「挡路的」**：裸 `git stash` 会把 zelto 自己的
+   * 规格副本与状态文件也卷进去 —— 那是**制造损坏**，不是解开卡点。
+   *
+   * **为什么 `git stash` 不需要二次确认**：它**可逆**
+   * （`git stash pop` 完整撤销），且不动任何提交历史。
+   * 按 ADR-158 决策五的「可逆性」分档，它属于「可以直接做」那一档。
+   */
+  async stashBlocking(
+    ids: string[],
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    stashed?: string[];
+    leftUntracked?: string[];
+  }> {
+    if (ids.length === 0) {
+      return { ok: false, reason: '没有要清场的切片。' };
+    }
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    const run = await runCli(ws.root.dir, ['merge', 'stash', ...ids, '--json']);
+    if (!run.ok) {
+      const data = run.data as { error?: string; reason?: string } | undefined;
+      return { ok: false, reason: data?.error ?? data?.reason ?? run.reason ?? '暂存失败。' };
+    }
+    const data = run.data as
+      | { stashed?: string[]; leftUntracked?: string[]; reason?: string; error?: string }
+      | undefined;
+    if (data?.error) return { ok: false, reason: data.error };
+    return {
+      ok: true,
+      reason: data?.reason ?? '已暂存挡路的改动。',
+      stashed: data?.stashed ?? [],
+      leftUntracked: data?.leftUntracked ?? [],
     };
   }
 

@@ -444,9 +444,33 @@ async function runGateCommands(
   if (post) {
     facts.state = post.state;
     facts.signRequestId = post.signRequestId;
+  } else {
+    // ZD-067：状态转换失败 —— 如实记录，不让事件流说假话。
+    //
+    // 「门禁过了」与「门禁过了**且**状态转了」是两件事。
+    // 转换失败时 `state` / `signRequestId` 整个字段缺失，
+    // 事件流里只留下一个「passed: true」的记录 —— 追溯链对不上，
+    // 而 CLI 还会照着 `facts.passed` 打印「已转 completed」。
+    facts.stateTransition = 'failed';
+    facts.stateFrom = await readSliceState(ctx, sliceId);
   }
 
   return ok('门禁通过', facts, allAdvisories);
+}
+
+/**
+ * 读切片当前状态（只读，失败返回空串）。
+ *
+ * ZD-067：状态转换失败时要把「从哪个状态没能转出去」写进事件 ——
+ * 人要靠它知道该先 `zelto stall --reap`（running → frozen）还是别的。
+ */
+async function readSliceState(ctx: LifecycleContext, sliceId: string): Promise<string> {
+  try {
+    const slice = await ctx.store.read(sliceId);
+    return slice.state;
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -454,6 +478,16 @@ async function runGateCommands(
  *
  * **签字不等于合并**（ADR-018）：这里只发**请求**，
  * 批不批是人的事，而且合并必须显式跑 `zelto merge`。
+ *
+ * ZD-067：状态转换失败时**不发**签字请求。
+ *
+ * 为什么：签字请求的前提是「切片已经 `completed`」。
+ * 状态卡在 `running` 时发请求，等于告诉人「可以签了」，
+ * 而人签完会发现状态对不上（`sign.state_mismatch` 事件）——
+ * 两件事在追溯链里打架，根因是这里提前发了请求。
+ *
+ * 「门禁过了但状态没转」是真实存在的状态（agent 进程中途死亡、
+ * 并发改状态），把它说出来比硬转要诚实 —— 但**不能谎报成功**。
  */
 async function applyGatePass(
   ctx: LifecycleContext,
@@ -482,6 +516,11 @@ async function applyGatePass(
     // 状态被别处改过 —— 不强改，门禁结果照样算过。
     // 「门禁过了但状态没转」是真实存在的状态（并发），
     // 把它说出来比硬转要诚实。
+    //
+    // ZD-067：**不发签字请求**（状态还没到 `completed`，签了也是白签），
+    // 也不写 `slice.state.changed` 事件（状态确实没变）。
+    // 人拿到的是「门禁通过 + 状态没转」这个**事实**，
+    // 下一步该做什么由人说 —— 通常是 `zelto stall --reap` 把状态清回 `frozen`。
     return null;
   }
 

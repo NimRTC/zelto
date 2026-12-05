@@ -196,7 +196,27 @@ const VIRTUAL_NAME_FALLBACK = [
   /tailscale/i,
   /wireguard/i,
   /openvpn/i,
-  /tap|tun\d/i,
+  // `tap` / `tunN` 必须**按整词**匹配，不能当子串。
+  //
+  // 实测（2026-12-04）：原来的 `/tap|tun\d/i` 会把
+  // 「adaptap」「星tap」「Virtu-tap」全判成虚拟网卡 ——
+  // 而这些**可能是真实物理网卡**。兜底误判的方向是
+  // 「把物理网卡藏起来」，于是手机根本拨不到它，
+  // 而人看到的只是「这台机器上没有可拨地址」，**查不出原因**。
+  //
+  // 同时 `TUN 9`（中间有空格）原来**匹配不到** —— `\d` 要求数字紧跟，
+  // 于是这种真虚拟网卡反而漏判，被当成物理网卡列出去。
+  //
+  // 整词匹配两边都修好：
+  //   命中 —— `tap` / `TAP` / `TAP-Windows Adapter` / `Ethernet (TAP)` /
+  //          `tun0` / `TUN 9` / `utun4`
+  //   不命中 —— `adaptap` / `星tap` / `Virtu-tap`
+  //
+  // 分隔符里**不含连字符**：`TAP-Windows Adapter` 是真 TAP 网卡（要命中），
+  // 而 `Virtu-tap` 是复合词（不该命中）—— 两者靠「tap 前面是什么」区分。
+  /(^|[\s_()[\]])(tap|tun\s*\d*)\b/i,
+  // macOS 的隧道网卡：`utun0` / `utun4`。
+  /(^|[\s\-_()[\]])utun\d*\b/i,
   /singfor|ssl\s*vpn/i,
 ];
 

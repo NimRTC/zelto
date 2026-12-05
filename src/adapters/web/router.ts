@@ -664,7 +664,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
     }
     const result = await api.mergePreview(ids, parseLocation(body?.scope, body?.label));
     if (!result.ok) {
-      sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
+      // ADR-158：预览也会撞上同样的门（签字门、归属解析）——
+      // 所以预览的拒绝也要**结构化**透传，前端才能分色、给修法。
+      sendJson(res, 409, {
+        ok: false,
+        error: result.reason,
+        reason: result.reason,
+        ...(result.refusals ? { refusals: result.refusals } : {}),
+      });
       return;
     }
     sendJson(res, 200, {
@@ -710,6 +717,10 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
         reason: result.reason,
         ...(result.conflicts ? { conflicts: result.conflicts } : {}),
         ...(result.abortReason !== undefined ? { abortReason: result.abortReason } : {}),
+        // ADR-158：把结构化的拒绝码**透传**给前端 ——
+        // 前端要按「谁该动手」分色、给一键修按钮（决策八）。
+        // 不透传的话前端只能解析 `error` 人话 —— 那正是本 ADR 要断的链。
+        ...(result.refusals ? { refusals: result.refusals } : {}),
       });
       return;
     }
@@ -717,6 +728,44 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       ok: true,
       reason: result.reason,
       merged: result.merged ?? [],
+    });
+    return;
+  }
+
+  // ── POST /api/merge/stash ───────────────────────────────────────────
+  // 暂存挡路的改动 —— ADR-158 决策五的一键修。
+  //
+  // **为什么是独立端点**：暂存是**独立动作**，与合并无关。
+  // 驾驶舱的「一键暂存」按钮打到这里。
+  if (path === '/api/merge/stash') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const body = ctx.body as
+      | {
+          ids?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+      : [];
+    if (ids.length === 0) {
+      sendJson(res, 400, { ok: false, error: '没有要清场的切片。' });
+      return;
+    }
+    const result = await api.stashBlocking(ids, parseLocation(body?.scope, body?.label));
+    if (!result.ok) {
+      sendJson(res, 409, { ok: false, error: result.reason, reason: result.reason });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      reason: result.reason,
+      stashed: result.stashed ?? [],
+      leftUntracked: result.leftUntracked ?? [],
     });
     return;
   }

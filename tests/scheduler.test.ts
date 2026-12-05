@@ -72,9 +72,14 @@ describe('Scheduler — admit', () => {
     assert.ok(result.reason?.includes('draft'));
   });
 
-  it('blocks a slice with write-set conflict', async () => {
+  // ADR-157 §3.2：准入期硬拦收窄到**契约层**（类型定义 / API 契约）。
+  //
+  // 普通代码路径重叠**不再拦** —— 合并期 `git merge-tree` 实测兜底。
+  // 理由（ADR-157 §1.2）：公共文件在中大型项目里几乎必然存在，
+  // 一律硬拦会让整个阶段的并行度塌成 1。
+  it('blocks a slice with contract-layer write-set conflict', async () => {
     const sliceA = store.create('slice-conflict-a', 'Conflict A', {
-      writes: ['src/shared/component.ts'],
+      writes: ['src/core/types.ts'],
       trace: { requirements: ['R1: 切片 A 的需求出处'], contracts: [], tests: [] },
     });
     sliceA.state = 'frozen';
@@ -86,7 +91,7 @@ describe('Scheduler — admit', () => {
     await store.transit('slice-conflict-a', 'RUN_START');
 
     const sliceB = store.create('slice-conflict-b', 'Conflict B', {
-      writes: ['src/shared/component.ts'],
+      writes: ['src/core/types.ts'],
       trace: { requirements: ['R1: 切片 B 的需求出处'], contracts: [], tests: [] },
     });
     sliceB.state = 'frozen';
@@ -97,6 +102,35 @@ describe('Scheduler — admit', () => {
     const result = await scheduler.admit('slice-conflict-b');
     assert.equal(result.decision, 'blocked');
     assert.ok(result.blockedBy.includes('slice-conflict-a'));
+  });
+
+  it('ADR-157: 普通代码路径重叠不再挡准入（放行，合并期实测兜底）', async () => {
+    const sliceA = store.create('slice-code-a', 'Code A', {
+      writes: ['src/shared/component.ts'],
+      trace: { requirements: ['R1: 切片 A 的需求出处'], contracts: [], tests: [] },
+    });
+    sliceA.state = 'frozen';
+    sliceA.spec.frozenHash = 'abc';
+    sliceA.spec.frozenAt = new Date().toISOString();
+    await store.write(sliceA);
+    await store.transit('slice-code-a', 'RUN_START');
+
+    const sliceB = store.create('slice-code-b', 'Code B', {
+      writes: ['src/shared/component.ts'],
+      trace: { requirements: ['R1: 切片 B 的需求出处'], contracts: [], tests: [] },
+    });
+    sliceB.state = 'frozen';
+    sliceB.spec.frozenHash = 'def';
+    sliceB.spec.frozenAt = new Date().toISOString();
+    await store.write(sliceB);
+
+    const result = await scheduler.admit('slice-code-b');
+    assert.equal(
+      result.decision,
+      'admitted',
+      '普通代码路径重叠应放行 —— 拦住它就是让公共文件把并行度打塌',
+    );
+    assert.deepEqual(result.blockedBy, []);
   });
 
   it('admits slices with non-overlapping write-sets', async () => {

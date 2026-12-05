@@ -1441,6 +1441,14 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
         body.appendChild(el('p', 'modal-err', `· ${c.sliceId}：${c.message || ''}`));
       }
     }
+    // ADR-158 决策八：**按码呈现** —— 分色、分组、给一键修。
+    //
+    // 为什么不在这里解析人话：服务端给的是**结构化**的 `refusals`
+    // （码 + 归因 + 修法 + 一键修动作）—— 前端照着摆出来就行。
+    // 人话（`error`）只是摘要，不该是机器的输入。
+    if (run.body?.refusals && run.body.refusals.length > 0) {
+      body.appendChild(renderMergeRefusals(run.body.refusals, where));
+    }
     ok.disabled = false;
     ok.textContent = '⚡ 确认合并';
   });
@@ -1452,6 +1460,133 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   var f = el('div', 'modal-foot');
   f.appendChild(foot);
   overlay.querySelector('.modal').appendChild(f);
+}
+
+/**
+ * 按码渲染合并拒绝（ADR-158 决策八）。
+ *
+ * **前端不判断「谁该动手」** —— 服务端给的 `actor` 就是判据
+ * （`core/merge/refusal.ts` 的归因表）。前端只负责按它**分色、分组、摆按钮**。
+ *
+ * 为什么这样分工：
+ *   · `human` → 「该你动手」+ 修法按钮 —— 人能自己动手的；
+ *   · `system` → 冲突文件清单 + diff 入口 —— 改代码才能过；
+ *   · `none` → 不是错误，不该显示成红色。
+ *
+ * **前端不解析人话**：服务端给的是结构化的 `refusals`
+ * （码 + 归因 + 修法 + 一键修动作）—— 照着摆出来就行。
+ */
+function renderMergeRefusals(refusals, where) {
+  var box = el('div', 'refusal-box');
+
+  // 按归因分组 —— 顺序固定：**先人该动的**，再系统的。
+  //
+  // 为什么不是按服务端给的顺序：那是事件流顺序（时间），
+  // 而人打开弹层时先看的是「**哪件要我动手**」。
+  var order = ['human', 'system', 'none'];
+  var groups = { human: [], system: [], none: [] };
+  for (const r of refusals) {
+    (groups[r.actor] || groups.system).push(r);
+  }
+
+  const labels = {
+    human: '该你动手',
+    system: '需要先解决',
+    none: '不用管',
+  };
+
+  for (const actor of order) {
+    const items = groups[actor];
+    if (!items || items.length === 0) continue;
+
+    const group = el('div', 'refusal-group');
+    const head = el('div', 'refusal-head');
+    // `none` 不是错误 —— 用中性色，别吓人。
+    const tone =
+      actor === 'human' ? 'live-stale' : actor === 'system' ? 'live-dead' : 'live-finished';
+    head.appendChild(el('span', `badge ${tone}`, labels[actor]));
+    head.appendChild(el('span', 'muted small', `（${items.length} 项）`));
+    group.appendChild(head);
+
+    for (const r of items) {
+      group.appendChild(renderOneRefusal(r, where));
+    }
+    box.appendChild(group);
+  }
+
+  return box;
+}
+
+/** 一条拒绝 —— 一行事实 + 可选的修法与一键修。 */
+function renderOneRefusal(r, where) {
+  const row = el('div', 'refusal-row');
+
+  // 码本身要**看得见** —— 它是契约的一部分，人报障时会说「码是 xxx」。
+  const code = el('code', 'refusal-code', r.code);
+  code.title = '原因码（契约的一部分）';
+  row.appendChild(code);
+
+  if (r.sliceId) {
+    row.appendChild(el('span', 'refusal-slice', r.sliceId));
+  }
+  row.appendChild(el('span', 'refusal-msg', r.message || ''));
+
+  // 冲突类的证据：哪些文件撞了 —— 人得知道去改哪儿。
+  if (r.files && r.files.length > 0) {
+    const files = el('div', 'refusal-files');
+    for (const f of r.files.slice(0, 10)) {
+      files.appendChild(el('code', null, f));
+    }
+    if (r.files.length > 10) {
+      files.appendChild(el('span', 'muted small', `…（共 ${r.files.length} 个）`));
+    }
+    row.appendChild(files);
+  }
+
+  // 修法命令 —— 人能自己敲的那条。
+  if (r.remedy) {
+    const rem = el('div', 'refusal-remedy');
+    rem.appendChild(el('span', 'muted small', '修法：'));
+    rem.appendChild(el('code', null, r.remedy));
+    row.appendChild(rem);
+  }
+
+  // 一键修 —— **只在服务端说该修时**才给。
+  //
+  // 服务端不给的有两种：一是不可逆且要走自己的闸门（签字），
+  // 二是没有待办对象（没有待签请求时指不到具体的签字请求）。
+  // 前端不自己判断「能不能一键修」—— 那会让两层各有一套判据。
+  if (r.remedyAction && r.remedyAction.type === 'stash') {
+    // 暂存要**按切片**发起 —— CLI 用切片来定位目标工作目录
+    // （版本集成目录 vs 主仓），不能只靠目录路径。
+    const stashIds = r.sliceId ? [r.sliceId] : [];
+    if (stashIds.length > 0) {
+      const fix = el('button', 'btn ok', '一键暂存改动');
+      fix.type = 'button';
+      fix.title = 'git stash —— 可逆（git stash pop 能撤销），所以不额外确认';
+      fix.addEventListener('click', async () => {
+        fix.disabled = true;
+        fix.textContent = '暂存中…';
+        const res = await apiPost(
+          '/api/merge/stash',
+          Object.assign({ ids: stashIds }, locBody(where)),
+        );
+        if (res.ok && res.body?.ok) {
+          closeModal();
+          showBanner('notice ok', `✅ ${res.body.reason || '已暂存挡路的改动。'}`);
+          await render(currentView);
+          return;
+        }
+        const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
+        showBanner('notice bad', `暂存失败：${msg}`);
+        fix.disabled = false;
+        fix.textContent = '一键暂存改动';
+      });
+      row.appendChild(fix);
+    }
+  }
+
+  return row;
 }
 
 /**

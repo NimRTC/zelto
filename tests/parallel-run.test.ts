@@ -54,13 +54,26 @@ describe('Scheduler — checkConflicts', () => {
     const conflicts = scheduler.checkConflicts([['src/foo.ts', 'src/bar.ts'], ['src/baz.ts']]);
     assert.equal(conflicts.length, 0, 'Non-overlapping writes should not conflict');
 
-    // Overlapping writes
+    // ADR-157 §3.2：硬拦收窄到契约层 —— 类型定义的重叠仍算冲突
     const conflicts2 = scheduler.checkConflicts([
+      ['src/foo.ts', 'src/core/types.ts'],
+      ['src/core/types.ts', 'src/bar.ts'],
+    ]);
+    assert.equal(conflicts2.length, 1, '契约层重叠应该算冲突');
+    assert.deepEqual(conflicts2[0], [0, 1]);
+  });
+
+  it('ADR-157: 普通代码路径重叠不再算并行冲突（放行，合并期实测兜底）', () => {
+    const scheduler = new Scheduler(null as unknown as SliceStore, null as unknown as EventStream, {
+      rules: [],
+      protected: [],
+    });
+
+    const conflicts = scheduler.checkConflicts([
       ['src/foo.ts', 'src/shared.ts'],
       ['src/shared.ts', 'src/bar.ts'],
     ]);
-    assert.equal(conflicts2.length, 1, 'Overlapping writes should conflict');
-    assert.deepEqual(conflicts2[0], [0, 1]);
+    assert.equal(conflicts.length, 0, '普通代码路径重叠不该算并行冲突 —— 那会把并行度打塌');
   });
 
   it('reports multiple conflict pairs', () => {
@@ -69,13 +82,17 @@ describe('Scheduler — checkConflicts', () => {
       protected: [],
     });
 
-    // All three share a file
+    // All three share a contract-layer file → 3 对冲突
     const conflicts = scheduler.checkConflicts([
-      ['src/common.ts'],
-      ['src/common.ts'],
-      ['src/common.ts'],
+      ['src/core/types.ts'],
+      ['src/core/types.ts'],
+      ['src/core/types.ts'],
     ]);
-    assert.equal(conflicts.length, 3, '3 slices sharing same file should have 3 conflict pairs');
+    assert.equal(
+      conflicts.length,
+      3,
+      '3 slices sharing same contract file should have 3 conflict pairs',
+    );
   });
 
   it('ADR-107: shared append-only docs (CHANGELOG.md) are soft, not parallel conflicts', () => {

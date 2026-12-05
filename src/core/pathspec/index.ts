@@ -138,6 +138,88 @@ export function writeSetsConflict(a: string[], b: string[]): { hard: string[]; s
   return { hard, soft };
 }
 
+// ─── ADR-157 §3.2：准入期硬拦收窄到「一定撞」的类别 ────────────────────────
+
+/**
+ * 分级冲突判定 —— **准入期该拦哪些**（ADR-157 §3.2）。
+ *
+ * 背景：ADR-107 之后，写集重叠只有「硬」（代码路径）/「软」（只追加文档）两档。
+ * 硬档一律拦 —— 于是两片都碰 `src/core/types.ts` 这类**公共模块**时，
+ * 它们进不了同一个执行阶段，**整个阶段的并行度塌成 1**。
+ * 而公共文件在中大型项目里几乎必然存在（`types.ts` / `index.ts` / `engine.cpp`），
+ * 越是值得并行的项目越是被它卡住（ADR-157 §1.2）。
+ *
+ * 现在分三档（分级真源在 `core/sched/artifact.ts` 的 `severityForCategory`）：
+ *
+ * - `blocking` —— `type_definition` / `api_contract` → **硬拦**。
+ *   两片同时改契约，合出来自相矛盾，git 救不了。
+ * - `deferred` —— `schema` / `config` → 放行，合并期 `merge-tree` 实测兜底。
+ * - `deferred` —— `test_fixture` / 其它代码路径 → 放行，合并期实测兜底。
+ *
+ * ⚠️ **这里放宽的只是「两片能否同时跑」**，不是「每片能写哪些文件」——
+ * 后者由写集预约 + PreToolUse 钩子管（C9），一条都没动（ADR-157 §6.4）。
+ *
+ * ⚠️ **分级是按路径形态**（类型定义、API 契约那几类 glob），不是按语义 ——
+ * 「这个文件在语义上是不是契约」需要模型判断（违反 C3）。
+ * 所以「硬拦」拦的是**路径形态上是契约**的路径；
+ * `src/core/engine.hpp` 这类普通代码路径会被放行，即使它在语义上同样重要。
+ * 这是**有意的保守偏差**：宁可多放行（合并期实测兜底），不可多误拦（并行度白塌）。
+ *
+ * C3: 纯查表 + 字符串判定，确定性，不调模型、不触网。
+ */
+export interface GradedWriteSetConflict {
+  /** 会挡路的路径 —— 准入期必须拦（契约层） */
+  blocking: string[];
+  /** 放行但值得报出来的路径（合并期实测兜底） */
+  deferred: string[];
+  /** 沿用 ADR-107 的软重叠（只追加文档）—— 放行且只提示 */
+  soft: string[];
+}
+
+/**
+ * 分级写集冲突判定（ADR-157 §3.2）。
+ *
+ * 判据链：
+ * 1. 路径不重叠 → 什么都不算；
+ * 2. 两边都是只追加文档（ADR-107）→ **软**（放行、只提示）；
+ * 3. 路径形态落在「契约类」工件（类型定义 / API 契约）→ **挡路**（硬拦）；
+ * 4. 其余 → **延后**（放行，合并期实测兜底）。
+ */
+export function writeSetsConflictGraded(
+  a: string[],
+  b: string[],
+  isBlockingPair: (pathA: string, pathB: string) => boolean,
+): GradedWriteSetConflict {
+  const blocking: string[] = [];
+  const deferred: string[] = [];
+  const soft: string[] = [];
+
+  for (const pa of a) {
+    for (const pb of b) {
+      if (!pathsOverlap(pa, pb)) continue;
+
+      // ADR-107：两个写集条目**都**是只追加文档时才判软 —— 一边是 glob 就不算。
+      if (isAppendOnlyDocPath(pa) && isAppendOnlyDocPath(pb)) {
+        if (!soft.includes(pa)) soft.push(pa);
+        continue;
+      }
+
+      // ADR-157 §3.2：契约类 → 硬拦；其余 → 放行（合并期实测兜底）
+      //
+      // 判据是**成对**的：这两条路径的交集里**可能有契约文件**才挡路。
+      // 一片改类型定义、另一片改普通源文件：只有一片碰契约，
+      // 合出来的契约没被改坏，放行是对的。
+      if (isBlockingPair(pa, pb)) {
+        if (!blocking.includes(pa)) blocking.push(pa);
+      } else {
+        if (!deferred.includes(pa)) deferred.push(pa);
+      }
+    }
+  }
+
+  return { blocking, deferred, soft };
+}
+
 /**
  * 某个具体文件是否落在写集内。
  *

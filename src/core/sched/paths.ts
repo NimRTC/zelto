@@ -13,5 +13,6 @@ export {
   pathMatches,
   pathsOverlap,
   writeSetsConflict,
+  writeSetsConflictGraded,
   writeSetsOverlap,
 } from '../pathspec/index.js';

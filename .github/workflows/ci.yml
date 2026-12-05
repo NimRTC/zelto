@@ -112,10 +112,46 @@ jobs:
       #
       # `scripts/test-quick.mjs` 自己会：编译 `dist-test/` → 收集测试文件
       # → **0 个就失败** → 跑测试。所以这个 job 现在**不可能再空转**。
+      #
+      # ── 为什么诊断信息要拆成独立步骤 ──────────────────────────────────
+      #
+      # TAP 输出被 `scripts/test-quick.mjs` 写进**文件** `test-output.tap`
+      # （不进 stdout），所以测试一失败，CI 日志里**看不到任何失败详情** ——
+      # 只有一个「step failed」，没有「哪一条用例挂了」。
+      #
+      # 原来这里把「跑测试」「第二道防线断言」「打印摘要」全塞在一个 `run:` 里，
+      # 而 `pnpm test:quick` 失败会让整个 step **立刻 exit 1** ——
+      # 后两行**永远执行不到**：
+      #   - 失败详情看不到（人只能去翻 artifact，而 artifact 当时根本没上传）；
+      #   - 「第二道防线」（断言真的跑了测试）**根本没跑** ——
+      #     一道只在「测试全绿」时才有意义的防线，在测试挂了的时候是失效的。
+      #
+      # 现在拆成三步：**跑** → **诊断（`if: always()`）** → **上传（`if: always()`）**。
+      # 两道防线都会真的执行，失败详情也一定拿得到。
       - name: Cross-platform quick tests
         shell: bash
+        run: pnpm test:quick
+
+      # ── 第二道防线 + 失败详情 ──────────────────────────────────────
+      #
+      # `if: always()` —— 这个步骤**必须**在上一步失败时也跑。
+      #
+      # 为什么不能靠上一个 step 的失败来「代替」这道防线：
+      # 这道防线拦的是「**全绿但一个用例都没执行**」——
+      # 那种情况下退出码是 0，`pnpm test:quick` 本身**不会**失败，
+      # 于是这道防线是唯一能报红的判据。把它放在 `if: always()` 的独立步骤里，
+      # 它才在**所有**路径上都会执行。
+      #
+      # 同时它也负责把失败详情打到日志里（不依赖 artifact —— artifact 毕竟要额外下载）。
+      - name: Cross-platform quick test diagnostics
+        if: always()
+        shell: bash
         run: |
-          pnpm test:quick
+          if [ ! -f test-output.tap ]; then
+            echo "::error::test-output.tap 不存在 —— 快测脚本没跑到写 TAP 那一步（构建阶段就失败了？）"
+            exit 1
+          fi
+
           # 第二道防线：断言真的跑了测试（脚本已拦，这里再钉一道，
           # 免得将来有人把脚本换回裸 glob）。
           #
@@ -126,7 +162,31 @@ jobs:
             echo "::error::Windows job 没有跑到任何测试 —— 跨平台覆盖是空的"
             exit 1
           fi
+
+          # 失败详情 —— 先把「哪些用例挂了」原样打出来。
+          #
+          # Node 的 TAP 报告器里失败用例的顶层标记是 `not ok`，
+          # 但子测试的失败行可能被缩进包着，
+          # 所以这里用 `not ok` 的**子串**匹配（不锚行首）。
+          echo "---- 失败用例 ----"
+          grep -E 'not ok' test-output.tap | head -40 || true
+          echo "---- 摘要 ----"
           grep -E 'tests |pass |fail ' test-output.tap | tail -8
+
+      # ── 把 TAP 原文上传 ────────────────────────────────────────────
+      #
+      # `if: always()` —— 失败时也要能拿到。
+      # 只留摘要是不够的：摘要只有「fail 3」，说清「哪 3 条、为什么」要靠 TAP 原文。
+      - name: Upload quick test TAP output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-quick-test-tap
+          path: test-output.tap
+          # 文件不存在时**不**让整个 job 失败 ——
+          # 那说明是构建阶段就挂了，失败原因在 build 步骤的日志里，
+          # 不该由一个「上传产物」的步骤来报红。
+          if-no-files-found: warn
 
       - run: pnpm lint
         shell: bash

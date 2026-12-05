@@ -26,6 +26,12 @@
 
 import { join } from 'node:path';
 import { SignManager } from '../../core/gate/sign.js';
+import {
+  buildRefusal,
+  formatRefusals,
+  type MergeRefusal,
+  type RefusalCode,
+} from '../../core/merge/refusal.js';
 import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
 import type { MergePlan } from '../../core/sched/merge.js';
 import { formatMergePlan } from '../../core/sched/merge.js';
@@ -41,6 +47,7 @@ import {
   branchExists,
   executeMergePlan,
   type MergeSliceInfo,
+  stashBlockingChanges,
   verifyArtifactsInRef,
 } from './merge-executor.js';
 import { createMergeOutput, printMergeJson } from './merge-output.js';
@@ -76,11 +83,13 @@ function ownershipVersionOf(branch: string): string | null {
  * zelto merge [<id1> <id2> ...] [--strategy <s>] [--target <branch>] [--plan <id>]
  *              [--plan-only] [--dry-run] [--push] [--json]
  * zelto merge plan <id1> [id2 ...] [--json]
+ * zelto merge stash <id1> [id2 ...] [--json]
  *
  * Merge orchestration for completed parallel slices.
  *
  * Subcommands:
  *   plan     Show merge plan without executing
+ *   stash    暂存挡路的改动（工作区脏时的一键修，ADR-158 决策五）
  *   (default) Execute the merge plan
  *
  * Usage:
@@ -101,7 +110,9 @@ register('merge', async (args) => {
 
   const ids = args.filter((a, i) => {
     if (a.startsWith('--')) return false;
+    // `plan` / `stash` 是子命令名，不是切片 id
     if (a === 'plan') return false;
+    if (a === 'stash') return false;
     // 前一个参数是带值选项 → 这个是它的值
     const prev = args[i - 1];
     if (prev && VALUE_OPTIONS.includes(prev)) return false;
@@ -110,6 +121,7 @@ register('merge', async (args) => {
   const asJson = args.includes('--json');
   const isDryRun = args.includes('--dry-run');
   const isPlanOnly = subCmd === 'plan';
+  const isStashOnly = subCmd === 'stash';
   const doPush = args.includes('--push');
 
   // ADR-147 决策十二：JSON 模式收走人话，结论进具名字段。
@@ -120,6 +132,105 @@ register('merge', async (args) => {
     out.result.error = t.replace(/^❌\s*/, '').split('\n')[0] ?? t;
     if (asJson) printMergeJson(out.result);
     return 1;
+  };
+
+  /**
+   * 记一条拒绝并返回退出码（ADR-158）。
+   *
+   * **为什么每条拒绝都要走这里**：分类（actor）、人话、修法、
+   * 一键修全在 `core/merge/refusal.ts` 收口 —— 调用方只报**事实**。
+   * 若各处分头写 `out.result.error = ...`，那条链会重新长出来
+   * （自由文本 → 驾驶舱只能解析人话），而那正是 ADR-147 决策十二
+   * 要消除的东西。
+   *
+   * **同时写 `merge.refused` 事件**（ADR-158 决策六）：
+   * 合并被拒也是一个**动作** —— C4 要求每个动作写 append-only 事件。
+   * 今天它不写事件是**漏**，不是「不需要」：
+   * 事后审计翻事件流，看到的是「这个切片签了字，但没有任何合并记录」，
+   * 人分不清它是「合过但记录丢了」还是「压根没合过」。**追溯链断在这里**。
+   *
+   * @param code 原因码
+   * @param context 上下文（切片 id / 目标 / 策略名）
+   * @param extra 额外证据（冲突文件清单等）
+   */
+  const refuse = async (
+    code: RefusalCode,
+    context: Parameters<typeof buildRefusal>[1] = {},
+    extra: { files?: string[] } = {},
+  ): Promise<number> => {
+    const refusal: MergeRefusal = buildRefusal(code, context, extra);
+    out.result.refusals.push(refusal);
+    out.result.error = refusal.message;
+    await events.append(context.sliceId ?? 'merge', 'merge.refused', 'zelto', {
+      code: refusal.code,
+      actor: refusal.actor,
+      sliceId: refusal.sliceId ?? null,
+      target: context.target ?? out.result.targetLabel ?? null,
+      remedy: refusal.remedy ?? null,
+      message: refusal.message,
+      files: refusal.files ?? null,
+    });
+    return 1;
+  };
+
+  /**
+   * 把已记账的拒绝**按码渲染**并打印（人话模式）。
+   *
+   * ADR-158 决策七：同一码给出同一人话 ——
+   * 渲染函数在 `core/merge/refusal.ts`，CLI 与驾驶舱共用一份。
+   *
+   * **为什么不各自写人话**：各处各写一句 = D-11 的同款病
+   * （同一结论两处产出，且可能不一致）。人话会变，码不会 ——
+   * 所以人话从码渲染，码才是契约。
+   *
+   * @param humanLines 补充上下文（各处的现场信息）—— **不取代**按码渲染
+   */
+  const printRefusals = (humanLines?: string[]): void => {
+    const rendered = formatRefusals(out.result.refusals);
+    for (const l of rendered) console.error(l);
+    if (humanLines && humanLines.length > 0) {
+      console.error('');
+      for (const l of humanLines) console.error(l);
+    }
+  };
+
+  /**
+   * 拒绝并返回退出码 —— **两种输出模式同一套记账**。
+   *
+   * **为什么不再把 `refuse()` 嵌在 `if (asJson)` 里**：
+   * 那样写的话，人话模式（默认）走的是另一条分支 ——
+   * 那里既不往 `refusals` 里记，也不写 `merge.refused` 事件。
+   *
+   * 那不是「人话模式不需要分类」，而是**追溯链断在这里**：
+   * C4 说每个动作写 append-only 事件，而「合并被拒」是绝大多数人
+   * 实际遇到的路径 —— 人话模式下它**一个字都不留**。
+   * 事后审计看到的是「这个切片签了字，但没有任何合并记录」，
+   * 人分不清它是「合过但记录丢了」还是「压根没合过」。
+   *
+   * **所以记账与呈现分开**：
+   * 记账（`refusals` 数组 + 事件）**无条件**做；
+   * 呈现（人话怎么写、`--json` 怎么打）由各调用点自己决定。
+   */
+  const refuseAndPrint = async (
+    code: RefusalCode,
+    context: Parameters<typeof buildRefusal>[1] = {},
+    extra: { files?: string[] } = {},
+    humanLines?: string[],
+  ): Promise<number> => {
+    // 无条件记账 —— 两种模式都要留痕（C4）。
+    const exit = await refuse(code, context, extra);
+    if (asJson) {
+      printMergeJson(out.result);
+    } else {
+      // 人话模式：**按码渲染**（ADR-158 决策七）——
+      // 同一码给出同一人话，CLI 与驾驶舱共用 `core/merge/refusal.ts` 那一份。
+      //
+      // 调用点给的 `humanLines` 是**补充上下文**（各处的措辞带现场信息），
+      // 但**不取代**按码渲染 —— 否则又变成「各处各写一句人话」，
+      // 那正是本 ADR 要消除的漂移。
+      printRefusals(humanLines);
+    }
+    return exit;
   };
 
   // --depends-on parsing for dependency graph
@@ -219,17 +330,14 @@ register('merge', async (args) => {
     }
 
     if (candidates.length === 0) {
-      if (asJson) {
-        out.result.error = '没有待合并的切片（已批准且尚未合入主分支的都合并完了）。';
-        printMergeJson(out.result);
-        return 1;
-      }
-      console.error('没有待合并的切片（已批准且尚未合入主分支的都合并完了）。');
-      console.error(
+      // ADR-158：两种模式都记账（`refusals` + `merge.refused` 事件）。
+      out.result.error = '没有待合并的切片（已批准且尚未合入主分支的都合并完了）。';
+      return refuseAndPrint('nothing-to-merge', {}, {}, [
+        '没有待合并的切片（已批准且尚未合入主分支的都合并完了）。',
         '用法：zelto merge <slice-id> [slice-id ...] [--strategy <s>] [--dry-run] [--push] [--json]',
-      );
-      console.error('      zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]');
-      return 1;
+        '      zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]',
+        '      zelto merge stash <slice-id-1> [slice-id-2 ...] [--json]',
+      ]);
     }
     say(`待合并的已批准切片：${candidates.map((c) => c.id).join(', ')}`);
     for (const c of candidates) {
@@ -238,21 +346,19 @@ register('merge', async (args) => {
   }
 
   if (ids.length === 0) {
-    if (asJson) {
-      out.result.error = '没有要合并的切片。';
-      printMergeJson(out.result);
-      return 1;
-    }
-    console.error('Usage: zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]');
-    console.error(
+    // ADR-158：两种模式都记账。
+    out.result.error = '没有要合并的切片。';
+    return refuseAndPrint('nothing-to-merge', {}, {}, [
+      'Usage: zelto merge plan <slice-id-1> [slice-id-2 ...] [--json]',
       '       zelto merge <slice-id-1> [slice-id-2 ...] [--strategy <s>] [--dry-run] [--push] [--json]',
-    );
-    console.error('');
-    console.error('Subcommands:');
-    console.error('  plan     Show merge plan without executing');
-    console.error('');
-    console.error('Strategies: sequential_ff, merge_commit, rebase_onto, manual');
-    return 1;
+      '       zelto merge stash <slice-id-1> [slice-id-2 ...] [--json]',
+      '',
+      'Subcommands:',
+      '  plan     Show merge plan without executing',
+      '  stash    暂存挡路的改动（工作区脏时的一键修，ADR-158 决策五）',
+      '',
+      'Strategies: sequential_ff, merge_commit, rebase_onto, manual',
+    ]);
   }
 
   // Read slice data
@@ -276,13 +382,127 @@ register('merge', async (args) => {
   }
 
   if (notFound.length > 0) {
+    // ADR-158：逐片一个码 —— 同一批里每片各自一个码。
+    // 两种模式都记账（C4：人话模式也得留痕）。
+    for (const id of notFound) {
+      await refuse('slice-not-found', { sliceId: id });
+    }
+    out.result.error = `Slice(s) not found: ${notFound.join(', ')}`;
     if (asJson) {
-      out.result.error = `Slice(s) not found: ${notFound.join(', ')}`;
       printMergeJson(out.result);
+    } else {
+      printRefusals([`Slice(s) not found: ${notFound.join(', ')}`]);
+    }
+    return 1;
+  }
+
+  // ── `zelto merge stash` —— 工作区脏时的一键修（ADR-158 决策五）────
+  //
+  // **为什么单独一个子命令而不是 `zelto merge --stash`**：
+  // 暂存是**独立的动作**，与「合并」无关 —— 暂存完不一定要马上合。
+  // 挂在 `--stash` 上会让人以为「合并时顺便暂存」——
+  // 那就变成**自动**改动人的工作区了，走出「显式」这条底线。
+  //
+  // **为什么放在签字门之前**：暂存**不合并任何东西** ——
+  // 它只是把挡路的改动挪开。签字门管的是「能不能合」，
+  // 与「能不能挪」无关。把两个不相关的门串在一起，
+  // 会让人以为「没签字就不许暂存」—— 而暂存恰恰是**为签字前清场**用的。
+  //
+  // 驾驶舱的一键修调的就是这个子命令（`/api/merge/stash`）。
+  if (isStashOnly) {
+    // 目标解析与合并路径**同一份**（`resolveOwnership` + `resolveTarget`）——
+    // 不能另写一套：两套解析会算出两个不同的目录，
+    // 暂存了 A 目录而合并在 B 目录发生 = 挡路还在，白忙一场。
+    let stashBranch: string | null = targetOverride ?? null;
+    if (!stashBranch) {
+      try {
+        stashBranch = resolveOwnership(ids[0]).branch;
+      } catch (err) {
+        // 解析不出归属 → **停下**（ADR-121 的同一条纪律）。
+        //
+        // 为什么不静默退回主干：`resolveTarget(null)` 取 `dir = process.cwd()` ——
+        // 在版本工作目录里那就是**版本目录**本身。于是「暂存主干」
+        // 实际暂存了版本目录 = 暂存了错的地方，人还以为是主仓。
+        //
+        // 暂存**不合并**任何东西，所以错一步没有「合错分支」那么严重 ——
+        // 但它会把人的改动挪到一个不该挪的仓库里。
+        // 那还是要停。
+        const msg = err instanceof Error ? err.message : String(err);
+        out.result.error = msg;
+        out.result.ok = false;
+        if (asJson) {
+          out.err(`❌ ${msg}`);
+          printMergeJson(out.result);
+        } else {
+          console.error(`❌ ${msg}`);
+          console.error('   指定目标：zelto merge stash <id> --target <branch>');
+        }
+        return 1;
+      }
+    }
+    const stashTarget = resolveTarget(stashBranch);
+    const targetRef = stashTarget.label === 'main' ? 'HEAD' : `refs/heads/${stashTarget.label}`;
+    const candidateRefs = mergeInfos
+      .filter((info) => info.noop !== true)
+      .map((info) => `refs/heads/${info.branch}`);
+
+    out.result.targetBranch = stashBranch;
+    out.result.targetLabel = stashTarget.label;
+
+    const res = stashBlockingChanges({
+      targetDir: stashTarget.dir,
+      repoRoot: stashTarget.dir,
+      targetRef,
+      candidateRefs,
+    });
+
+    out.result.stashed = res.stashed;
+    out.result.leftUntracked = res.leftUntracked;
+
+    if (res.error) {
+      out.result.error = res.error;
+      out.result.ok = false;
+      if (asJson) {
+        out.err(`❌ ${res.error}`);
+        printMergeJson(out.result);
+      } else {
+        console.error(`❌ ${res.error}`);
+      }
       return 1;
     }
-    console.error(`Slice(s) not found: ${notFound.join(', ')}`);
-    return 1;
+
+    if (res.stashed.length === 0) {
+      out.result.ok = true;
+      out.result.reason =
+        res.leftUntracked.length > 0
+          ? '没有可暂存的改动 —— 挡路的是未跟踪文件，需要人自己处理。'
+          : '工作区是干净的，没有要暂存的改动。';
+      if (asJson) {
+        printMergeJson(out.result);
+      } else {
+        console.log(out.result.reason);
+        if (res.leftUntracked.length > 0) {
+          console.log('未跟踪文件（未暂存 —— 它们不挡合并，但可能挡 git 的覆盖检查）：');
+          for (const p of res.leftUntracked.slice(0, 10)) console.log(`   - ${p}`);
+        }
+      }
+      return 0;
+    }
+
+    out.result.ok = true;
+    out.result.reason = `已暂存 ${res.stashed.length} 项挡路的改动。`;
+    if (asJson) {
+      printMergeJson(out.result);
+    } else {
+      console.log(`✅ 已暂存 ${res.stashed.length} 项挡路的改动：`);
+      for (const p of res.stashed) console.log(`   - ${p}`);
+      console.log('   撤销：git stash pop');
+      if (res.leftUntracked.length > 0) {
+        console.log('未跟踪文件（未暂存）：');
+        for (const p of res.leftUntracked.slice(0, 10)) console.log(`   - ${p}`);
+      }
+    }
+    return 0;
   }
 
   // ── ADR-018 §3.1：签字门 ───────────────────────────────────────────
@@ -301,6 +521,16 @@ register('merge', async (args) => {
   const approvedSigns = await signManager.list('approved');
   const approvedSliceIds = new Set(approvedSigns.map((r) => r.sliceId));
 
+  // ADR-158：把**待签**的签字请求 id 找出来 ——
+  // 驾驶舱的「一键解决」要调签字端点，而端点认的是 `signId` 不是 sliceId。
+  // 没有待签请求时（片还没发起签字），一键修就**没有对象可指** ——
+  // 那时只给命令（`zelto sign <id> --approve`），不给按钮。
+  const pendingSigns = await signManager.list('pending');
+  const pendingSignIdBySlice = new Map<string, string>();
+  for (const r of pendingSigns) {
+    if (!pendingSignIdBySlice.has(r.sliceId)) pendingSignIdBySlice.set(r.sliceId, r.id);
+  }
+
   const unapproved = ids.filter((id) => !approvedSliceIds.has(id));
   if (unapproved.length > 0) {
     const lines = [
@@ -310,14 +540,21 @@ register('merge', async (args) => {
       '   先签字：zelto sign <id> --approve',
       '   再合并：zelto merge <id>',
     ];
+    out.result.slices = ids;
+    // ADR-158：**逐片**一个码 —— 同一批里每片各自一个码。
+    // 两种模式都记账（C4：人话模式也得留痕）。
+    for (const id of unapproved) {
+      await refuse('not-signed', { sliceId: id, signId: pendingSignIdBySlice.get(id) });
+    }
+    out.result.error = '以下切片没有已批准的签字，不能合并。';
     if (asJson) {
       for (const l of lines) out.err(l);
-      out.result.error = '以下切片没有已批准的签字，不能合并。';
-      out.result.slices = ids;
       printMergeJson(out.result);
-      return 1;
+    } else {
+      // ADR-158 决策七：按码渲染（`not-signed` + 逐片）。
+      // 上面那组行是**补充上下文**（每片的状态）—— 不取代按码渲染。
+      printRefusals(lines);
     }
-    for (const l of lines) console.error(l);
     return 1;
   }
 
@@ -339,13 +576,16 @@ register('merge', async (args) => {
       ownership = resolveOwnership(id);
     } catch (err) {
       if (err instanceof AmbiguousOwnershipError) {
+        // ADR-158：两种模式都记账（C4）。
+        await refuse('ownership-ambiguous', { sliceId: id });
+        out.result.error = err.message;
         if (asJson) {
           out.err(`❌ ${err.message}`);
-          out.result.error = err.message;
           printMergeJson(out.result);
-          return 1;
+        } else {
+          // ADR-158 决策七：按码渲染（`ownership-ambiguous`）。
+          printRefusals([`❌ ${err.message}`]);
         }
-        console.error(`❌ ${err.message}`);
         return 1;
       }
       if (err instanceof UnresolvedOwnershipError) {
@@ -368,13 +608,16 @@ register('merge', async (args) => {
           '   这是 ADR-121 的 fail closed：版本上下文里解析不出归属就停下，',
           '   不再静默兜底（那会让「这版做完了」与分支事实对不上）。',
         ];
+        // ADR-158：两种模式都记账（C4）。
+        await refuse('ownership-unresolved', { sliceId: id });
+        out.result.error = err.message;
         if (asJson) {
           for (const l of lines) out.err(l);
-          out.result.error = err.message;
           printMergeJson(out.result);
-          return 1;
+        } else {
+          // ADR-158 决策七：按码渲染（`ownership-unresolved`）。
+          printRefusals(lines);
         }
-        for (const l of lines) console.error(l);
         return 1;
       }
       throw err;
@@ -391,13 +634,16 @@ register('merge', async (args) => {
       '',
       '   分开跑：zelto merge <id> --target <branch>',
     ];
+    // ADR-158：两种模式都记账（C4）。
+    await refuse('target-divergent', { sliceId: ids[0] });
+    out.result.error = '这批切片归属不同的合并目标，不能一次合。';
     if (asJson) {
       for (const l of lines) out.err(l);
-      out.result.error = '这批切片归属不同的合并目标，不能一次合。';
       printMergeJson(out.result);
-      return 1;
+    } else {
+      // ADR-158 决策七：按码渲染（`target-divergent`）。
+      printRefusals(lines);
     }
-    for (const l of lines) console.error(l);
     return 1;
   }
 
@@ -473,13 +719,19 @@ register('merge', async (args) => {
         '   若产物已由人工直接提交到目标分支，合并会走空操作路径 ——',
         '   请确认上面的「尚未合入」清单为空（写集路径与目标分支对不上）。',
       ];
+      // ADR-158：逐片一个码 —— 每片各自说明缺哪些产物。
+      // 两种模式都记账（C4）。
+      for (const { id, missing } of unverifiable) {
+        await refuse('artifacts-missing', { sliceId: id }, { files: missing });
+      }
+      out.result.error = '以下切片既没有对应分支，产物也不在目标分支，无法合并。';
       if (asJson) {
         for (const l of lines) out.err(l);
-        out.result.error = '以下切片既没有对应分支，产物也不在目标分支，无法合并。';
         printMergeJson(out.result);
-        return 1;
+      } else {
+        // ADR-158 决策七：按码渲染（`artifacts-missing`，逐片带缺失产物清单）。
+        printRefusals(lines);
       }
-      for (const l of lines) console.error(l);
       return 1;
     }
 
@@ -512,13 +764,16 @@ register('merge', async (args) => {
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    // ADR-158：两种模式都记账（C4）。
+    await refuse('plan-build-failed');
+    out.result.error = msg;
     if (asJson) {
       out.err(`❌ ${msg}`);
-      out.result.error = msg;
       printMergeJson(out.result);
-      return 1;
+    } else {
+      // ADR-158 决策七：按码渲染（`plan-build-failed`）。
+      printRefusals([`❌ ${msg}`]);
     }
-    console.error(`❌ ${msg}`);
     return 1;
   }
 
@@ -530,13 +785,16 @@ register('merge', async (args) => {
     const validStrategies = ['sequential_ff', 'merge_commit', 'rebase_onto', 'manual'];
     if (!validStrategies.includes(strategyOverride)) {
       const msg = `Invalid strategy: "${strategyOverride}". Valid: ${validStrategies.join(', ')}`;
+      // ADR-158：两种模式都记账（C4）。
+      await refuse('invalid-strategy', { sliceId: ids[0], strategy: strategyOverride });
+      out.result.error = msg;
       if (asJson) {
         out.err(msg);
-        out.result.error = msg;
         printMergeJson(out.result);
-        return 1;
+      } else {
+        // ADR-158 决策七：按码渲染（`invalid-strategy`）。
+        printRefusals([msg]);
       }
-      console.error(msg);
       return 1;
     }
     plan.strategy = strategyOverride as typeof plan.strategy;
@@ -628,6 +886,18 @@ register('merge', async (args) => {
     const reason = result.abortReason
       ? `Merge aborted — ${result.abortReason}. The target branch was not modified.`
       : `Merge aborted — ${result.conflicts.length} slice(s) conflicted. The target branch was not modified.`;
+    // ADR-158：中止要分类 —— 「工作区脏」与「真冲突」排查方向完全不同
+    // （前者只要提交，后者要解冲突）。`abortReason` 是唯一能分开它们的信号。
+    // 两种模式都记账（C4）。
+    const isDirty = Boolean(result.abortReason);
+    if (isDirty) {
+      await refuse('worktree-dirty', { target: targetLabel, targetDir });
+    } else {
+      for (const c of result.conflicts) {
+        await refuse('merge-conflict', { sliceId: c.sliceId }, { files: c.files });
+      }
+    }
+    out.result.error = reason;
     if (asJson) {
       out.result.ok = false;
       out.result.abortReason = result.abortReason ?? '冲突';
@@ -636,13 +906,13 @@ register('merge', async (args) => {
         files: c.files,
         message: c.message,
       }));
-      out.result.error = reason;
       out.err(reason);
       printMergeJson(out.result);
-      return 1;
+    } else {
+      // ADR-158 决策七：按码渲染（`worktree-dirty` 或逐片 `merge-conflict`）。
+      console.log('');
+      printRefusals([`❌ ${reason}`]);
     }
-    console.log('');
-    console.log(`❌ ${reason}`);
     return 1;
   }
 
@@ -653,15 +923,21 @@ register('merge', async (args) => {
     // 计划里有切片，但一个都没合进去 —— 这不是成功。
     // 「✅ Merge complete (0 slices)」是假成功的话术（D-11）。
     const msg = `Merge finished but no slice was merged (${plan.phases.length} phases, 0 slices). The target branch was not modified.`;
+    // ADR-158：一片都没合进去 —— 这不是成功（D-11 修过的「假成功」）。
+    // 它是**汇总性**结论，不是单一卡点 —— 归 `system`，
+    // 驾驶舱不该把它显示成可一键修的按钮项（要看每片为什么）。
+    // 两种模式都记账（C4）。
+    await refuse('no-slices-merged');
+    out.result.error = msg;
     if (asJson) {
       out.result.ok = false;
-      out.result.error = msg;
       out.err(msg);
       printMergeJson(out.result);
-      return 1;
+    } else {
+      // ADR-158 决策七：按码渲染（`no-slices-merged`）。
+      console.log('');
+      printRefusals([`⚠️  ${msg}`]);
     }
-    console.log('');
-    console.log(`⚠️  ${msg}`);
     return 1;
   }
 

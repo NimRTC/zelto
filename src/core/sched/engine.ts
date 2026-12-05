@@ -10,7 +10,8 @@ import { QUESTION_INSTRUCTIONS } from '../question/index.js';
 import { readHumanFeedback, renderHumanFeedback } from '../review/human-feedback.js';
 import type { SliceData, SliceStore } from '../slice/store.js';
 import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js';
-import { pathMatches, writeSetsConflict } from './paths.js';
+import { contractPathsOverlap } from './artifact.js';
+import { pathMatches, writeSetsConflictGraded } from './paths.js';
 import type {
   AffinityContext,
   ConstraintBundle,
@@ -164,14 +165,26 @@ export class Scheduler {
     //
     // ADR-107：共享**只追加文档**（`CHANGELOG.md` / `docs/api/*.md`）
     // 不算硬冲突 —— 那是「各写各的一节」，报出来但不拦。
-    // 代码路径重叠照旧拦（C9 的写集预约前提是「同时只有一片在写」）。
+    //
+    // ADR-157 §3.2：硬拦**收窄到契约层**（类型定义 / API 契约）。
+    // 普通代码路径重叠**放行** —— 合并期 `git merge-tree` 实测兜底。
+    //
+    // 为什么收窄：公共文件（types.ts / index.ts）在中大型项目里几乎必然存在，
+    // 一律硬拦会让**整个阶段的并行度塌成 1**（ADR-157 §1.2）。
+    // 越是值得并行的项目越是被它卡住。
+    //
+    // ⚠️ **C9 的运行时边界不动**（ADR-157 §6.4）：
+    // 这里放宽的是「两片能否同时跑」，**不是**「每片能写哪些文件」。
+    // 每片依然只能写自己规格声明的路径 —— 那是写集预约 + PreToolUse 钩子管的，
+    // 一条都没改。两片同时写公共文件时，两个 agent 各自在自己的 worktree 里写，
+    // 合并期由实测判定。
     const softOverlaps: string[] = [];
     for (const [runningId, writes] of runningWrites) {
-      const { hard, soft } = writeSetsConflict(slice.writes, writes);
-      if (hard.length > 0) {
+      const graded = writeSetsConflictGraded(slice.writes, writes, contractPathsOverlap);
+      if (graded.blocking.length > 0) {
         blockedBy.push(runningId);
       }
-      for (const p of soft) {
+      for (const p of graded.soft) {
         if (!softOverlaps.includes(p)) softOverlaps.push(p);
       }
     }
@@ -539,6 +552,9 @@ export class Scheduler {
    * `admit()` / `evaluateBatchConflicts()` 同一口径。此前这里用严格的
    * `writeSetsOverlap`，导致 `zelto run --parallel` 把两片共享 CHANGELOG
    * 误判为硬冲突而拒跑。
+   *
+   * ADR-157 §3.2：硬冲突进一步收窄到**契约层**（类型定义 / API 契约）；
+   * 普通代码路径重叠放行 —— 合并期 `git merge-tree` 实测兜底。
    */
   checkConflicts(writesList: string[][]): Array<[number, number]> {
     const conflicts: Array<[number, number]> = [];
@@ -554,7 +570,8 @@ export class Scheduler {
 
   private hasOverlap(a: string[], b: string[]): boolean {
     // ADR-107：只追加文档的共享不算并行硬冲突。
-    return writeSetsConflict(a, b).hard.length > 0;
+    // ADR-157 §3.2：只有契约层（类型定义 / API 契约）才算硬冲突。
+    return writeSetsConflictGraded(a, b, contractPathsOverlap).blocking.length > 0;
   }
 
   private buildInstructions(
