@@ -243,6 +243,7 @@ class MergePlanner {
 | `merge.planned` | 生成合并计划 | `plan` |
 | `merge.phase_complete` | 合并阶段完成 | `phase`, `slices`, `conflicts` |
 | `merge.conflict` | 合并冲突 | `files`, `resolution`, `detectedBy`, `mergedSoFar` |
+| `merge.refused` | 合并被拒（ADR-158） | `code`, `actor`, `sliceId`, `target`, `remedy`, `message`, `files` |
 | `merge.completed` | 合并全部完成 | `slices`, `strategy` |
 
 ### 3.6 数据流

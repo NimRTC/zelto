@@ -61,6 +61,9 @@ export const EVENT_TYPES = [
   'merge.planned',
   'merge.phase_complete',
   'merge.conflict',
+  // ADR-158 决策六：拒绝也写事件 —— 「压根没开始合」与「合的时候撞了」
+  // 是**不同的事实**，事后审计必须分得清。
+  'merge.refused',
   'merge.stale_base',
   'sched.admitted',
   'sched.blocked',

@@ -1069,3 +1069,127 @@ async function executePhase(
     );
   }
 }
+
+/**
+ * 暂存挡路的改动 —— ADR-158 决策五的一键修（`worktree-dirty`）。
+ *
+ * ── 为什么不是「`git stash` 一下」────────────────────────────────────
+ *
+ * 合并守卫（`executeMergePlan` 里的前置守卫）**豁免**了一批路径：
+ * zelto 自己管理的规格副本（`specs/slices/**`）、还全是 todo 的验收骨架、
+ * 以及待合分支没动过的 zelto 状态文件。
+ *
+ * 而裸 `git stash`（不带 pathspec）会把**这些也一起暂存** ——
+ * 规格副本没了（追溯链的出处！）、状态文件没了（运行时的账没了）。
+ * 那不是「解开卡点」，是**制造新的损坏**。
+ *
+ * 所以这里**逐路径**暂存：只暂存真正挡路的那几条，
+ * 判据与守卫**逐条一致**（同一批 predicate、同一批豁免）。
+ *
+ * ── 为什么 stash 而不是 commit ───────────────────────────────────────
+ *
+ * **自动 commit = 替人签字** —— zelto 的立身之本是「不替你签字」，
+ * 自动提交同理（ADR-018 的精神延伸）。
+ * `git stash` 是**可逆**的（`git stash pop` 能完整撤销），
+ * 所以它不触发二次确认（ADR-158 决策五：按可逆性分）。
+ *
+ * ── 未跟踪文件怎么办 ─────────────────────────────────────────────────
+ *
+ * `git stash` 默认**不管**未跟踪文件（`--include-untracked` 才管）。
+ * 但未跟踪文件也能挡路（git 拒绝覆盖它们）。
+ *
+ * 对未跟踪文件**不暂存** —— 暂存它等于删掉一份人写的东西（虽然在 stash 里，
+ * 但 `git stash pop` 之前工作区里没有它，人会以为文件丢了）。
+ * 这里**只报告、不动它**，让人自己决定（删 / 提交 / 改名）。
+ *
+ * @param options.targetDir 目标工作目录（版本集成目录或主仓）
+ * @param options.repoRoot 仓库根（判 submodule 用）
+ * @param options.targetRef 目标 ref
+ * @param options.candidateRefs 待合分支的 ref（判 zelto 状态文件会不会被覆盖）
+ * @returns 暂存了哪些路径、留下了哪些（未跟踪）、以及错误
+ */
+export function stashBlockingChanges(options: {
+  targetDir: string;
+  repoRoot: string;
+  targetRef: string;
+  candidateRefs: string[];
+}): { stashed: string[]; leftUntracked: string[]; error?: string } {
+  const { targetDir, repoRoot, targetRef, candidateRefs } = options;
+  const status = git(['status', '--porcelain'], targetDir);
+  if (!status.ok) {
+    return { stashed: [], leftUntracked: [], error: status.stderr || '读不到工作区状态。' };
+  }
+  if (status.stdout.trim().length === 0) {
+    return { stashed: [], leftUntracked: [] };
+  }
+
+  const entries = status.stdout
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  // ⚠️ 必须用 parsePorcelainStatus —— 它先切掉状态码再 trim。
+  // 自己写 `line.trim().slice(3)` 会把行首空格吃掉、整行左移一位，路径首字符丢失。
+  const paths = parsePorcelainStatus(status.stdout);
+
+  const trackedBlocking: string[] = [];
+  const leftUntracked: string[] = [];
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    const path = paths[i] ?? '';
+    if (!path) continue;
+
+    // 未跟踪文件 —— **不暂存**（见上面的理由），只报告。
+    if (entry.startsWith('??')) {
+      leftUntracked.push(path);
+      continue;
+    }
+
+    // 豁免：与合并守卫**同一批** predicate。
+    if (isZeltoManagedSpecPath(path)) continue;
+    if (isUntouchedAcceptanceSkeleton(path, targetDir)) continue;
+    if (
+      isZeltoStatePath(path) &&
+      !pathDiffersFromAnyRef(path, targetRef, candidateRefs, repoRoot)
+    ) {
+      continue;
+    }
+    if (isSubmoduleOnlyDirty(targetDir, path)) continue;
+    if (isSubmodulePointerMismatch(targetDir, path)) continue;
+
+    trackedBlocking.push(path);
+  }
+
+  if (trackedBlocking.length === 0) {
+    return { stashed: [], leftUntracked };
+  }
+
+  // 逐路径 stash —— `git stash push -- <path>...`
+  //
+  // 为什么不一次全 stash：那样会把豁免路径也卷进去（见函数头）。
+  // 为什么不循环单条 stash：那样会留下多个 stash 条目，pop 时容易搞混。
+  //
+  // ── 为什么每个路径加 `:(literal)` ────────────────────────────────
+  //
+  // git 的 pathspec **默认是 glob**：`**`、`?`、`[` 都有特殊含义。
+  // 所以 `git stash push -- "f[1].txt"` 实际会命中 **`f1.txt`** ——
+  // 把一个**没挡路**的文件也暂存了。
+  //
+  // 那不是小毛病：暂存会把人写的改动从工作区拿走。
+  // 静默暂存了不该暂存的文件 = 人以为改动还在，实际不在。
+  //
+  // `:(literal)` 是 git 的 pathspec magic —— **关闭**通配，
+  // 路径按字面匹配。（实测：加 `:(literal)` 后只暂存 `f[1].txt`，
+  // `f1.txt` 留在工作区。）
+  const literalPaths = trackedBlocking.map((p) => `:(literal)${p}`);
+  const res = git(['stash', 'push', '--', ...literalPaths], targetDir);
+  if (!res.ok) {
+    return {
+      stashed: [],
+      leftUntracked,
+      error: res.stderr || res.stdout || 'git stash 失败。',
+    };
+  }
+
+  return { stashed: trackedBlocking, leftUntracked };
+}

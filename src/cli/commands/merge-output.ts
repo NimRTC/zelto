@@ -15,6 +15,8 @@
 //
 // C3：判定仍确定性 —— 这里只改**怎么呈现**，不改**怎么判**。
 
+import type { MergeRefusal } from '../../core/merge/refusal.js';
+
 /** 结构化输出的收集器。 */
 export interface MergeOutput {
   /** 人话（正常路径直接打印；JSON 路径收进 messages） */
@@ -53,8 +55,47 @@ export interface MergeResult {
   preview: boolean;
   /** 失败时的原因（人话） */
   error: string | null;
+  /**
+   * 成功时的说明（人话）。
+   *
+   * **为什么 `error` 与 `reason` 要分开**：
+   * `error` 是**失败**时的一句话摘要，`reason` 是**成功**时的一句话摘要。
+   * 合成一个字段就要靠「有没有值」去猜是成是败 —— 而驾驶舱
+   * （`api.ts` 的 `stashBlocking`）读的正是 `data.reason`：
+   * 那边**已经在读** `reason` 了，CLI 不给这个字段，
+   * 驾驶舱就永远只能显示兜底文案。
+   *
+   * **为什么不复用 `messages`**：`messages` 是**流水**（多条），
+   * 而 `reason` 是**结论**（一条）—— 一个给眼睛扫，一个给程序取。
+   */
+  reason: string | null;
   /** 人话流水（JSON 模式下这里才有） */
   messages: string[];
+  /**
+   * 逐片的拒绝原因（ADR-158）。
+   *
+   * **为什么是数组而不是把码塞进 `error`**：`error` 是自由文本 ——
+   * 塞进码就等于**让人去解析字符串**，那正是 ADR-147 决策十二要消除的东西。
+   *
+   * **为什么 `error` 保留**：它是**人话摘要**（第一行），给人看的；
+   * `refusals` 才是给机器看的。两者并存不矛盾 —— 一个是给眼睛的，一个是给代码的。
+   */
+  refusals: MergeRefusal[];
+  /**
+   * 暂存了哪些路径（`zelto merge stash`）。
+   *
+   * **为什么单独列出来而不是塞进 `merged`**：
+   * 暂存**不是**合并 —— 它没把任何切片合进任何分支。
+   * 混进 `merged` 会让驾驶舱显示「已合入：xxx」，那是**假的**。
+   */
+  stashed: string[];
+  /**
+   * 留下了哪些未跟踪文件（`zelto merge stash`）。
+   *
+   * 未跟踪文件**不暂存** —— 暂存等于把人写的东西从工作区拿走。
+   * 这里报出来，让人自己决定（删 / 提交 / 改名）。
+   */
+  leftUntracked: string[];
 }
 
 /**
@@ -81,7 +122,11 @@ export function createMergeOutput(
     noopSlices: [],
     preview: false,
     error: null,
+    reason: null,
     messages: [],
+    refusals: [],
+    stashed: [],
+    leftUntracked: [],
   };
 
   return {

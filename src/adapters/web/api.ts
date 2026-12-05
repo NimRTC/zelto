@@ -312,6 +312,28 @@ interface SliceLocation {
   label?: string | null;
 }
 
+/**
+ * 合并拒绝的结构化载荷（ADR-158）。
+ *
+ * **为什么自己定义而不用 `core/merge/refusal.ts` 的 `MergeRefusal`**：
+ * 那边的类型带 `remedyAction` 的**判别联合**（`type` 字段 + 各自动作自己的字段）。
+ * 而这里要跨 JSON 边界 —— 中间隔着 `runCli` 的 `JSON.parse`，
+ * 联合类型在解析后就不再是联合了（运行时只有 `type` 字段能判别）。
+ *
+ * 所以这里用**扁平**的形状：`type` 是字符串，具体字段用可选的索引签名。
+ * 前端按 `type` 分派，遇到不认识的类型就**明确报「未知动作」**——
+ * 而不是默默不显示按钮（ADR-158 决策二）。
+ */
+interface MergeRefusalPayload {
+  sliceId?: string;
+  code: string;
+  actor: 'human' | 'system' | 'none';
+  message: string;
+  remedy?: string;
+  remedyAction?: { type: string; [key: string]: unknown };
+  files?: string[];
+}
+
 export class WebApi {
   private readonly repoRoot: string;
   private readonly zeltoDir: string;
@@ -2221,6 +2243,8 @@ export class WebApi {
     targetLabel?: string | null;
     strategy?: string | null;
     slices?: string[];
+    /** 结构化的拒绝码（ADR-158）—— 预览也会撞上同样的门 */
+    refusals?: MergeRefusalPayload[];
   }> {
     if (ids.length === 0) {
       return { ok: false, reason: '没有要合并的切片。' };
@@ -2230,7 +2254,13 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, ['merge', 'plan', ...ids, '--json']);
     if (!run.ok) {
-      return { ok: false, reason: run.reason ?? '生成合并计划失败。' };
+      // ADR-158：CLI 失败时也可能给出结构化的拒绝码（预览撞的是同一批门）。
+      const failed = run.data as { refusals?: MergeRefusalPayload[] } | undefined;
+      return {
+        ok: false,
+        reason: run.reason ?? '生成合并计划失败。',
+        ...(failed?.refusals ? { refusals: failed.refusals } : {}),
+      };
     }
     const data = run.data as
       | {
@@ -2240,9 +2270,16 @@ export class WebApi {
           targetLabel?: string | null;
           strategy?: string | null;
           slices?: string[];
+          refusals?: MergeRefusalPayload[];
         }
       | undefined;
-    if (data?.error) return { ok: false, reason: data.error };
+    if (data?.error) {
+      return {
+        ok: false,
+        reason: data.error,
+        ...(data.refusals ? { refusals: data.refusals } : {}),
+      };
+    }
     return {
       ok: true,
       reason: '合并预览已生成。',
@@ -2271,6 +2308,16 @@ export class WebApi {
     merged?: string[];
     conflicts?: Array<{ sliceId: string; files: string[]; message: string }>;
     abortReason?: string | null;
+    /**
+     * 逐片的拒绝原因（ADR-158）。
+     *
+     * **为什么不再只靠 `reason`**：`reason` 是人话（自由文本），
+     * 前端要按「谁该动手」分色、要给「一键修」按钮，就得**解析人话** ——
+     * 那正是 ADR-147 决策十二要消除的链。
+     * CLI 现在给出**结构化**的 `refusals`（含 `code` / `actor` /
+     * `remedy` / `remedyAction`），前端直接用。
+     */
+    refusals?: MergeRefusalPayload[];
   }> {
     if (ids.length === 0) {
       return { ok: false, reason: '没有要合并的切片。' };
@@ -2280,12 +2327,15 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, ['merge', ...ids, '--json']);
     if (!run.ok) {
-      // CLI 失败时也可能给出结构化结论（冲突明细）—— 有就带上，
+      // CLI 失败时也可能给出结构化结论（冲突明细、拒绝码）—— 有就带上，
       // 让人知道**为什么**失败，而不是只看到一个「失败」。
+      //
+      // ADR-158：优先用 `refusals`（结构化），`reason` 只是人话摘要。
       const data = run.data as
         | {
             conflicts?: Array<{ sliceId: string; files: string[]; message: string }>;
             abortReason?: string;
+            refusals?: MergeRefusalPayload[];
           }
         | undefined;
       return {
@@ -2293,6 +2343,7 @@ export class WebApi {
         reason: run.reason ?? '合并失败。',
         ...(data?.conflicts ? { conflicts: data.conflicts } : {}),
         ...(data?.abortReason !== undefined ? { abortReason: data.abortReason } : {}),
+        ...(data?.refusals ? { refusals: data.refusals } : {}),
       };
     }
 
@@ -2301,6 +2352,52 @@ export class WebApi {
       ok: true,
       reason: `合并完成：${data?.merged?.length ?? 0} 片已合入。`,
       merged: data?.merged ?? [],
+    };
+  }
+
+  /**
+   * 暂存挡路的改动 —— ADR-158 决策五的一键修（`worktree-dirty`）。
+   *
+   * **为什么走 CLI 进程**：暂存要用的判据（哪些路径挡路、哪些豁免）
+   * 与合并守卫**同一份** —— 判据在 CLI 侧。两边各写一份，
+   * 就会出现「合并说 A 挡路、暂存说 B 挡路」—— 暂存了不该暂存的。
+   *
+   * **为什么只暂存「挡路的」**：裸 `git stash` 会把 zelto 自己的
+   * 规格副本与状态文件也卷进去 —— 那是**制造损坏**，不是解开卡点。
+   *
+   * **为什么 `git stash` 不需要二次确认**：它**可逆**
+   * （`git stash pop` 完整撤销），且不动任何提交历史。
+   * 按 ADR-158 决策五的「可逆性」分档，它属于「可以直接做」那一档。
+   */
+  async stashBlocking(
+    ids: string[],
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    stashed?: string[];
+    leftUntracked?: string[];
+  }> {
+    if (ids.length === 0) {
+      return { ok: false, reason: '没有要清场的切片。' };
+    }
+    const ws = await this.resolveScopeWorkspace(loc);
+    if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
+
+    const run = await runCli(ws.root.dir, ['merge', 'stash', ...ids, '--json']);
+    if (!run.ok) {
+      const data = run.data as { error?: string; reason?: string } | undefined;
+      return { ok: false, reason: data?.error ?? data?.reason ?? run.reason ?? '暂存失败。' };
+    }
+    const data = run.data as
+      | { stashed?: string[]; leftUntracked?: string[]; reason?: string; error?: string }
+      | undefined;
+    if (data?.error) return { ok: false, reason: data.error };
+    return {
+      ok: true,
+      reason: data?.reason ?? '已暂存挡路的改动。',
+      stashed: data?.stashed ?? [],
+      leftUntracked: data?.leftUntracked ?? [],
     };
   }
 
