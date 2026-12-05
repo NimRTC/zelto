@@ -543,7 +543,7 @@ zelto/
 │   │   ├── project/       既有项目扫描与治理初始化
 │   │   ├── arch/          架构偏离检查（设计模块图 vs 实际 import 图，只读报告）
 │   │   └── contracts/     契约注册表
-│   ├── cli/               CLI 命令实现（59 个命令）
+│   ├── cli/               CLI 命令实现（67个命令）
 │   ├── hook/              独立可执行判定进程（+ PreToolUse 钩子）
 │   ├── llm/               AI 流水线草案生成（仅产出草稿，不参与判定）
 │   └── adapters/          执行器适配器（acp / claude-agent / claude-agent-sdk / cursor-agent / ai-chat / web）

@@ -112,7 +112,7 @@ pnpm link --global
 # 运行测试
 pnpm test
 
-# CLI 命令（常用；完整 57 个命令以 `zelto help` 为准）
+# CLI 命令（常用；完整 67个命令以 `zelto help` 为准）
 zelto slices          # 列出所有切片
 zelto next            # 推荐下一步动作
 zelto check <id>      # 门禁① 确定性检查
@@ -200,7 +200,7 @@ zelto/
 │   │   ├── review/     草稿评审（摘要 + diff + 决策点）
 │   │   ├── ports/      端口接口定义
 │   │   └── …          其余 core 模块（artifacts/budget/contracts/design/project/requirements/route/spec/version/worktree 等）详见 src/core/
-│   ├── cli/            CLI 命令实现（57 个命令，以 `zelto help` 为准）
+│   ├── cli/            CLI 命令实现（67个命令，以 `zelto help` 为准）
 │   ├── hook/           独立可执行判定进程
 │   └── adapters/       执行器适配器（默认 claude-agent，claude-agent-sdk 可选）
 ├── contracts/schemas/  JSON Schema 真源（13 个）
