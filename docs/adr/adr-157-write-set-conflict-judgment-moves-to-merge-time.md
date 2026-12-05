@@ -542,6 +542,6 @@ ADR-107 §2 指出过「同一 codebase 里有正确想法与错误行为并存�
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-157 |
-| 提交哈希 | 待回填 |
-| 验证方式 | 待落地后回填（预演捕获 / 不误报 / 并行度上升 / 硬拦仍在 / C9 未动 / fail closed / 确定性 / 事件可追溯 / 版本探测有牙齿 —— **九条**验收标准逐条实测 + `npm test` 全绿 + `npm run lint` 通过 + `node scripts/adr-trace-check.mjs` 通过 + `npm run check:encoding` 通过） |
+| 提交哈希 | `76fb9cd` |
+| 验证方式 | 已回填：`tests/merge-tree-preview.test.ts` 11 条 + `tests/adr-157-admission-narrowing.test.ts` 16 条 + `tests/merge-executor.test.ts` ADR-157 断言 3 条 + `tests/merge.test.ts` / `tests/scheduler.test.ts` / `tests/execution-phases.test.ts` / `tests/adr-047-agent-failure-unsticks-slice.test.ts` / `tests/adr-107-shared-doc-write-set.test.ts` / `tests/admit-command.test.ts` / `tests/batch-review.test.ts` / `tests/parallel-run.test.ts` 回归全绿 + **ADR-047 冲突解冻**回归（切片从 `running` 僵死状态恢复可走「非关卡路线」）、`tsc --noEmit` 无错、lint 通过、adr-trace-check 通过、check:encoding 通过 |
 | 提案阶段实测记录 | git 行为实测（本机 git 2.49.0）：`merge-tree --write-tree` 退出码 0 = 干净 / 1 = 冲突，stdout 给 stage 三元组与冲突文件；追加 `--name-only` 直接给文件名清单；**不同位置改同一文件实测退出码 0**（20 行文件、两侧分别改首行与末行 → 干净合并）；版本事实核对 git 官方文档与 2.38 release notes（`--write-tree` 与 `--name-only` **同在 2.38 引入**） |
