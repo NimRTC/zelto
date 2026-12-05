@@ -156,6 +156,49 @@ describe('驾驶舱 · 手机可拨地址', () => {
       );
       assert.equal(out.length, 1, '重复地址不能重复列出');
     });
+
+    // ── 回归：兜底关键字不许把「可能物理」的网卡藏起来（2026-12-04 补）────
+    //
+    // 病灶：`/tap|tun\d/i` 当**子串**匹配，于是
+    // 「adaptap」「星tap」「Virtu-tap」全被判成虚拟网卡。
+    //
+    // 为什么这个方向特别糟：兜底只用来**保守地排除**，
+    // 误判的后果是**把真实物理网卡藏起来** —— 手机拨不到它，
+    // 而人看到的只是「这台机器上没有可拨地址」，**查不出原因**。
+    //
+    // 同一处还有反向的漏判：`TUN 9`（中间有空格）原来匹配不到
+    // （`\d` 要求数字紧跟），于是真虚拟网卡被当成物理网卡列出去。
+    test('兜底关键字按整词匹配 —— 「adaptap」这类不能被当成虚拟网卡', () => {
+      const maybePhysical = ['adaptap', '星tap', 'Virtu-tap', 'Ethernet 3', '适配器 3'];
+      const hit = fallbackVirtualIfaces(maybePhysical);
+      for (const name of maybePhysical) {
+        assert.equal(
+          hit.has(name),
+          false,
+          `「${name}」可能是真实物理网卡，不该被兜底判成虚拟（否则手机拨不到它，且原因查不出来）`,
+        );
+      }
+    });
+
+    test('兜底关键字按整词匹配 —— 真虚拟网卡仍要命中（含「TUN 9」这种带空格的）', () => {
+      const reallyVirtual = [
+        'tap',
+        'TAP',
+        'TAP-Windows Adapter',
+        'Ethernet (TAP)',
+        'tun0',
+        'TUN 9',
+        'utun4',
+      ];
+      const hit = fallbackVirtualIfaces(reallyVirtual);
+      for (const name of reallyVirtual) {
+        assert.equal(
+          hit.has(name),
+          true,
+          `「${name}」是真虚拟网卡，兜底必须认出来（漏判会把它当物理网卡列出去）`,
+        );
+      }
+    });
   });
 
   describe('虚拟网卡探测（本机冒烟 —— 形态对即可）', () => {

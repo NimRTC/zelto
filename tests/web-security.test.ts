@@ -23,7 +23,7 @@
 
 import assert from 'node:assert/strict';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -684,6 +684,70 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const miss = await req('/api/slices/spec-missing/spec');
     assert.equal(miss.status, 200, miss.raw);
     assert.equal(miss.body.spec, null);
+  });
+
+  // ── ADR-134 同口径：规格端点的路径防线（2026-12-04 补）─────────────────
+  //
+  // 病灶：规格端点原来只做**词法**校验（`relative()` 不以 `..` 开头）。
+  // 但**词法看不见符号链** —— 根内一个指向根外的链接，词法上仍「在根内」，
+  // 而 `readFile` **会跟随它**。
+  //
+  // 于是「读规格」这条只读端点变成一条**任意文件读取**通道：
+  //   根内 `specs/slices/evil.md` → 符号链接 → 根外的文件
+  // 词法校验**通过**，`readFile` 读到**根外**的内容。
+  //
+  // 为什么这个端点要紧：GET **不需要会话 token**（token 只校 POST），
+  // 而 `--host` 放开后端点在**同网段可达**（ADR-109 决策二）——
+  // 于是「能连上」就等于「能读根外文件」。
+  //
+  // 修法：改用**符号链接感知的 containment**（`canonicalContainment`，
+  // 与写集守卫**同一份实现** —— ADR-134 决策二）；逃逸与**解析不出**
+  // （悬空链接 / ELOOP / 权限）**一律拒绝**（fail closed：
+  // 拿不到证据就说「读不到」，不猜）。
+  it('规格端点：符号链接指向根外时必须读不到（不许变成任意文件读取通道）', async () => {
+    await writeSlice('spec-symlink');
+
+    // 根外的目标文件
+    const outside = join(TEST_DIR, '..', `zelto-symlink-target-${Date.now()}.md`);
+    await writeFile(outside, '这是根外的秘密，不该被规格端点读到', 'utf-8');
+    try {
+      // 根内的链接 → 指向根外（writeSlice 已把 spec.path 指到
+      // specs/slices/spec-symlink.md，所以链接就落在那个位置）
+      const link = join(TEST_DIR, 'specs', 'slices', 'spec-symlink.md');
+      await symlink(outside, link, 'file');
+
+      const res = await req('/api/slices/spec-symlink/spec');
+      assert.equal(res.status, 200, res.raw);
+      assert.equal(res.body.spec, null, '符号链接指向根外时必须当作「读不到」，绝不返回根外内容');
+      assert.doesNotMatch(JSON.stringify(res.body), /根外的秘密/, '响应里绝不能出现根外文件的内容');
+    } finally {
+      await rm(outside, { force: true });
+    }
+  });
+
+  it('规格端点：spec.path 直接写成越界的相对路径时必须读不到', async () => {
+    await writeSlice('spec-traverse');
+    const sliceFile = join(TEST_DIR, '.zelto', 'slices', 'spec-traverse.json');
+    const raw = JSON.parse(await readFile(sliceFile, 'utf-8')) as { spec?: { path?: string } };
+    raw.spec = { ...raw.spec, path: '../outside-spec.md' };
+    await writeFile(sliceFile, JSON.stringify(raw), 'utf-8');
+
+    const res = await req('/api/slices/spec-traverse/spec');
+    assert.equal(res.status, 200, res.raw);
+    assert.equal(res.body.spec, null, '越界的 spec.path 必须读不到');
+  });
+
+  it('规格端点：超大文件读不到（不许一次 GET 把大文件读进内存）', async () => {
+    await writeSlice('spec-huge');
+    // 超过 1 MB 上限
+    await writeFile(
+      join(TEST_DIR, 'specs', 'slices', 'spec-huge.md'),
+      'x'.repeat(1024 * 1024 + 1024),
+      'utf-8',
+    );
+    const res = await req('/api/slices/spec-huge/spec');
+    assert.equal(res.status, 200, res.raw);
+    assert.equal(res.body.spec, null, '超限必须当作「读不到」，不返回半截内容');
   });
 
   it('只读端点：度量 / 停机 / 策略 / 预算 / 全链 全部可用', async () => {

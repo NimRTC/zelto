@@ -12,8 +12,8 @@
 // 需要的判定调 core 里已经存在的纯函数。
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import {
   classifyLivenessAsync,
   lastOutputLine,
@@ -90,9 +90,25 @@ import {
 import { VersionStore } from '../../core/version/store.js';
 import type { Version, VersionPlan } from '../../core/version/types.js';
 import { WorktreeManager } from '../../core/worktree/manager.js';
+// ADR-134 同口径：符号链接感知的路径包含性 ——
+// 与写集守卫（`src/hook/pretool.ts`）**同一份实现**，不另写一套。
+import { canonicalContainment } from '../../hook/paths.js';
 // ADR-147 决策一：merge / ship 拉起 CLI 进程 —— 判定不分叉（C3）。
 import { runCli } from './cli-actions.js';
 import { launchRun } from './throttle.js';
+
+/**
+ * 规格正文的大小上限（字节）。
+ *
+ * 规格是给人看的 markdown，**正常只有几 KB**（实测最大的几 KB 级）。
+ * 1 MB 是**刻意宽松**的上限：远大于正常规格，又小到不可能是「仓库里的大文件」。
+ *
+ * 为什么需要上限：这个只读端点在 `--host` 放开后是**同网段可达**的
+ * （ADR-109 决策二）—— 没有上限，一次 GET 就能把一个超大文件读进内存。
+ * 超限当作「读不到」，返回 null（不返回半截内容 ——
+ * 半截内容会让人误以为那就是规格全文）。
+ */
+const SPEC_MAX_BYTES = 1024 * 1024;
 
 export interface SliceSummary {
   id: string;
@@ -630,6 +646,30 @@ export class WebApi {
    * 根定位跟详情页走同一份 `resolveWorkspace`（ADR-112）——
    * 同一个 id 在版本目录里也有副本时，看到的必须是同一根上的规格。
    * 读不到就返回 null —— 不编造规格内容。
+   *
+   * ── 路径防线（ADR-134 同口径）──────────────────────────────────────────
+   *
+   * **为什么不能只做词法校验**：词法归一化看不见符号链接 ——
+   * 根内一个指向根外的链接，词法上仍「在根内」，而 `readFile` **会跟随它**。
+   * 于是「读规格」这条只读端点变成一条**任意文件读取**通道。
+   *
+   * 实测（2026-12-04）：根内 `specs/slices/evil.md` 指向根外的文件时，
+   * 词法 `relative()` 判「在根内」（通过），而 `readFile` 读到了**根外**的内容。
+   *
+   * 所以这里用**符号链接感知的 containment**（`canonicalContainment`，
+   * 与写集守卫同一份实现 —— ADR-134 决策二）：
+   * 逃逸（`escape`）与解析不出（`unresolvable`）**一律拒绝**。
+   *
+   * **为什么 fail closed**：解析不出（悬空链接 / ELOOP / 权限）时，
+   * 猜一个「大概在里面」的答案是**拿不知道的事实说话** ——
+   * 与 ADR-081「拿不到证据说「未知」，不说「没有」」同一原则。
+   *
+   * ── 大小上限 ───────────────────────────────────────────────────────────
+   *
+   * 规格正文是给人看的 markdown，**正常只有几 KB**。
+   * 不设上限，一次 `GET` 就能把整个仓库（甚至根外的大文件）读进内存 ——
+   * 这个端点在绑定面放开后是**同网段可达**的（ADR-109 决策二）。
+   * 超限就当作「读不到」，不返回半截内容（半截内容会让人误判规格全文）。
    */
   async sliceSpec(id: string, loc: SliceLocation = {}): Promise<string | null> {
     const ws = await this.resolveWorkspace(id, loc);
@@ -637,10 +677,16 @@ export class WebApi {
     const slice = await ws.store.read(id);
     if (!slice?.spec?.path) return null;
     const full = join(ws.root.dir, slice.spec.path);
-    const rel = relative(ws.root.dir, full);
-    // 路径穿越防线：spec.path 必须落在根内（Windows 上 join 用 \，不能按 / 前缀判）
-    if (rel.startsWith('..') || isAbsolute(rel)) return null;
+
+    // 符号链接感知的包含性判定 —— 逃逸与解析不出都拒绝（fail closed）。
+    const containment = canonicalContainment(full, ws.root.dir);
+    if (containment.kind !== 'inside') return null;
+
     try {
+      // 大小上限：先看大小，超限不读 —— 避免把大文件读进内存。
+      const info = await stat(full);
+      if (!info.isFile()) return null;
+      if (info.size > SPEC_MAX_BYTES) return null;
       return await readFile(full, 'utf-8');
     } catch {
       return null;
