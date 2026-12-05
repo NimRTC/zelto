@@ -243,6 +243,18 @@ register('gate', async (args) => {
       signRequestId?: string;
       code?: string;
       designId?: string;
+      // ZD-067：状态转换是否成功。
+      //
+      // 「门禁过了」与「门禁过了**且**状态转了」是两件事。
+      // `stateTransition: 'failed'` 表示门禁命令全绿、但切片状态没转
+      // （最常见：agent 进程中途死亡，状态卡在 `running`）。
+      //
+      // 为什么要有它：CLI 原来**无条件**打印「已转 completed」，
+      // 而事实里根本没有「转没转」这个信息 —— 只能靠「`state` 字段在不在」
+      // 间接推断，太脆。
+      stateTransition?: 'failed';
+      /** 没能转出去的前态 —— 人要靠它知道下一步该做什么。 */
+      stateFrom?: string;
       // 作用域事实（ADR-097）—— 「门禁过了意味着什么」要说清楚。
       scope?: {
         scoped: boolean;
@@ -407,10 +419,31 @@ register('gate', async (args) => {
 
     if (facts.passed) {
       console.log(`  Result:   ✅ Gate passed (${(facts.totalDurationMs ?? 0).toFixed(0)}ms)`);
-      console.log(`  State:    ✅ Slice transitioned to "completed"`);
-      if (facts.signRequestId) {
-        console.log(`  Sign:     📋 Sign request created (${facts.signRequestId})`);
-        console.log(`  Next:     Run "zelto sign ${id} --approve" to approve`);
+
+      // ZD-067：状态转换成功与否**是两件事**，不能都印成「已转 completed」。
+      //
+      // 病灶：切片卡在 `running` 时（agent 进程中途死亡最常见），
+      // `GATE_PASS` 迁移被状态机拒绝 → 转换失败 → 但这里无条件打印
+      // 「Slice transitioned to "completed"」→
+      // 人信了它、去看状态发现是 `running`、签字时又撞上 state_mismatch。
+      // 追溯链三处对不上，而根因只是**一句谎话**。
+      //
+      // 现在以 `facts.stateTransition` 为准：
+      // - 'failed' → 说清楚「门禁过了，但状态没转」，并给出下一步
+      // - 其它 → 说「已转 completed」（含签字请求）
+      if (facts.stateTransition === 'failed') {
+        const from = facts.stateFrom ? `（当前状态：${facts.stateFrom}）` : '';
+        console.log(`  State:    ⚠️  门禁通过，但切片状态未转换${from}`);
+        console.log(
+          '            状态卡住时先 `zelto stall --reap` 把状态清回 frozen，再重跑门禁。',
+        );
+        console.log('            未生成签字请求 —— 状态到达 completed 后才会有。');
+      } else {
+        console.log(`  State:    ✅ Slice transitioned to "completed"`);
+        if (facts.signRequestId) {
+          console.log(`  Sign:     📋 Sign request created (${facts.signRequestId})`);
+          console.log(`  Next:     Run "zelto sign ${id} --approve" to approve`);
+        }
       }
     } else {
       // 门禁跑了但没过 —— 逐条说清哪条命令、什么错。

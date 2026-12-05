@@ -13,6 +13,10 @@ dist-test
 .claude/worktrees/
 # 排障临时产物（不得进版本库）
 tmp-*
+# 同上，但带前导点的形态（`.tmp-*.patch` / `.tmp-backup/` 等）
+# —— 排障与「从 transcript 恢复改动」这类脚本会留下这类文件，
+# 它们是**本地工作产物**，不是交付物，入库会污染 diff。
+.tmp-*
 
 # `npm pack` 产物
 *.tgz

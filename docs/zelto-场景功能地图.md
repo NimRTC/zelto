@@ -288,7 +288,7 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | **Policy Engine** | `src/core/policy/engine.ts` | 策略规则匹配、保护域、路径逃逸检测、锚点校验 |
 | **Slice State Machine** | `src/core/slice/state.ts` | 6 状态状态机，10 事件转换 |
 | **Slice Store** | `src/core/slice/store.ts` | 切片文件持久化（`.zelto/slices/<id>.json`） |
-| **Event Stream** | `src/core/events/stream.ts` | 72 种事件的 append-only JSONL 流 |
+| **Event Stream** | `src/core/events/stream.ts` | 73 种事件的 append-only JSONL 流 |
 | **Gate Executor** | `src/core/gate/executor.ts` | Shell 命令执行器（门禁②） |
 | **Sign Manager** | `src/core/gate/sign.ts` | 签名请求、审批/拒绝工作流 |
 | **Stall Classifier** | `src/core/stall/classifier.ts` | 10 类停机分类 |
@@ -297,7 +297,7 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | **Clarify Engine** | `src/core/clarify/engine.ts` | 5 类结构化问题生成、自动回答 |
 | **Budget Collector** | `src/core/budget/collector.ts` | 预算跟踪（getSpent, getLimit, isExhausted） |
 | **Metrics Collector** | `src/core/metrics/collector.ts` | rework rate、cycle time、stall counts |
-| **Audit Trail** | `src/core/audit/trail.ts` | 72 种事件摘要、可读审计报告 |
+| **Audit Trail** | `src/core/audit/trail.ts` | 73 种事件摘要、可读审计报告 |
 | **Spec Executor** | `src/core/spec/SpecMdExecutor.ts` | Markdown 规格文件自校验（parse/validate/runChecklists） |
 | **Spec Format** | `src/core/spec/format.ts` | 规格章节契约唯一真源（概念 + 双语别名，ADR-016） |
 | **Hook** | `src/hook/index.ts` | 独立可执行判定进程 |
@@ -452,7 +452,7 @@ ADR-035），这是**配额**（上游服务商的额度）。配额识别靠**�
 
 ---
 
-## 5. 事件类型（72 种）
+## 5. 事件类型（73 种）
 
 事件类型是**契约**：`contracts/schemas/event-envelope.json` 的 enum 是真源，
 `core/events/stream.ts` 与 `core/audit/trail.ts` 必须与它一致。

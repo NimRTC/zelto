@@ -16,8 +16,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { contractPathsOverlap, isContractPath } from '../src/core/sched/artifact.js';
-import { evaluateBatchConflicts, planExecutionPhases } from '../src/core/sched/batch.js';
 import type { BatchMember } from '../src/core/sched/batch.js';
+import { evaluateBatchConflicts, planExecutionPhases } from '../src/core/sched/batch.js';
 
 /** 构造一个批次成员。 */
 function member(id: string, writes: string[]): BatchMember {
@@ -88,11 +88,7 @@ describe('ADR-157 — 阶段划分：并行度真的上升', () => {
       [member('a', ['src/shared/component.ts']), member('b', ['src/shared/component.ts'])],
       new Map(),
     );
-    assert.equal(
-      plan.phases.length,
-      1,
-      '两片碰同一个普通文件应进同一阶段 —— 拆开就是并行度塌成 1',
-    );
+    assert.equal(plan.phases.length, 1, '两片碰同一个普通文件应进同一阶段 —— 拆开就是并行度塌成 1');
     assert.deepEqual(plan.phases[0].sort(), ['a', 'b']);
     assert.equal(plan.downgrades.length, 0, '不该再记降级');
   });
