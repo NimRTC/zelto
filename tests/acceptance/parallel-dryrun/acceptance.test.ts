@@ -143,9 +143,10 @@ gate:
     );
   });
 
-  it('degrades a hard write-set conflict to serial phases, still no start under dry-run', async () => {
-    await setupFrozenSlice('dry-c', ['src/shared/code.ts']);
-    await setupFrozenSlice('dry-d', ['src/shared/code.ts']);
+  // ADR-157 §3.2：降级（拆成先后两个阶段）只留给**契约层**重叠。
+  it('degrades a contract-layer write-set conflict to serial phases, still no start under dry-run', async () => {
+    await setupFrozenSlice('dry-c', ['src/core/types.ts']);
+    await setupFrozenSlice('dry-d', ['src/core/types.ts']);
 
     const result = zelto('run', '--parallel', 'dry-c', 'dry-d', '--dry-run');
 
@@ -166,5 +167,39 @@ gate:
     // Even degraded, dry-run must not start anything.
     assert.equal(await readState('dry-c'), 'frozen', 'dry-c must stay frozen');
     assert.equal(await readState('dry-d'), 'frozen', 'dry-d must stay frozen');
+  });
+
+  // ADR-157 §3.2：普通代码路径重叠**不再降级** —— 放行并行，合并期实测兜底。
+  // 这是 ADR-157 的全部意义：公共文件不该把并行度打塌（ADR-157 §1.2）。
+  //
+  // ⚠️ 写集选 `src/one/**` 与 `src/two/**` ——
+  // 两片的**亲和前缀不同**（`src/one` vs `src/two`），所以不会落进
+  // ADR-024 的亲和组（同前缀 → 组内串行）。
+  // 亲和分组是**另一个机制**，与 ADR-157 正交 ——
+  // 它按写集前缀归组，不看冲突；这里要测的正是「没有冲突降级、没有亲和归组
+  // 时，两片能进同一阶段并行」。
+  //
+  // ⚠️ 两片的写集**不重叠**（`src/one/**` 与 `src/two/**` 没有公共文件）——
+  // 这是刻意的：本用例测的是「**不降级**」（阶段数是 1，不是 2），
+  // 判据是阶段数，不是冲突本身。真正「重叠但放行」的判定在
+  // `tests/adr-157-admission-narrowing.test.ts` 里守着。
+  it('ADR-157: ordinary code paths are not degraded to serial phases, no start under dry-run', async () => {
+    await setupFrozenSlice('dry-e', ['src/one/code.ts']);
+    await setupFrozenSlice('dry-f', ['src/two/code.ts']);
+
+    const result = zelto('run', '--parallel', 'dry-e', 'dry-f', '--dry-run');
+
+    assert.equal(result.status, 0, `Expected exit 0, got ${result.status}: ${result.stdout}`);
+    assert.ok(
+      /阶段 1\/1|Phase 1\/1/.test(result.stdout),
+      `Expected a single parallel phase, got: ${result.stdout}`,
+    );
+    assert.ok(
+      !/降级为串行/.test(result.stdout),
+      `不该降级 —— 那会把并行度打塌（ADR-157 §1.2）, got: ${result.stdout}`,
+    );
+    // Even so, dry-run must not start anything.
+    assert.equal(await readState('dry-e'), 'frozen', 'dry-e must stay frozen');
+    assert.equal(await readState('dry-f'), 'frozen', 'dry-f must stay frozen');
   });
 });

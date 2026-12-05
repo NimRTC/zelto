@@ -147,11 +147,20 @@ describe('ADR-047 · admit 的写集冲突表排除死切片', () => {
   });
 
   it('真正在跑的切片仍然占着写集（这条不能被放松）', async () => {
-    const live = runningSlice(store, 'live-slice', ['src/other/**']);
+    // 写集用**契约路径**（`types.ts`）—— ADR-157 §3.2 把准入期的硬拦
+    // 收窄到「契约层」，普通代码路径重叠改为合并期 `git merge-tree` 实测兜底。
+    //
+    // 所以这条用例**必须**用契约路径才测得到「活着的切片仍然占着写集」：
+    // 用普通代码路径（`src/other/**`）的话，ADR-157 下本来就该放行 ——
+    // 那不是 ADR-047 的语义变了，是 ADR-157 有意改了「什么算冲突」。
+    //
+    // ADR-047 §2.4 的本意是「**死切片**不占写集」，不是「什么路径算冲突」。
+    // 两者正交：判据是「这个切片还活着吗」，不是「它们碰的路径重不重」。
+    const live = runningSlice(store, 'live-slice', ['src/other/types.ts']);
     await store.write(live);
     await store.transit('live-slice', 'RUN_START');
 
-    const candidate = runningSlice(store, 'blocked-candidate', ['src/other/x.ts']);
+    const candidate = runningSlice(store, 'blocked-candidate', ['src/other/types.ts']);
     await store.write(candidate);
 
     const result = await scheduler.admit('blocked-candidate');
@@ -162,17 +171,45 @@ describe('ADR-047 · admit 的写集冲突表排除死切片', () => {
   it('提问回路的切片仍然占着写集（agent 还活着，答完原地续跑）', async () => {
     // agent_question 不是「跑挂了」：agent 停下来等人数码，答完在原地续跑
     // （ADR-013）。它的会话仍会写文件 —— 排除掉它 = 两个 agent 同时改同一批文件。
-    const asking = runningSlice(store, 'asking-slice', ['src/asking/**']);
+    //
+    // 同样用契约路径（理由见上面那条用例）。
+    const asking = runningSlice(store, 'asking-slice', ['src/asking/types.ts']);
     asking.stall.class = 'agent_question';
     await store.write(asking);
     await store.transit('asking-slice', 'RUN_START');
 
-    const candidate = runningSlice(store, 'asking-candidate', ['src/asking/x.ts']);
+    const candidate = runningSlice(store, 'asking-candidate', ['src/asking/types.ts']);
     await store.write(candidate);
 
     const result = await scheduler.admit('asking-candidate');
     assert.equal(result.decision, 'blocked', '提问回路的切片仍在占着写集');
     assert.ok(result.blockedBy.includes('asking-slice'));
+  });
+
+  it('ADR-157：普通代码路径重叠不再挡准入（改为合并期实测兜底）', async () => {
+    // 这条钉住 ADR-157 §3.2 的收窄：**普通代码路径**的重叠
+    // 不再在准入期硬拦 —— 否则两片碰公共文件（types.ts / index.ts）
+    // 就进不了同一个阶段，整个阶段的并行度塌成 1（ADR-157 §1.2）。
+    //
+    // 收窄之后冲突由**合并期 `git merge-tree` 实测**兜底（ADR-157 §3.1）——
+    // 同一个文件改同一行 → git 报冲突；改不同行 → git 两边都保留。
+    // 两者都实测过（ADR-157 提案阶段的 git 行为实测）。
+    //
+    // 注意：这**不是**放宽 C9。写集预约 + PreToolUse 钩子管的是
+    // 「每片能写哪些文件」—— 那条一条都没动（ADR-157 §6.4）。
+    const live = runningSlice(store, 'code-live-slice', ['src/shared/**']);
+    await store.write(live);
+    await store.transit('code-live-slice', 'RUN_START');
+
+    const candidate = runningSlice(store, 'code-candidate', ['src/shared/x.ts']);
+    await store.write(candidate);
+
+    const result = await scheduler.admit('code-candidate');
+    assert.equal(
+      result.decision,
+      'admitted',
+      `普通代码路径重叠不该挡准入（ADR-157 §3.2）：${result.reason}`,
+    );
   });
 
   it('卡在 running 的停机切片 —— 准入给出「先 resume」的出路，而不是干巴巴的状态名', async () => {

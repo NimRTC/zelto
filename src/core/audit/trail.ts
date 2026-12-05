@@ -114,7 +114,9 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'merge.phase_complete': (e) =>
     `Merge phase ${String(e.payload?.phase ?? '?')} complete: ${String(Array.isArray(e.payload?.slices) ? (e.payload.slices as string[]).join(', ') : '?')}`,
   'merge.conflict': (e) =>
-    `Merge conflict: ${String(Array.isArray(e.payload?.files) ? (e.payload.files as string[]).join(', ') : '?')}`,
+    `Merge conflict${
+      e.payload?.detectedBy === 'merge-tree' ? ' (detected by merge-tree preview)' : ''
+    }: ${String(Array.isArray(e.payload?.files) ? (e.payload.files as string[]).join(', ') : '?')}`,
   'sched.admitted': () => 'Scheduled: admitted',
   'sched.blocked': (e) =>
     `Scheduled: blocked by ${String(Array.isArray(e.payload?.blockedBy) ? (e.payload.blockedBy as string[]).join(', ') : '?')}`,

@@ -61,7 +61,10 @@ describe('MergePlanner', () => {
     assert.equal(plan.phases[0].strategy, 'merge_commit');
   });
 
-  it('detects write-set overlap → manual strategy', () => {
+  // ADR-157 §3.3：合并计划不再按路径重叠判 `manual` ——
+  // 真冲突在**合并期**由 `git merge-tree` 实测判定。
+  // 判 `manual` 只留给**契约层**（类型定义 / API 契约）重叠。
+  it('普通代码路径重叠不再判 manual（放行，合并期实测兜底）', () => {
     const graph = new DependencyGraph();
     graph.addNode('slice-a', []);
     graph.addNode('slice-b', []);
@@ -72,9 +75,49 @@ describe('MergePlanner', () => {
 
     const planner = new MergePlanner();
     const plan = planner.planFromDependencyGraph(sorted, slices);
-    assert.equal(plan.strategy, 'manual');
+    assert.equal(
+      plan.strategy,
+      'merge_commit',
+      '普通代码路径重叠应放行 —— 判 manual 就是「用无信息的近似提前拦掉」',
+    );
+    assert.deepEqual(plan.estimatedConflicts, [], '不应再预估冲突');
+  });
+
+  // ADR-157 §3.3：合并计划不再按路径重叠判 `manual` ——
+  // 真冲突在**合并期**由 `git merge-tree` 实测判定。
+  it('ADR-157: 普通代码路径重叠不再判 manual（放行，合并期实测兜底）', () => {
+    const graph = new DependencyGraph();
+    graph.addNode('slice-a', []);
+    graph.addNode('slice-b', []);
+    const sorted = graph.topologicalSort();
+    const slices = new Map<string, SliceData>();
+    slices.set('slice-a', makeSlice('slice-a', ['src/shared/thing.ts']));
+    slices.set('slice-b', makeSlice('slice-b', ['src/shared/thing.ts']));
+
+    const planner = new MergePlanner();
+    const plan = planner.planFromDependencyGraph(sorted, slices);
+    assert.equal(
+      plan.strategy,
+      'merge_commit',
+      '普通代码路径重叠应放行 —— 判 manual 就是「用无信息的近似提前拦掉」',
+    );
+    assert.deepEqual(plan.estimatedConflicts, [], '不应再预估冲突');
+  });
+
+  it('ADR-157: 契约层重叠仍判 manual（类型定义 / API 契约）', () => {
+    const graph = new DependencyGraph();
+    graph.addNode('slice-a', []);
+    graph.addNode('slice-b', []);
+    const sorted = graph.topologicalSort();
+    const slices = new Map<string, SliceData>();
+    slices.set('slice-a', makeSlice('slice-a', ['src/core/types.ts']));
+    slices.set('slice-b', makeSlice('slice-b', ['src/core/types.ts']));
+
+    const planner = new MergePlanner();
+    const plan = planner.planFromDependencyGraph(sorted, slices);
+    assert.equal(plan.strategy, 'manual', '契约层重叠仍必须硬拦');
     assert.equal(plan.estimatedConflicts.length, 1);
-    assert.ok(plan.estimatedConflicts[0].includes('src/shared.ts'));
+    assert.ok(plan.estimatedConflicts[0].includes('src/core/types.ts'));
   });
 
   it('generates multiple phases for dependency chain', () => {
@@ -105,13 +148,14 @@ describe('MergePlanner', () => {
     const sorted = graph.topologicalSort();
     const slices = new Map<string, SliceData>();
     slices.set('slice-a', makeSlice('slice-a', ['src/core.ts']));
-    slices.set('slice-b', makeSlice('slice-b', ['src/shared.ts']));
-    slices.set('slice-c', makeSlice('slice-c', ['src/shared.ts']));
+    // 契约层路径 → 仍判 manual（ADR-157 §3.3）
+    slices.set('slice-b', makeSlice('slice-b', ['src/core/types.ts']));
+    slices.set('slice-c', makeSlice('slice-c', ['src/core/types.ts']));
 
     const planner = new MergePlanner();
     const plan = planner.planFromDependencyGraph(sorted, slices);
     // Phase 0: slice-a (sequential_ff)
-    // Phase 1: slice-b, slice-c (manual — overlap on src/shared.ts)
+    // Phase 1: slice-b, slice-c (manual — 契约层重叠)
     assert.equal(plan.phases.length, 2);
     assert.equal(plan.phases[0].strategy, 'sequential_ff');
     assert.equal(plan.phases[1].strategy, 'manual');

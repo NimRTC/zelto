@@ -128,9 +128,11 @@ gate:
     );
   });
 
-  it('detects write-set conflict', async () => {
-    await setupSlice('test-conflict-a', 'Conflict A', ['src/shared/**'], 'running');
-    await setupSlice('test-conflict-b', 'Conflict B', ['src/shared/component.ts'], 'frozen');
+  // ADR-157 §3.2：准入期硬拦收窄到**契约层**（类型定义 / API 契约）。
+  // 普通代码路径重叠不再挡准入 —— 合并期 `git merge-tree` 实测兜底。
+  it('detects contract-layer write-set conflict', async () => {
+    await setupSlice('test-conflict-a', 'Conflict A', ['src/core/**'], 'running');
+    await setupSlice('test-conflict-b', 'Conflict B', ['src/core/types.ts'], 'frozen');
 
     const result = zeltoRaw('admit', 'test-conflict-b');
     assert.equal(result.status, 1, `Expected exit 1, got ${result.status}: ${result.stdout}`);
@@ -139,6 +141,22 @@ gate:
         result.stdout.includes('conflict') ||
         result.stdout.includes('blocked'),
       `Expected conflict in output, got: ${result.stdout} ${result.stderr}`,
+    );
+  });
+
+  it('ADR-157: 普通代码路径重叠不再挡准入（放行，合并期实测兜底）', async () => {
+    await setupSlice('test-code-a', 'Code A', ['src/shared/**'], 'running');
+    await setupSlice('test-code-b', 'Code B', ['src/shared/component.ts'], 'frozen');
+
+    const result = zelto('admit', 'test-code-b');
+    assert.equal(
+      result.status,
+      0,
+      `普通代码路径重叠应放行 —— 拦住它就是让公共文件把并行度打塌。got ${result.status}: ${result.stdout} ${result.stderr}`,
+    );
+    assert.ok(
+      result.stdout.includes('Admitted') || result.stdout.includes('admitted'),
+      `Expected 'Admitted' in output, got: ${result.stdout}`,
     );
   });
 

@@ -223,7 +223,12 @@ class MergePlanner {
 **策略选择规则**：
 1. 无依赖且写集不重叠 → `merge_commit`（并行合并）
 2. 有依赖关系（phase 不同）→ `sequential_ff`（按 phase 串行 ff）
-3. 写集重叠（`artifact.ts` 检测到冲突）→ `manual`（人工介入）
+3. **写集重叠 → 不再直接判 `manual`** ——
+   真冲突在**合并期**由 `git merge-tree` 实测判定（ADR-157 §3.1）。
+   合并计划只对**契约层**（类型定义 / API 契约）重叠判 `manual`（ADR-157 §3.3）：
+   契约被两边同时改，合出来一定自相矛盾，git 也救不了；
+   普通代码路径重叠**放行**（并行度要紧 —— 公共文件在中大型项目里几乎必然存在，
+   一律硬拦会让整个阶段的并行度塌成 1）。
 4. 单个切片 → `sequential_ff`
 
 ### 3.5 事件流新增类型
@@ -237,7 +242,7 @@ class MergePlanner {
 | `artifact.conflict_detected` | 工件冲突检测 | `conflicts[]` |
 | `merge.planned` | 生成合并计划 | `plan` |
 | `merge.phase_complete` | 合并阶段完成 | `phase`, `slices`, `conflicts` |
-| `merge.conflict` | 合并冲突 | `files`, `resolution` |
+| `merge.conflict` | 合并冲突 | `files`, `resolution`, `detectedBy`, `mergedSoFar` |
 | `merge.completed` | 合并全部完成 | `slices`, `strategy` |
 
 ### 3.6 数据流

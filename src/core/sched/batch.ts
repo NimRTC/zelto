@@ -10,9 +10,9 @@
 // 见 docs/adr-012-parallel-coordination.md §3.2 / §3.3
 
 import { judgeTrace, severityOf } from '../trace/index.js';
-import { detectArtifactConflicts } from './artifact.js';
+import { contractPathsOverlap, detectArtifactConflicts } from './artifact.js';
 import { DependencyGraph } from './depgraph.js';
-import { writeSetsConflict } from './paths.js';
+import { writeSetsConflictGraded } from './paths.js';
 
 /** 问题严重程度 */
 export type BatchSeverity = 'error' | 'warning';
@@ -496,9 +496,18 @@ export function planExecutionPhases(
       for (let g = 0; g < groups.length; g++) {
         const conflicting = groups[g].filter((otherId) => {
           const other = byId.get(otherId);
-          // ADR-107：只有**代码**路径重叠才降级为串行；
-          // 共享「只追加文档」不算 —— 那不撞车（§3.3）。
-          return other ? writeSetsConflict(writes, other.writes).hard.length > 0 : false;
+          // ADR-107 + ADR-157 §3.2：
+          // 只有**契约层**的写集重叠才降级为串行 ——
+          //   · ADR-107：只追加文档不算硬冲突；
+          //   · ADR-157：普通代码路径也不算（合并期 `merge-tree` 实测兜底）。
+          //
+          // 收窄的理由（ADR-157 §1.2）：公共文件（types.ts / index.ts）
+          // 在中大型项目里几乎必然存在，一律硬拦会让**整个阶段的并行度塌成 1**，
+          // 越是值得并行的项目越是被它卡住。
+          return other
+            ? writeSetsConflictGraded(writes, other.writes, contractPathsOverlap).blocking.length >
+                0
+            : false;
         });
 
         if (conflicting.length === 0) {
@@ -547,31 +556,48 @@ export function evaluateBatchConflicts(members: BatchMember[], phases: string[][
 
     // 写集重叠
     //
-    // ADR-107：硬重叠（代码路径）= error；软重叠（只追加文档）= info，
-    // 只提示不拦 —— 共享一个 CHANGELOG.md 不该把两片拆成先后两个阶段。
+    // ADR-107 + ADR-157 §3.2：
+    //   · ADR-107：软重叠（只追加文档）= warning，只提示不拦；
+    //   · ADR-157：**契约层**重叠 = error（必须拆开）；
+    //     普通代码路径重叠 → **放行**（合并期 `merge-tree` 实测兜底）。
+    //
+    // 为什么不再把普通代码重叠判成 error：
+    // 那样两片碰同一个公共文件（types.ts / index.ts）就进不了同一阶段，
+    // 整个阶段的并行度塌成 1（ADR-157 §1.2）。
     for (let i = 0; i < phaseSlices.length; i++) {
       for (let j = i + 1; j < phaseSlices.length; j++) {
         const a = byId.get(phaseSlices[i]);
         const b = byId.get(phaseSlices[j]);
         if (!a || !b) continue;
-        const { hard, soft } = writeSetsConflict(a.writes, b.writes);
-        if (hard.length > 0) {
+        const graded = writeSetsConflictGraded(a.writes, b.writes, contractPathsOverlap);
+        if (graded.blocking.length > 0) {
           issues.push({
             sliceId: null,
             severity: 'error',
             code: 'write_set_overlap',
             message:
-              `Phase ${p}: "${a.id}" 与 "${b.id}" 写集重叠，不能并行开工` +
+              `Phase ${p}: "${a.id}" 与 "${b.id}" 写集重叠（契约层），不能并行开工` +
               `（A: ${a.writes.join(', ')} / B: ${b.writes.join(', ')}）`,
           });
-        } else if (soft.length > 0) {
+        } else if (graded.soft.length > 0) {
           issues.push({
             sliceId: null,
             severity: 'warning',
             code: 'shared_doc_overlap',
             message:
               `Phase ${p}: "${a.id}" 与 "${b.id}" 共享只追加文档 ` +
-              `（${soft.join(', ')}）—— 不拦，但合并时要人工确认这两处都还在`,
+              `（${graded.soft.join(', ')}）—— 不拦，但合并时要人工确认这两处都还在`,
+          });
+        } else if (graded.deferred.length > 0) {
+          // 放行但**报出来** —— 人看得见「这两片碰了同一批文件，
+          // 合并期会实测判定」，而不是完全无声。
+          issues.push({
+            sliceId: null,
+            severity: 'warning',
+            code: 'deferred_write_overlap',
+            message:
+              `Phase ${p}: "${a.id}" 与 "${b.id}" 写集重叠（${graded.deferred.join(', ')}）` +
+              `—— 允许并行，合并时由 git 实测判定是否冲突`,
           });
         }
       }

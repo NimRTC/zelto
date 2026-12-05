@@ -9,6 +9,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { EventStream } from '../../core/events/stream.js';
+import { type MergeTreePreview, mergeTreePreview } from '../../core/git/facts.js';
 import { isUntouchedAcceptanceSkeleton } from '../../core/project/managed-acceptance.js';
 import { isZeltoManagedSpecPath, isZeltoStatePath } from '../../core/project/managed-paths.js';
 import { clearUntrackedManagedSpecs } from '../../core/project/untracked-specs.js';
@@ -304,6 +305,30 @@ function pathExistsInRef(path: string, ref: string, repoRoot: string): boolean {
   const res = git(['ls-tree', '-r', '--name-only', ref, '--', path], repoRoot);
   if (!res.ok) return false;
   return res.stdout.split('\n').some((l) => l.trim().length > 0);
+}
+
+/**
+ * 合并前真冲突预演（ADR-157 §3.1）。
+ *
+ * 问 git「这条切片分支合到目标 ref 上会不会撞」——
+ * 用 `git merge-tree --write-tree --name-only` 做**只读**三方合并，
+ * 不碰工作区、索引与 ref。
+ *
+ * 返回 null 表示**判不了**（git 版本不够 / 拿不到 tip），
+ * 调用方据此走真实合并，让真实合并的失败来暴露冲突 ——
+ * **判不了 ≠ 判为安全**（ADR-157 §6.1 的 fail closed 纪律）。
+ */
+function previewMergeConflict(
+  branch: string,
+  repoRoot: string,
+  targetRef: string,
+): MergeTreePreview | null {
+  const targetTip = refCommit(repoRoot, targetRef);
+  const sliceTip = refCommit(repoRoot, branch);
+  if (!targetTip || !sliceTip) return null;
+
+  const preview = mergeTreePreview(targetTip, sliceTip, repoRoot);
+  return preview.determinable ? preview : null;
 }
 
 /**
@@ -893,6 +918,9 @@ async function executePhase(
           resolution: 'failed',
           message: `分支 "${info.branch}" 不存在`,
           target: targetLabel,
+          // ADR-157 §7：不是冲突，是「找不到分支」—— 显式区分
+          detectedBy: 'merge',
+          mergedSoFar: [...merged],
         });
         continue;
       }
@@ -925,6 +953,54 @@ async function executePhase(
       ? ['merge', '--no-ff', info.branch, '-m', `Merge slice ${id}\n\nRefs-Slice: ${id}`]
       : ['merge', '--ff-only', info.branch];
 
+    // ── ADR-157 §3.1：合并前先做真冲突预演 ──────────────────────────
+    //
+    // 为什么在**合并前**而不是合并后：
+    // 预演用 `git merge-tree --write-tree` 做一次只读三方合并，
+    // 不碰工作区、索引与 ref。冲突能在**动手之前**被看见，
+    // 目标分支保持合并前的可构建状态（决策八）。
+    //
+    // 为什么这不替代 C9：写集预约管的是「每片能写哪些文件」，
+    // 预演管的是「两片能不能合到一起」—— 两个独立的边界（§6.4）。
+    //
+    // 判不了（git 版本不够 / 无共同祖先）→ **不预演**，走真实合并，
+    // 由真实合并的失败来暴露冲突（fail closed：判不了 ≠ 判为安全）。
+    const preview = previewMergeConflict(info.branch, targetDir, targetRef);
+
+    if (preview?.determinable && !preview.clean) {
+      const message =
+        `合并预演发现冲突（${preview.conflictFiles.length} 个文件）：` +
+        (preview.conflictFiles.length > 0
+          ? preview.conflictFiles.slice(0, 5).join(', ')
+          : '（未列出文件名）');
+      await options.events.append(id, 'merge.conflict', 'zelto', {
+        phase: phase.phase,
+        sliceId: id,
+        files: preview.conflictFiles,
+        resolution: 'conflict',
+        message,
+        target: targetLabel,
+        // ADR-157 §7：新增字段（事件类型不变）
+        detectedBy: 'merge-tree',
+        // 决策八：记清「已合入了哪些片」—— 否则事后看到「一半合一半没合」
+        // 不知道分界在哪
+        mergedSoFar: [...merged],
+      });
+      conflicts.push({ sliceId: id, files: preview.conflictFiles, message });
+      log(`  ❌ ${id}: 合并预演发现冲突，已跳过该片（目标分支未改动）。`);
+      log(`     ${message}`);
+      if (preview.conflictFiles.length > 0) {
+        log('     冲突文件：');
+        for (const f of preview.conflictFiles.slice(0, 10)) log(`       - ${f}`);
+        if (preview.conflictFiles.length > 10) {
+          log(`       …（共 ${preview.conflictFiles.length} 个）`);
+        }
+      }
+      log(`     产物仍留在 worktree，可手工解决后重跑。`);
+      // 决策八：**继续下片** —— 冲突是这一片的问题，不是整批的问题。
+      continue;
+    }
+
     const res = git(args, targetDir);
     if (!res.ok) {
       const files = conflictedFiles(targetDir);
@@ -939,6 +1015,10 @@ async function executePhase(
         resolution: files.length > 0 ? 'conflict' : 'failed',
         message,
         target: targetLabel,
+        // ADR-157 §7：冲突是在**真实合并**里发现的（不是预演）
+        detectedBy: 'merge',
+        // 决策八：记清「已合入了哪些片」
+        mergedSoFar: [...merged],
       });
       conflicts.push({ sliceId: id, files, message });
       log(`  ❌ ${id}: 合并失败，目标分支已恢复原状。`);
@@ -962,11 +1042,16 @@ async function executePhase(
           log(
             `          cp "${blocked[0]}" /tmp/ && git -C "${targetDir}" clean -f -- ${blocked[0]}`,
           );
-          return;
+          // ADR-157 决策八：这是**工作区脏**类阻塞（不是冲突），
+          // 目标分支状态与合并无关 —— 继续下片是对的。
+          continue;
         }
       }
       log(`     手动解决：git merge ${info.branch}`);
-      return;
+      // ADR-157 决策八：冲突是**这一片**的问题，同 phase 其它片与它无关 ——
+      // 继续下片，不因一片冲突拖死整批。
+      // 已合入的片**不回滚**（`git merge --abort` 只回滚那一次失败的合并）。
+      continue;
     }
 
     merged.push(id);

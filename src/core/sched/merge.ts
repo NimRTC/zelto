@@ -6,6 +6,7 @@
 // See docs/adr-012-parallel-coordination.md §3.4
 
 import type { SliceData } from '../slice/store.js';
+import { contractPathsOverlap } from './artifact.js';
 import type { DepGraphNode } from './depgraph.js';
 import { pathsOverlap } from './paths.js';
 
@@ -94,8 +95,10 @@ export class MergePlanner {
     const allSamePhase = phases.length <= 1;
 
     if (allSamePhase) {
-      // Check for write-set overlap
-      const overlaps = this.findWriteSetOverlaps(allSliceIds, slices);
+      // ADR-157 §3.3：不再因为「有路径重叠」就判 `manual` ——
+      // 真冲突在**合并期**由 `git merge-tree` 实测判定（ADR-157 §3.1）。
+      // 这里的 `manual` 只留给**契约层**重叠（类型定义 / API 契约）。
+      const overlaps = this.findBlockingOverlaps(allSliceIds, slices);
       if (overlaps.length > 0) {
         return {
           slices: allSliceIds,
@@ -117,8 +120,8 @@ export class MergePlanner {
 
     // Multiple phases — sequential per phase
     const mergePhases: MergePhase[] = phases.map((sliceIds, i) => {
-      // Check for write-set overlap within this phase
-      const overlaps = this.findWriteSetOverlaps(sliceIds, slices);
+      // ADR-157 §3.3：同上 —— 只有契约层重叠才判 `manual`。
+      const overlaps = this.findBlockingOverlaps(sliceIds, slices);
       const strategy: MergeStrategy =
         overlaps.length > 0 ? 'manual' : sliceIds.length === 1 ? 'sequential_ff' : 'merge_commit';
       return { phase: i, slices: sliceIds, strategy };
@@ -127,7 +130,7 @@ export class MergePlanner {
     // Collect all estimated conflicts
     const estimatedConflicts: string[] = [];
     for (const mp of mergePhases) {
-      estimatedConflicts.push(...this.findWriteSetOverlaps(mp.slices, slices));
+      estimatedConflicts.push(...this.findBlockingOverlaps(mp.slices, slices));
     }
 
     return {
@@ -179,6 +182,41 @@ export class MergePlanner {
     }
 
     return overlaps.sort();
+  }
+
+  /**
+   * 找出**契约层**的写集重叠（ADR-157 §3.3）。
+   *
+   * 与 {@link findWriteSetOverlaps} 的区别：那个是「任何路径重叠」，
+   * 这个只报「类型定义 / API 契约」这类**合出来一定坏**的重叠。
+   *
+   * 判据是**成对**的：两条路径的交集里可能有契约文件才算
+   * （`src/core/` × `src/core/types.ts` 算；`src/core/` × `src/core/x.ts` 不算）。
+   *
+   * 为什么合并计划不再按路径重叠判 `manual`：
+   * 真冲突在合并期由 `git merge-tree` 实测判定（ADR-157 §3.1），
+   * 按路径猜只是「用无信息的近似提前拦掉」—— 猜不准还伤并行度。
+   */
+  private findBlockingOverlaps(sliceIds: string[], slices: Map<string, SliceData>): string[] {
+    const overlapping = this.findWriteSetOverlaps(sliceIds, slices);
+    if (overlapping.length === 0) return [];
+
+    // 契约层重叠：两片之间存在「交集里可能有契约文件」的那一对路径
+    const blocking: string[] = [];
+    for (let i = 0; i < sliceIds.length; i++) {
+      for (let j = i + 1; j < sliceIds.length; j++) {
+        const a = slices.get(sliceIds[i]);
+        const b = slices.get(sliceIds[j]);
+        if (!a || !b) continue;
+        for (const wa of a.writes) {
+          for (const wb of b.writes) {
+            if (!contractPathsOverlap(wa, wb)) continue;
+            if (!blocking.includes(wa)) blocking.push(wa);
+          }
+        }
+      }
+    }
+    return blocking.sort();
   }
 
   /**
