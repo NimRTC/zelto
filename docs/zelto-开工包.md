@@ -296,7 +296,7 @@ zelto/
 pnpm build          # 编译
 pnpm dev            # 监听模式编译
 pnpm test           # 编译 + 全量测试
-pnpm test:quick     # 跳过编译跑全量测试
+pnpm test:quick     # 编译单测产物 + 跑跨平台快测子集（Windows CI 跑的那个）
 pnpm test:unit      # 编译 + 纯单元测试（最快反馈，~1.8s）
 pnpm test:acceptance # 仅验收测试
 pnpm test:watch     # 监听模式测试
@@ -523,7 +523,7 @@ zelto 可拉起 agent 执行切片，约束包（ConstraintBundle）包含：
 pnpm build
 pnpm test
 
-# 或者跳过编译直接跑
+# 或者直接跑跨平台快测（它自己会编译单测产物）
 pnpm test:quick
 ```
 

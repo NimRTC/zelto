@@ -251,7 +251,7 @@ zelto/
 ```bash
 pnpm dev              # watch-mode compile
 pnpm test             # build + run all tests (including acceptance)
-pnpm test:quick       # run tests without rebuilding
+pnpm test:quick       # compile unit tests, then run the fast cross-platform subset
 pnpm test:watch       # watch-mode tests
 pnpm lint             # biome check on src/
 pnpm format           # biome format src/

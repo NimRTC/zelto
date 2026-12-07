@@ -129,6 +129,59 @@ function assertSlowListsMatch() {
   }
 }
 
+/**
+ * **挂住名单**也必须被排除 —— 而且必须**显式**排除，不能靠「碰巧也在慢名单里」。
+ *
+ * `filter-tests.mjs` 有两份名单，作用不同：
+ *   - `SLOW_PATTERNS`    —— 跑得慢（排除它们是为了快）
+ *   - `HANGING_PATTERNS` —— **跑不完**（排除它们是为了不吊死）
+ *
+ * 「慢」和「挂住」是**两件事**：一个慢测试跑 3 分钟，一个挂住测试永不退出。
+ * 今天 `claude-agent-sdk-adapter` 恰好**同时**在两份名单里，
+ * 所以本脚本只过滤慢名单也照样能排除它 —— 但那是**巧合**，不是保证。
+ *
+ * 哪天有人为了「让 CI 多跑一点」把 `claude-agent-sdk-adapter`
+ * 从慢名单里去掉，挂住测试就会**直接进** Windows 快测集 ——
+ * 而 `node --test` 会**一直等它**，直到 GitHub 把整个 job 砍掉。
+ *
+ * 所以这里把挂住名单也抠出来，**逐项断言它已被慢名单覆盖**。
+ * 覆盖不了就红 —— 宁可现在红，也好过 CI 上吊死两小时。
+ */
+function assertHangingListCovered() {
+  const src = join(root, 'scripts', 'filter-tests.mjs');
+  let text;
+  try {
+    text = readFileSync(src, 'utf-8');
+  } catch {
+    console.error('[zelto] 读不到 scripts/filter-tests.mjs —— 无法核对挂住名单（保守起见不跑）。');
+    process.exit(1);
+  }
+  const m = text.match(/const HANGING_PATTERNS = \[([\s\S]*?)\];/);
+  if (!m) {
+    console.error(
+      '[zelto] scripts/filter-tests.mjs 里找不到 HANGING_PATTERNS —— 挂住名单解析不了（不跑）。',
+    );
+    process.exit(1);
+  }
+  const hanging = m[1]
+    .split(',')
+    .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean);
+
+  const uncovered = hanging.filter((p) => !SLOW_PATTERNS.includes(p));
+  if (uncovered.length > 0) {
+    console.error(
+      '[zelto] 挂住名单里有条目没被慢名单覆盖：' +
+        uncovered.join(', ') +
+        ' —— 这些测试会跑不完，会让 Windows CI 整个吊死。',
+    );
+    console.error(
+      '  修法：把它们加进本文件的 SLOW_PATTERNS（或从 filter-tests.mjs 的慢名单里去掉对应项）。',
+    );
+    process.exit(1);
+  }
+}
+
 /** 递归收集 `*.test.js`。 */
 function collectTestFiles(dir) {
   const results = [];
@@ -157,6 +210,7 @@ function collectTestFiles(dir) {
 try {
   withBuildLock(root, () => {
     assertSlowListsMatch();
+    assertHangingListCovered();
 
     // 1. 编译单元测试产物（**这一步原来根本不存在**）
     const tscBin = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -194,6 +248,22 @@ try {
     //
     // 不传 `--test-force-exit`（见 `filter-tests.mjs` 文件头，ZD-063）。
     //
+    // ── 为什么显式钉 `--test-reporter=tap` ──────────────────────────────
+    //
+    // Node 22 的**默认** reporter 不是 TAP —— 它写的是 `ℹ tests 4010`
+    //（U+2139 前缀），而经典 TAP 写的是 `# tests 4010`。
+    // 实测（本机 Node 22）：
+    //   默认          → `ℹ tests 4`
+    //   --test-reporter=tap → `# tests 4`
+    //
+    // 不钉的话，CI 里那两处 `grep`（`not ok` 找失败用例、`tests [1-9]` 找摘要）
+    // 就得同时认**两种**格式 —— 而其中一种是「默认 reporter 恰好长这样」，
+    // 不是「TAP 规范规定的」。换 Node 版本、或者 Node 改了默认 reporter，
+    // 这两处 grep 会**静默失效**：找不到失败用例 ⇒ 日志里一条都没有。
+    //
+    // 钉死之后，输出格式是**我们自己选的**，不再依赖 Node 的默认值 ——
+    // 判据由我们定，不由版本定。
+    //
     // 输出同时落一份 TAP 文件 —— CI 要**断言真的跑了测试**
     // （见 `.github/workflows/ci.yml` 的 Windows job）。
     // 为什么不在 CI 里靠肉眼看日志：没人会看，而判据必须是**可执行的**。
@@ -201,10 +271,14 @@ try {
     const out = openSync(tapFile, 'w');
     let result;
     try {
-      result = spawnSync(process.execPath, ['--test', '--test-timeout=600000', ...selected], {
-        stdio: ['inherit', out, 'inherit'],
-        cwd: root,
-      });
+      result = spawnSync(
+        process.execPath,
+        ['--test', '--test-reporter=tap', '--test-timeout=600000', ...selected],
+        {
+          stdio: ['inherit', out, 'inherit'],
+          cwd: root,
+        },
+      );
     } finally {
       closeSync(out);
     }
@@ -226,14 +300,39 @@ try {
     //   - `# tests 4010`   —— 经典 TAP 注释式（部分版本 / 某些 reporter）
     //   - `ℹ tests 4010`   —— Node 22 默认 reporter 用的（U+2139 INFORMATION SOURCE）
     //
-    // 实测（2026-12-03，本机 Node 22）：写出来的是 `ℹ tests 4010`。
     // 只认 `#` 的话，判据在某个 Node 版本上**静默失效** ——
     // 而失效的方向是「读到 null → 判 0 → 报红」，会让人以为测试坏了。
     //
     // 更好的做法是**不认前缀**：只找 `tests <数字>` 这个形状。
     // 前缀只是给人看的，数字才是判据。
+    //
+    // ── 但「不认前缀」不等于「不认位置」 ─────────────────────────────────
+    //
+    // 原判据 `/(?:^|\n)[^\S\n]*\S*[^\S\n]*tests[^\S\n]+(\d+)/` 的问题是
+    // **它会匹配到缩进层级的嵌套行** —— TAP 里子测试的摘要行是**缩进**的：
+    //
+    //     # Subtest: something
+    //       # tests 0
+    //     # tests 4010
+    //
+    // 上面那个正则匹配到的是**第一个** `tests` 行（嵌套那个），
+    // 于是拿到的数字是 0（子测试自己的计数），而不是 4010。
+    // 后果：真跑了几千个用例，却被判成「一个都没执行」⇒ **假红**。
+    //
+    // 反过来更糟：嵌套行里若写着 `tests 12`，就会被当成总数 ——
+    // 「断言真的跑了测试」这道防线就变成了**随机数**。
+    //
+    // 修法：**只认顶层（行首无任何空白）的摘要行**。
+    // 摘要行在 TAP 里一定顶格，子测试的行一定带缩进 —— **位置本身就是判据**。
+    //
+    // 注意：这里必须**不许**摘要行前面有任何空白。
+    // 之前那版写成 `[^\S\n]*[#ℹ]...`（前缀前允许缩进）——
+    // 那等于把嵌套行又放了回来：实测 `    # tests 12` 照样命中，
+    // 拿到的是子测试自己的计数 12，而不是总数 4010。
+    // 「不许缩进」就是「只认顶层」的全部含义。
     const summary = readFileSync(tapFile, 'utf-8');
-    const m = summary.match(/(?:^|\n)[^\S\n]*\S*[^\S\n]*tests[^\S\n]+(\d+)/);
+    // 顶层 = 行首**零**空白。`#` / `ℹ` 只是给人看的前缀，不参与判据。
+    const m = summary.match(/^(?:[#ℹ][^\S\n]*)?tests[^\S\n]+(\d+)/m);
     const testCount = m ? Number(m[1]) : 0;
     if (testCount === 0) {
       throw new Error(

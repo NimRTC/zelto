@@ -602,7 +602,7 @@ zelto/
 pnpm build          # 编译（tsc, ~2.4s）
 pnpm dev            # 监听模式
 pnpm test           # 编译 + 全量测试（96 文件, 976 tests）
-pnpm test:quick     # 跳过编译直接跑全量测试
+pnpm test:quick     # 编译单测产物 + 跑跨平台快测子集（Windows CI 跑的那个）
 pnpm test:unit      # 编译 + 仅运行纯单元测试
 pnpm test:acceptance # 仅运行验收测试
 pnpm test:watch     # 监听模式跑测试
