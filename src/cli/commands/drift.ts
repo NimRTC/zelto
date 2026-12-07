@@ -1,4 +1,4 @@
-/**
+﻿/**
  * drift.ts — `zelto drift` command
  *
  * Checks a slice for drift: spec hash changes, write-set file changes,
@@ -49,7 +49,7 @@ register('drift', async (args) => {
           message: `Spec file not found: ${slice.spec.path}`,
         });
       } else if (currentHash !== slice.spec.frozenHash) {
-        // ADR-162 决策 1/2：**归因**。
+        // ADR-161 决策 8：**归因**。
         //
         // 「规格被改过」这句话本身没说改动能不能追溯 ——
         // 人拿到它只会去查「谁改了规格」，于是归因必须回答那件事。

@@ -1,4 +1,4 @@
-// Core slice lifecycle commands: slices, create, check, clarify, abandon, freeze, run, admit
+﻿// Core slice lifecycle commands: slices, create, check, clarify, abandon, freeze, run, admit
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -729,6 +729,52 @@ async function pruneSlices(): Promise<number> {
   return 0;
 }
 
+// ─── 占位规格 ────────────────────────────────────────────────────────────────
+
+/**
+ * 规格文件不在时写一份**占位规格**。
+ *
+ * ── 为什么要有这个 ────────────────────────────────────────────────────
+ *
+ * 切片从「起草」到「冻结」之间，规格文件可能还没写。
+ * 而**冻结必须钉住一份真的规格**（ADR-161 决策 7：
+ * 钉不住就拒绝，不写假哈希）——
+ * 于是「规格还没写」这条路径不能靠**假哈希**兜底，只能靠**占位规格**。
+ *
+ * ── 为什么占位规格**不写默认验收标准** ──────────────────────────────────
+ *
+ * 一条默认验收标准会物化成本片的需求追溯，
+ * 于是「追溯合格」变成 zelto 自己替人批准的需求 ——
+ * 追溯链看着完整，实际是空的。
+ * **假引用比缺失更有毒**（ADR-032 §3.3）。
+ *
+ * 所以这里只写骨架，**验收标准留空**，
+ * 然后由冻结准入（追溯闸门）拦住人：先把验收标准写下来。
+ *
+ * ── 为什么抽成函数（ADR-161）────────────────────────────────────────────
+ *
+ * `zelto freeze` 与 `zelto clarify --auto` **都要**走这条路。
+ * 原来只有 `freeze` 有，`clarify --auto` 直接去哈希一个不存在的文件 ——
+ * 于是在「钉不住就拒绝」上线后，那条路径**必然失败**，
+ * 而且失败得莫名其妙（用户看到的只是「规格文件读不到」，
+ * 不知道该先写规格还是该改代码）。
+ *
+ * 两处各写一份 = 同一个事实两份副本 = ADR-116 说的那个病。
+ */
+function ensurePlaceholderSpec(specPath: string, title: string): void {
+  if (existsSync(specPath)) return;
+
+  const specDir = specPath.substring(0, specPath.lastIndexOf('/'));
+  if (!existsSync(specDir)) {
+    mkdirSync(specDir, { recursive: true });
+  }
+  writeFileSync(
+    specPath,
+    `# ${title}\n\n## Summary\n\n${title}\n\n## Scope\n\n## Acceptance Criteria\n\n## Risks\n`,
+    'utf-8',
+  );
+}
+
 // ─── create ──────────────────────────────────────────────────────────────────
 
 register('create', async (args) => {
@@ -1177,7 +1223,7 @@ register('check', async (args) => {
     if (slice.spec.frozenHash) {
       const currentHash = hashSpecFile(slice.spec.path);
       if (currentHash && currentHash !== slice.spec.frozenHash) {
-        // ADR-162 决策 2：措辞不许断言未经证实的原因（见 `core/lifecycle/gate.ts`）。
+        // ADR-161 决策 8：措辞不许断言未经证实的原因（见 `core/lifecycle/gate.ts`）。
         const evidence = attributeSpecDrift(
           slice.spec.path,
           slice.spec.frozenAt ?? null,
@@ -1387,8 +1433,13 @@ register('clarify', async (args) => {
       });
       const afterConverge = await store.read(id);
 
+      // ADR-161 决策 7：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+      //
+      // 「规格还没写」这条路径靠**占位规格**兜底，不靠假哈希 ——
+      // 与 `zelto freeze` 走同一份实现（`ensurePlaceholderSpec`）。
+      ensurePlaceholderSpec(afterConverge.spec.path, afterConverge.title);
+
       const specHash = hashSpecFile(afterConverge.spec.path);
-      // ADR-162 决策 4：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
       if (!specHash) {
         console.error(`❌ 规格文件读不到，拒绝冻结：${afterConverge.spec.path}`);
         return 1;
@@ -1458,8 +1509,13 @@ register('clarify', async (args) => {
     await store.transit(id, 'CLARIFY_CONVERGED');
     const afterConverge = await store.read(id);
 
+    // ADR-161 决策 7：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+    //
+    // 「规格还没写」这条路径靠**占位规格**兜底，不靠假哈希 ——
+    // 与 `zelto freeze` 走同一份实现（`ensurePlaceholderSpec`）。
+    ensurePlaceholderSpec(afterConverge.spec.path, afterConverge.title);
+
     const specHash = hashSpecFile(afterConverge.spec.path);
-    // ADR-162 决策 4：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
     if (!specHash) {
       console.error(`❌ 规格文件读不到，拒绝冻结：${afterConverge.spec.path}`);
       return 1;
@@ -2920,25 +2976,8 @@ register('start', async (args) => {
         await store.write(current);
       }
       // Write a default spec if none exists
-      const { existsSync, mkdirSync, writeFileSync } = await import('node:fs');
       const specPath = current.spec.path;
-      if (!existsSync(specPath)) {
-        const specDir = specPath.substring(0, specPath.lastIndexOf('/'));
-        if (!existsSync(specDir)) {
-          mkdirSync(specDir, { recursive: true });
-        }
-        // 占位规格：只有骨架，**验收标准留空**。
-        //
-        // 为什么不给一条默认的验收标准：那一句话会物化成本片的需求追溯，
-        // 于是「追溯合格」变成 zelto 自己替人批准的需求——追溯链看着完整，
-        // 实际是空的。假引用比缺失更有毒（ADR-032 §3.3）。
-        // 所以这里写骨架，然后由冻结准入拦住人：先把验收标准写下来。
-        writeFileSync(
-          specPath,
-          `# ${current.title}\n\n## Summary\n\n${current.title}\n\n## Scope\n\n## Acceptance Criteria\n\n## Risks\n`,
-          'utf-8',
-        );
-      }
+      ensurePlaceholderSpec(specPath, current.title);
 
       // 追溯准入闸门（ADR-032 §3.1）：需求追溯为空 → 不许冻结、不许开跑
       const specContent = await readFile(specPath, 'utf-8').catch(() => '');

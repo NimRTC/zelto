@@ -1,8 +1,11 @@
-// ADR-161 回归测试：三条线，一条都不能坏。
+// ADR-161 守门测试：三条线，一条都不能坏。
 //
 //   ① 会话文件**跟着项目根走** —— 不跟着进程 cwd 走。
 //   ② **钉不住规格就不许冻结** —— 不许写假哈希。
 //   ③ 规格漂移**必须归因** —— 不许只说「被改过」却不说能不能追溯。
+//
+// ② 与 ③ 同源：漂移归因要能说清「改动能不能追溯」，
+// 就得先保证冻结时**真的钉住了**。
 //
 // 三条守的是同一个原则：**追溯链的基线必须是真的**。
 // 钉不住就当场说「钉不住」，而不是留一个「看起来钉住了」的假锚点；
@@ -13,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 
 import { SessionStore } from '../src/adapters/session-store.js';
 import { hashSpecFile } from '../src/core/lifecycle/freeze.js';
@@ -22,7 +25,38 @@ import {
   describeSpecDrift,
 } from '../src/core/lifecycle/spec-drift-attribution.js';
 
-/** 造一个临时 git 仓（里面有一份规格 + 一次 init 提交）。 */
+// ── 归因测试用的**固定**时刻 ─────────────────────────────────────────────
+//
+// 归因判据比的是「**提交时刻** vs 冻结时刻」。
+// 用真实时钟会踩到秒的边界 —— 两笔提交可能落在同一秒，
+// 于是「提交比冻结晚」这条判据会**随机**翻转（测试偶发红）。
+//
+// 固定时刻让 git 历史的时间轴**完全可控** —— 判定是确定性的（C3），
+// 测试也就不再依赖「跑得够快/够慢」。
+
+/** `init` 那笔提交的提交时刻。 */
+const T_INIT = '2026-01-01T00:00:00Z';
+/** 冻结时刻 —— 夹在 init 与「改动规格」之间。 */
+const T_FROZEN = '2026-01-01T01:00:00Z';
+/** 「冻结后改了规格」那笔提交的提交时刻。 */
+const T_CHANGE = '2026-01-01T02:00:00Z';
+
+/** 以**指定时刻**提交 —— 让 git 历史的时间轴完全可控。 */
+function commitAt(repo: string, at: string, message: string): void {
+  execFileSync('git', ['add', '-A'], { cwd: repo, encoding: 'utf-8' });
+  execFileSync('git', ['commit', '-m', message], {
+    cwd: repo,
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      GIT_AUTHOR_DATE: at,
+      GIT_COMMITTER_DATE: at,
+    },
+  });
+}
+
+/** 造一个临时 git 仓（里面有一份规格 + 一次 `init` 提交）。 */
 function makeGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'zelto-161-git-'));
   const git = (...args: string[]) =>
@@ -36,7 +70,7 @@ function makeGitRepo(): string {
   git('config', 'user.name', 'zelto test');
   writeFileSync(join(dir, 'spec.md'), '# 规格 v1\n', 'utf-8');
   git('add', '-A');
-  git('commit', '-m', 'init');
+  commitAt(dir, T_INIT, 'init');
   return dir;
 }
 
@@ -126,8 +160,14 @@ describe('ADR-161：会话文件跟着项目根走', () => {
 
 describe('ADR-161：钉不住规格就不许冻结（不写假哈希）', () => {
   it('hashSpecFile 对**不存在的规格**返回 null（而不是假哈希）', () => {
-    const missing = join(tmpdir(), 'zelto-161-no-such-spec.md');
-    assert.equal(hashSpecFile(missing), null);
+    // 用 mkdtemp 造一个**保证不存在**的路径 ——
+    // 固定名会被并发进程/上一轮残留互踩（`check-test-tmpdirs.mjs` 守这条）。
+    const dir = mkdtempSync(join(tmpdir(), 'zelto-161-missing-'));
+    try {
+      assert.equal(hashSpecFile(join(dir, 'no-such-spec.md')), null);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('hashSpecFile 对**真实规格**返回真 sha256', () => {
@@ -161,61 +201,41 @@ describe('ADR-161：钉不住规格就不许冻结（不写假哈希）', () => 
 });
 
 describe('ADR-161：规格漂移必须归因', () => {
-  /**
-   * 每个场景**独立一个仓库** —— 否则前一个场景留下的提交/改动
-   * 会污染下一个场景的判据（「冻结后的提交」是累积的，
-   * 而 `frozenAt` 是相对当前时刻算的）。
-   */
-  let repo: string;
+  // 每个测试**各用各的仓** —— 三个测试测的是三种互斥的归因，
+  // 共用一个仓的话前一个测试留下的提交会把后一个的结论顶掉
+  // （「committed」提交留在仓里，下一个测试就再也测不出「uncommitted」了）。
+  const repos: string[] = [];
 
-  beforeEach(() => {
-    repo = makeGitRepo();
-  });
-
-  afterEach(() => {
-    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  after(() => {
+    for (const d of repos) {
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 
   it('冻结**后**有提交改过规格 → `committed`，并给出佐证提交', () => {
-    // 冻结时刻必须**夹在两次提交之间**。
-    //
-    // git 的提交时间戳是**秒级**的 —— 两次提交很可能落在同一秒里，
-    // 于是「init 时刻 + 1 秒」可能反而比第二次提交还晚。
-    // 所以这里让第二次提交**显式晚于**冻结时刻：用 `GIT_COMMITTER_DATE`
-    // 把它钉在冻结之后 —— 这样判据与真实时钟无关，**确定性**（C3）。
-    const initAt = execFileSync('git', ['log', '-1', '--format=%cI'], {
-      cwd: repo,
-      encoding: 'utf-8',
-    }).trim();
-    const frozenMs = Date.parse(initAt) + 1000;
-    const frozenAt = new Date(frozenMs).toISOString();
-
+    const repo = makeGitRepo();
+    repos.push(repo);
+    // 冻结时刻夹在「基线提交」与「改动提交」**之间** ——
+    // 取「一小时前」会把 `init` 也算成「冻结后改的」，佐证提交就变成 2 个。
     writeFileSync(join(repo, 'spec.md'), '# 规格 v2\n', 'utf-8');
-    execFileSync('git', ['add', '-A'], { cwd: repo, encoding: 'utf-8' });
-    execFileSync('git', ['commit', '-m', '改规格'], {
-      cwd: repo,
-      encoding: 'utf-8',
-      env: {
-        ...process.env,
-        GIT_AUTHOR_DATE: new Date(frozenMs + 1000).toISOString(),
-        GIT_COMMITTER_DATE: new Date(frozenMs + 1000).toISOString(),
-      },
-    });
+    commitAt(repo, T_CHANGE, '改规格');
 
-    const evidence = attributeSpecDrift('spec.md', frozenAt, repo);
+    const evidence = attributeSpecDrift('spec.md', T_FROZEN, repo);
     assert.equal(evidence.attribution, 'committed');
-    assert.equal(evidence.commits.length, 1, '只有「改规格」那次提交算冻结后');
+    assert.equal(evidence.commits.length, 1);
     assert.match(evidence.commits[0]!.hash, /^[0-9a-f]{7}$/);
     assert.match(describeSpecDrift(evidence), /有据可查/);
   });
 
   it('工作区有**未提交**改动 → `uncommitted`', () => {
+    const repo = makeGitRepo();
+    repos.push(repo);
     // 冻结时刻取**将来** —— 仓库里那条 init 提交是**冻结前**的，
     // 于是「冻结后的提交」一条都没有，只剩工作区这个未提交改动。
-    const frozenAt = new Date(Date.now() + 3600_000).toISOString();
-    writeFileSync(join(repo, 'spec.md'), '# 规格 v3（未提交）\n', 'utf-8');
+    const future = '2030-01-01T00:00:00Z';
+    writeFileSync(join(repo, 'spec.md'), '# 规格 v2（未提交）\n', 'utf-8');
 
-    const evidence = attributeSpecDrift('spec.md', frozenAt, repo);
+    const evidence = attributeSpecDrift('spec.md', future, repo);
     assert.equal(evidence.attribution, 'uncommitted');
     assert.equal(evidence.dirty, true);
     assert.equal(evidence.commits.length, 0);
@@ -223,9 +243,11 @@ describe('ADR-161：规格漂移必须归因', () => {
   });
 
   it('**查不到**任何改动 → `unknown`（基线不可信，不许说「被改过」）', () => {
+    const repo = makeGitRepo();
+    repos.push(repo);
     // 冻结时刻在**将来** —— 于是「冻结后的提交」一条都没有，
     // 工作区也是干净的 → 哈希对不上却查不到原因 = 基线本身不可信。
-    const future = new Date(Date.now() + 3600_000).toISOString();
+    const future = '2030-01-01T00:00:00Z';
     const evidence = attributeSpecDrift('spec.md', future, repo);
     assert.equal(evidence.attribution, 'unknown');
     assert.equal(evidence.commits.length, 0);

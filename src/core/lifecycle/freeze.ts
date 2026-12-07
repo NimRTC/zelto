@@ -1,4 +1,4 @@
-// 冻结编排（ADR-086）
+﻿// 冻结编排（ADR-086）
 //
 // 为什么编排要下沉到 core：
 // ADR-072 §4 / ADR-084 §1 排除 Web 侧做 freeze 的理由是
@@ -244,7 +244,7 @@ export async function freezeSlice(
   // 单独再写一条 spec.checked 会让「本片 check 过几次」这种统计失真。
   const specHash = hashSpecFile(specPath);
 
-  // ADR-162 决策 4：**规格文件读不到就不许冻结**（fail closed）。
+  // ADR-161 决策 7：**规格文件读不到就不许冻结**（fail closed）。
   //
   // 原来这里写的是 `specHash ?? \`sha256:${Date.now()}\`` ——
   // 规格文件**不存在或读不出来**时，存一个**永远对不上的假哈希**。
