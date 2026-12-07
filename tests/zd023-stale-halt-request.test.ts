@@ -44,6 +44,11 @@ describe('ZD-023：陈旧的暂停请求不得毒化后续切片', () => {
 
   /** 建一个最小的可跑切片（frozen）。 */
   async function makeSlice(id: string): Promise<void> {
+    // ADR-162 决策 4：**钉不住规格就不许冻结** ——
+    // 冻结哈希必须是**真的**锚点，所以规格文件得真的在盘上。
+    await mkdirSync(join(dir, 'specs', 'slices'), { recursive: true });
+    await writeFileSync(join(dir, 'specs', 'slices', `${id}.md`), '# 规格\n', 'utf-8');
+
     await commands.create([id, '--title', `Slice ${id}`, '--writes', 'src/**']);
     // 冻结准入要求需求追溯（ADR-032）—— 没有它 freeze 会被拦下，
     // 于是后面 run 在状态检查处就返回了，**根本走不到暂停检查**。
@@ -125,6 +130,11 @@ describe('ZD-023 补：暂停请求有 TTL —— 踩下刹车忘了松，不该
   });
 
   async function makeSlice(id: string): Promise<void> {
+    // ADR-162 决策 4：**钉不住规格就不许冻结** ——
+    // 冻结哈希必须是**真的**锚点，所以规格文件得真的在盘上。
+    await mkdirSync(join(dir, 'specs', 'slices'), { recursive: true });
+    await writeFileSync(join(dir, 'specs', 'slices', `${id}.md`), '# 规格\n', 'utf-8');
+
     await commands.create([id, '--title', `Slice ${id}`, '--writes', 'src/**']);
     await commands.set([id, '--field', 'trace.requirements', '--value', 'ZD-023']);
     await commands.freeze([id]);

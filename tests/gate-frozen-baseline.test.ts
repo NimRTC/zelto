@@ -87,10 +87,19 @@ describe('ADR-086/092 · gate 冻结基线校验', () => {
     );
     assert.equal(out.ok, false);
     assert.equal(out.facts?.code, 'frozen_baseline_drift');
+    // ADR-162 决策 2：措辞**不许断言未经证实的原因**。
+    //
+    // 原来这里断言「规格在冻结后被修改」—— 那是在**没查过**的情况下
+    // 断言「有人改了规格」。真相可能是「基线从来没钉住」。
+    // 所以现在的措辞只说**查得到的事实**（哈希对不上）+ 归因结果。
+    const issues = (out.facts?.issues as string[] | undefined) ?? [];
     assert.ok(
-      ((out.facts?.issues as string[] | undefined) ?? []).some((i) =>
-        i.includes('规格在冻结后被修改'),
-      ),
+      issues.some((i) => i.includes('规格内容与冻结基线不一致')),
+      `issue 应说明「哈希对不上」这个事实，实际：${JSON.stringify(issues)}`,
+    );
+    assert.ok(
+      !issues.some((i) => i.includes('规格在冻结后被修改')),
+      '不许断言未经证实的「被修改」',
     );
     // 恢复，避免污染后面的用例
     await writeFile(SPEC, SPEC_V1, 'utf-8');

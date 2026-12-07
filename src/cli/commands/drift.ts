@@ -10,6 +10,10 @@
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { computeAcceptanceDigest, computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import {
+  attributeSpecDrift,
+  describeSpecDrift,
+} from '../../core/lifecycle/spec-drift-attribution.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, store } from './shared.js';
@@ -45,10 +49,25 @@ register('drift', async (args) => {
           message: `Spec file not found: ${slice.spec.path}`,
         });
       } else if (currentHash !== slice.spec.frozenHash) {
+        // ADR-162 决策 1/2：**归因**。
+        //
+        // 「规格被改过」这句话本身没说改动能不能追溯 ——
+        // 人拿到它只会去查「谁改了规格」，于是归因必须回答那件事。
+        //
+        // 三档见 `core/lifecycle/spec-drift-attribution.ts`。
+        // 特别地：`unknown` 档说的是「**基线不可信**」，
+        // 不是「规格被改过」—— 那两件事的排查方向完全不同。
+        const evidence = attributeSpecDrift(
+          slice.spec.path,
+          slice.spec.frozenAt,
+          resolveRepoRoot(),
+        );
         issues.push({
           type: 'spec.hash_mismatch',
           severity: 'error',
-          message: `Spec file changed since freeze (hash: ${currentHash.slice(0, 12)}... ≠ frozen: ${slice.spec.frozenHash.slice(0, 12)}...)`,
+          message:
+            `Spec file changed since freeze (hash: ${currentHash.slice(0, 12)}... ≠ frozen: ${slice.spec.frozenHash.slice(0, 12)}...) — ` +
+            describeSpecDrift(evidence),
         });
       }
     }

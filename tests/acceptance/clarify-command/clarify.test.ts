@@ -58,6 +58,11 @@ describe('acceptance: zelto clarify', () => {
   });
 
   it('auto-answers questions and freezes slice', async () => {
+    // ADR-162 决策 4：**钉不住规格就不许冻结** ——
+    // 冻结哈希必须是**真的**锚点，所以规格文件得真的在盘上。
+    await mkdir(join(BASE_DIR, 'specs', 'slices'), { recursive: true });
+    await writeFile(join(BASE_DIR, 'specs', 'slices', 'auto-slice.md'), '# 规格\n', 'utf-8');
+
     await zelto('create', 'auto-slice', '--title', 'Auto Slice');
 
     const { stdout, code } = await zelto('clarify', 'auto-slice', '--auto');
@@ -96,6 +101,9 @@ describe('acceptance: zelto clarify', () => {
 
   it('rejects non-draft slices', async () => {
     // Create and freeze a slice first
+    // ADR-162 决策 4：规格文件得真的在盘上，冻结才放行。
+    await mkdir(join(BASE_DIR, 'specs', 'slices'), { recursive: true });
+    await writeFile(join(BASE_DIR, 'specs', 'slices', 'frozen-slice.md'), '# 规格\n', 'utf-8');
     await zelto('create', 'frozen-slice', '--requirement', 'REQ-1: 已冻结的切片不该再澄清');
     await zelto('freeze', 'frozen-slice');
 

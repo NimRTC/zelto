@@ -37,6 +37,7 @@ import type { GateCommand, GateConfig } from '../gate/types.js';
 import { detectSliceType } from '../gate/types.js';
 import { pathMatches } from '../pathspec/index.js';
 import { computeAcceptanceDigest, computeBoundaryHash, hashSpecFile } from './freeze.js';
+import { attributeSpecDrift, describeSpecDrift } from './spec-drift-attribution.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
@@ -59,6 +60,7 @@ function checkFrozenBaseline(
     spec: {
       path?: string | null;
       frozenHash?: string | null;
+      frozenAt?: string | null;
       boundaryHash?: string | null;
       acceptanceDigest?: string | null;
       gateCommands?: Array<{ name: string; run: string }>;
@@ -78,8 +80,21 @@ function checkFrozenBaseline(
     if (current === null) {
       issues.push(`规格文件不存在：${slice.spec.path}`);
     } else if (current !== slice.spec.frozenHash) {
+      // ADR-162 决策 2：门禁的措辞**不许断言未经证实的原因**。
+      //
+      // 原来写的是「规格在冻结后被修改」—— 但「哈希对不上」**只**说明
+      // 「今天的内容 ≠ 冻结时钉的内容」，它**没**说：
+      //   - 是**谁**改的？改了什么？
+      //   - 甚至：**有没有人改过**？（基线本身可能是假的 —— 见 ADR-162 §3）
+      //
+      // 门禁是**拦人的**动作 —— 它说的话会被当成事实。
+      // 断言一个没查过的原因，等于让排查从第一步就走错方向
+      // （真去查「谁改了规格」，而真相是「基线从没钉住」）。
+      //
+      // 所以这里只说**查得到的事实**：哈希对不上 + 归因结果。
+      const evidence = attributeSpecDrift(slice.spec.path, slice.spec.frozenAt ?? null, root);
       issues.push(
-        `规格在冻结后被修改（当前 ${current.slice(0, 12)}… ≠ 冻结 ${slice.spec.frozenHash.slice(0, 12)}…）`,
+        `规格内容与冻结基线不一致（当前 ${current.slice(0, 12)}… ≠ 冻结 ${slice.spec.frozenHash.slice(0, 12)}…）—— ${describeSpecDrift(evidence)}`,
       );
     }
   }

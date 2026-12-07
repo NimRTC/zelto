@@ -243,7 +243,40 @@ export async function freezeSlice(
   // 物化追溯也是一次状态变更（C4）：留痕挂在同一次冻结动作的事件上 ——
   // 单独再写一条 spec.checked 会让「本片 check 过几次」这种统计失真。
   const specHash = hashSpecFile(specPath);
-  slice.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
+
+  // ADR-162 决策 4：**规格文件读不到就不许冻结**（fail closed）。
+  //
+  // 原来这里写的是 `specHash ?? \`sha256:${Date.now()}\`` ——
+  // 规格文件**不存在或读不出来**时，存一个**永远对不上的假哈希**。
+  //
+  // 那个假哈希的坏处不是「算错了」，是**判定静默失效**：
+  //   - `drift` 拿今天的真哈希和它比 → 必不等 → 报 `spec.hash_mismatch`，
+  //     但归因成「规格被改过」，而真相是「规格**从来没被钉住**」；
+  //   - 人看到「规格被改过」就去查谁改了规格 —— 查不到，因为没人改过；
+  //   - `hashSpecFile` 返回 `null` 是**常态**（规格文件还没写、路径写错）。
+  //
+  // 追溯链的基线必须是**真的**。钉不住就**当场拒绝**，让人去把规格放好 ——
+  // 而不是留一个「看起来钉住了」的假锚点。
+  if (!specHash) {
+    const details = [
+      `规格文件读不到：${specPath}`,
+      '冻结哈希必须是**真的**哈希 —— 钉不住就不能冻结。',
+    ];
+    await events.append(sliceId, 'spec.checked', actor, {
+      sliceId,
+      issues: 1,
+      passed: false,
+      details,
+      phase: 'freeze',
+      via,
+    });
+    return fail('规格文件读不到，拒绝冻结', details, [
+      `确认规格文件在：${specPath}`,
+      '规格路径按**仓库根**解析（不是 cwd）—— 在子目录里跑 CLI 时别用相对路径。',
+    ]);
+  }
+
+  slice.spec.frozenHash = specHash;
   slice.spec.frozenAt = new Date().toISOString();
   // ADR-122 决策 1：refreeze 时把从规格重推的写集写回切片文件 ——
   // 否则 boundaryHash 钉住的是「有效写集」，JSON 里留的却是旧写集，

@@ -63,6 +63,10 @@ import {
   freezeSlice,
   reanchorSlice,
 } from '../../core/lifecycle/freeze.js';
+import {
+  attributeSpecDrift,
+  describeSpecDrift,
+} from '../../core/lifecycle/spec-drift-attribution.js';
 import { findShadowedRules, renderShadowedRules } from '../../core/policy/shadowed-rules.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
@@ -1173,12 +1177,22 @@ register('check', async (args) => {
     if (slice.spec.frozenHash) {
       const currentHash = hashSpecFile(slice.spec.path);
       if (currentHash && currentHash !== slice.spec.frozenHash) {
-        issues.push('Spec file has changed since freeze (hash mismatch)');
+        // ADR-162 决策 2：措辞不许断言未经证实的原因（见 `core/lifecycle/gate.ts`）。
+        const evidence = attributeSpecDrift(
+          slice.spec.path,
+          slice.spec.frozenAt ?? null,
+          resolveRepoRoot(),
+        );
+        issues.push(
+          `Spec file has changed since freeze (hash mismatch) — ${describeSpecDrift(evidence)}`,
+        );
         await events.append(id, 'slice.drift_detected', 'cli', {
           sliceId: id,
           expectedHash: slice.spec.frozenHash,
           actualHash: currentHash,
           reason: 'Spec file hash mismatch after freeze',
+          attribution: evidence.attribution,
+          evidenceCommits: evidence.commits.map((c) => c.hash),
         });
       } else if (!currentHash) {
         issues.push('Spec file not found');
@@ -1374,7 +1388,12 @@ register('clarify', async (args) => {
       const afterConverge = await store.read(id);
 
       const specHash = hashSpecFile(afterConverge.spec.path);
-      afterConverge.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
+      // ADR-162 决策 4：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+      if (!specHash) {
+        console.error(`❌ 规格文件读不到，拒绝冻结：${afterConverge.spec.path}`);
+        return 1;
+      }
+      afterConverge.spec.frozenHash = specHash;
       afterConverge.spec.frozenAt = new Date().toISOString();
       afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, resolveRepoRoot());
       await store.write(afterConverge);
@@ -1440,7 +1459,12 @@ register('clarify', async (args) => {
     const afterConverge = await store.read(id);
 
     const specHash = hashSpecFile(afterConverge.spec.path);
-    afterConverge.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
+    // ADR-162 决策 4：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+    if (!specHash) {
+      console.error(`❌ 规格文件读不到，拒绝冻结：${afterConverge.spec.path}`);
+      return 1;
+    }
+    afterConverge.spec.frozenHash = specHash;
     afterConverge.spec.frozenAt = new Date().toISOString();
     afterConverge.spec.boundaryHash = computeBoundaryHash(afterConverge, resolveRepoRoot());
     await store.write(afterConverge);
@@ -2936,7 +2960,12 @@ register('start', async (args) => {
 
       const { hashSpecFile } = await import('./shared.js');
       const specHash = hashSpecFile(specPath);
-      current.spec.frozenHash = specHash ?? `sha256:${Date.now()}`;
+      // ADR-161 决策 2：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+      if (!specHash) {
+        console.error(`❌ 规格文件读不到，拒绝冻结：${specPath}`);
+        return 1;
+      }
+      current.spec.frozenHash = specHash;
       current.spec.frozenAt = new Date().toISOString();
       current.spec.boundaryHash = computeBoundaryHash(current, resolveRepoRoot());
       await store.write(current);

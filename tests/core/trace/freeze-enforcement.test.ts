@@ -252,6 +252,10 @@ describe('门禁①的退出码（ADR-032 §3.4）', () => {
   it('声明了需求追溯时冻结放行', async () => {
     process.chdir(TEST_DIR);
 
+    // ADR-162 决策 4：**钉不住规格就不许冻结**。
+    // 规格文件必须真的在盘上 —— 冻结哈希得是**真的**锚点。
+    await writeFile(join(TEST_DIR, 'specs', 'slices', 'gate-declared.md'), '# 规格\n', 'utf-8');
+
     const created = await runCli(
       'create',
       'gate-declared',

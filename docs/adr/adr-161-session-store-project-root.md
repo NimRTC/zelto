@@ -201,6 +201,7 @@ createExecutorAdapter(overrideType?, agentCommand?, timeoutSec?, cwd?, projectRo
   （顺带修掉了 §4.2 那个**先前存在**的类型错误）
 - `npm run lint` 通过（**796 文件 0 错**）
 - `node scripts/adr-trace-check.mjs` 通过（全部 ADR 版本追溯字段齐全、编号单家、无断链）
+- 守门测试 `tests/adr-161-session-store-project-root.test.ts`：**11/11 绿**
 
 ---
 
@@ -212,3 +213,12 @@ createExecutorAdapter(overrideType?, agentCommand?, timeoutSec?, cwd?, projectRo
 | 关联 ADR 编号 | ADR-161 |
 | 提交哈希 | `f0e7c7d` |
 | 验证方式 | 见 §7（实测：单元 4246/4247、验收 295/295、tsc 0 错、lint 796 文件 0 错、污染归零） |
+
+---
+
+**相关**：ADR-162（规格漂移要归因，冻结钉不住就拒绝）——
+它与本 ADR 共享同一条原则：**约束的锚点缺失时一律拒绝，不许假装有**。
+本 ADR 是「会话文件落在哪儿」，ADR-162 是「规格基线钉没钉住」——
+两处都是「落点/基线的归属」问题。
+
+---

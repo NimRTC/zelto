@@ -1909,7 +1909,13 @@ register('version', async (args) => {
           return 1;
         }
 
-        sliceData.spec.frozenHash = hashSpecFile(specPath) ?? `sha256:${Date.now()}`;
+        const specHash = hashSpecFile(specPath);
+        // ADR-162 决策 4：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+        if (!specHash) {
+          f.error('BLOCKED', `规格文件读不到，拒绝冻结：${specPath}`);
+          return 1;
+        }
+        sliceData.spec.frozenHash = specHash;
         sliceData.spec.frozenAt = new Date().toISOString();
         sliceData.spec.boundaryHash = computeBoundaryHash(sliceData, resolveRepoRoot());
         await sliceStore.write(sliceData);
