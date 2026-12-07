@@ -128,12 +128,11 @@ const emptyAcceptanceHash = (slice) => computeBoundaryHashV2(slice, join(root, '
  * - 判据只用**仓库里的具名算法** + git 事实，脚本自己**不抄一份**
  *   ——抄错的方向恰恰是「误判成有出处」→ 放行篡改。
  *
- * @param {object} slice 切片
  * @param {string} acceptanceDir 验收目录（仓库相对路径）
  * @param {string} frozenAt 冻结时刻（ISO）
  * @returns {{ ok: boolean, reason: string, commits: string[] }}
  */
-function acceptanceChangeIsCommitted(slice, acceptanceDir, frozenAt) {
+function acceptanceChangeIsCommitted(acceptanceDir, frozenAt) {
   if (!acceptanceDir) {
     return { ok: false, reason: '没有验收目录', commits: [] };
   }
@@ -294,7 +293,6 @@ for (const file of readdirSync(slicesDir)) {
   // 两者用 git 事实分开：篡改没有 commit 出处。
   if (emptyAcceptanceHash(slice) !== previous) {
     const evidence = acceptanceChangeIsCommitted(
-      slice,
       slice.acceptance?.dir ?? '',
       slice.spec.frozenAt ?? '',
     );

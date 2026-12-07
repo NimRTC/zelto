@@ -210,5 +210,5 @@ createExecutorAdapter(overrideType?, agentCommand?, timeoutSec?, cwd?, projectRo
 |---|---|
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-161 |
-| 提交哈希 | 待补 |
-| 验证方式 | 见 §7 |
+| 提交哈希 | `f0e7c7d` |
+| 验证方式 | 见 §7（实测：单元 4246/4247、验收 295/295、tsc 0 错、lint 796 文件 0 错、污染归零） |
