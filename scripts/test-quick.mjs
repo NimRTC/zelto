@@ -54,6 +54,7 @@ import { fileURLToPath } from 'node:url';
 
 import { copyAssets } from './build-dist.mjs';
 import { withBuildLock } from './build-lock.mjs';
+import { buildFailureReport } from './tap-failure-report.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const testDir = join(root, 'dist-test', 'tests');
@@ -283,7 +284,34 @@ try {
       closeSync(out);
     }
     if (result.status !== 0) {
-      throw new Error('快测失败');
+      // ── 失败详情必须**当场可见**（P2）────────────────────────────────
+      //
+      // 病灶：TAP 被重定向进了文件，而这里只抛一句「快测失败」。
+      // 于是本地开发者看到的是：
+      //
+      //     [zelto] 快测失败
+      //
+      // **一个用例名都没有** —— 哪条挂了、挂在哪、报了什么，全都不知道。
+      // 得自己再去翻 `test-output.tap`（而且那文件被下一次运行覆盖）。
+      //
+      // CI 侧已经有诊断步骤 + artifact 上传（见 `.github/workflows/ci.yml`
+      // 的 `Cross-platform quick test diagnostics` / `Upload quick test TAP output`），
+      // 但**本地是另一条路径** —— 脚本自己也必须把详情打出来。
+      //
+      // 注意这跟「第二道防线」是**两件事**：
+      //   - 「第二道防线」拦的是「全绿但一个用例都没执行」；
+      //   - 这里拦的是「测试挂了但没人知道挂在哪」。
+      // 前者判「跑没跑」，后者判「挂的是谁」—— 缺一不可。
+      let tap = '';
+      try {
+        tap = readFileSync(tapFile, 'utf-8');
+      } catch {
+        // 读不到 TAP 文件 —— 说明测试进程连输出都没写出来。
+        throw new Error(
+          `快测失败（退出码 ${result.status}）—— 且读不到 ${tapFile}（测试进程可能没启动起来）`,
+        );
+      }
+      throw new Error(buildFailureReport(tap, result.status, tapFile));
     }
 
     // 5. 断言真的跑了测试（**第二道防线**）
