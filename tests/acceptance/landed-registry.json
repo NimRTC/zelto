@@ -5532,6 +5532,21 @@
       }
     },
     {
+      "path": "tests/adr-159-migration-exemption.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "tests/adr-160-write-set-attribution.test.ts",
       "owners": [],
       "exempt": {

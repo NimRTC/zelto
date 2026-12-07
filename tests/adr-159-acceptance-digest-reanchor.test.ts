@@ -17,6 +17,11 @@
 //
 // 另钉住 ADR-159 §3.3 的「空 vs 未设置」区分：
 // `null`（没设置/不存在）≠ 空摘要（存在但没有普通文件）。
+//
+// 以及 ADR-159 决策 9（`completed` 态也能重锚）：
+// 验收套件在冻结**之后**落地，而「落地 → 并进主库 → 跑门禁② → 签字」
+// 整条链都在冻结之后 —— 「片已 completed 但验收套件刚落地」是**常态**。
+// 若 `completed` 不能重锚，人就无处安放「我确认过这份验收套件」这个动作。
 
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -383,7 +388,7 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
     assert.equal(out.facts?.code, 'frozen_baseline_drift');
   });
 
-  it('状态不对 → 拒绝（draft / completed 都不能重锚）', async () => {
+  it('状态不对 → 拒绝（draft / abandoned 都不能重锚）', async () => {
     const acceptDir = 'tests/acceptance/reanchor-4';
     await mkdir(join(DIR, acceptDir), { recursive: true });
 
@@ -392,7 +397,8 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
 
     for (const [id, state] of [
       ['r4-draft', 'draft'],
-      ['r4-completed', 'completed'],
+      ['r4-clarifying', 'clarifying'],
+      ['r4-abandoned', 'abandoned'],
     ] as const) {
       const s = store.create(id, 'x');
       s.state = state;
@@ -485,5 +491,147 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
       1,
       '「什么都没发生」不该在审计流里留一条事件',
     );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// ADR-159 决策 9：`completed` 态也能重锚。
+//
+// 为什么需要这一节（这是本仓 20 片的真实处境）：
+//
+//   验收套件是 agent 在 `run` 阶段的隔离工作树里写的 → 冻结时它**不在**主库里。
+//   而「套件落地 → 并进主库 → 跑门禁② → 交付签字」整条链**都在冻结之后**。
+//   也就是说「片已 completed、但验收套件刚落地」是 ADR-153 之后的**常态**。
+//
+//   若 `completed` 不能重锚，人就**无处安放**「我确认过这份验收套件」这个动作 ——
+//   只能改完验收套件，眼睁睁看着片报漂移；或者退回重跑（方向完全不对，
+//   交付物没问题，只是验收套件被合法地修过）。
+//
+// 语义边界（必须钉住，否则这条路径会变成「事后放宽断言不留痕」的后门）：
+//   - **状态不变**（completed → completed）；
+//   - 规格、写集、门禁命令、交付物、签字 **一个字都不动**；
+//   - 重锚**不是**验收通过 —— 事件语义要能区分。
+// ─────────────────────────────────────────────────────────────────────────
+describe('ADR-159 决策 9 · completed 态也能重锚', () => {
+  it('completed 态重锚：状态**不变**，只改验收摘要', async () => {
+    const acceptDir = 'tests/acceptance/rc-1';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const store = new SliceStore(join(DIR, '.zelto', 'slices'));
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+    const s = store.create('rc-1', 'x');
+    s.state = 'completed';
+    s.acceptance.dir = acceptDir;
+    s.writes = ['src/a.ts'];
+    s.spec.gateCommands = [{ name: 'noop', run: 'node -e ""' }];
+    await store.write(s);
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+
+    const outcome = await reanchorSlice(
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
+      'rc-1',
+      { reason: '验收套件已由人核对无误' },
+    );
+    assert.equal(outcome.ok, true, 'completed 态必须能重锚 —— 否则人无处确认验收标准');
+
+    const after = await store.read('rc-1');
+    assert.equal(after.state, 'completed', '重锚**不得**改变交付状态');
+    assert.ok(after.spec.acceptanceDigest, '验收摘要必须已物化');
+    assert.deepEqual(after.writes, ['src/a.ts'], '写集一个字都不动');
+    assert.equal(after.spec.gateCommands?.length, 1, '门禁命令一个字都不动');
+  });
+
+  it('completed 态重锚：不写 `slice.state.changed`（状态没变不许谎报）', async () => {
+    const acceptDir = 'tests/acceptance/rc-2';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const store = new SliceStore(join(DIR, '.zelto', 'slices'));
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+    const s = store.create('rc-2', 'x');
+    s.state = 'completed';
+    s.acceptance.dir = acceptDir;
+    await store.write(s);
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+    await reanchorSlice({ store, events, actor: 'human', via: 'cli', repoRoot: DIR }, 'rc-2', {
+      reason: 'test',
+    });
+
+    const all = await events.read('rc-2');
+    assert.equal(
+      all.filter((e) => e.type === 'acceptance.reanchored').length,
+      1,
+      '必须留痕「重锚过」',
+    );
+    assert.equal(
+      all.filter((e) => e.type === 'slice.state.changed').length,
+      0,
+      '状态没变却记了一条状态变更 = 事件流说假话（C4）',
+    );
+  });
+
+  it('completed 态重锚：一并重算 boundaryHash（否则旧片仍报边界漂移）', async () => {
+    const acceptDir = 'tests/acceptance/rc-3';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const store = new SliceStore(join(DIR, '.zelto', 'slices'));
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+    const s = store.create('rc-3', 'x');
+    s.state = 'completed';
+    s.acceptance.dir = acceptDir;
+    s.writes = ['src/a.ts'];
+    s.spec.gateCommands = [{ name: 'noop', run: 'node -e ""' }];
+    // 模拟旧片：存的是 **ADR-153 口径**（含验收目录）的边界摘要。
+    s.spec.boundaryHash = computeBoundaryHashV2(s, DIR);
+    await store.write(s);
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+    const outcome = await reanchorSlice(
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
+      'rc-3',
+      { reason: 'test' },
+    );
+    assert.equal(outcome.ok, true);
+
+    const after = await store.read('rc-3');
+    // ADR-092 口径（不含验收目录）—— 与今天的 `computeBoundaryHash` 同口径。
+    assert.equal(
+      after.spec.boundaryHash,
+      computeBoundaryHash(after, DIR),
+      '重锚必须一并重算边界摘要，否则旧片「重锚完了还是红的」',
+    );
+
+    // 事件里要能看出边界摘要也变了 —— 否则审计流里是个空白。
+    const all = await events.read('rc-3');
+    const ev = all.find((e) => e.type === 'acceptance.reanchored');
+    assert.ok(ev, '必须留痕');
+    assert.ok(ev.payload?.previousBoundaryHash, '事件要带旧边界摘要');
+    assert.ok(ev.payload?.boundaryHash, '事件要带新边界摘要');
+  });
+
+  it('completed 态重锚：**不是**验收通过（事件语义要能区分）', async () => {
+    const acceptDir = 'tests/acceptance/rc-4';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const store = new SliceStore(join(DIR, '.zelto', 'slices'));
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+    const s = store.create('rc-4', 'x');
+    s.state = 'completed';
+    s.acceptance.dir = acceptDir;
+    await store.write(s);
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+    await reanchorSlice({ store, events, actor: 'human', via: 'cli', repoRoot: DIR }, 'rc-4', {
+      reason: 'test',
+    });
+
+    const all = await events.read('rc-4');
+    // 重锚**不**产生门禁事件 —— 「人确认过验收标准」与「验收跑过了」
+    // 是两件事，混在一起审计就读不懂了。
+    const gateEvents = all.filter(
+      (e) => e.type === 'gate.executed' || e.type === 'gate.result' || e.type === 'gate.retry',
+    );
+    assert.equal(gateEvents.length, 0, '重锚不是验收通过 —— 不许产生门禁事件');
   });
 });

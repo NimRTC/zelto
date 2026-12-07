@@ -88,6 +88,25 @@ export const SLICE_TRANSITIONS: Record<SliceState, Partial<Record<SliceEvent, Sl
   completed: {
     SIGN_APPROVE: 'completed',
     SIGN_REJECT: 'abandoned',
+    // ADR-159：重锚验收摘要 —— **状态不变**（completed → completed）。
+    //
+    // 为什么 completed 也要能重锚：验收套件是 agent 在 `run` 阶段写的，
+    // 冻结时它**不在**主库里 —— 于是冻结时物化的摘要与今天重算的摘要
+    // 必然不同（ADR-159 §1.2）。而验收套件落地、并进主库、跑过门禁②、
+    // 交付签字，全都在冻结**之后**。
+    //
+    // 也就是说：**验收套件落地这件事本身，发生在切片已 completed 之后** ——
+    // 这不是边缘形态，是 ADR-153 之后每一片的常态。
+    //
+    // 所以 `completed` 态必须有一条重锚路径，否则「人确认过一次」这个动作
+    // 在片已交付后就**无处可做** —— 人只能改验收套件然后眼看着片报漂移。
+    //
+    // 语义与 `frozen`/`running` 态**完全一致**：只改验收摘要，
+    // 规格、写集、门禁命令、交付物一个字都不动，状态也**不动**。
+    //
+    // 为什么**不放行** `abandoned`：那片是终态 —— 人明确放弃了它，
+    // 重锚等于推翻那个决定，该开新切片。
+    REANCHOR: 'completed',
     // ADR-094 §5.1：退回重跑 → frozen（可以再跑一次）
     SIGN_REVISE: 'frozen',
     // ADR-094 D5：退回上游 → draft。

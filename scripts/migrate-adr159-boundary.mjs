@@ -43,6 +43,7 @@
 // C1: 只改文件（切片 JSON + append-only 事件），不写数据库、不留内存状态。
 // C3: 判定确定性 —— 只读文件 + 纯计算，不调模型、不触网。
 
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -67,6 +68,13 @@ let unchanged = 0;
 let skipped = 0;
 /** 验收内容**确实**被人改过的切片 —— 拒绝自动迁移，需人重锚或重签。 */
 const refused = [];
+/**
+ * 验收内容被改过、但改动**有 git 提交佐证**的切片 —— 放行（豁免）。
+ *
+ * 与 `refused` 互斥：这些片的验收内容改动来自被评审过的提交
+ * （后续 ADR / 重构），不是篡改。
+ */
+const exempted = [];
 
 /**
  * 「空验收列表」按 ADR-153 口径算出的摘要。
@@ -78,6 +86,156 @@ const refused = [];
  * 指向一个必然不存在的路径即可得到「空列表」。
  */
 const emptyAcceptanceHash = (slice) => computeBoundaryHashV2(slice, join(root, '__no_such_dir__'));
+
+/**
+ * 验收目录的内容改动**是否有 git 提交佐证**。
+ *
+ * ## 为什么要有这条豁免
+ *
+ * 「验收内容被人改过」有两种，性质**完全不同**：
+ *
+ * - **(a) 篡改** —— 有人把验收断言放宽，好让某片通过。
+ *   这是 ADR-153 §1 要挡的那件事，**永远不能**自动迁移。
+ * - **(b) 合法工程改动** —— 后续 ADR / 重构改了验收套件
+ *   （ADR-144 把 9 份排除表收敛成一份登记表、ADR-156 收口、ADR-154 扩保护域……）。
+ *   改动是**被评审过的提交**，不是偷偷摸摸的手改。
+ *
+ * 原来的守卫分不开这两者 —— 它只看「内容变没变」，于是 (b) 类的片
+ * 永远拒绝迁移，而它们的漂移**用户根本看不到**
+ * （`zelto check` 对 completed 片报 `passed:true`；gate 只在 frozen 片上跑）。
+ *
+ * ## 判据：两个条件都要满足
+ *
+ * 放行的条件是**可审计**，不是「无条件放行」：
+ *
+ * 1. **工作区里验收目录没有未提交改动** ——
+ *    有未提交改动 = 今天的验收内容**不在任何提交里**，
+ *    那锚定的是一份没人评审过的内容，正是篡改的形状。
+ * 2. **冻结之后有提交动过它** —— 改动有出处，可查可评审；
+ *    且每个这样的提交都**真的改了**验收目录下的文件
+ *    （不是「恰好在时间窗内的某个提交」）。
+ *
+ * 两个条件缺一不可：只有 1 没有 2 = 从没被提交动过（可疑）；
+ * 只有 2 没有 1 = 提交之后又手改了（更可疑）。
+ *
+ * ## 为什么这样仍然不是「重置冻结基线的开关」
+ *
+ * - 篡改**没有 commit 出处**（改了不提交 = 手上内容与仓库不一致，
+ *   要么在别处、要么在 stash 里 —— 都不构成「有评审过的改动」）；
+ * - 放行的是**摘要重锚**，不是「把冻结基线清空重写」——
+ *   写集与门禁命令仍在 `boundaryHash` 的覆盖范围内，重锚不碰它们；
+ * - 每片都写 `boundary.rehashed` 事件，带 before/after 与佐证提交；
+ * - 判据只用**仓库里的具名算法** + git 事实，脚本自己**不抄一份**
+ *   ——抄错的方向恰恰是「误判成有出处」→ 放行篡改。
+ *
+ * @param {object} slice 切片
+ * @param {string} acceptanceDir 验收目录（仓库相对路径）
+ * @param {string} frozenAt 冻结时刻（ISO）
+ * @returns {{ ok: boolean, reason: string, commits: string[] }}
+ */
+function acceptanceChangeIsCommitted(slice, acceptanceDir, frozenAt) {
+  if (!acceptanceDir) {
+    return { ok: false, reason: '没有验收目录', commits: [] };
+  }
+  if (!frozenAt) {
+    return { ok: false, reason: '没有冻结时刻 —— 无法界定「冻结之后」', commits: [] };
+  }
+
+  // ── 条件 1：工作区里验收目录没有未提交改动 ──────────────────────────
+  //
+  // 有未提交改动 = 今天的验收内容不在任何提交里 = 没人评审过。
+  // 这一条把「改了没提交」这种篡改形状**直接挡住**。
+  let dirty;
+  try {
+    dirty = execFileSync('git', ['status', '--porcelain', '--', acceptanceDir], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+  } catch {
+    return { ok: false, reason: 'git 查不到验收目录的状态（不是仓库？）', commits: [] };
+  }
+  if (dirty.length > 0) {
+    return {
+      ok: false,
+      reason: `验收目录有未提交改动（${dirty.length} 处）—— 今天的验收内容不在任何提交里`,
+      commits: [],
+    };
+  }
+
+  // ── 条件 2：冻结**之后**有提交动过验收目录 ──────────────────────────
+  //
+  // 用 `git log` 拿提交与它的时间戳，再**逐个比较**——
+  // 不能只用 `--since`：那个提交自己的时间戳恰好等于冻结时刻时，
+  // `--since` 会把「冻结之前就有的那次提交」也算进来。
+  let raw;
+  try {
+    raw = execFileSync('git', ['log', '--format=%H%x00%cI', '--', acceptanceDir], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+  } catch {
+    return { ok: false, reason: 'git 查不到验收目录的提交历史', commits: [] };
+  }
+
+  const frozenMs = Date.parse(frozenAt);
+  if (Number.isNaN(frozenMs)) {
+    return { ok: false, reason: `冻结时刻读不出来：${frozenAt}`, commits: [] };
+  }
+
+  const commits = [];
+  for (const line of raw
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)) {
+    const [hash, when] = line.split('\u0000');
+    if (!hash || !when) continue;
+    const ms = Date.parse(when);
+    if (Number.isNaN(ms)) continue;
+    // **严格晚于**冻结时刻 —— 冻结那一刻或之前的提交不算「冻结之后的改动」。
+    if (ms > frozenMs) commits.push(hash);
+  }
+
+  if (commits.length === 0) {
+    return {
+      ok: false,
+      reason: '冻结之后的验收目录没有提交动过 —— 改动无出处',
+      commits: [],
+    };
+  }
+
+  // 每个提交都要**真的改了**验收目录下的文件 ——
+  // `git log -- <dir>` 已按路径过滤，但删掉的文件也算动过，
+  // 所以再逐个确认该提交确实动了这个目录里的东西。
+  for (const commit of commits) {
+    let files;
+    try {
+      files = execFileSync(
+        'git',
+        ['show', '--name-only', '--pretty=format:', commit, '--', acceptanceDir],
+        { cwd: root, encoding: 'utf8' },
+      );
+    } catch {
+      return { ok: false, reason: `提交 ${commit.slice(0, 12)} 读不出来`, commits };
+    }
+    if (
+      !files
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean).length
+    ) {
+      return { ok: false, reason: `提交 ${commit.slice(0, 12)} 实际没改验收目录`, commits };
+    }
+  }
+
+  return {
+    ok: true,
+    reason: `验收目录的改动有 ${commits.length} 个提交佐证`,
+    commits,
+  };
+}
 
 for (const file of readdirSync(slicesDir)) {
   if (!file.endsWith('.json')) continue;
@@ -124,10 +282,28 @@ for (const file of readdirSync(slicesDir)) {
   // **确实**是生命周期错位，验收内容一个字都没被人动过。
   //
   // 不相等 → 冻结时目录**有内容**，而今天的内容与之不同 →
-  // 验收内容**被人改过** → 拒绝自动迁移。
+  // 验收内容**被人改过** → 默认拒绝自动迁移。
+  //
+  // ── 唯一豁免：改动有 git 提交佐证（ADR-159 决策 10）─────────────────
+  //
+  // 「内容被改过」有两种，性质完全不同：
+  //   - **篡改**（有人放宽断言好让某片通过）→ 永远拒绝自动迁移；
+  //   - **合法工程改动**（后续 ADR / 重构改了验收套件，且改动进了
+  //     被评审过的提交）→ 放行，并在事件里记下佐证提交。
+  //
+  // 两者用 git 事实分开：篡改没有 commit 出处。
   if (emptyAcceptanceHash(slice) !== previous) {
-    refused.push({ file, previous, current: target });
-    continue;
+    const evidence = acceptanceChangeIsCommitted(
+      slice,
+      slice.acceptance?.dir ?? '',
+      slice.spec.frozenAt ?? '',
+    );
+    if (!evidence.ok) {
+      refused.push({ file, previous, current: target, why: evidence.reason });
+      continue;
+    }
+    // 有出处 → 放行，但**记下佐证提交**（事后能回答「凭什么认为是对的」）。
+    exempted.push({ file, commits: evidence.commits });
   }
 
   // ── 迁移：boundaryHash 回 ADR-092 口径 + 单独物化验收摘要 ────────────
@@ -135,6 +311,9 @@ for (const file of readdirSync(slicesDir)) {
   const digest = computeAcceptanceDigest(slice, root);
   slice.spec.acceptanceDigest = digest;
   slice.spec.acceptanceDigestAt = slice.spec.frozenAt ?? null;
+
+  // 佐证提交（豁免路径才有）—— 事后能回答「凭什么认为这个验收套件是对的」。
+  const evidenceCommits = exempted.find((e) => e.file === file)?.commits ?? [];
 
   if (!dryRun) {
     const { atomicWriteJson } = await import(distUrl('core/io/atomic-write.js'));
@@ -145,6 +324,11 @@ for (const file of readdirSync(slicesDir)) {
       current: target,
       acceptanceDigest: digest,
       adr: 'ADR-159',
+      // 有佐证 = 这片的验收内容被合法工程提交改过；
+      // 没有 = 冻结时目录就是空的（结构性错位）。
+      ...(evidenceCommits.length > 0
+        ? { exemption: 'acceptance-change-committed', evidenceCommits }
+        : {}),
     });
   }
   migrated += 1;
@@ -154,9 +338,16 @@ console.log(`[zelto] ADR-159 迁移${dryRun ? '（dry-run）' : ''}：`);
 console.log(`  已迁移：${migrated}`);
 console.log(`  未变（已迁移过）：${unchanged}`);
 console.log(`  跳过（无 boundaryHash / 读不出来）：${skipped}`);
-console.log(`  拒绝迁移（验收内容被人改过）：${refused.length}`);
+if (exempted.length > 0) {
+  console.log(`  其中「验收改动有提交佐证」的豁免：${exempted.length}`);
+  for (const e of exempted) {
+    console.log(`    - ${e.file}：${e.commits.length} 个提交佐证`);
+  }
+}
+console.log(`  拒绝迁移（验收内容被改过且无提交佐证）：${refused.length}`);
 for (const r of refused) {
   console.log(`    - ${r.file}：${r.previous.slice(0, 12)}… → ${r.current.slice(0, 12)}…`);
+  if (r.why) console.log(`        理由：${r.why}`);
 }
 if (refused.length > 0) {
   console.log('');

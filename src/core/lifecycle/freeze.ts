@@ -776,10 +776,23 @@ export interface ReanchorOptions {
 /**
  * 重锚一片切片的验收摘要。
  *
- * 只有 `frozen` / `running` 能重锚：
+ * `frozen` / `running` / `completed` 都能重锚：
  * - `draft` / `clarifying`：还没冻结过，没有摘要可重锚 —— 走 `freeze`；
- * - `completed`：验收已经验过了 —— 验收套件要改，走 `sign --revise`；
  * - `abandoned`：终态，人明确放弃了 —— 重锚等于推翻那个决定。
+ *
+ * ## 为什么 `completed` 也能重锚（ADR-159 决策 9）
+ *
+ * 验收套件是 agent 在 `run` 阶段的隔离工作树里写的 —— 冻结时它**不在**主库里。
+ * 于是「冻结时物化的摘要」与「今天重算的摘要」必然不同（ADR-159 §1.2）。
+ *
+ * 而验收套件落地、并进主库、跑过门禁②、交付签字，**整条链都在冻结之后** ——
+ * 也就是说「片已 completed，但验收套件刚落地」是 ADR-153 之后的**常态**，
+ * 不是边缘形态。若 `completed` 不能重锚，人就**无处安放**「我确认过这份验收套件」
+ * 这个动作 —— 只能改完验收套件，眼睁睁看着片报漂移。
+ *
+ * 语义与 `frozen`/`running` **完全一致**：只改验收摘要，
+ * 规格、写集、门禁命令、交付物、**切片状态**一个字都不动。
+ * 特别地：不撤销签字、不作废批准 —— 重锚不是退回。
  */
 export async function reanchorSlice(
   ctx: LifecycleContext,
@@ -798,17 +811,21 @@ export async function reanchorSlice(
   }
 
   // ── 状态允许重锚吗 ──────────────────────────────────────────────
-  if (slice.state !== 'frozen' && slice.state !== 'running') {
+  //
+  // `completed` **允许**重锚（ADR-159 决策 9）：验收套件在冻结**之后**落地，
+  // 而「落地 → 进主库 → 跑门禁② → 交付签字」整条链都在冻结之后 ——
+  // 也就是说「片已完成、但验收套件刚落地」是**常态**，不是边缘形态。
+  //
+  // 不放行 `abandoned`：终态，人明确放弃了它，重锚等于推翻那个决定。
+  if (slice.state !== 'frozen' && slice.state !== 'running' && slice.state !== 'completed') {
     return fail(
       `切片 "${sliceId}" 处于 ${slice.state}，不能重锚`,
       [
-        slice.state === 'completed'
-          ? '它已经完成验收 —— 验收套件要改请走 `zelto sign <id> --revise`（退回重跑）。'
-          : slice.state === 'abandoned'
-            ? '它已被放弃 —— 重锚等于推翻那个决定，请开新切片。'
-            : slice.state === 'draft' || slice.state === 'clarifying'
-              ? '它还没冻结过 —— 直接 `zelto freeze <id>` 即可。'
-              : '',
+        slice.state === 'abandoned'
+          ? '它已被放弃 —— 重锚等于推翻那个决定，请开新切片。'
+          : slice.state === 'draft' || slice.state === 'clarifying'
+            ? '它还没冻结过 —— 直接 `zelto freeze <id>` 即可。'
+            : '',
       ].filter(Boolean),
     );
   }
@@ -849,16 +866,39 @@ export async function reanchorSlice(
 
   // ── 状态迁移 ────────────────────────────────────────────────────
   //
-  // `REANCHOR` 转换（`core/slice/state.ts`）—— `frozen`/`running` → `frozen`。
-  // `running` → `frozen` 是有意的：验收套件落地了，规格已经定了，
-  // 这一片应当回到「等人跑门禁」的状态，而不是继续停在 running。
+  // `REANCHOR` 转换（`core/slice/state.ts`）：
+  //   - `frozen`/`running` → `frozen`：验收套件落地了，规格已经定了，
+  //     这一片应当回到「等人跑门禁」的状态，而不是继续停在 running。
+  //   - `completed` → `completed`：**状态不变** —— 片已交付，重锚只承认
+  //     「人确认过这份验收套件」，**不**改交付状态、**不**撤销签字。
+  //
+  // completed 这一支**不走** `store.transit` ——
+  // transit 会写一条 `slice.state.changed` 事件，而状态**根本没变**。
+  // 「状态没变却记了一条状态变更」= 事件流说假话（C4）：
+  // 事后审计会看到「completed → completed」这种无意义的状态变更记录。
   const previousState = slice.state;
-  await store.transit(sliceId, 'REANCHOR', actor);
+  const stateUnchanged = slice.state === 'completed';
+  // 边界摘要的旧值 —— 记进事件，审计才看得见「边界摘要也变了」（ADR-159 决策 7）。
+  const previousBoundaryHash = slice.spec.boundaryHash ?? null;
+
+  if (!stateUnchanged) {
+    await store.transit(sliceId, 'REANCHOR', actor);
+  }
 
   // 字段修改必须在 transit **之后**（`store.transit` 会重新读盘并整份覆写）。
   const refreshed = await store.read(sliceId);
   refreshed.spec.acceptanceDigest = current;
   refreshed.spec.acceptanceDigestAt = new Date().toISOString();
+  // ADR-159 决策 7：重锚时**一并重算** `boundaryHash`。
+  //
+  // 为什么必须重算：旧片（ADR-153 时代冻结的）存的是**含验收目录**的边界摘要，
+  // 而 `computeBoundaryHash` 现在是 ADR-092 口径（不含验收目录）——
+  // 两者**永远不等**。不重算的话，验收摘要漂移消除了，边界漂移却还在 ——
+  // 「重锚完了还是红的」等于没解决（ADR-159 决策 7 的原话）。
+  //
+  // 注意这**只重算摘要，不改写集、不改门禁命令** ——
+  // 写集与门禁命令一个字都不动，所以这个摘要的语义仍然是「钉住当前边界」。
+  refreshed.spec.boundaryHash = computeBoundaryHash(refreshed, ctx.repoRoot);
   await store.write(refreshed);
 
   // ── 事件 ────────────────────────────────────────────────────────
@@ -870,29 +910,40 @@ export async function reanchorSlice(
     previousState,
     previous,
     current,
+    // ADR-159 决策 7：重锚同时重算了边界摘要 —— 审计要能看出这一点，
+    // 否则「边界摘要怎么变了」在事件流里是个**空白**。
+    previousBoundaryHash: previousBoundaryHash ?? null,
+    boundaryHash: refreshed.spec.boundaryHash ?? null,
     acceptanceDir: acceptDir,
     reason: reason || null,
     via,
   });
 
   // 状态迁移事件 —— 与常规流程一样留痕（C4）。
-  await events.append(sliceId, 'slice.state.changed', actor, {
-    sliceId,
-    from: previousState,
-    to: 'frozen',
-    event: 'REANCHOR',
-    via,
-  });
+  //
+  // **completed 态不写这条**：状态没变，写了就是谎报状态变更。
+  // 「重锚了验收摘要」这件事本身已由 `acceptance.reanchored` 完整留痕 ——
+  // 审计要能从事件流看出「这片重锚过、状态没动」。
+  if (!stateUnchanged) {
+    await events.append(sliceId, 'slice.state.changed', actor, {
+      sliceId,
+      from: previousState,
+      to: 'frozen',
+      event: 'REANCHOR',
+      via,
+    });
+  }
 
   return ok(
-    `切片 "${sliceId}" 已重锚验收摘要（${previousState} → frozen）`,
+    `切片 "${sliceId}" 已重锚验收摘要（${previousState} → ${stateUnchanged ? previousState : 'frozen'}）`,
     {
       sliceId,
       previousState,
-      state: 'frozen',
+      state: stateUnchanged ? previousState : 'frozen',
       previous,
       acceptanceDigest: current,
       acceptanceDigestAt: refreshed.spec.acceptanceDigestAt,
+      boundaryHash: refreshed.spec.boundaryHash ?? null,
       reanchored: true,
     },
     [
