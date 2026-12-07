@@ -44,7 +44,7 @@ import {
   readProcessTable,
 } from '../../core/sched/process-table.js';
 import { killProcessTreeGracefully } from '../process-tree.js';
-import { loadSession, type PersistentSessionData, saveSession } from '../session-store.js';
+import { type PersistentSessionData, SessionStore } from '../session-store.js';
 
 /** 睡一会儿（毫秒）—— 只用于「等 agent 进程起来」这种轮询。 */
 function sleep(ms: number): Promise<void> {
@@ -166,6 +166,14 @@ export interface CursorAgentAdapterOptions {
   agentCommand?: string;
   /** 工作目录（通常是切片的 worktree） */
   cwd?: string;
+  /**
+   * **项目根**（`.zelto/` 所在处）—— 会话文件落在它下面。
+   *
+   * ADR-161：会话文件原来按**相对路径**定位，落点由 `process.cwd()` 决定 ——
+   * 于是适配器在**隔离 worktree** 里跑，会话文件却写进了**进程的工作目录**。
+   * 测试跑一轮，仓库自己的 `.zelto/sessions/` 就多几千个文件。
+   */
+  projectRoot?: string;
   /** 环境变量 */
   env?: NodeJS.ProcessEnv;
   /** 空转超时（毫秒）—— 没有进展就这么久就杀掉 */
@@ -294,6 +302,8 @@ export class CursorAgentAdapter implements ExecutorAdapter {
 
   private readonly agentCommand: string;
   private readonly cwd: string;
+  /** 会话存储（ADR-161）—— 绑定**项目根**，不绑定工作目录。 */
+  private readonly sessionStore: SessionStore;
   private readonly env: NodeJS.ProcessEnv;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
@@ -312,6 +322,8 @@ export class CursorAgentAdapter implements ExecutorAdapter {
   constructor(options: CursorAgentAdapterOptions = {}) {
     this.agentCommand = options.agentCommand ?? DEFAULT_CURSOR_COMMAND;
     this.cwd = options.cwd ?? process.cwd();
+    // ADR-161：会话文件落在**项目根**下，不落在工作目录（worktree）下。
+    this.sessionStore = new SessionStore(options.projectRoot ?? process.cwd());
     this.env = options.env ?? process.env;
     this.timeoutMs = options.timeoutMs ?? 900_000;
     this.maxRetries = options.maxRetries ?? 2;
@@ -425,7 +437,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
       // ADR-130：本轮身份随会话落盘，续跑时读回。
       runId: opts.runId ?? null,
     };
-    saveSession(sessionData);
+    this.sessionStore.save(sessionData);
     this.sessionData.set(sessionId, sessionData);
 
     const extra: string[] = [];
@@ -510,7 +522,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
     // 心跳落盘（跨进程判活性的唯一证据，D-30）
     sessionData.pid = child.pid ?? undefined;
     sessionData.lastActivityAt = nowIso;
-    saveSession(sessionData);
+    this.sessionStore.save(sessionData);
 
     // 定位真正的 agent 进程（Windows 上 child.pid 是 cmd.exe 的 pid）。
     void this.resolveAgentPid(sessionId, child.pid);
@@ -528,7 +540,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
         if (data && data.status === 'running') {
           data.lastActivityAt = new Date().toISOString();
           try {
-            saveSession(data);
+            this.sessionStore.save(data);
           } catch {
             /* 心跳写盘失败不阻断运行 */
           }
@@ -598,7 +610,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
           state.agentSessionId = event.session_id;
           sessionData.agentSessionId = event.session_id;
           try {
-            saveSession(sessionData);
+            this.sessionStore.save(sessionData);
           } catch {
             /* 写盘失败不阻断运行 */
           }
@@ -655,7 +667,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
           const real = pids.find((p) => p !== wrapperPid) ?? pids[0];
           data.agentPid = real;
           try {
-            saveSession(data);
+            this.sessionStore.save(data);
           } catch {
             /* 写盘失败不阻断运行 */
           }
@@ -694,7 +706,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
     if (data?.status !== 'running') return;
     data.agentPid = deepest.pid;
     try {
-      saveSession(data);
+      this.sessionStore.save(data);
     } catch {
       /* 写盘失败不阻断运行 */
     }
@@ -728,11 +740,11 @@ export class CursorAgentAdapter implements ExecutorAdapter {
     if (!session) return;
     session.terminated = 'timeout';
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'timeout';
       data.output.push(`[zelto: no progress for ${this.timeoutMs}ms — killed]`);
-      saveSession(data);
+      this.sessionStore.save(data);
     }
     if (this.onOutput) {
       this.onOutput(sessionId, `\n[zelto: no progress for ${this.timeoutMs}ms — killed]\n`);
@@ -748,7 +760,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
    * 而 zelto 已经判失败并准备重试，两个 agent 抢同一批文件。
    */
   private killSessionTree(sessionId: string, wrapperPid: number | undefined): void {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     const agentPid = typeof data?.agentPid === 'number' ? data.agentPid : undefined;
 
     killProcessTreeGracefully(wrapperPid);
@@ -771,7 +783,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
       this.progressIntervals.delete(sessionId);
     }
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data) {
       data.exitCode = exitCode;
       if (data.status === 'timeout') {
@@ -783,7 +795,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
       // 留着一个不存在的 id，续跑时会拿着它去 `--resume`，必然失败。
       const state = this.sessions.get(sessionId);
       if (state?.agentSessionId) data.agentSessionId = state.agentSessionId;
-      saveSession(data);
+      this.sessionStore.save(data);
     }
 
     const state = this.sessions.get(sessionId);
@@ -808,7 +820,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
     patch: string,
     opts?: { runId?: string },
   ): Promise<{ sessionId: string }> {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) throw new Error(`Session "${sessionId}" not found — cannot resume`);
 
     const agentSessionId = this.sessions.get(sessionId)?.agentSessionId ?? data.agentSessionId;
@@ -851,7 +863,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
     instructions: string,
     opts?: { runId?: string },
   ): Promise<{ sessionId: string }> {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) throw new Error(`Session "${sessionId}" not found — cannot continue`);
 
     const agentSessionId = this.sessions.get(sessionId)?.agentSessionId ?? data.agentSessionId;
@@ -910,7 +922,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
   getAgentSessionId(sessionId: string): string | null {
     const state = this.sessions.get(sessionId);
     if (state?.agentSessionId) return state.agentSessionId;
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     return data?.agentSessionId ?? null;
   }
 
@@ -934,7 +946,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
   }
 
   private getRawOutput(sessionId: string): string {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) return '';
     return data.output.join('');
   }
@@ -956,11 +968,11 @@ export class CursorAgentAdapter implements ExecutorAdapter {
       this.progressIntervals.delete(sessionId);
     }
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'killed';
       data.output.push('[zelto: session stopped by user]');
-      saveSession(data);
+      this.sessionStore.save(data);
     }
     session.terminated = 'killed';
 
@@ -995,7 +1007,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
           return;
         }
 
-        const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+        const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
 
         // 超时 → 不在这里重试。交给 CLI 层走续跑路径。
         if (data?.status === 'timeout') {
@@ -1039,7 +1051,7 @@ export class CursorAgentAdapter implements ExecutorAdapter {
   // ─── 查询 ────────────────────────────────────────────────────────────────
 
   getSessionStatus(sessionId: string): PersistentSessionData | null {
-    return loadSession(sessionId);
+    return this.sessionStore.load(sessionId);
   }
 
   isSessionAlive(sessionId: string): boolean {

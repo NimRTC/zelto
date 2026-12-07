@@ -58,7 +58,7 @@ import {
   type PreToolVerdict,
 } from '../../hook/pretool.js';
 import { killProcessTreeGracefully } from '../process-tree.js';
-import { loadSession, type PersistentSessionData, saveSession } from '../session-store.js';
+import { type PersistentSessionData, SessionStore } from '../session-store.js';
 import { type AlwaysGrant, addGrant, hasGrant, loadGrants } from './always-grants.js';
 import { promptAlwaysAllow } from './always-prompt.js';
 import { type AcpAuthMethod, detectAuthRequired, extractAuthMethods } from './auth.js';
@@ -272,6 +272,15 @@ export class AcpAdapter implements ExecutorAdapter {
   private readonly startupTimeoutMs: number;
   private readonly maxRetries: number;
   private readonly projectRoot: string;
+  /**
+   * 会话存储（ADR-161）—— **绑定 `projectRoot`**。
+   *
+   * 原来会话文件按**相对路径**定位，落点由 `process.cwd()` 决定 ——
+   * 于是适配器在**临时项目根**里跑（写集判定、事件流都在那儿），
+   * 会话文件却写进了**运行进程的工作目录**。测试跑一轮，
+   * 仓库自己的 `.zelto/sessions/` 就多几千个文件。
+   */
+  private readonly sessionStore: SessionStore;
   private readonly sliceId: string | null;
   private readonly alwaysAllowPaths: string[];
   private readonly promptAlwaysAllow: (path: string) => Promise<'once' | 'always' | 'reject'>;
@@ -299,6 +308,9 @@ export class AcpAdapter implements ExecutorAdapter {
     this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? 2;
     this.projectRoot = options.projectRoot ?? process.cwd();
+    // ADR-161：会话文件落在**项目根**下，不落在进程的工作目录 ——
+    // 否则测试（用临时项目根）会把会话写进仓库自己的 `.zelto/sessions/`。
+    this.sessionStore = new SessionStore(this.projectRoot);
     this.sliceId = options.sliceId ?? null;
     this.alwaysAllowPaths = options.alwaysAllowPaths ?? [];
     this.promptAlwaysAllow =
@@ -471,7 +483,7 @@ export class AcpAdapter implements ExecutorAdapter {
       // 而不是只看到一个「running 但不知道在干什么」的会话。
       startupPhase: 'launch',
     };
-    saveSession(sessionData);
+    this.sessionStore.save(sessionData);
     this.sessionData.set(sessionId, sessionData);
 
     // 判定上下文 —— permission 回调每次都用它。
@@ -553,7 +565,7 @@ export class AcpAdapter implements ExecutorAdapter {
         if (data && data.status === 'running') {
           data.lastActivityAt = new Date().toISOString();
           try {
-            saveSession(data);
+            this.sessionStore.save(data);
           } catch {
             /* 心跳写盘失败不阻断运行 */
           }
@@ -723,13 +735,13 @@ export class AcpAdapter implements ExecutorAdapter {
     // ADR-141：先结算挂起的 permission 请求，再杀进程。
     this.settlePendingPermissions(sessionId, 'timeout');
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'timeout';
       data.output.push(
         `[zelto: startup timeout — no output within ${this.startupTimeoutMs}ms — killed]`,
       );
-      saveSession(data);
+      this.sessionStore.save(data);
     }
     if (this.onOutput) {
       this.onOutput(
@@ -1051,7 +1063,7 @@ export class AcpAdapter implements ExecutorAdapter {
       state.resolveSessionMode(mode);
 
       try {
-        saveSession(sessionData);
+        this.sessionStore.save(sessionData);
       } catch {
         /* 写盘失败不阻断运行 */
       }
@@ -1157,7 +1169,7 @@ export class AcpAdapter implements ExecutorAdapter {
       const data = this.sessionData.get(state.sessionId);
       if (!data) return;
       data.startupPhase = phase;
-      saveSession(data);
+      this.sessionStore.save(data);
     } catch {
       /* 写盘失败不阻断运行 */
     }
@@ -1237,11 +1249,11 @@ export class AcpAdapter implements ExecutorAdapter {
     // 而不是「等连接断了自己猜」。
     this.settlePendingPermissions(sessionId, 'timeout');
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'timeout';
       data.output.push(`[zelto: no progress for ${this.timeoutMs}ms — killed]`);
-      saveSession(data);
+      this.sessionStore.save(data);
     }
     if (this.onOutput) {
       this.onOutput(sessionId, `\n[zelto: no progress for ${this.timeoutMs}ms — killed]\n`);
@@ -1348,7 +1360,7 @@ export class AcpAdapter implements ExecutorAdapter {
   }
 
   private killSessionTree(sessionId: string, wrapperPid: number | undefined): void {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     const agentPid = typeof data?.agentPid === 'number' ? data.agentPid : undefined;
     killProcessTreeGracefully(wrapperPid);
     if (agentPid && agentPid !== wrapperPid) {
@@ -1369,11 +1381,11 @@ export class AcpAdapter implements ExecutorAdapter {
       // 只看退出码 → 「失败了」被读成「成功了」（CLI 走成功分支、门禁照跑）。
       session.failure = reason;
     }
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'failed';
       data.output.push(`[zelto: ${reason}]`);
-      saveSession(data);
+      this.sessionStore.save(data);
     }
   }
 
@@ -1402,7 +1414,7 @@ export class AcpAdapter implements ExecutorAdapter {
       this.progressIntervals.delete(sessionId);
     }
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data) {
       data.exitCode = exitCode;
       if (data.status === 'timeout') {
@@ -1417,7 +1429,7 @@ export class AcpAdapter implements ExecutorAdapter {
       }
       const state = this.sessions.get(sessionId);
       if (state?.acpSessionId) data.agentSessionId = state.acpSessionId;
-      saveSession(data);
+      this.sessionStore.save(data);
     }
 
     const state = this.sessions.get(sessionId);
@@ -1460,7 +1472,7 @@ export class AcpAdapter implements ExecutorAdapter {
     patch: string,
     opts?: { runId?: string },
   ): Promise<{ sessionId: string }> {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) throw new Error(`Session "${sessionId}" not found — cannot resume`);
 
     const acpSessionId = this.sessions.get(sessionId)?.acpSessionId ?? data.agentSessionId;
@@ -1501,7 +1513,7 @@ export class AcpAdapter implements ExecutorAdapter {
     instructions: string,
     opts?: { runId?: string },
   ): Promise<{ sessionId: string }> {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) throw new Error(`Session "${sessionId}" not found — cannot continue`);
 
     const acpSessionId = this.sessions.get(sessionId)?.acpSessionId ?? data.agentSessionId;
@@ -1533,7 +1545,7 @@ export class AcpAdapter implements ExecutorAdapter {
   getOutput(sessionId: string): string {
     const state = this.sessions.get(sessionId);
     if (state) return state.output.join('');
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     return data?.output.join('') ?? '';
   }
 
@@ -1541,7 +1553,7 @@ export class AcpAdapter implements ExecutorAdapter {
   getAgentSessionId(sessionId: string): string | null {
     const state = this.sessions.get(sessionId);
     if (state?.acpSessionId) return state.acpSessionId;
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     return data?.agentSessionId ?? null;
   }
 
@@ -1606,11 +1618,11 @@ export class AcpAdapter implements ExecutorAdapter {
       this.progressIntervals.delete(sessionId);
     }
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'killed';
       data.output.push('[zelto: session stopped by user]');
-      saveSession(data);
+      this.sessionStore.save(data);
     }
 
     session.child.kill('SIGTERM');
@@ -1646,7 +1658,7 @@ export class AcpAdapter implements ExecutorAdapter {
   // ─── 查询 ────────────────────────────────────────────────────────────────
 
   getSessionStatus(sessionId: string): PersistentSessionData | null {
-    return loadSession(sessionId);
+    return this.sessionStore.load(sessionId);
   }
 
   isSessionAlive(sessionId: string): boolean {

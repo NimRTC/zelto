@@ -111,6 +111,7 @@ describe('ADR-130 —— 适配器把 runId 注入 agent 环境', () => {
     adapter = new ClaudeAgentAdapter({
       agentCommand: echo,
       cwd: ROOT,
+      projectRoot: ROOT,
       timeoutMs: 30_000,
       env: {},
     });
@@ -135,6 +136,7 @@ describe('ADR-130 —— 适配器把 runId 注入 agent 环境', () => {
     adapter = new ClaudeAgentAdapter({
       agentCommand: echo,
       cwd: ROOT,
+      projectRoot: ROOT,
       timeoutMs: 30_000,
       env: {},
     });

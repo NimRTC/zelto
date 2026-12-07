@@ -2325,6 +2325,9 @@ register('run', async (args) => {
       agentName,
       agentTimeout,
       workDir,
+      // ADR-161：会话文件落在**项目根**下（不是 worktree —— worktree 里
+      // 没有 `.zelto/`，会话文件会跟切片状态分家）。
+      resolveRepoRoot(),
     );
 
     // 活进程看门狗（ADR-074）：记下本轮起跑时刻 —— 它把「本轮的现场」
@@ -2561,7 +2564,14 @@ register('run', async (args) => {
         });
         if (result.action === 'retry') {
           attempt = result.retryCount ?? attempt + 1; // Re-create adapter and re-start agent for retry
-          adapter = createExecutorAdapter(adapterType, agentName, agentTimeout, workDir);
+          adapter = createExecutorAdapter(
+            adapterType,
+            agentName,
+            agentTimeout,
+            workDir,
+            // ADR-161：重试时也要落回同一个项目根 —— 换根就等于换了一条追溯链。
+            resolveRepoRoot(),
+          );
           // 超时重试要**接着上一次跑**，不是从头再来（ADR-055）。
           //
           // 上一次跑超时被杀时，它已经做掉的工作都留在 worktree 里了 ——
@@ -3035,6 +3045,10 @@ register('start', async (args) => {
       adapterType,
       agentName,
       sliceForTimeout.agentTimeout,
+      undefined,
+      // ADR-161：会话文件落在**项目根**下 —— CLI 在仓库根跑，但显式写出来
+      // 才不依赖「cwd 恰好是仓库根」这个前提。
+      resolveRepoRoot(),
     );
     // 活进程看门狗（ADR-074）的「本轮起跑时刻」—— **必须在 start 之前**取。
     //
@@ -3189,7 +3203,14 @@ register('start', async (args) => {
         });
         if (result.action === 'retry') {
           attempt = result.retryCount ?? attempt + 1;
-          adapter = createExecutorAdapter(adapterType, agentName, sliceForTimeout.agentTimeout);
+          adapter = createExecutorAdapter(
+            adapterType,
+            agentName,
+            sliceForTimeout.agentTimeout,
+            undefined,
+            // ADR-161：重试时也要落回同一个项目根。
+            resolveRepoRoot(),
+          );
           // 超时重试接着上一次跑，不从头再来（ADR-055）
           //
           // 新一轮的「起跑时刻」必须在 start **之前**取（见上面 D-49 的说明）：

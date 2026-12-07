@@ -251,6 +251,7 @@ describe('CursorAgentAdapter', () => {
       // 不加引号 shell 会把 "C:\Program" 当成命令。
       agentCommand: `"${process.execPath}" "${fake}"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       timeoutMs: 30_000,
     });
 
@@ -286,6 +287,7 @@ describe('CursorAgentAdapter', () => {
     const adapter = new CursorAgentAdapter({
       agentCommand: `"${process.execPath}" "${fake}"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       timeoutMs: 30_000,
     });
 

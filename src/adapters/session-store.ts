@@ -89,38 +89,111 @@ export interface PersistentSessionData {
   costUsd?: number;
 }
 
+/**
+ * 会话存储 —— **绑定一个项目根**。
+ *
+ * ── 为什么要有「根」（ADR-161）───────────────────────────────────────
+ *
+ *   会话文件原来**只按相对路径**定位（`.zelto/sessions/<id>.json`），
+ *   于是落点由 `process.cwd()` 决定 —— **调用方传进来的 `projectRoot`
+ *   根本没参与**。
+ *
+ *   后果（实测，2026-12-07）：测试在**临时目录**里造了 `projectRoot`，
+ *   适配器也确实用那个目录做写集判定，但**会话文件却写进了
+ *   运行测试时的工作目录** —— 也就是**本仓库自己的 `.zelto/sessions/`**。
+ *   一次全量测试写进几千个会话文件（本仓实测累计 **52,640** 个），
+ *   而真切片对应的会话数是 **0** —— 全是测试污染。
+ *
+ *   污染不是「脏」，是**会坏**：
+ *   - 活性判定（`core/activity/liveness.ts` 的 `newestRunningRecord`）
+ *     每次判定都要 `readdirSync` 整个会话目录 —— 5 万个文件时每次都变慢；
+ *   - 判定**按 sliceId 匹配** —— 测试切片的 id 一旦撞上真切片，
+ *     测试残留就会被当成真切片的运行现场；
+ *   - 「重复 agent 守卫」（`judgeDuplicateAgent`）也读这个目录。
+ *
+ * ── 为什么是「实例」而不是「进程内全局」──────────────────────────────
+ *
+ *   全局根会在**两个 root 不同的适配器并存**时互相踩：
+ *   后构造的那个把前一个的落点改了 —— 前一个的会话文件就写错地方了。
+ *   适配器本来就是「一个进程里可以有好几个、每个带自己的 projectRoot」
+ *   的东西（ACP / Cursor / Claude Code 三家），
+ *   所以**根必须是实例状态**，不是全局状态。
+ *
+ *   保留模块级函数是为了**不破坏既有调用方** —— 它们走
+ *   「默认实例」，默认根 = `process.cwd()`，行为与改动前一致。
+ *
+ * C1: 状态只在文件里（.zelto/sessions/<sessionId>.json）
+ * C2: 只用 Node 内置模块
+ */
+export class SessionStore {
+  /** 会话目录的绝对路径。 */
+  readonly dir: string;
+
+  constructor(root: string = process.cwd()) {
+    this.dir = join(root, SESSIONS_DIR);
+  }
+
+  /** 会话文件路径。 */
+  path(sessionId: string): string {
+    return join(this.dir, `${sessionId}.json`);
+  }
+
+  /** 写会话文件（覆盖 —— 这是一份「当前状态」快照，不是事件流）。 */
+  save(data: PersistentSessionData): void {
+    if (!existsSync(this.dir)) {
+      mkdirSync(this.dir, { recursive: true });
+    }
+    writeFileSync(this.path(data.sessionId), JSON.stringify(data, null, 2), 'utf-8');
+  }
+
+  /** 读会话文件；读不到 / 坏掉 → null。 */
+  load(sessionId: string): PersistentSessionData | null {
+    const path = this.path(sessionId);
+    if (!existsSync(path)) return null;
+    try {
+      return JSON.parse(readFileSync(path, 'utf-8')) as PersistentSessionData;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 列出盘上所有会话 id。 */
+  list(): string[] {
+    if (!existsSync(this.dir)) return [];
+    try {
+      return readdirSync(this.dir)
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => f.slice(0, -5));
+    } catch {
+      return [];
+    }
+  }
+}
+
+/**
+ * 默认实例 —— 根 = `process.cwd()`。
+ *
+ * 谁在用：`src/adapters/claude-agent/index.ts`（它没有 projectRoot 概念，
+ * 落点就是 cwd）。
+ */
+const defaultStore = new SessionStore();
+
 /** 会话文件路径（相对项目根）。 */
 export function sessionPath(sessionId: string): string {
-  return join(SESSIONS_DIR, `${sessionId}.json`);
+  return defaultStore.path(sessionId);
 }
 
 /** 写会话文件（覆盖 —— 这是一份「当前状态」快照，不是事件流）。 */
 export function saveSession(data: PersistentSessionData): void {
-  if (!existsSync(SESSIONS_DIR)) {
-    mkdirSync(SESSIONS_DIR, { recursive: true });
-  }
-  writeFileSync(sessionPath(data.sessionId), JSON.stringify(data, null, 2), 'utf-8');
+  defaultStore.save(data);
 }
 
 /** 读会话文件；读不到 / 坏掉 → null。 */
 export function loadSession(sessionId: string): PersistentSessionData | null {
-  const path = sessionPath(sessionId);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, 'utf-8')) as PersistentSessionData;
-  } catch {
-    return null;
-  }
+  return defaultStore.load(sessionId);
 }
 
 /** 列出盘上所有会话 id。 */
 export function listSessionIds(): string[] {
-  if (!existsSync(SESSIONS_DIR)) return [];
-  try {
-    return readdirSync(SESSIONS_DIR)
-      .filter((f) => f.endsWith('.json'))
-      .map((f) => f.slice(0, -5));
-  } catch {
-    return [];
-  }
+  return defaultStore.list();
 }

@@ -1164,21 +1164,37 @@ export function resolvePricePerKToken(
  * @param agentCommand — Agent command string (for claude-agent adapter)
  * @param timeoutSec — Optional agent timeout in seconds (from slice or config)
  * @param cwd — Optional working directory (e.g. an isolated worktree). Defaults to process.cwd().
+ * @param projectRoot — Optional **项目根**（`.zelto/` 所在处）。Defaults to process.cwd().
+ *
+ * ── 为什么要有 `projectRoot`（ADR-161）─────────────────────────────
+ *
+ *   `cwd` 是 agent 的**工作目录**（隔离 worktree），
+ *   `projectRoot` 是**项目根**（`.zelto/` 与事件流所在处）。
+ *   两者**不是一回事** —— 但会话文件原来按**相对路径**定位，
+ *   于是落点由 `process.cwd()` 决定：**两者都不是**。
+ *
+ *   后果：适配器在临时项目根里跑（写集判定、事件流都在那儿），
+ *   会话文件却写进了**进程的工作目录** —— 测试跑一轮，
+ *   仓库自己的 `.zelto/sessions/` 就多几千个文件（本仓实测累计 52,640）。
  */
 export function createExecutorAdapter(
   overrideType?: string,
   agentCommand?: string,
   timeoutSec?: number,
   cwd?: string,
+  projectRoot?: string,
 ): ExecutorAdapter {
   const cfg = loadConfig();
   const type = (overrideType ?? cfg.agent.adapter ?? 'claude-agent') as AdapterType;
   const timeoutMs = (timeoutSec ?? cfg.agent.timeout ?? 900) * 1000;
   const workDir = cwd ?? process.cwd();
+  const root = projectRoot ?? process.cwd();
 
   if (type === 'cursor-agent') {
     return new CursorAgentAdapter({
       cwd: workDir,
+      // ADR-161：会话文件落在**项目根**下（不是 worktree，也不是进程 cwd）。
+      projectRoot: root,
       agentCommand: resolveAgentCommand(type, agentCommand, cfg),
       timeoutMs,
       maxRetries: cfg.agent.maxRetries ?? 2,
@@ -1233,7 +1249,8 @@ export function createExecutorAdapter(
       maxRetries: cfg.agent.maxRetries ?? 2,
       // ADR-090：凭证/网关透传 —— 与其它适配器同口径。
       env: mergeAgentEnv(cfg.agent.env),
-      projectRoot: process.cwd(),
+      // ADR-161：项目根 —— 会话文件、事件流、预约都在它下面。
+      projectRoot: root,
       // ADR-133 补充：「以后都允许」的白名单。
       //
       // **缺省空 = 关闭** —— 不配就永远不放开（默认行为不变）。
@@ -1249,6 +1266,8 @@ export function createExecutorAdapter(
   const shellPrice = resolvePricePerKToken(cfg.llm?.model, cfg.llm?.pricing);
   return new ClaudeAgentAdapter({
     cwd: workDir,
+    // ADR-161：会话文件落在**项目根**下（不是 worktree，也不是进程 cwd）。
+    projectRoot: root,
     agentCommand: resolveAgentCommand(type, agentCommand, cfg),
     timeoutMs,
     env: mergeAgentEnv(cfg.agent.env),

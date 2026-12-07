@@ -148,6 +148,7 @@ describe('ADR-055 · 超时保留 timeout 状态，不写成 failed', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "setTimeout(()=>{}, 60000)"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       timeoutMs: 800,
     });
 
@@ -169,6 +170,7 @@ describe('ADR-055 · 超时保留 timeout 状态，不写成 failed', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo done',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       timeoutMs: 30_000,
     });
 
@@ -212,6 +214,7 @@ describe('D-48 · 超时要把包装 pid 与 agent 本人 pid 都杀掉', () => 
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "setTimeout(()=>{}, 60000)"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       timeoutMs: 800,
     });
 
@@ -256,6 +259,7 @@ describe('ADR-055 · 重试接着同一个 agent 会话跑', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo done',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({ sliceId: 'adr055-continue', prompt: 'bundle' });
@@ -282,6 +286,7 @@ describe('ADR-055 · 重试接着同一个 agent 会话跑', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo done',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({ sliceId: 'adr055-cwd', prompt: 'bundle' });
@@ -333,6 +338,7 @@ describe('D-25 · 超时不触发适配器内部的从头重试', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "setTimeout(()=>{}, 60000)"`,
       cwd: TEST_DIR_2,
+      projectRoot: TEST_DIR_2,
       timeoutMs: 800,
       maxRetries: 2,
     });
@@ -356,6 +362,7 @@ describe('D-25 · 超时不触发适配器内部的从头重试', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "setTimeout(()=>{}, 60000)"`,
       cwd: TEST_DIR_2,
+      projectRoot: TEST_DIR_2,
       timeoutMs: 800,
       maxRetries: 2,
     });
@@ -381,6 +388,7 @@ describe('D-25 · 超时不触发适配器内部的从头重试', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "process.exit(1)"`,
       cwd: TEST_DIR_2,
+      projectRoot: TEST_DIR_2,
       timeoutMs: 30_000,
       maxRetries: 1,
     });
@@ -404,6 +412,7 @@ describe('D-25 · 超时不触发适配器内部的从头重试', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "setTimeout(()=>{}, 60000)"`,
       cwd: TEST_DIR_2,
+      projectRoot: TEST_DIR_2,
       timeoutMs: 800,
       maxRetries: 2,
     });
@@ -434,6 +443,7 @@ describe('D-25 · 超时不触发适配器内部的从头重试', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `${node} -e "process.exit(1)"`,
       cwd: TEST_DIR_2,
+      projectRoot: TEST_DIR_2,
       timeoutMs: 30_000,
       maxRetries: 1,
     });

@@ -338,6 +338,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
     args.agentCommand,
     Math.floor(args.timeoutMs / 1000),
     args.workDir,
+    // ADR-161：会话文件落在**项目根**下（不是 worktree）。
+    args.projectRoot,
   );
 
   let sessionId = args.sessionId;

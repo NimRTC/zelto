@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
 import { makeRunId } from '../../core/sched/run-id.js';
 import { classifyStall } from '../../core/stall/classifier.js';
@@ -387,6 +388,11 @@ export async function executeSlicesParallel(
   const title = options.title ?? 'zelto run --parallel';
   const autoGate = options.autoGate !== false;
 
+  // ADR-161：项目根 —— 会话文件、事件流、预约都在它下面。
+  // **不绑 cwd** —— 在子目录里跑 CLI 时，cwd 不是仓库根，
+  // 会话文件就会落错地方（与 ADR-156 决策 3 同一条理由）。
+  const projectRoot = resolveRepoRoot();
+
   // ─── 拉闸：人喊停的通道 ──────────────────────────────────────────────
   // 批次进程不能常驻（AGENTS.md 禁区），所以人写一份暂停请求到文件，
   // 正在跑的批次在安全点上读到它就收手（C1：状态只在文件里）。
@@ -629,7 +635,7 @@ export async function executeSlicesParallel(
         sliceId: st.id,
         writes: bundle.writes,
         worktree: st.worktreePath,
-        projectRoot: process.cwd(),
+        projectRoot,
         baseCommit,
         managedPaths: zeltoOwnedPaths(st.worktreePath, slice),
         // ADR-106 §2：规格在写集里 → 不托管，但「冻结需求仍在」是硬约束。
@@ -668,7 +674,13 @@ export async function executeSlicesParallel(
   // 是接口上的可选参数，具体类上不一定有，不标注就会被推断成窄签名。
   const adapters: ExecutorAdapter[] = states.map((st, i) => {
     const timeout = slices[i]?.agentTimeout;
-    return createExecutorAdapter(adapterType, agentName, timeout, st.worktreePath ?? process.cwd());
+    return createExecutorAdapter(
+      adapterType,
+      agentName,
+      timeout,
+      st.worktreePath ?? process.cwd(),
+      projectRoot,
+    );
   });
 
   // ── D-66：每片一个进展探针 ──────────────────────────────────────────

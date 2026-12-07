@@ -51,6 +51,7 @@ describe('ADR-130 —— 适配器续跑沿用本轮的 runId', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: printEnvCommand(),
       cwd: ROOT,
+      projectRoot: ROOT,
       timeoutMs: 30_000,
       env: {},
     });
@@ -80,6 +81,7 @@ describe('ADR-130 —— 适配器续跑沿用本轮的 runId', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: printEnvCommand(),
       cwd: ROOT,
+      projectRoot: ROOT,
       timeoutMs: 30_000,
       env: {},
     });

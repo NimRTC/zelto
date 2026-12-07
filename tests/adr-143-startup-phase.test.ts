@@ -44,23 +44,19 @@ const MOCK_AGENT = join(REPO_ROOT, 'tests', 'fixtures', 'mock-acp-agent.mjs');
 
 let workDir: string;
 let projectRoot: string;
-let originalCwd: string;
 
 before(() => {
   workDir = mkdtempSync(join(tmpdir(), 'zelto-acp-143-'));
   projectRoot = mkdtempSync(join(tmpdir(), 'zelto-acp-143-proj-'));
-  // 会话文件落在**进程 cwd** 下（`saveSession` 用相对路径 `.zelto/sessions`）
-  // —— chdir 进临时目录，免得把测试会话文件落进仓库里（ADR-055 同一做法）。
-  originalCwd = process.cwd();
-  process.chdir(workDir);
+  // ADR-161：会话文件落在**项目根**下（`projectRoot`），不再是进程 cwd。
+  //
+  // 原来这里有个 `process.chdir(workDir)` 的**变通** —— 因为会话文件按
+  // 相对路径定位（落点 = cwd），测试只能 chdir 躲开仓库。
+  // 现在会话文件跟着 `projectRoot` 走，**chdir 这个变通不需要了** ——
+  // 少一处全局状态改动，就少一类「并行测试互相踩」的坑。
 });
 
 after(() => {
-  try {
-    process.chdir(originalCwd);
-  } catch {
-    /* 原目录没了就继续 */
-  }
   // Windows 上删临时目录可能撞上「还有进程占着文件」——
   // 重试几次（ADR-131 同款：测试不许因为清理失败而红）。
   for (const dir of [workDir, projectRoot]) {
@@ -76,7 +72,7 @@ after(() => {
  * 起一个 ACP 适配器（用 mock agent）。
  *
  * `projectRoot` 与 `cwd` **分开**：判定读的是 `projectRoot` 下的写集预约，
- * 会话文件落在 **cwd** 下 —— 两者不是一回事。
+ * 会话文件也落在 **projectRoot** 下 —— 两者不是一回事（ADR-161）。
  */
 function makeAdapter(
   env: Record<string, string>,
@@ -102,9 +98,9 @@ function makeAdapter(
   });
 }
 
-/** 会话文件路径（相对**进程 cwd** —— 见 `session-store.ts` 的 `SESSIONS_DIR`）。 */
+/** 会话文件路径（**项目根**下 —— ADR-161：会话跟着 `projectRoot` 走）。 */
 function sessionFile(sessionId: string): string {
-  return join(process.cwd(), '.zelto', 'sessions', `${sessionId}.json`);
+  return join(projectRoot, '.zelto', 'sessions', `${sessionId}.json`);
 }
 
 /** 读会话文件；读不到 → null。 */

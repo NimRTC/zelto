@@ -12,15 +12,7 @@
 
 import { type ChildProcess, execSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EventEnvelope } from '../../core/events/index.js';
@@ -31,6 +23,7 @@ import {
   readProcessTable,
 } from '../../core/sched/process-table.js';
 import { killProcessTreeGracefully } from '../process-tree.js';
+import { type PersistentSessionData, SessionStore } from '../session-store.js';
 import { extractClaudeJson, extractClaudeResult, parseClaudeUsage } from '../usage-parse.js';
 
 /** 睡一会儿（毫秒）—— 只用于「等 agent 进程起来」这种轮询。 */
@@ -52,87 +45,21 @@ function firstNumber(...values: unknown[]): number | null {
   return null;
 }
 
-// ─── Session Persistence ─────────────────────────────────────────────────────
+export type { PersistentSessionData } from '../session-store.js';
 
-const SESSIONS_DIR = '.zelto/sessions';
-
-export interface PersistentSessionData {
-  sessionId: string;
-  sliceId: string;
-  agentCommand: string;
-  startedAt: string;
-  status: 'running' | 'completed' | 'failed' | 'timeout' | 'killed';
-  exitCode: number | null;
-  timeoutMs: number | null;
-  retryCount: number;
-  maxRetries: number;
-  prompt: string; // original bundle path for retry
-  output: string[];
-  /**
-   * 心跳 —— 最后活动时间（ISO）。
-   *
-   * D-30：`--detach` 的后台监视器随主进程退出而死，只剩一个永远 `running`
-   * 的空壳。任何后来的 zelto 调用（`tasks` / `status` / `watchdog` / Web）
-   * 都要能回答「它多久没动了」—— 靠的就是这个字段。
-   * 每次有输出、每次心跳 tick 都刷新它（见 spawn 里的数据回调与心跳定时器）。
-   */
-  lastActivityAt?: string;
-  /** 最后一条 agent 输出的时间（输出是副产品，心跳才是「还管着」的证据） */
-  lastOutputAt?: string;
-  /** 跑这条会话的 agent 子进程 pid —— 没了它就没法判定进程死活 */
-  pid?: number;
-  /**
-   * **真正的 agent 进程** pid（Windows 上与 `pid` 不同）。
-   *
-   * `pid` 记的是外层 `cmd.exe`（`shell: true` 的必然结果），
-   * 真正的 agent（`claude.exe`）是它的孙进程。外层退出后 agent 还活着，
-   * 但按 `pid` 判就是「死了」→ 看门狗误判 → 在同一个 worktree 上
-   * 又起一个 agent，两个 agent 互相覆盖（实测于 nimrtc-zelto v2-input-binder）。
-   *
-   * 所以活性判定以本字段为准；它没记上时退回到「看整棵进程树」。
-   */
-  agentPid?: number;
-  /**
-   * Agent-side session id (the Claude Code session uuid).
-   *
-   * zelto generates it at start time and passes it via `--session-id`, so that
-   * the very same conversation can be continued later with `--resume`.
-   * Null for agents whose command does not support the flag.
-   */
-  agentSessionId: string | null;
-  /** Working directory the agent ran in — resume must use the same one. */
-  cwd: string;
-  /** zelto session this one continues (null for a fresh start). */
-  resumedFrom: string | null;
-  /**
-   * 本轮的运行身份（ADR-129 / ADR-130）。跑在 zelto 之外起的会话没有它 → null。
-   *
-   * 续跑（`resume` / `continueSession`）从这里读回 —— 一轮的 runId 整轮不变，
-   * 续跑出来的新会话仍得用同一个值注入 `ZELTO_RUN_ID`，否则续跑期间的
-   * `policy.decision` 全落成 `run: null`，追溯链在那一段断掉。
-   */
-  runId?: string | null;
-}
-
-function sessionPath(sessionId: string): string {
-  return join(SESSIONS_DIR, `${sessionId}.json`);
-}
-
-function saveSession(data: PersistentSessionData): void {
-  if (!existsSync(SESSIONS_DIR)) {
-    mkdirSync(SESSIONS_DIR, { recursive: true });
-  }
-  writeFileSync(sessionPath(data.sessionId), JSON.stringify(data, null, 2), 'utf-8');
-}
-
-function loadSession(sessionId: string): PersistentSessionData | null {
-  const path = sessionPath(sessionId);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, 'utf-8')) as PersistentSessionData;
-  } catch {
-    return null;
-  }
+/**
+ * 会话存储（ADR-161）。
+ *
+ * 原来这里**另抄了一份**会话文件的读写实现（与 `adapters/session-store.ts`
+ * 重复）—— 两份实现改一份就漂移，正是 ADR-116 说的那个病。
+ * 现在统一走 `SessionStore`：**一个实现，一个口径**。
+ *
+ * 落点是**项目根**下的 `.zelto/sessions/` —— 不是工作目录：
+ * agent 在隔离 worktree 里跑，会话文件却落回进程 cwd 时，
+ * 测试跑一轮就把几千个会话文件写进了仓库（实测累计 52,640 个）。
+ */
+function makeSessionStore(root: string): SessionStore {
+  return new SessionStore(root);
 }
 
 // ─── Options ─────────────────────────────────────────────────────────────────
@@ -142,6 +69,13 @@ interface ClaudeAgentAdapterOptions {
   agentCommand?: string;
   /** Working directory for spawned processes (default: process.cwd()) */
   cwd?: string;
+  /**
+   * **项目根**（`.zelto/` 所在处）—— 会话文件落在它下面。
+   *
+   * ADR-161：会话文件原来按相对路径定位（落点 = `process.cwd()`）——
+   * agent 在隔离 worktree 里跑，会话文件却写进了进程的工作目录。
+   */
+  projectRoot?: string;
   /** Environment variables to pass (default: process.env) */
   env?: NodeJS.ProcessEnv;
   /** Maximum time in ms before killing the agent (default: 900000 = 15 min) */
@@ -245,6 +179,8 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
   private readonly agentCommand: string;
   private readonly cwd: string;
+  /** 会话存储（ADR-161）—— 绑定**项目根**，不绑定工作目录。 */
+  private readonly sessionStore: SessionStore;
   private readonly env: NodeJS.ProcessEnv;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
@@ -283,6 +219,8 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
   constructor(options: ClaudeAgentAdapterOptions = {}) {
     this.agentCommand = options.agentCommand ?? 'npx claude-code';
     this.cwd = options.cwd ?? process.cwd();
+    // ADR-161：会话文件落在**项目根**下，不落在工作目录（worktree）下。
+    this.sessionStore = makeSessionStore(options.projectRoot ?? process.cwd());
     this.env = options.env ?? process.env;
     this.timeoutMs = options.timeoutMs ?? 900_000; // 15 minutes default
     this.maxRetries = options.maxRetries ?? 2;
@@ -300,19 +238,15 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
    * Returns list of recovered session IDs.
    */
   recoverRunningSessions(): string[] {
-    if (!existsSync(SESSIONS_DIR)) return [];
-
     const recovered: string[] = [];
-    for (const file of readdirSync(SESSIONS_DIR)) {
-      if (!file.endsWith('.json')) continue;
-      const sessionId = file.slice(0, -5);
-      const data = loadSession(sessionId);
+    for (const sessionId of this.sessionStore.list()) {
+      const data = this.sessionStore.load(sessionId);
       if (data && data.status === 'running') {
         // Mark as failed since the process died with us
         data.status = 'failed';
         data.exitCode = null;
         data.output.push('[zelto: session orphaned on restart]');
-        saveSession(data);
+        this.sessionStore.save(data);
         recovered.push(sessionId);
       }
     }
@@ -428,7 +362,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
       // 从会话文件读回它，保证同一轮里所有判定事件归属同一个 runId。
       runId: opts.runId ?? null,
     };
-    saveSession(sessionData);
+    this.sessionStore.save(sessionData);
     // Keep the live object in memory so the output collected while running is
     // not lost when the session is finalised (C1 — the file is the truth).
     this.sessionData.set(sessionId, sessionData);
@@ -552,7 +486,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     // 只在内存里记 = 主进程一退就全丢，这正是假死的来源。
     sessionData.pid = child.pid ?? undefined;
     sessionData.lastActivityAt = nowIso;
-    saveSession(sessionData);
+    this.sessionStore.save(sessionData);
 
     // 定位**真正的 agent 进程** pid（见 PersistentSessionData.agentPid 的说明）。
     //
@@ -603,7 +537,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
         if (data && data.status === 'running') {
           data.lastActivityAt = new Date().toISOString();
           try {
-            saveSession(data);
+            this.sessionStore.save(data);
           } catch {
             /* 心跳写盘失败不阻断运行 */
           }
@@ -699,7 +633,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
         const real = pids.find((p) => p !== wrapperPid) ?? pids[0];
         data.agentPid = real;
         try {
-          saveSession(data);
+          this.sessionStore.save(data);
         } catch {
           /* 写盘失败不阻断运行 */
         }
@@ -737,7 +671,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     if (data?.status !== 'running') return;
     data.agentPid = deepest.pid;
     try {
-      saveSession(data);
+      this.sessionStore.save(data);
     } catch {
       /* 写盘失败不阻断运行 */
     }
@@ -786,13 +720,13 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     const session = this.sessions.get(sessionId);
     if (!session) return;
 
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'timeout';
       // D-55：措辞要准 —— 是「无进展超时」，不是「跑太久」。
       // 说成「跑太久」会让人去调小上限，而正确反应是「agent 卡住了」。
       data.output.push(`[zelto: no progress for ${this.timeoutMs}ms — killed]`);
-      saveSession(data);
+      this.sessionStore.save(data);
     }
 
     if (this.onOutput) {
@@ -834,7 +768,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
    *   （见 `resolveAgentPid`）。它必须被单独杀一次。
    */
   private killSessionTree(sessionId: string, wrapperPid: number | undefined): void {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     const agentPid = typeof data?.agentPid === 'number' ? data.agentPid : undefined;
 
     // 包装进程树（含 npx / cmd 等中间层）
@@ -866,7 +800,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     // Update persistent session — use the live record so the output captured
     // while running is preserved (the file on disk still holds the empty
     // array written at start).
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data) {
       data.exitCode = exitCode;
       // 超时是「超时」，不是「失败」（ADR-055）：被信号杀掉时 exitCode 是
@@ -882,7 +816,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
         this.pendingNoise.delete(sessionId);
         if (noise && noise.length > 0 && exitCode !== 0) data.output.push(...noise);
       }
-      saveSession(data);
+      this.sessionStore.save(data);
     }
 
     const state = this.sessions.get(sessionId);
@@ -907,7 +841,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     patch: string,
     opts?: { runId?: string },
   ): Promise<{ sessionId: string }> {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) {
       throw new Error(`Session "${sessionId}" not found — cannot resume`);
     }
@@ -941,7 +875,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
       // ADR-130：续跑仍属同一轮 —— 调用方确认过就用它，否则从会话文件读回。
       // `sessionData` 里那份可能是**运行期间刚建、还没带 runId 的旧对象**，
       // 数据里没有时再读一次文件。
-      runId: opts?.runId ?? data.runId ?? loadSession(sessionId)?.runId ?? null,
+      runId: opts?.runId ?? data.runId ?? this.sessionStore.load(sessionId)?.runId ?? null,
     });
   }
 
@@ -961,7 +895,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     instructions: string,
     opts?: { runId?: string },
   ): Promise<{ sessionId: string }> {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) {
       throw new Error(`Session "${sessionId}" not found — cannot continue`);
     }
@@ -986,7 +920,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
       agentCommand: data.agentCommand || this.agentCommand,
       // ADR-130：续跑仍属同一轮 —— 调用方显式给了 runId 就用它，
       // 否则从会话文件读回（数据里没有就再读一次文件，见 resume() 的说明）。
-      runId: opts?.runId ?? data.runId ?? loadSession(sessionId)?.runId ?? null,
+      runId: opts?.runId ?? data.runId ?? this.sessionStore.load(sessionId)?.runId ?? null,
     });
   }
 
@@ -1013,7 +947,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
   /** The agent-side conversation id (the Claude Code session uuid). */
   getAgentSessionId(sessionId: string): string | null {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     return data?.agentSessionId ?? null;
   }
 
@@ -1130,7 +1064,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
   /** 会话的原始 stdout 文本（内存优先，回落到持久化文件） */
   private getRawOutput(sessionId: string): string {
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (!data) return '';
     return data.output.join('');
   }
@@ -1158,11 +1092,11 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
     }
 
     // Update persistent session
-    const data = this.sessionData.get(sessionId) ?? loadSession(sessionId);
+    const data = this.sessionData.get(sessionId) ?? this.sessionStore.load(sessionId);
     if (data && data.status === 'running') {
       data.status = 'killed';
       data.output.push('[zelto: session stopped by user]');
-      saveSession(data);
+      this.sessionStore.save(data);
     }
 
     session.child.kill('SIGTERM');
@@ -1224,7 +1158,7 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
           return;
         }
 
-        const data = loadSession(sessionId);
+        const data = this.sessionStore.load(sessionId);
 
         // 超时 → 不在这里重试。交给 CLI 层走 ADR-055 的续跑路径
         // （`continueSession`）—— 见上面那段说明。
@@ -1275,16 +1209,14 @@ export class ClaudeAgentAdapter implements ExecutorAdapter {
 
   /** Get the status of a session from persistent storage */
   getSessionStatus(sessionId: string): PersistentSessionData | null {
-    return loadSession(sessionId);
+    return this.sessionStore.load(sessionId);
   }
 
   /** List all persisted sessions for a slice */
   listSliceSessions(sliceId: string): PersistentSessionData[] {
-    if (!existsSync(SESSIONS_DIR)) return [];
     const sessions: PersistentSessionData[] = [];
-    for (const file of readdirSync(SESSIONS_DIR)) {
-      if (!file.endsWith('.json')) continue;
-      const data = loadSession(file.slice(0, -5));
+    for (const sessionId of this.sessionStore.list()) {
+      const data = this.sessionStore.load(sessionId);
       if (data && data.sliceId === sliceId) {
         sessions.push(data);
       }

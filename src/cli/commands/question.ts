@@ -9,6 +9,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
+import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { parseQuestion, type QuestionRecord, QuestionStore } from '../../core/question/index.js';
 import { findRunConclusion } from '../../core/sched/index.js';
 import { classifyStall } from '../../core/stall/classifier.js';
@@ -336,6 +337,8 @@ register('answer', async (args) => {
     resolveAgentCommand(record.adapterName ?? cfg.agent.adapter, undefined, cfg),
     slice.agentTimeout,
     workDir,
+    // ADR-161：续跑要落回**同一个**项目根 —— 换根就等于换了一条追溯链。
+    resolveRepoRoot(),
   );
 
   if (!adapter.metadata.capabilities.resume) {

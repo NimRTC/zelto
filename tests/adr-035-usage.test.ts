@@ -259,6 +259,7 @@ describe('ADR-035 · CLI 适配器的 json 输出', () => {
     return new ClaudeAgentAdapter({
       agentCommand: `node -e "process.stdout.write('${escaped}')"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
   }
 
@@ -275,6 +276,7 @@ describe('ADR-035 · CLI 适配器的 json 输出', () => {
     return new ClaudeAgentAdapter({
       agentCommand: `node -e "process.stdout.write(require('fs').readFileSync(process.argv[1],'utf8'))" "${path}"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
   }
 

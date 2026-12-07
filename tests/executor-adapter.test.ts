@@ -34,6 +34,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({
@@ -58,6 +59,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: `node -e "require('fs').writeFileSync('${markerFile.replace(/\\/g, '\\\\')}', JSON.stringify({ZELTO_BUNDLE: process.env.ZELTO_BUNDLE, ZELTO_SLICE_ID: process.env.ZELTO_SLICE_ID, ZELTO_PROJECT_ROOT: process.env.ZELTO_PROJECT_ROOT}))"`,
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({
@@ -82,6 +84,7 @@ describe('ClaudeAgentAdapter', () => {
       // Use a long-running sleep command
       agentCommand: 'sleep 30',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({
@@ -106,6 +109,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({
@@ -142,6 +146,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'sleep 5',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({
@@ -164,6 +169,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo "line1" && echo "line2" && echo "line3"',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
     });
 
     const { sessionId } = await adapter.start({
@@ -188,6 +194,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo "hello from agent"',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       onOutput: (_sessionId, text) => {
         lines.push(text);
       },
@@ -208,6 +215,7 @@ describe('ClaudeAgentAdapter', () => {
     const adapter = new ClaudeAgentAdapter({
       agentCommand: 'echo "quick"',
       cwd: TEST_DIR,
+      projectRoot: TEST_DIR,
       onProgress: (_sessionId, elapsedMs, status) => {
         progressUpdates.push({ elapsedMs, status });
       },
