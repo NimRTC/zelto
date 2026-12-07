@@ -62,6 +62,13 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'spec.frozen': () => 'Spec frozen',
   'boundary.rehashed': (e) =>
     `Boundary rehashed (ADR-153 migration): ${String(e.payload?.reason ?? '')}`,
+  // ADR-159：重锚 = 人确认「今天的验收内容就是批准过的验收标准」。
+  // 摘要里要把**旧值**与**理由**都打出来 —— 只说「重锚了」的话，
+  // 事后无法回答「重锚前是什么样」与「凭什么重锚」。
+  'acceptance.reanchored': (e) =>
+    `Acceptance digest re-anchored: ${String(e.payload?.previous ?? '(none)')} -> ` +
+    `${String(e.payload?.current ?? '(none)')}` +
+    (e.payload?.reason ? ` (reason: ${String(e.payload.reason)})` : ''),
   'clarify.question': (e) => `Question asked: ${String(e.payload?.text ?? '')}`,
   'clarify.answer': (e) => `Question answered: ${String(e.payload?.answer ?? '')}`,
   'run.started': () => 'Run started',

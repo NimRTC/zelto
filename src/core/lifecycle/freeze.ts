@@ -29,6 +29,7 @@ import { hashContent, hashFileContent } from '../io/atomic-write.js';
 import { loadPolicy } from '../policy/data-access.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import { resolveRepoRoot } from '../project/repo-root.js';
+import type { SliceData } from '../slice/store.js';
 import { parseReferencedPaths } from '../spec/reference.js';
 import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
@@ -249,9 +250,22 @@ export async function freezeSlice(
   // 两者分叉（这正是本 ADR 要消灭的静默失效）。
   // 非 refreeze 保持原语义（有效写集只是判定输入，不落盘）。
   if (options.refreeze === true) slice.writes = effectiveWrites;
-  // ADR-092 + ADR-153：边界摘要（writes + gateCommands + 验收文件内容）随冻结一起钉住。
+  // ADR-092：边界摘要（writes + gateCommands）随冻结一起钉住。
   // frozenHash 只覆盖规格文件；边界是切片 JSON 字段 / 外部文件 —— 不钉住就能被事后偷改。
   slice.spec.boundaryHash = computeBoundaryHash(slice, ctx.repoRoot);
+  // ADR-159：验收目录的内容摘要**单独**物化。
+  //
+  // 为什么不在 boundaryHash 里（ADR-153 那样做）：冻结时验收目录通常是
+  // **空的**（验收套件是 agent 在 run 阶段的隔离工作树里写的，
+  // 合并进主库之后才出现在这里）。把「冻结时为空」和「校验时有内容」
+  // 的同一个目录算进同一个字段 —— 摘要必然不同，每一片都报漂移。
+  //
+  // 单独物化后，两个摘要的**基准点与计算点对齐**了：都是「冻结时物化、
+  // 今天重算」。验收套件在冻结**之后**落地导致的差异，由**重锚**
+  // （REANCHOR）由人确认后消解 —— 不自动重锚，因为验收套件是
+  // **人批准的验收标准**，自动重锚 = 事后放宽断言不留痕。
+  slice.spec.acceptanceDigest = computeAcceptanceDigest(slice, ctx.repoRoot);
+  slice.spec.acceptanceDigestAt = slice.spec.frozenAt;
   await store.write(slice);
 
   // ADR-122 决策 3：写集边界变了就留痕（append-only）。
@@ -489,18 +503,83 @@ function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: stri
 }
 
 /**
- * 门禁边界的规范化摘要（ADR-092 + ADR-153）。
+ * 验收目录的内容摘要（ADR-159）。
  *
- * 覆盖三样东西 —— 它们都不在规格文件里，所以 `frozenHash` 管不到：
+ * ## 为什么它必须与 `boundaryHash` 分开
+ *
+ * ADR-153 把验收目录塞进了 `boundaryHash`。但 `boundaryHash` 是
+ * **冻结时物化、校验时重算**的字段 —— 两个时刻读的是**同一个目录路径**，
+ * 而那个路径的内容在这两个时刻**不一样**：
+ *
+ * | 时刻 | `acceptance.dir` 的状态 |
+ * |---|---|
+ * | `freeze` | **不存在或为空**（验收套件还在 agent 的工作树里） |
+ * | `gate` / `drift` | **存在且有内容**（合并进主库了） |
+ *
+ * 于是摘要必然不同 —— 每一片都报漂移，而 10/12 片的漂移是**结构性**的
+ * （与「空验收列表」算出的摘要**逐字相同**）。
+ *
+ * 真漂移（验收套件在冻结后被改过）淹没在假漂移里 —— 恰好让 ADR-153
+ * 想挡的那件事更难被发现。
+ *
+ * ## 这个函数解决什么
+ *
+ * 它算的是**验收目录自己的摘要**，与 `boundaryHash`（写集 + 门禁命令）
+ * **分开物化**。校验时的判据变成两个摘要**各自**比对：
+ *
+ * ```
+ * 漂移 = (今天的 acceptanceDigest ≠ 冻结时物化的 acceptanceDigest)
+ *      或 (今天的 boundaryHash  ≠ 冻结时物化的 boundaryHash)
+ * ```
+ *
+ * 两者都是「冻结时物化、今天重算」—— **基准点与计算点对齐了**。
+ *
+ * ## 仍然会漂移的那一半
+ *
+ * 如果 `freeze` 时目录是空的，物化的摘要就是「空摘要」，
+ * 而校验时目录有内容 → **仍然报漂移**。
+ *
+ * 这一半由**重锚**（`REANCHOR`）解决：验收套件落地后，人确认一次
+ * 「这份验收套件就是我要的验收标准」，然后重新锚定摘要。
+ *
+ * **为什么不自动重锚**：验收套件是**人批准的验收标准**，
+ * 自动重锚 = ADR-153 §1 要挡的那件事（事后放宽断言不留痕）。
+ *
+ * 返回 `null` 表示「验收目录没设置 / 不存在」——
+ * 与「目录存在但为空」**区分开**（ADR-153 决策 3 的同款问题，
+ * 但这次要能区分「冻结时就没有验收目录」与「冻结时目录是空的」）。
+ */
+export function computeAcceptanceDigest(
+  slice: { acceptance?: { dir?: string | null } | null },
+  repoRoot: string = resolveRepoRoot(),
+): string | null {
+  const raw = (slice.acceptance?.dir ?? '').trim();
+  if (!raw) return null;
+  const base = isAbsolute(raw) ? raw : join(repoRoot, raw);
+  if (!existsSync(base)) return null;
+  const entries = collectAcceptanceEntries(raw, repoRoot);
+  // 目录存在但没有普通文件 → 空摘要（**不是** null）
+  return hashContent(entries.join('\n'));
+}
+
+/**
+ * 门禁边界的规范化摘要（ADR-092）。
+ *
+ * ## ADR-159：口径回到 ADR-092
+ *
+ * 覆盖两样东西 —— 它们都不在规格文件里，所以 `frozenHash` 管不到：
  *   - `writes`：写集（C9 运行时强制用的就是它，冻结时做过策略预检 / D-4 覆盖）；
- *   - `spec.gateCommands`：本片专属门禁命令（ADR-051）；
- *   - `acceptance.dir` 下所有文件内容（ADR-153）—— 验收标准本身也必须钉住。
+ *   - `spec.gateCommands`：本片专属门禁命令（ADR-051）。
+ *
+ * **验收目录的内容摘要不在这里** —— 它由 `computeAcceptanceDigest`
+ * 单独物化到 `spec.acceptanceDigest`。理由见该函数的注释：
+ * 把「冻结时为空、校验时有内容」的目录算进这个字段，
+ * 必然让每一片都报漂移。
  *
  * 规范化口径（必须确定性、与实现无关）：
  *   - `writes`：正斜杠归一 + 去重 + **排序**（顺序无意义）；
  *   - `gateCommands`：按**原顺序**（顺序是语义，ADR-045），每项 `<name>\0<run>`；
- *   - 空 gateCommands 与「未设置」视为同一（都 = 用项目级命令）；
- *   - 目录不存在 / 为空与「未设置」视为同一（ADR-153 决策 3）。
+ *   - 空 gateCommands 与「未设置」视为同一（都 = 用项目级命令）。
  *
  * `repoRoot` 用于解析相对 `acceptance.dir`（C1：状态在文件里，不绑进程 cwd）。
  *
@@ -511,6 +590,44 @@ function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: stri
  * 与 `frozenHash` 同前缀（`sha256:`），避免真假哈希分叉（见 ADR-075 §2）。
  */
 export function computeBoundaryHash(
+  slice: {
+    writes: string[];
+    spec: { gateCommands?: Array<{ name: string; run: string }> };
+    acceptance?: { dir?: string | null } | null;
+  },
+  // ADR-159：验收目录从这个摘要里搬走了，这个参数**现在用不上**。
+  //
+  // 保留它（而不是删掉）是为了不破坏 20+ 处调用点的签名 ——
+  // 其中不少是 `computeBoundaryHash(slice, repoRoot)` 这种传参写法。
+  // 加下划线前缀是 biome 对「有意保留的未用参数」的约定。
+  _repoRoot: string = resolveRepoRoot(),
+): string {
+  const writes = Array.from(new Set((slice.writes ?? []).map((w) => w.replace(/\\/g, '/')))).sort();
+  const gate = (slice.spec.gateCommands ?? []).map((c) => `${c.name}\u0000${c.run}`);
+  // ADR-159：验收目录**不在**这个摘要里 —— 它由 `computeAcceptanceDigest`
+  // 单独物化。理由见该函数的注释（冻结时目录为空、校验时有内容，
+  // 算在一起必然让每一片都报漂移）。
+  const payload = `${writes.join('\n')}\n--\n${gate.join('\n')}`;
+  return hashContent(payload);
+}
+
+/**
+ * **ADR-153 算法**（冻结边界含验收目录内容摘要）。
+ *
+ * 存在的唯一理由：让 ADR-159 的一次性迁移脚本能**分辨**两种情况 ——
+ *
+ *   - 「生命周期错位，验收内容没被动过」→ 用**空**验收列表按本算法重算
+ *     == 存的哈希 → 允许迁移；
+ *   - 「验收内容被人改过了」→ 不等 → **拒绝**迁移。
+ *
+ * 为什么必须在这里**具名保留**而不是在迁移脚本里现写一遍：
+ * 迁移脚本是唯一能重置冻结基线的地方 —— 它一旦自己抄一份算法，
+ * 抄错的方向恰恰是「误判成算法升级」→ 放行篡改。
+ * 单一真源在这里，脚本只调用。
+ *
+ * **不要在别处用这个函数** —— 它只服务于迁移校验。
+ */
+export function computeBoundaryHashV2(
   slice: {
     writes: string[];
     spec: { gateCommands?: Array<{ name: string; run: string }> };
@@ -597,5 +714,231 @@ export function detectDefaultWrites(repoRoot: string): string[] {
   } catch {
     // 目录读不出来 → 没有兜底写集
   }
+  return found;
+}
+
+// ═══ 重锚（ADR-159）══════════════════════════════════════════════════════
+//
+// ## 为什么要有这个动作
+//
+// ADR-153 把验收目录的内容摘要算进了 `boundaryHash`。但 `boundaryHash` 是
+// **冻结时物化、校验时重算**的字段 —— 两个时刻读的是**同一个目录路径**，
+// 而那个路径的内容在这两个时刻**不一样**：
+//
+// | 时刻 | `acceptance.dir` 的状态 |
+// |---|---|
+// | `freeze` | **不存在或为空**（验收套件还在 agent 的隔离工作树里） |
+// | `gate` / `drift` | **存在且有内容**（合并进主库了） |
+//
+// 算在一起 → 摘要必然不同 → **每一片都报漂移**。实测（nimrtc）：
+// 12 片带 `boundaryHash` 的切片里 10 片的漂移是**结构性**的
+// （与「空验收列表」算出的摘要**逐字相同**）。
+//
+// 真漂移（验收套件在冻结后被人改过）淹没在假漂移里 ——
+// 恰好让 ADR-153 想挡的那件事更难被发现。
+//
+// ## 这个动作做什么
+//
+// 验收套件在 `run` 阶段落地、**进主库之后**，人确认一次
+// 「这份验收套件就是我要的验收标准」，然后**重新锚定验收摘要**。
+//
+// ## 它**只**动一件事
+//
+// 只改 `spec.acceptanceDigest` —— 规格、写集、门禁命令、`boundaryHash`
+// **一个字都不动**。
+//
+// 与 `REFREEZE` 的区别（为什么是两个动作，不是一个）：
+// `REFREEZE` 重新锚定的是**规格与写集**，要重过门禁①；
+// 重锚只重锚**验收摘要**。混在一起会让「这次到底重锚了什么」不可审计。
+//
+// ## 它**不是**什么
+//
+// - **不是**「验收套件被改过」的追认 —— 那是 `sign --revise` 的活；
+// - **不是**自动的 —— 自动重锚 = 事后放宽断言不留痕（ADR-153 §1 要挡的）；
+// - **不是**橡皮图章 —— 重锚**之后**再改验收内容，仍会报漂移
+//   （摘要被重锚到那一刻的内容，不是「以后都不管」）。
+
+/** 重锚的选项。 */
+export interface ReanchorOptions {
+  /**
+   * 人给的重锚理由。
+   *
+   * 为什么**可选**：重锚的判据是「人调了这个动作」—— 动作本身就是
+   * 「人确认过这份验收套件」这个表态。理由是**加强**这个表态的说明，
+   * 不是表态的前提（与 ADR-018「签字不自动合并」同形状：
+   * 人做动作 = 人表态；理由只是让人事后能读懂为什么）。
+   *
+   * 给了就进事件流 —— 审计能多知道一句「凭什么重锚」。
+   */
+  reason?: string;
+}
+
+/**
+ * 重锚一片切片的验收摘要。
+ *
+ * 只有 `frozen` / `running` 能重锚：
+ * - `draft` / `clarifying`：还没冻结过，没有摘要可重锚 —— 走 `freeze`；
+ * - `completed`：验收已经验过了 —— 验收套件要改，走 `sign --revise`；
+ * - `abandoned`：终态，人明确放弃了 —— 重锚等于推翻那个决定。
+ */
+export async function reanchorSlice(
+  ctx: LifecycleContext,
+  sliceId: string,
+  options: ReanchorOptions = {},
+): Promise<LifecycleOutcome> {
+  const { store, events, actor, via } = ctx;
+  const reason = (options.reason ?? '').trim();
+
+  // ── 切片存在吗 ──────────────────────────────────────────────────
+  let slice: SliceData;
+  try {
+    slice = await store.read(sliceId);
+  } catch {
+    return fail(`切片 "${sliceId}" 不存在`, ['zelto slices --json 看看有哪些切片。']);
+  }
+
+  // ── 状态允许重锚吗 ──────────────────────────────────────────────
+  if (slice.state !== 'frozen' && slice.state !== 'running') {
+    return fail(
+      `切片 "${sliceId}" 处于 ${slice.state}，不能重锚`,
+      [
+        slice.state === 'completed'
+          ? '它已经完成验收 —— 验收套件要改请走 `zelto sign <id> --revise`（退回重跑）。'
+          : slice.state === 'abandoned'
+            ? '它已被放弃 —— 重锚等于推翻那个决定，请开新切片。'
+            : slice.state === 'draft' || slice.state === 'clarifying'
+              ? '它还没冻结过 —— 直接 `zelto freeze <id>` 即可。'
+              : '',
+      ].filter(Boolean),
+    );
+  }
+
+  // ── 验收目录在吗 ────────────────────────────────────────────────
+  //
+  // 目录**不存在或没有普通文件** → 拒绝：锚一个「空摘要」等于抹掉验收标准。
+  const acceptDir = (slice.acceptance?.dir ?? '').trim();
+  if (!acceptDir) {
+    return fail(`切片 "${sliceId}" 没有验收目录，没有可重锚的验收摘要`, [
+      '本片没有 `acceptance.dir` —— 验收标准不在文件里，重锚无意义。',
+    ]);
+  }
+  if (!directoryHasFiles(acceptDir, ctx.repoRoot)) {
+    return fail(`切片 "${sliceId}" 的验收目录 "${acceptDir}" 不存在或没有文件，不能重锚`, [
+      '验收目录必须**存在且有文件**才能重锚 —— 锚一个空摘要等于抹掉验收标准。',
+      '如果验收套件还没写出来，先写它；写完再重锚。',
+    ]);
+  }
+
+  // ── 摘要 ────────────────────────────────────────────────────────
+  //
+  // 只重锚 `acceptanceDigest` —— 其它东西一个字都不动。
+  const previous = slice.spec.acceptanceDigest ?? null;
+  const current = computeAcceptanceDigest(slice, ctx.repoRoot);
+
+  // ── 真的变了吗 ──────────────────────────────────────────────────
+  //
+  // 没变就不写 —— 事件流是 append-only，噪音事件不可逆。
+  if (previous === current) {
+    return ok(`切片 "${sliceId}" 的验收摘要已经是当前内容，无需重锚`, {
+      sliceId,
+      state: slice.state,
+      acceptanceDigest: current,
+      reanchored: false,
+    });
+  }
+
+  // ── 状态迁移 ────────────────────────────────────────────────────
+  //
+  // `REANCHOR` 转换（`core/slice/state.ts`）—— `frozen`/`running` → `frozen`。
+  // `running` → `frozen` 是有意的：验收套件落地了，规格已经定了，
+  // 这一片应当回到「等人跑门禁」的状态，而不是继续停在 running。
+  const previousState = slice.state;
+  await store.transit(sliceId, 'REANCHOR', actor);
+
+  // 字段修改必须在 transit **之后**（`store.transit` 会重新读盘并整份覆写）。
+  const refreshed = await store.read(sliceId);
+  refreshed.spec.acceptanceDigest = current;
+  refreshed.spec.acceptanceDigestAt = new Date().toISOString();
+  await store.write(refreshed);
+
+  // ── 事件 ────────────────────────────────────────────────────────
+  //
+  // 事件类型 `acceptance.reanchored`。必须带 `previous` / `current` ——
+  // 审计要能回答「重锚前后的摘要各是什么」（C4）。
+  await events.append(sliceId, 'acceptance.reanchored', actor, {
+    sliceId,
+    previousState,
+    previous,
+    current,
+    acceptanceDir: acceptDir,
+    reason: reason || null,
+    via,
+  });
+
+  // 状态迁移事件 —— 与常规流程一样留痕（C4）。
+  await events.append(sliceId, 'slice.state.changed', actor, {
+    sliceId,
+    from: previousState,
+    to: 'frozen',
+    event: 'REANCHOR',
+    via,
+  });
+
+  return ok(
+    `切片 "${sliceId}" 已重锚验收摘要（${previousState} → frozen）`,
+    {
+      sliceId,
+      previousState,
+      state: 'frozen',
+      previous,
+      acceptanceDigest: current,
+      acceptanceDigestAt: refreshed.spec.acceptanceDigestAt,
+      reanchored: true,
+    },
+    [
+      '重锚记的是「人确认过这份验收套件，重新锚定摘要」—— 它**不代表**验收通过。',
+      '重锚之后**再改**验收内容，仍会报漂移 —— 它不是橡皮图章。',
+    ],
+  );
+}
+
+/**
+ * 验收目录在吗，且**有普通文件**吗。
+ *
+ * 为什么不用「目录存在」就放行：目录存在但**空**的时候，锚上去的是
+ * 「空摘要」—— 那等于说「本片的验收标准就是没有标准」。
+ *
+ * 符号链接不跟随（与 ADR-134 同口径）。
+ */
+function directoryHasFiles(dir: string, repoRoot: string): boolean {
+  const base = isAbsolute(dir) ? dir : join(repoRoot, dir);
+  if (!existsSync(base)) return false;
+  let found = false;
+  const walk = (current: string): void => {
+    if (found) return;
+    let entries: string[];
+    try {
+      entries = readdirSync(current);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (found) return;
+      const full = join(current, entry);
+      let stats: import('node:fs').Stats;
+      try {
+        stats = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (stats.isSymbolicLink()) continue;
+      if (stats.isDirectory()) walk(full);
+      else if (stats.isFile()) {
+        found = true;
+        return;
+      }
+    }
+  };
+  walk(base);
   return found;
 }

@@ -30,6 +30,8 @@ export const EVENT_TYPES = [
   'spec.writeset.changed',
   'spec.frozen',
   'boundary.rehashed',
+  // ADR-159：验收摘要被**人**重锚（验收套件在冻结之后落地，由人确认一次）
+  'acceptance.reanchored',
   'clarify.question',
   'clarify.answer',
   'run.started',

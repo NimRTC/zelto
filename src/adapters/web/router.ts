@@ -495,6 +495,41 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
     return;
   }
 
+  // ── POST /api/slices/:id/reanchor ────────────────────────────────────
+  // ADR-159：重锚验收摘要 —— 与 CLI `zelto reanchor` 同一份编排。
+  //
+  // 为什么驾驶舱要暴露它：验收套件是 agent 在 `run` 阶段的隔离工作树里
+  // 写的 —— 冻结时那个目录通常是空的，校验时必然报漂移。
+  // 人需要在**看得见验收文件**的地方确认「这就是我要的验收标准」。
+  //
+  // 纪律同 freeze：Web 侧不重写判定，只调 core（ADR-086 §1 / C3）。
+  const reanchorMatch = path.match(/^\/api\/slices\/([^/]+)\/reanchor$/);
+  if (reanchorMatch) {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return;
+    }
+    const id = validId(reanchorMatch[1]);
+    if (!id) {
+      sendJson(res, 400, { error: '切片 id 非法' });
+      return;
+    }
+    const body = ctx.body as { reason?: unknown; scope?: unknown; label?: unknown } | undefined;
+    const result = await api.reanchorSlice(
+      id,
+      {
+        ...(typeof body?.reason === 'string' ? { reason: body.reason } : {}),
+      },
+      parseLocation(body?.scope, body?.label),
+    );
+    if (!result.ok) {
+      sendLifecycleFailure(res, result);
+      return;
+    }
+    sendJson(res, 200, { ...result, ok: true });
+    return;
+  }
+
   // ── POST /api/slices/:id/gate ───────────────────────────────────────
   // ADR-086：门禁② —— 与 CLI `zelto gate` 同一份编排（core/lifecycle/gate.ts）。
   const gateMatch = path.match(/^\/api\/slices\/([^/]+)\/gate$/);

@@ -34,6 +34,21 @@ export type SliceEvent =
   // 为什么允许从 `running` 直接追认：agent 跑完但 CLI 崩了 ——
   // 代码在，状态停在 `running`。这是最需要追认的形态之一。
   | 'RETRO'
+  // ADR-159：重锚 —— 验收套件在冻结**之后**落地，人确认后重新锚定验收摘要。
+  //
+  //   REANCHOR  frozen/running → frozen
+  //
+  // 为什么需要它：验收套件是 agent 在 `run` 阶段的隔离工作树里写的，
+  // 冻结时它通常**不在**主库里。ADR-153 把验收目录算进 `boundaryHash`，
+  // 于是「冻结时为空、校验时有内容」→ **每一片都报漂移**。
+  //
+  // 为什么是**人**的动作（不自动重锚）：验收套件是**人批准的验收标准**。
+  // 自动重锚 = 事后放宽断言不留痕 —— 恰恰是 ADR-153 §1 要挡的那件事。
+  //
+  // 为什么与 `REFREEZE` 分开：`REFREEZE` 重新锚定的是**规格与写集**
+  // （`spec.frozenHash` + 写集），要重过门禁①；`REANCHOR` 只重锚
+  // **验收摘要**，规格与写集一个字都不动。
+  | 'REANCHOR'
   | 'ABANDON';
 
 export const SLICE_TRANSITIONS: Record<SliceState, Partial<Record<SliceEvent, SliceState>>> = {
@@ -55,6 +70,8 @@ export const SLICE_TRANSITIONS: Record<SliceState, Partial<Record<SliceEvent, Sl
     SIGN_APPROVE: 'completed',
     // ADR-148：追认。
     RETRO: 'completed',
+    // ADR-159：重锚验收摘要（验收套件在冻结后落地，人确认一次）。
+    REANCHOR: 'frozen',
     // 重新冻结：人改了规格（最常见是扩写集），确认后重新走一次冻结。
     // 回到 draft 而不是直接回 frozen —— 中间要重新过门禁①与追溯物化。
     REFREEZE: 'draft',
@@ -64,6 +81,8 @@ export const SLICE_TRANSITIONS: Record<SliceState, Partial<Record<SliceEvent, Sl
     RUN_FINISH: 'frozen',
     // ADR-148：追认 —— agent 跑完但 CLI 崩了，代码在，状态卡在 running。
     RETRO: 'completed',
+    // ADR-159：重锚验收摘要（验收套件在冻结后落地）。
+    REANCHOR: 'frozen',
     ABANDON: 'abandoned',
   },
   completed: {

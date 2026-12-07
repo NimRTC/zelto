@@ -9,7 +9,7 @@
 
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
+import { computeAcceptanceDigest, computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, store } from './shared.js';
@@ -53,14 +53,35 @@ register('drift', async (args) => {
       }
     }
 
-    // 1b. ADR-153：boundaryHash（writes + gateCommands + 验收文件内容）
+    // 1b. ADR-092：boundaryHash（writes + gateCommands）
+    //
+    // ADR-159：验收目录内容**不在**这个摘要里了 —— 它由 `acceptanceDigest`
+    // 单独承载（见 1c）。所以这里的提示语也不再提验收测试。
     if (slice.spec.boundaryHash) {
       const current = computeBoundaryHash(slice, resolveRepoRoot());
       if (current !== slice.spec.boundaryHash) {
         issues.push({
           type: 'boundary.hash_mismatch',
           severity: 'error',
-          message: `Frozen boundary changed (writes, gateCommands or acceptance tests): ${current.slice(0, 12)}... ≠ frozen: ${slice.spec.boundaryHash.slice(0, 12)}...`,
+          message: `Frozen boundary changed (writes or gateCommands): ${current.slice(0, 12)}... ≠ frozen: ${slice.spec.boundaryHash.slice(0, 12)}...`,
+        });
+      }
+    }
+
+    // 1c. ADR-159：验收目录内容摘要 —— 冻结时物化，今天重算。
+    //
+    // 为什么单独判：冻结发生在 run 之前，验收套件是 run 阶段才落地的
+    // —— 两者算在一起会让**每一片**都报假漂移，淹没真正的漂移。
+    // 分开物化后，基准点与计算点对齐，这个信号才重新携带信息。
+    //
+    // 老切片没有这个字段 → 跳过（向后兼容）。
+    if (slice.spec.acceptanceDigest) {
+      const current = computeAcceptanceDigest(slice, resolveRepoRoot());
+      if (current !== slice.spec.acceptanceDigest) {
+        issues.push({
+          type: 'acceptance.hash_mismatch',
+          severity: 'error',
+          message: `Acceptance tests changed since freeze: ${current?.slice(0, 12) ?? 'none'}... ≠ frozen: ${slice.spec.acceptanceDigest.slice(0, 12)}...`,
         });
       }
     }

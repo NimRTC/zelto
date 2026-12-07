@@ -57,7 +57,12 @@ import { ClarifyEngine, type LlmQuestionGenerator } from '../../core/clarify/eng
 import { detectSliceType } from '../../core/gate/types.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 // ADR-086：冻结编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
-import { computeBoundaryHash, freezeSlice } from '../../core/lifecycle/freeze.js';
+import {
+  computeAcceptanceDigest,
+  computeBoundaryHash,
+  freezeSlice,
+  reanchorSlice,
+} from '../../core/lifecycle/freeze.js';
 import { findShadowedRules, renderShadowedRules } from '../../core/policy/shadowed-rules.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
@@ -1185,11 +1190,21 @@ register('check', async (args) => {
     if (slice.spec.boundaryHash) {
       const current = computeBoundaryHash(slice, resolveRepoRoot());
       if (current !== slice.spec.boundaryHash) {
-        issues.push(
-          'Boundary hash mismatch (writes, gateCommands or acceptance tests changed after freeze)',
-        );
+        issues.push('Boundary hash mismatch (writes or gateCommands changed after freeze)');
       } else {
         console.log(`  Boundary:  ✅ ${slice.spec.boundaryHash.slice(0, 12)}...`);
+      }
+    }
+
+    // ADR-159：验收目录内容摘要 —— 冻结时物化，今天重算。
+    // 与 boundaryHash 分开：冻结时目录为空、校验时有内容，
+    // 算在一起会让每一片都报假漂移（ADR-159 §1.2）。
+    if (slice.spec.acceptanceDigest) {
+      const current = computeAcceptanceDigest(slice, resolveRepoRoot());
+      if (current !== slice.spec.acceptanceDigest) {
+        issues.push('Acceptance digest mismatch (acceptance tests changed after freeze)');
+      } else {
+        console.log(`  Acceptance: ✅ ${slice.spec.acceptanceDigest.slice(0, 12)}...`);
       }
     }
 
@@ -1618,6 +1633,103 @@ register('freeze', async (args) => {
       console.log(JSON.stringify({ sliceId: id, success: false, error: msg }));
     } else {
       console.error(`Error freezing slice "${id}": ${msg}`);
+    }
+    return 1;
+  }
+  return 0;
+});
+
+// ─── reanchor ───────────────────────────────────────────────────────────────
+//
+// ADR-159：验收套件在**冻结之后**才落地（agent 在 run 阶段的隔离工作树里
+// 写的），所以冻结时物化的验收摘要与今天的内容**必然不同** ——
+// 不重锚就一直报漂移。
+//
+// 这一步必须**由人**按回车：验收套件是**人批准的验收标准**，
+// 自动重锚 = 事后放宽断言不留痕（ADR-153 §1 要挡的那件事）。
+//
+// 与 `freeze --refreeze` 分开：重锚只改**验收摘要**，
+// 规格、写集、门禁命令、边界摘要一个字都不动。
+
+register('reanchor', async (args) => {
+  const [id] = args;
+  if (!id || id.startsWith('--')) {
+    console.error('Usage: zelto reanchor <slice-id> --reason "<为什么重锚>" [--json]');
+    console.error('       重锚 = 人确认「这份验收套件就是我要的验收标准」，重新锚定验收摘要。');
+    console.error('       --reason 必填 —— 理由进事件流，事后审计要能知道「凭什么重锚」。');
+    return 1;
+  }
+
+  const isJson = args.includes('--json');
+
+  // 理由必填（ADR-159 决策：重锚是人做的决定，不是机器的例行动作）。
+  //
+  // 为什么必填：重锚会让「验收摘要变了」这件事**消失** ——
+  // 事后审计只能知道「有人重锚过」，不知道「凭什么重锚」。
+  // 理由进事件流，审计要能回答「当时凭什么认为这份验收套件是对的」。
+  const reasonIdx = args.indexOf('--reason');
+  const reason = reasonIdx >= 0 ? args[reasonIdx + 1] : undefined;
+
+  try {
+    const outcome = await reanchorSlice(
+      {
+        // ADR-156 决策 3：仓库根上溯 `.git`，不绑 cwd ——
+        // 在子目录里跑 CLI 时验收目录会解析不到 → 假漂移。
+        repoRoot: resolveRepoRoot(),
+        store,
+        events,
+        actor: 'cli',
+        via: 'cli',
+      },
+      id,
+      { reason: reason ?? '' },
+    );
+
+    if (!outcome.ok) {
+      if (isJson) {
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            success: false,
+            error: outcome.reason,
+            details: outcome.details,
+          }),
+        );
+      } else {
+        console.error(`zelto reanchor ${id} — ❌ ${outcome.reason}`);
+        for (const d of outcome.details) console.error(`  - ${d}`);
+      }
+      return 1;
+    }
+
+    const facts = (outcome.facts ?? {}) as {
+      acceptanceDigest?: string | null;
+      boundaryHash?: string | null;
+      reanchored?: boolean;
+    };
+    if (isJson) {
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          success: true,
+          acceptanceDigest: facts.acceptanceDigest ?? null,
+          boundaryHash: facts.boundaryHash ?? null,
+          reanchored: facts.reanchored ?? false,
+        }),
+      );
+    } else if (facts.reanchored) {
+      console.log(
+        `zelto reanchor ${id} — ✅ 验收摘要已重锚：${facts.acceptanceDigest?.slice(0, 12)}…`,
+      );
+    } else {
+      console.log(`zelto reanchor ${id} — ✅ 验收摘要已经是当前内容，无需重锚`);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (isJson) {
+      console.log(JSON.stringify({ sliceId: id, success: false, error: msg }));
+    } else {
+      console.error(`Error reanchoring slice "${id}": ${msg}`);
     }
     return 1;
   }

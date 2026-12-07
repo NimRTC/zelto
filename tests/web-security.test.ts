@@ -341,12 +341,12 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     }
   });
 
-  it('范围：ADR-086 开放的四个端点**确实存在**（不是 404）', async () => {
+  it('范围：ADR-086 开放的四个端点 + ADR-159 的 reanchor **确实存在**（不是 404）', async () => {
     // 反向断言：光断言「别的端点不存在」不能证明新端点装上了 ——
     // 路由没匹配到也是 404，那跟「不存在」长得一模一样。
     //
     // **用 GET 探，不真 POST**：
-    // 这四个端点只接受 POST，而 POST /run 会**真的拉起 CLI 子进程**
+    // 这些端点只接受 POST，而 POST /run 会**真的拉起 CLI 子进程**
     // （fire-and-forget），POST /gate 会真的跑命令。
     // 探路用的请求不该有副作用 —— 尤其不该在临时目录里留下子进程，
     // 那会让清理阶段 EBUSY。
@@ -360,6 +360,10 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
       '/api/slices/scope-slice/gate',
       '/api/slices/scope-slice/freeze',
       '/api/slices/scope-slice/resume',
+      // ADR-159：重锚验收摘要 —— 与 CLI `zelto reanchor` 同一份编排。
+      // 它是「人能看见验收文件」的地方 —— 验收套件在冻结之后落地，
+      // 人得在看得见的地方确认「这就是我要的验收标准」。
+      '/api/slices/scope-slice/reanchor',
     ];
     for (const p of paths) {
       const res = await req(p, {

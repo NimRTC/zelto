@@ -25,7 +25,15 @@
         "frozenAt": { "type": ["string", "null"] },
         "boundaryHash": {
           "type": ["string", "null"],
-          "description": "冻结时 writes + spec.gateCommands + acceptance.dir 下所有文件内容的规范化摘要（ADR-092 / ADR-153 / ADR-156）。null = 未钉边界（老切片）。"
+          "description": "冻结时 writes + spec.gateCommands 的规范化摘要（ADR-092）。验收目录**不在**这个摘要里 —— 它由 acceptanceDigest 单独物化（ADR-159）。null = 未钉边界（老切片）。"
+        },
+        "acceptanceDigest": {
+          "type": ["string", "null"],
+          "description": "冻结时 acceptance.dir 下所有文件内容的规范化摘要（ADR-159）。与 boundaryHash 分开物化：冻结发生在 run 之前，验收套件是 agent 在 run 阶段写的 —— 冻结时目录为空、校验时有内容，算在一起必然让每一片都报漂移。null = 冻结时验收目录未设置或不存在（与「存在但为空」的空摘要区分）。"
+        },
+        "acceptanceDigestAt": {
+          "type": ["string", "null"],
+          "description": "acceptanceDigest 的物化时刻（ADR-159）。与 frozenAt 同形。"
         }
       }
     },

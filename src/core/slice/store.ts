@@ -93,6 +93,39 @@ export interface SliceSpec {
    * 读时归一化成 `null`）。
    */
   boundaryHash?: string | null;
+  /**
+   * 冻结时 `acceptance.dir` 下所有文件内容的规范化摘要（ADR-159）。
+   *
+   * ## 为什么它与 `boundaryHash` 分开
+   *
+   * ADR-153 把验收目录塞进了 `boundaryHash`。但 `boundaryHash` 是
+   * **冻结时物化、校验时重算**的字段 —— 两个时刻读的是**同一个目录路径**，
+   * 而那个路径的内容在这两个时刻**不一样**：
+   *
+   * | 时刻 | `acceptance.dir` 的状态 |
+   * |---|---|
+   * | `freeze` | **不存在或为空**（验收套件还在 agent 的工作树里） |
+   * | `gate` / `drift` | **存在且有内容**（合并进主库了） |
+   *
+   * 算在一起 → 摘要必然不同 → **每一片都报漂移**，而其中大部分是
+   * **结构性**的。真漂移（验收套件在冻结后被改过）淹没在假漂移里，
+   * 恰好让 ADR-153 想挡的那件事更难被发现。
+   *
+   * 单独物化后，两个摘要各自「冻结时物化、今天重算」——
+   * **基准点与计算点对齐了**。
+   *
+   * 语义与 `frozenHash` / `boundaryHash` 平行：`sha256:<hex>`。
+   * `null` = 冻结时验收目录**没设置或不存在**（与「存在但为空」区分）。
+   * 老切片缺省 `null`（类型上可选，读时归一化成 `null`）。
+   */
+  acceptanceDigest?: string | null;
+  /**
+   * `acceptanceDigest` 的物化时刻（ISO 8601）。
+   *
+   * 为什么单独记时刻：重锚（REANCHOR）会改写摘要 —— 事后要能回答
+   * 「这份验收摘要是什么时候、由谁、在什么依据下锚定的」。
+   */
+  acceptanceDigestAt?: string | null;
 }
 
 export interface SliceAcceptance {
@@ -288,6 +321,21 @@ export class SliceStore {
     if (slice.spec && (slice.spec.boundaryHash === undefined || slice.spec.boundaryHash === null)) {
       slice.spec.boundaryHash = null;
     }
+    // `spec.acceptanceDigest` / `spec.acceptanceDigestAt`（ADR-159）：老切片没有
+    // 这两个字段 —— 读时补 `null`，不伪造。
+    //
+    // 为什么**不**在这里自动物化摘要：读操作**不改基线**。
+    // 物化摘要 = 承认「今天的验收内容就是冻结时的验收内容」，
+    // 而这恰恰是需要**人确认**的事（REANCHOR）。
+    // 读时自动物化 = ADR-159 §3.4 想挡的那件事（事后放宽断言不留痕）。
+    if (slice.spec) {
+      if (slice.spec.acceptanceDigest === undefined || slice.spec.acceptanceDigest === null) {
+        slice.spec.acceptanceDigest = null;
+      }
+      if (slice.spec.acceptanceDigestAt === undefined || slice.spec.acceptanceDigestAt === null) {
+        slice.spec.acceptanceDigestAt = null;
+      }
+    }
     // `acceptance.frozenHash`（ADR-156 决策 2）：**死字段**，全仓库无任何读取者。
     // 老切片的状态文件里还留着它 —— 读时摘掉，不让它再落回磁盘。
     // 为什么不是「留着无害」：它看起来像个有意义的契约（"验收目录有独立冻结哈希"），
@@ -418,7 +466,14 @@ export class SliceStore {
       id,
       title,
       state: 'draft',
-      spec: { path: `specs/slices/${id}.md`, frozenHash: null, frozenAt: null, boundaryHash: null },
+      spec: {
+        path: `specs/slices/${id}.md`,
+        frozenHash: null,
+        frozenAt: null,
+        boundaryHash: null,
+        acceptanceDigest: null,
+        acceptanceDigestAt: null,
+      },
       acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: opts?.baseCommit ?? null,
       drift: { detected: false, reason: null, at: null },

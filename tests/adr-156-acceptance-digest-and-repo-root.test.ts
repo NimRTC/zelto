@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { hashContent, hashFileContent } from '../src/core/io/atomic-write.js';
-import { computeBoundaryHash } from '../src/core/lifecycle/freeze.js';
+import { computeAcceptanceDigest } from '../src/core/lifecycle/freeze.js';
 import { resolveRepoRoot } from '../src/core/project/repo-root.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr156-${Date.now()}`);
@@ -45,20 +45,17 @@ describe('ADR-156 决策 1：验收摘要一律内容哈希，没有弱摘要', 
     const original = 'export const a = 1;\n';
     await writeFile(file, original, 'utf-8');
 
-    const before = computeBoundaryHash(
-      { writes: [], spec: {}, acceptance: { dir: 'acceptance' } },
-      TEST_DIR,
-    );
+    // ADR-159：验收内容由 `computeAcceptanceDigest` 单独承载
+    // （不再混在 `computeBoundaryHash` 里 —— 见 ADR-159 §1.2）。
+    // 被验的性质没变：**强摘要**，改内容必变。
+    const before = computeAcceptanceDigest({ acceptance: { dir: 'acceptance' } }, TEST_DIR);
 
     // 等长替换 + 把 mtime 拨回原值 —— 这是弱摘要挡不住的那一手。
     await writeFile(file, 'export const a = 2;\n', 'utf-8');
     const stat = await import('node:fs/promises').then((fs) => fs.stat(file));
     await utimes(file, stat.atime, stat.mtime);
 
-    const after = computeBoundaryHash(
-      { writes: [], spec: {}, acceptance: { dir: 'acceptance' } },
-      TEST_DIR,
-    );
+    const after = computeAcceptanceDigest({ acceptance: { dir: 'acceptance' } }, TEST_DIR);
 
     assert.notEqual(before, after, '内容改了、size 与 mtime 都没变，摘要却没变 → 弱摘要还在');
   });
@@ -68,8 +65,9 @@ describe('ADR-156 决策 1：验收摘要一律内容哈希，没有弱摘要', 
     await writeFile(file, 'export const b = 1;\n', 'utf-8');
 
     const slice = { writes: [], spec: {}, acceptance: { dir: 'acceptance' } };
-    const digest = computeBoundaryHash(slice, TEST_DIR);
+    const digest = computeAcceptanceDigest(slice, TEST_DIR);
 
+    assert.ok(digest !== null, '验收目录存在 → 摘要不该是 null');
     assert.ok(!digest.includes('weak:'), '摘要里出现了 weak: 标记 → 弱摘要还在');
   });
 });
@@ -113,10 +111,11 @@ describe('ADR-156 决策 3：仓库根统一，子目录跑不假漂移', () => 
     await mkdir(join(repo, 'acceptance'), { recursive: true });
     await writeFile(join(repo, 'acceptance', 'a.test.ts'), 'export const x = 1;\n', 'utf-8');
 
-    const slice = { writes: ['src/a.ts'], spec: {}, acceptance: { dir: 'acceptance' } };
+    const slice = { acceptance: { dir: 'acceptance' } };
 
-    const fromRoot = computeBoundaryHash(slice, repo);
-    const fromSub = computeBoundaryHash(slice, resolveRepoRoot(join(repo, 'src')));
+    // ADR-159：验收摘要由 `computeAcceptanceDigest` 承载。
+    const fromRoot = computeAcceptanceDigest(slice, repo);
+    const fromSub = computeAcceptanceDigest(slice, resolveRepoRoot(join(repo, 'src')));
 
     assert.equal(fromSub, fromRoot, '子目录算出的摘要与仓库根不同 → 假漂移还在');
   });

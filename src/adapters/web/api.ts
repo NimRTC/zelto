@@ -38,6 +38,7 @@ import type { HaltRequest } from '../../core/halt/store.js';
 import {
   freezeSlice,
   type LifecycleContext,
+  reanchorSlice,
   resumeSlice,
   runGate,
 } from '../../core/lifecycle/index.js';
@@ -2025,6 +2026,54 @@ export class WebApi {
 
     const outcome = await freezeSlice(this.lifecycleContext(ws), sliceId, {
       ...(options.refreeze ? { refreeze: true } : {}),
+    });
+    return {
+      ok: outcome.ok,
+      reason: outcome.reason,
+      details: outcome.details,
+      advisories: outcome.advisories,
+      ...(outcome.facts ? { facts: outcome.facts } : {}),
+    };
+  }
+
+  /**
+   * **重锚验收摘要** —— 与 `zelto reanchor` 同一份编排（ADR-159）。
+   *
+   * 编排住在 `core/lifecycle/reanchor.ts` —— CLI 与 Web 调同一份，
+   * 判定不分叉（C3）。
+   *
+   * 为什么驾驶舱要暴露它：验收套件是 agent 在 `run` 阶段的隔离工作树里
+   * 写的，冻结时那个目录通常是空的 → 校验时必然报漂移。
+   * 人需要在**看得见验收文件**的地方确认「这就是我要的验收标准」。
+   *
+   * `reason` 必填 —— 与 CLI 同口径：重锚是人做的决定，
+   * 理由进事件流，事后审计要能知道「凭什么重锚」。
+   */
+  async reanchorSlice(
+    sliceId: string,
+    options: { reason?: string } = {},
+    loc: SliceLocation = {},
+  ): Promise<{
+    ok: boolean;
+    reason: string;
+    details: string[];
+    advisories: string[];
+    facts?: Record<string, unknown>;
+    notFound?: boolean;
+  }> {
+    const ws = await this.resolveWorkspace(sliceId, loc);
+    if (!ws || !(await ws.store.exists(sliceId))) {
+      return {
+        ok: false,
+        reason: `切片 "${sliceId}" 不存在`,
+        details: [],
+        advisories: [],
+        notFound: true,
+      };
+    }
+
+    const outcome = await reanchorSlice(this.lifecycleContext(ws), sliceId, {
+      reason: options.reason ?? '',
     });
     return {
       ok: outcome.ok,

@@ -36,7 +36,7 @@ import { SignManager } from '../gate/sign.js';
 import type { GateCommand, GateConfig } from '../gate/types.js';
 import { detectSliceType } from '../gate/types.js';
 import { pathMatches } from '../pathspec/index.js';
-import { computeBoundaryHash, hashSpecFile } from './freeze.js';
+import { computeAcceptanceDigest, computeBoundaryHash, hashSpecFile } from './freeze.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
@@ -60,6 +60,7 @@ function checkFrozenBaseline(
       path?: string | null;
       frozenHash?: string | null;
       boundaryHash?: string | null;
+      acceptanceDigest?: string | null;
       gateCommands?: Array<{ name: string; run: string }>;
     };
     acceptance?: { dir?: string | null } | null;
@@ -86,7 +87,23 @@ function checkFrozenBaseline(
   if (slice.spec.boundaryHash) {
     const current = computeBoundaryHash(slice, root);
     if (current !== slice.spec.boundaryHash) {
-      issues.push('门禁边界在冻结后被修改（写集、spec.gateCommands 或验收测试内容变了）');
+      // ADR-159：验收内容**不在**这个摘要里了 —— 它由 `acceptanceDigest`
+      // 单独承载（基准点与计算点对齐，否则每一片都报假漂移）。
+      issues.push('门禁边界在冻结后被修改（写集或 spec.gateCommands 变了）');
+    }
+  }
+
+  // ADR-159：验收目录内容摘要 —— 冻结时物化，今天重算。
+  //
+  // 「验收标准被事后放宽」是追溯链上的真断口（ADR-153 §2），所以这里
+  // 仍然要挡。改的只是**承载它的字段**：从 boundaryHash 里拆出来，
+  // 单独物化 —— 这样「冻结时目录为空、校验时有内容」不会变成结构性假漂移。
+  //
+  // 老切片没有这个字段 → 跳过（向后兼容，与 boundaryHash 同口径）。
+  if (slice.spec.acceptanceDigest) {
+    const current = computeAcceptanceDigest(slice, root);
+    if (current !== slice.spec.acceptanceDigest) {
+      issues.push('验收测试内容在冻结后被修改（验收标准被放宽或删改）');
     }
   }
 

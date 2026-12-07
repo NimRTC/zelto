@@ -43,7 +43,7 @@ const root = (() => {
 const distUrl = (rel) => pathToFileURL(join(root, 'dist', ...rel.split('/'))).href;
 const dryRun = process.argv.includes('--dry-run');
 
-const { computeBoundaryHash, computeBoundaryHashV1 } = await import(
+const { computeBoundaryHashV1, computeBoundaryHashV2 } = await import(
   distUrl('core/lifecycle/freeze.js')
 );
 const { EventStream } = await import(distUrl('core/events/stream.js'));
@@ -85,7 +85,11 @@ for (const file of readdirSync(slicesDir)) {
   //
   // 只有一种情况允许迁移：旧算法重算**正好等于**存的哈希
   // —— 即「只有算法变了，内容一个字没动」。
-  const next = computeBoundaryHash(slice, root);
+  // ADR-159：算法搬了家 —— 「新算法」（含验收内容）现在叫
+  // `computeBoundaryHashV2`。本脚本要的正是**那个**口径，
+  // 所以这里显式用 V2，而不是 `computeBoundaryHash`
+  //（ADR-159 之后它是 ADR-092 口径，不再含验收内容）。
+  const next = computeBoundaryHashV2(slice, root);
   if (next === previous) {
     unchanged += 1;
     continue;

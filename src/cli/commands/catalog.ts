@@ -95,6 +95,15 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     summary: '批准、拒绝、撤销或退回重跑已完成的切片',
     detail: '--approve | --reject | --revoke | --revise, --comment',
   },
+  {
+    name: 'reanchor',
+    group: '核心切片',
+    args: '<id>',
+    // ADR-159：重锚**验收摘要**。与 `sign` 并列 —— 它同样是「人确认一次」的动作，
+    // 但重锚的是验收标准，签字签的是交付物。
+    summary: '验收套件落地后，人确认一次并重锚验收摘要',
+    detail: '--comment, --json',
+  },
   { name: 'inbox', group: '核心切片', args: '', summary: '查看待签字队列' },
   { name: 'abandon', group: '核心切片', args: '<id>', summary: '废弃一个切片' },
   { name: 'next', group: '核心切片', args: '', summary: '推荐该切片的下一步动作' },

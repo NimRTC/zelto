@@ -16,6 +16,7 @@
         "slice.state.changed", "slice.baseline_registered", "slice.drift_detected", "slice.hotfix",
         "project.policy_migrated",
         "spec.drafted", "spec.checked", "spec.writeset.changed", "spec.frozen", "boundary.rehashed",
+        "acceptance.reanchored",
         "clarify.question", "clarify.answer",
         "run.started", "run.resumed", "run.stalled", "run.finished", "run.aborted",
         "policy.decision", "policy.anchor_mismatch", "policy.violation",
