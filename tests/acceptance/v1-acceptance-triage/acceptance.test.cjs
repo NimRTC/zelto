@@ -41,21 +41,6 @@ const HOOK_SRC = path.join(ROOT, 'src', 'cli', 'commands', 'hook-install.ts');
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('v1-acceptance-triage', ROOT);
 
-/** `git status --porcelain` 里的引号 / 八进制转义路径还原成 UTF-8 字面路径。 */
-function decodePorcelainPath(p) {
-  const trimmed = p.replace(/^"|"$/g, '');
-  const bytes = [];
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && /[0-7]{3}/.test(trimmed.slice(i + 1, i + 4))) {
-      bytes.push(Number.parseInt(trimmed.slice(i + 1, i + 4), 8));
-      i += 3;
-    } else {
-      for (const b of Buffer.from(trimmed[i], 'utf8')) bytes.push(b);
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
 function walkTestTs(dir) {
   const out = [];
   const walk = (d) => {
@@ -186,33 +171,41 @@ test('编排可重复（锁 + 确定性顺序 + 无残留依赖）', () => {
 
 // 标准 5：不越界 —— 改动只在写集内
 test('本片不越界（改动只在 scripts/test.mjs 与 tests/** 内）', () => {
-  // 门禁在隔离 worktree 里跑（ROOT = worktree），主区合并后跑（ROOT = 主区）：
-  // 判据都一样——只看「本片自己的改动」，不看主区其它切片的。
-  // worktree 还在 → 看 worktree；worktree 已清理（合后）→ 看主区。
-  const sliceWt = path.join(ROOT, '.zelto', 'worktrees', 'v1-acceptance-triage');
-  const target = fs.existsSync(sliceWt) ? sliceWt : ROOT;
-  const changed = [
-    ...spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], {
-      cwd: target,
-      encoding: 'utf-8',
-    })
-      .stdout.split(/\r?\n/)
-      .filter(Boolean),
-  ];
-  // 主区（非 worktree）里并行会话在改的文件，不属于本片写集判据。
-  const isMainArea = target === ROOT;
-  // 路径先统一还原成字面路径（`core.quotepath` 下非 ASCII 路径是八进制转义）。
-  const outside = changed
-    // 取当前（新）路径；本片只看「现在的树上改了什么」，不看删了什么。
-    .filter((line) => !line.startsWith('D'))
-    .map((line) => line.slice(3).split(' -> ').pop())
-    .map((p) => decodePorcelainPath(p).replace(/\\/g, '/').replace(/\/+$/, ''))
-    // 后续工作 / 并行会话 / 发布措辞的落点，见登记表（`exists` 模式：
-    // 只认已存在路径 —— 写错名字当场报错，而不是悄悄放行）。
-    // 平行验收文件为「主区既有脏状态」补的排除表，也归登记表管。
-    .filter((f) => !(isMainArea && EXEMPT.isExempt(f)))
-    .filter(
-      (f) => f.startsWith('contracts/schemas/') || f.startsWith('src/') || f.startsWith('syntax/'),
-    );
-  assert.deepEqual(outside, [], `只读域必须无改动（看 ${target}），实际：${outside.join(', ')}`);
+  // 判据走**归属**（ADR-160）：先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  //
+  // 本片的口径与别的套件**不同**：它判的不是「写集外」，
+  // 而是「**只读域**（contracts/schemas、src、syntax）无改动」——
+  // 那是规格验收标准 5 的原话（只读参考不得修改）。
+  // 归属判据在这里的作用是：**先把别人的活排除掉**，
+  // 再看剩下的（本片的）改动有没有踩到只读域。
+  const { attributeSlice } = require('../write-set-guard.cjs').loadAttribution();
+  assert.ok(attributeSlice, '归属判据必须可用');
+
+  const result = attributeSlice({
+    sliceId: 'v1-acceptance-triage',
+    writes: ['scripts/test.mjs', 'tests/**/*.test.ts'],
+    repoRoot: ROOT,
+    eventsDir: path.join(ROOT, '.zelto', 'events'),
+    // 豁免用**判定函数**而不是路径数组 ——
+    // 登记表有三种模式（`always` / `exists` / 前缀），
+    // 拍平成数组会丢掉「`exists` 模式要查文件系统」这条防线
+    // （ADR-144 决策二：白名单写错名字要当场报错，而不是悄悄放行）。
+    exemptPredicate: EXEMPT.isExempt,
+  });
+
+  // 「本片的改动」= 弱判据下是「脏文件 − 豁免表」；精确判据下已扣掉基线。
+  // 只读域里出现任何一个，都是越界。
+  const readOnlyViolations = result.violations.filter(
+    (f) => f.startsWith('contracts/schemas/') || f.startsWith('src/') || f.startsWith('syntax/'),
+  );
+  assert.deepEqual(
+    readOnlyViolations,
+    [],
+    `只读域必须无改动，实际：${readOnlyViolations.join(', ')}` +
+      (result.strength === 'exact' ? '' : `\n（判据强度：${result.strength} —— ${result.reason}）`),
+  );
 });

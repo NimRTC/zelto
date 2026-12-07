@@ -40,51 +40,11 @@ const WRITE_SET = [
   'tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs',
 ];
 
-/** 写集匹配（glob 语义：`**` 与 `*`）。 */
-function inWriteSet(p) {
-  const norm = p.replace(/\\/g, '/');
-  return WRITE_SET.some((w) => {
-    const wn = w.replace(/\\/g, '/');
-    if (!wn.includes('*')) return norm === wn;
-    const re = new RegExp(
-      '^' +
-        wn
-          .split('**')
-          .map((part) =>
-            part
-              .split('*')
-              .map((p2) => p2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-              .join('[^/]*'),
-          )
-          .join('.*') +
-        '$',
-    );
-    return re.test(norm);
-  });
-}
-
-/**
- * 本片**之外**的既有脏状态 —— 不算本片越界。
- *
- * 为什么需要这张豁免表：本片已合并进主干，主区里还留着**别的**并行会话
- * 与后续工作的改动（驾驶舱前端、其它切片的验收文件等）。
- * 它们出现在 `git status` 里不是「本片越界」，是「本片之后又有人干活了」。
- *
- * 口径与其它验收套件一致：**只排掉本片自己没碰过的文件** ——
- * 本片自己的写集边界仍由上面的 `WRITE_SET` 守。
- *
- * ── 这张表从哪来 ────────────────────────────────────────────────────
- *
- * **不在本文件里** —— 它在 `tests/acceptance/landed-registry.json`
- * （已落地产物登记表，ADR-144），**全仓库一份**。
- *
- * 为什么不能各写各的：这张表原本在 9 份验收文件里各抄一份，
- * 210 条路径里 170 条出现在 2 份以上副本里。新落一个文件要改 9 处，
- * 漏一处就红；更糟的是漏改的那处可能**默默收窄**豁免面。
- * 同一份事实有多份副本 = ADR-116 说的那个病。
- */
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('adr-134-symlink-containment', ROOT);
+
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
 
 // ─── 夹具 ──────────────────────────────────────────────────────────────
 
@@ -267,36 +227,15 @@ test('产物存在：src/hook/paths.ts 与 dist/hook/paths.js', () => {
 // ─── 验收标准 9：不越界（改动只在写集内）─────────────────────────────
 
 test('本片不越界（改动只在写集内）', () => {
-  // 门禁在隔离 worktree 里跑（ROOT = worktree），主区合并后跑（ROOT = 主区）：
-  // 判据一样 —— 只看「本片自己的改动」。
-  const sliceWt = path.join(ROOT, '.zelto', 'worktrees', 'adr-134-symlink-containment');
-  const target = fs.existsSync(sliceWt) ? sliceWt : ROOT;
-
-  const status = require('node:child_process').spawnSync(
-    'git',
-    ['status', '--porcelain', '--untracked-files=all'],
-    { cwd: target, encoding: 'utf-8' },
-  );
-  const changed = (status.stdout || '')
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .filter((l) => !l.startsWith('D'))
-    .map((l) => l.slice(3).split(' -> ').pop())
-    .map((p) => {
-      const trimmed = p.replace(/^"|"$/g, '');
-      const bytes = [];
-      for (let i = 0; i < trimmed.length; i++) {
-        if (trimmed[i] === '\\' && /[0-7]{3}/.test(trimmed.slice(i + 1, i + 4))) {
-          bytes.push(Number.parseInt(trimmed.slice(i + 1, i + 4), 8));
-          i += 3;
-        } else {
-          for (const b of Buffer.from(trimmed[i], 'utf8')) bytes.push(b);
-        }
-      }
-      return Buffer.from(bytes).toString('utf-8');
-    })
-    .map((p) => p.replace(/\\/g, '/'));
-
-  const outside = changed.filter((f) => !inWriteSet(f) && !EXEMPT.isExempt(f));
-  assert.deepEqual(outside, [], `写集之外存在改动：${outside.join(', ')}`);
+  // 判据走**归属**（ADR-160）：先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  assertNoWriteSetViolation({
+    suite: 'adr-134-symlink-containment',
+    exempt: EXEMPT.isExempt,
+    sliceId: 'adr-134-symlink-containment',
+    writeSet: WRITE_SET,
+  });
 });

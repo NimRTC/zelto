@@ -58,42 +58,11 @@ function readText(p) {
   return fs.readFileSync(p, 'utf8');
 }
 
-function gitOut(args) {
-  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-  return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-}
-
-/**
- * v4 之后落地的改动（并行会话 / 后续切片 / 后续 ADR），不是 v4 越界。
- * 口径同上面逐条排除的 ADR-111 / 113 / ZD-039 / ZD-040：那之后又有人干活了。
- *
- * ── 这张表从哪来 ────────────────────────────────────────────────────
- *
- * **不在本文件里** —— 它在 `tests/acceptance/landed-registry.json`
- * （已落地产物登记表，ADR-144），**全仓库一份**。
- *
- * 为什么不能各写各的：这张表原本在 9 份验收文件里各抄一份，
- * 210 条路径里 170 条出现在 2 份以上副本里。新落一个文件要改 9 处，
- * 漏一处就红；更糟的是漏改的那处可能**默默收窄**豁免面。
- * 同一份事实有多份副本 = ADR-116 说的那个病。
- */
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('v4-tag-namespace-adr110', ROOT);
 
-/** `git status --porcelain` 里的引号 / 八进制转义路径还原成 UTF-8 字面路径。 */
-function decodePorcelainPath(p) {
-  const trimmed = p.replace(/^"|"$/g, '');
-  const bytes = [];
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && /[0-7]{3}/.test(trimmed.slice(i + 1, i + 4))) {
-      bytes.push(Number.parseInt(trimmed.slice(i + 1, i + 4), 8));
-      i += 3;
-    } else {
-      for (const b of Buffer.from(trimmed[i], 'utf8')) bytes.push(b);
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
 
 // v4 排除表里「后续 ADR 决定」的那几份必须**真实存在** ——
 // 否则这层排除就会悄悄变成「把任何改动都排除掉」的后门。
@@ -559,29 +528,20 @@ test('验收标准 12：改动不越写集，ADR 与缺陷记录未被改动', (
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须存在`);
   }
 
-  const changed = [
-    ...gitOut(['diff', 'HEAD', '--name-only']),
-    ...gitOut(['ls-files', '--others', '--exclude-standard']),
-  ]
-    .map((p) => p.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-
-  // 本片写集文件本身不判越界（它们 old 版已在树上，new 版就是本片的产物）。
+  // 判据走**归属**（ADR-160）：先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  //
   // 顺序很要紧：先判写集，再叠「后续工作」排除表 —— 否则会把本片自己的
   // 写集文件也当成「v4 之后才落的」同为放行，写集边界那半条判据就形同虚设。
-  //
-  // 路径先统一还原成字面路径（`core.quotepath` 下非 ASCII 路径是八进制转义），
-  // 否则中文名文件在白名单里永远匹配不上。
-  const writeSetFiles = new Set(WRITE_SET);
-  const outside = changed.map(decodePorcelainPath).filter(
-    (p) =>
-      !writeSetFiles.has(p) &&
-      ![...writeSetFiles].some((w) => w.startsWith(`${p}/`)) &&
-      // 规格文件由流程落盘，不算越界。
-      p !== 'specs/slices/v4-tag-namespace-adr110.md' &&
-      // 主仓既有脏状态（并行会话）/ 后续切片产物 / 后来的 ADR ——
-      // 全部归「已落地产物登记表」管（ADR-144）。
-      !EXEMPT.isExempt(p),
-  );
-  assert.deepEqual(outside, [], `改动不得越过写集：${outside.join(', ')}`);
+  assertNoWriteSetViolation({
+    suite: 'v4-tag-namespace-adr110',
+    exempt: EXEMPT.isExempt,
+    sliceId: 'v4-tag-namespace-adr110',
+    writeSet: WRITE_SET,
+    // 规格文件由流程落盘，不算越界。
+    extraAllowed: ['specs/slices/v4-tag-namespace-adr110.md'],
+  });
 });

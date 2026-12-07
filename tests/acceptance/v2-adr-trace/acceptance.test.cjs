@@ -32,24 +32,11 @@ const WRITE_SET = [
   'tests/acceptance/v2-adr-trace/acceptance.test.cjs',
 ];
 
-/**
- * 本片**之外**的既有脏状态 —— 不算本片越界。
- *
- * 口径同 v4 的「主仓既有脏状态」：它们出现在 `git status` 里是「别人在干活」，
- * 不是「本片越界」—— 本片自己的改动件件在写集里。
- *
- * ── 这张表从哪来 ────────────────────────────────────────────────────
- *
- * **不在本文件里** —— 它在 `tests/acceptance/landed-registry.json`
- * （已落地产物登记表，ADR-144），**全仓库一份**。
- *
- * 为什么不能各写各的：这张表原本在 9 份验收文件里各抄一份，
- * 210 条路径里 170 条出现在 2 份以上副本里。新落一个文件要改 9 处，
- * 漏一处就红；更糟的是漏改的那处可能**默默收窄**豁免面。
- * 同一份事实有多份副本 = ADR-116 说的那个病。
- */
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('v2-adr-trace', ROOT);
+
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
 
 // ─── 三份 ADR 的期望映射（ADR-102/103/104 ↔ 三批直推 main 的修复）────────
 const ADR_FILES = [
@@ -195,12 +182,6 @@ test.after(() => {
   fs.rmSync(SANDBOX, { recursive: true, force: true });
 });
 
-function gitOut(args) {
-  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-  assert.equal(r.status, 0, `git ${args.join(' ')} 必须成功`);
-  return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-}
-
 // ─── ADR 单家检查（ADR-116）：同号两处 / 副本不一致 都要被脚本拦下 ──────────
 //
 // 本片删掉了扁平侧的 102/103/104（目录版是逐字超集）。假设没有这条检查：
@@ -246,55 +227,6 @@ test('ADR 单家检查：同号两处存在 + 副本不一致 → 脚本退出�
   );
   assert.equal(runSandboxScript().exit, 0);
 });
-
-// ─── 写集匹配（glob 语义：* 匹配单层内任意字符，不跨 /）────────────────
-function globToRegex(pattern) {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped.replace(/\*/g, '[^/]*')}$`);
-}
-function inWriteSet(p) {
-  return WRITE_SET.some((w) => globToRegex(w).test(p));
-}
-/** 展开 git status 报告的路径；未跟踪目录（尾 /）展开为其下所有文件。 */
-function expandChangedPath(p) {
-  if (!p.endsWith('/')) return [p];
-  const abs = path.join(ROOT, p);
-  if (!fs.existsSync(abs)) return [];
-  const files = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) walk(full);
-      else files.push(path.relative(ROOT, full).replace(/\\/g, '/'));
-    }
-  };
-  walk(abs);
-  return files;
-}
-function changedPaths() {
-  // porcelain 里的重命名行是 `old -> new`；目录名改了、但文件集合没变时
-  // 这一步不该把它当成「改动」—— 工作量与「新增 + 删除」等价，判据按新路径算。
-  return gitOut(['status', '--porcelain']).map((l) => {
-    const raw = l.slice(3).trim();
-    const arrow = raw.indexOf(' -> ');
-    return arrow === -1 ? raw : raw.slice(arrow + 4);
-  });
-}
-
-/** 还原 porcelain 的引号 / 八进制转义（中文路径在 core.quotepath 下会被转义）。 */
-function decodeGitPath(p) {
-  const trimmed = p.replace(/^"|"$/g, '');
-  const bytes = [];
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && /[0-7]{3}/.test(trimmed.slice(i + 1, i + 4))) {
-      bytes.push(Number.parseInt(trimmed.slice(i + 1, i + 4), 8));
-      i += 3;
-    } else {
-      for (const b of Buffer.from(trimmed[i], 'utf8')) bytes.push(b);
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
 
 // ═══ 验收标准 1：三份 ADR 均有「版本追溯」小节，四项字段非空、格式统一 ═══
 test('三份 ADR 均有「版本追溯」小节，含所属版本号/关联 ADR 编号/提交哈希/验证方式且非空、格式统一', () => {
@@ -439,15 +371,18 @@ test('docs 索引登记表中 ADR-102/103/104 均带「已回填」标记，且�
 
 // ═══ 验收标准 6：不修改写集之外的任何文件 ══════════════════════════════
 test('改动文件严格落在写集内（git status 越界检查 + 产物存在检查）', () => {
-  const offenders = [];
-  for (const p of changedPaths()) {
-    for (const expanded of expandChangedPath(decodeGitPath(p))) {
-      if (inWriteSet(expanded)) continue;
-      if (EXEMPT.isExempt(expanded)) continue;
-      offenders.push(expanded);
-    }
-  }
-  assert.deepEqual(offenders, [], `写集之外存在改动：${offenders.join(', ')}`);
+  // 越界检查：判据走**归属**（ADR-160）——
+  // 先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  assertNoWriteSetViolation({
+    suite: 'v2-adr-trace',
+    exempt: EXEMPT.isExempt,
+    sliceId: 'v2-adr-trace',
+    writeSet: WRITE_SET,
+  });
 
   // 产物存在（状态检查，与合并策略无关）
   for (const { file } of ADR_FILES) {

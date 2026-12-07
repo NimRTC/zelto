@@ -47,21 +47,6 @@ const FROZEN_REFS = ['scripts/tag-namespace.mjs', 'scripts/tag-map.json'];
 // 断言在下方 —— 它不得动原有的判据，只能新增 `--tag` 那一支。
 const GUARDED_REFS = ['scripts/version-check.mjs'];
 
-/** `git status --porcelain` 里的引号 / 八进制转义路径还原成 UTF-8 字面路径。 */
-function decodePorcelainPath(p) {
-  const trimmed = p.replace(/^"|"$/g, '');
-  const bytes = [];
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && /[0-7]{3}/.test(trimmed.slice(i + 1, i + 4))) {
-      bytes.push(Number.parseInt(trimmed.slice(i + 1, i + 4), 8));
-      i += 3;
-    } else {
-      for (const b of Buffer.from(trimmed[i], 'utf8')) bytes.push(b);
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
 function readText(p) {
   return fs.readFileSync(p, 'utf8');
 }
@@ -83,6 +68,10 @@ function readText(p) {
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('v3-cicd-compat', ROOT);
 
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
+
+/** 跑 git 并按行拆开（`git status --porcelain` 之类）。 */
 function gitOut(args) {
   const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
   return (r.stdout || '').split(/\r?\n/).filter(Boolean);
@@ -474,24 +463,20 @@ test('不修改 tag-namespace / tag-map；version-check 的改动仅限新增 --
     );
   }
 
-  const writeSetFiles = new Set(WRITE_SET);
-  const changed = [
-    ...gitOut(['diff', 'HEAD', '--name-only']),
-    ...gitOut(['ls-files', '--others', '--exclude-standard']),
-  ]
-    .map((p) => p.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-  // 路径先统一还原成字面路径（`core.quotepath` 下非 ASCII 路径是八进制转义）。
-  const outside = changed
-    .map((p) => decodePorcelainPath(p))
-    .filter(
-      (p) =>
-        !writeSetFiles.has(p) &&
-        ![...writeSetFiles].some((w) => w.startsWith(`${p}/`)) &&
-        // 受限改动的文件（已由上面那条定向断言把关）。
-        !GUARDED_REFS.includes(p) &&
-        // 后续工作 / 并行会话 / 发布措辞 / 主仓既有脏状态的落点 —— 归登记表管。
-        !EXEMPT.isExempt(p),
-    );
-  assert.deepEqual(outside, [], `改动不得越过写集：${outside.join(', ')}`);
+  // 判据走**归属**（ADR-160）：先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  //
+  // `GUARDED_REFS` 是**受限改动**的文件（ADR-113 决策四）：
+  // 写集之外但允许改 —— 它们的边界由**上面的定向断言**把关
+  // （只许新增 `--tag` 判据，不许动原有判据），不由写集判据把关。
+  assertNoWriteSetViolation({
+    suite: 'v3-cicd-compat',
+    exempt: EXEMPT.isExempt,
+    sliceId: 'v3-cicd-compat',
+    writeSet: WRITE_SET,
+    extraAllowed: GUARDED_REFS,
+  });
 });

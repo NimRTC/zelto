@@ -73,26 +73,6 @@ function runScript(args) {
   };
 }
 
-function gitOut(args) {
-  const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-  return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-}
-
-/** `git status --porcelain` 里的引号 / 八进制转义路径还原成 UTF-8 字面路径。 */
-function decodePorcelainPath(p) {
-  const trimmed = p.replace(/^"|"$/g, '');
-  const bytes = [];
-  for (let i = 0; i < trimmed.length; i++) {
-    if (trimmed[i] === '\\' && /[0-7]{3}/.test(trimmed.slice(i + 1, i + 4))) {
-      bytes.push(Number.parseInt(trimmed.slice(i + 1, i + 4), 8));
-      i += 3;
-    } else {
-      for (const b of Buffer.from(trimmed[i], 'utf8')) bytes.push(b);
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
 /**
  * v4 之后落地的改动（并行会话 / 后续切片 / 后续 ADR / 发布措辞），不是本片越界。
  * 路径必须**已存在**才生效 —— 写错一个名字就等于给不存在的文件开后门。
@@ -106,9 +86,21 @@ function decodePorcelainPath(p) {
  * 210 条路径里 170 条出现在 2 份以上副本里。新落一个文件要改 9 处，
  * 漏一处就红；更糟的是漏改的那处可能**默默收窄**豁免面。
  * 同一份事实有多份副本 = ADR-116 说的那个病。
+ *
+ * ── 那张表现在由谁管 ────────────────────────────────────────────────
+ *
+ * **不在本文件里** —— 它在 `tests/acceptance/landed-registry.json`
+ * （已落地产物登记表，ADR-144），**全仓库一份**；
+ * 而「哪些路径算豁免」的**判定**收敛在
+ * `tests/acceptance/write-set-guard.cjs`（ADR-160）——
+ * 本套件只调它，不再自己判。
  */
+
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('v2-tag-namespace', ROOT);
+
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
 
 /** package.json 当前版本（取 X.Y.Z 部分，与校验脚本同一规则）。 */
 function currentSemver() {
@@ -207,36 +199,23 @@ test('不越界：改动只在写集内，package.json 无改动', () => {
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须在树上`);
   }
 
-  const porcelain = gitOut(['status', '--porcelain', '--untracked-files=all']);
-  // porcelain 行形如 `M  path` / `R  old -> new` / `RD old -> new`：
-  // 取当前（新）路径；`D` 开头的行是删除，本身就说明「现在的树上没有这个改动」。
-  const changedPaths = porcelain
-    .filter((line) => !line.startsWith('D'))
-    .map((line) => line.slice(3))
-    .map((p) => p.split(' -> ').pop())
-    .map(decodePorcelainPath)
-    .map((p) => p.replace(/\/+$/, ''))
-    .filter(Boolean);
-
+  // ③ 越界检查：判据走**归属**（ADR-160）——
+  // 先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  //
   // package.json 在本片写集之外 —— 但**登记表**是豁免的单一真源
   // （ADR-144）。共享工作树里「别人的活」（比如 ADR-156 扩 lint 范围要改
   // package.json 的 scripts）不算本片越界 —— 判据得认登记表，
   // 否则改的人自己把验收改红，而改验收本身又构成新的越界。
-  assert.ok(
-    !changedPaths.includes('package.json') || EXEMPT.isExempt('package.json'),
-    'package.json 不得改动（除非已在登记表里登记为豁免）',
-  );
-
-  const writeSetFiles = new Set(WRITE_SET);
-  // 后续工作 / 并行会话 / 发布措辞的落点（只认已存在路径）：
-  // 主区里「别人的活」不算本片越界；白名单写错名字时路径不存在，等于不能放行。
-  const outside = changedPaths.filter(
-    (p) =>
-      !writeSetFiles.has(p) && // 不是写集文件本身
-      ![...writeSetFiles].some((w) => w.startsWith(`${p}/`)) && // 不是写集文件的父目录
-      !EXEMPT.isExempt(p),
-  );
-  assert.deepEqual(outside, [], `改动不得越过写集：${outside.join(', ')}`);
+  assertNoWriteSetViolation({
+    suite: 'v2-tag-namespace',
+    exempt: EXEMPT.isExempt,
+    sliceId: 'v2-tag-namespace',
+    writeSet: WRITE_SET,
+  });
 });
 // ─── 风险应对：区分「台账不符」与「命名非法」两种错误 ──────────────────────────
 

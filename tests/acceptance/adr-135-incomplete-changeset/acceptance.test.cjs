@@ -45,51 +45,11 @@ const WRITE_SET = [
   'tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs',
 ];
 
-/**
- * 本片**之外**的既有脏状态 —— 不算本片越界。
- *
- * 为什么需要这张豁免表：本片已合并进主干，主区里还留着**别的**并行会话
- * 与后续工作的改动。它们出现在 `git status` 里不是「本片越界」，
- * 是「本片之后又有人干活了」。
- *
- * 口径：**只排掉本片自己没碰过的文件** —— 本片自己的写集边界
- * 仍由上面的 `WRITE_SET` 守。
- *
- * ── 这张表从哪来 ────────────────────────────────────────────────────
- *
- * **不在本文件里** —— 它在 `tests/acceptance/landed-registry.json`
- * （已落地产物登记表，ADR-144），**全仓库一份**。
- *
- * 为什么不能各写各的：这张表原本在 9 份验收文件里各抄一份，
- * 210 条路径里 170 条出现在 2 份以上副本里。新落一个文件要改 9 处，
- * 漏一处就红；更糟的是漏改的那处可能**默默收窄**豁免面。
- * 同一份事实有多份副本 = ADR-116 说的那个病。
- */
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
 const { exemptFor } = require('../landed-registry.cjs');
 const EXEMPT = exemptFor('adr-135-incomplete-changeset', ROOT);
 
-/** 写集匹配（glob 语义：`**` 与 `*`） */
-function inWriteSet(p) {
-  const norm = p.replace(/\\/g, '/');
-  return WRITE_SET.some((w) => {
-    const wn = w.replace(/\\/g, '/');
-    if (!wn.includes('*')) return norm === wn;
-    const re = new RegExp(
-      '^' +
-        wn
-          .split('**')
-          .map((part) =>
-            part
-              .split('*')
-              .map((p2) => p2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-              .join('[^/]*'),
-          )
-          .join('.*') +
-        '$',
-    );
-    return re.test(norm);
-  });
-}
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
 
 // ─── 夹具 ──────────────────────────────────────────────────────────────
 
@@ -314,13 +274,15 @@ test('判定内核：judgeWriteTargets 收到 [] → 放行（读全了，确实
 // ─── 验收标准 11：不越界 ───────────────────────────────────────────────
 
 test('标准 11：本片不越界（改动只在写集内）', () => {
-  const changed = require('node:child_process')
-    .execFileSync('git', ['status', '--porcelain', '-uall'], { cwd: ROOT, encoding: 'utf-8' })
-    .split('\n')
-    .filter((l) => l.trim().length > 0)
-    .map((l) => l.slice(3).trim())
-    .map((p) => p.replace(/\\/g, '/'));
-
-  const outside = changed.filter((f) => !inWriteSet(f) && !EXEMPT.isExempt(f));
-  assert.deepEqual(outside, [], `写集之外存在改动：${outside.join(', ')}`);
+  // 判据走**归属**（ADR-160）：先确定「哪些改动是本片的」，再判写集。
+  //
+  // 旧判据读**共享主区**的 `git status` —— 于是别的会话正在干的活
+  // 被算成「本片越界」（2026-12-04 实测：8 份套件同时红，
+  // 越界清单在两次跑之间换成了另外两个文件）。
+  assertNoWriteSetViolation({
+    suite: 'adr-135-incomplete-changeset',
+    exempt: EXEMPT.isExempt,
+    sliceId: 'adr-135-incomplete-changeset',
+    writeSet: WRITE_SET,
+  });
 });

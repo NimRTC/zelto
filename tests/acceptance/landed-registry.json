@@ -89,7 +89,7 @@
       }
     },
     {
-      "path": "biome.json",
+      "path": "CHANGELOG.md",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "always",
@@ -104,7 +104,37 @@
       }
     },
     {
-      "path": "CHANGELOG.md",
+      "path": "README.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "README.zh-CN.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "biome.json",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "always",
@@ -171,17 +201,6 @@
         "adr-135-incomplete-changeset": "always",
         "adr-136-checkable-path-shape": "always",
         "adr-139-resume-guard-reinstall": "always",
-        "v1-acceptance-triage": "exists",
-        "v2-adr-trace": "always",
-        "v2-tag-namespace": "exists",
-        "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "exists"
-      }
-    },
-    {
-      "path": "docs/实战缺陷记录-nimrtc-v14.md",
-      "owners": [],
-      "exempt": {
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -873,6 +892,36 @@
       }
     },
     {
+      "path": "docs/adr/adr-159-freeze-boundary-acceptance-digest-reanchor.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/adr/adr-160-write-set-attribution-judgment.md",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "docs/v14-切片-分支对照.md",
       "owners": [],
       "exempt": {
@@ -884,22 +933,22 @@
       }
     },
     {
-      "path": "docs/zelto-场景功能地图.md",
+      "path": "docs/zelto-下一步优化方向.md",
       "owners": [],
       "exempt": {
-        "adr-134-symlink-containment": "always",
-        "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always",
-        "adr-139-resume-guard-reinstall": "always",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
         "v1-acceptance-triage": "exists",
-        "v2-adr-trace": "always",
+        "v2-adr-trace": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
       }
     },
     {
-      "path": "docs/zelto-技术架构.md",
+      "path": "docs/zelto-场景功能地图.md",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "always",
@@ -929,15 +978,15 @@
       }
     },
     {
-      "path": "docs/zelto-下一步优化方向.md",
+      "path": "docs/zelto-技术架构.md",
       "owners": [],
       "exempt": {
-        "adr-134-symlink-containment": "exists",
-        "adr-135-incomplete-changeset": "exists",
-        "adr-136-checkable-path-shape": "exists",
-        "adr-139-resume-guard-reinstall": "exists",
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
-        "v2-adr-trace": "exists",
+        "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
@@ -951,6 +1000,17 @@
         "adr-135-incomplete-changeset": "always",
         "adr-136-checkable-path-shape": "always",
         "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "docs/实战缺陷记录-nimrtc-v14.md",
+      "owners": [],
+      "exempt": {
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -994,36 +1054,6 @@
       "exempt": {
         "v3-cicd-compat": "always",
         "v4-tag-namespace-adr110": "always"
-      }
-    },
-    {
-      "path": "README.md",
-      "owners": [],
-      "exempt": {
-        "adr-134-symlink-containment": "always",
-        "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always",
-        "adr-139-resume-guard-reinstall": "always",
-        "v1-acceptance-triage": "exists",
-        "v2-adr-trace": "always",
-        "v2-tag-namespace": "exists",
-        "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "exists"
-      }
-    },
-    {
-      "path": "README.zh-CN.md",
-      "owners": [],
-      "exempt": {
-        "adr-134-symlink-containment": "always",
-        "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always",
-        "adr-139-resume-guard-reinstall": "always",
-        "v1-acceptance-triage": "exists",
-        "v2-adr-trace": "always",
-        "v2-tag-namespace": "exists",
-        "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -1102,17 +1132,6 @@
       }
     },
     {
-      "path": "scripts/check_v14_slice_placement.ps1",
-      "owners": [],
-      "exempt": {
-        "v1-acceptance-triage": "exists",
-        "v2-adr-trace": "always",
-        "v2-tag-namespace": "exists",
-        "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "exists"
-      }
-    },
-    {
       "path": "scripts/check-encoding.mjs",
       "owners": [],
       "exempt": {
@@ -1135,6 +1154,17 @@
         "adr-135-incomplete-changeset": "always",
         "adr-136-checkable-path-shape": "always",
         "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "scripts/check_v14_slice_placement.ps1",
+      "owners": [],
+      "exempt": {
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -1277,6 +1307,21 @@
         "v2-tag-namespace": "always",
         "v3-cicd-compat": "always",
         "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "scripts/migrate-adr159-boundary.mjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -2614,6 +2659,21 @@
       }
     },
     {
+      "path": "src/core/audit/attribution.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "src/core/audit/trail.ts",
       "owners": [],
       "exempt": {
@@ -2857,6 +2917,21 @@
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/core/lifecycle/index.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "always",
+        "adr-135-incomplete-changeset": "always",
+        "adr-136-checkable-path-shape": "always",
+        "adr-139-resume-guard-reinstall": "always",
+        "v1-acceptance-triage": "always",
+        "v2-adr-trace": "always",
+        "v2-tag-namespace": "always",
+        "v3-cicd-compat": "always",
+        "v4-tag-namespace-adr110": "always"
       }
     },
     {
@@ -3506,6 +3581,21 @@
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "always"
+      }
+    },
+    {
+      "path": "src/core/slice/state.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -4707,6 +4797,21 @@
       }
     },
     {
+      "path": "tests/acceptance/write-set-guard.cjs",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
       "path": "tests/acceptance/write-set-policy-gate/write-set-policy-gate.test.ts",
       "owners": [],
       "exempt": {
@@ -5398,6 +5503,36 @@
     },
     {
       "path": "tests/adr-158-refusal-classification.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-159-acceptance-digest-reanchor.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-160-write-set-attribution.test.ts",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "exists",
