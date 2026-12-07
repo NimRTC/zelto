@@ -606,7 +606,7 @@ ADR-144 把**排除表**收敛成一份登记表，但**写集匹配**（glob �
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-160 |
-| 提交哈希 | （待回填 —— 实施后回填） |
+| 提交哈希 | `ab5951c` |
 | 验证方式 | [守门测试 `tests/adr-160-write-set-attribution.test.ts` 16 条全绿（含归属优先 / 本片越界仍被拦 / 强度三档不压平 / 尺子与基线同源 / HEAD 漂移退弱档 5 条线）；`npm run lint` 通过（792 文件 0 错）；`node scripts/gen-landed-registry.mjs --check` 通过（654 条路径 / 25 套件）；`node scripts/adr-trace-check.mjs` 通过；`npm test` 单元部分 4376/4376 全绿；**9 份验收套件 77 pass / 9 fail —— 与 HEAD 基线逐条相同**（那 9 条是另一会话的在途改动所致，改动前后一致，非本 ADR 引入）] |
 
 ### 实施结果（2026-12-07）
