@@ -392,6 +392,62 @@ export function isMergedIntoRef(branch: string, ref: string, repoRoot: string): 
   return git(['merge-base', '--is-ancestor', branch, ref], repoRoot).ok;
 }
 
+/**
+ * 切片分支的 ref 在哪儿 —— **本地优先，没有就找远端**。
+ *
+ * ── 为什么要有这个 ──────────────────────────────────────────────────────
+ *
+ * 病灶（实测 nimrtc，2026-12-04）：`origin/slice/r2-fec-ulpfec-flexfec`
+ * 在远端存在，**本地分支已被删**。这时合并应该能把它拉下来合掉，
+ * 但候选清单判的是「`index.branches` 里有没有这条分支」——
+ * 那个集合**只有本地分支**，于是切片被判成「没有分支」，
+ * 走 ADR-071 的空操作分支，永远进不了合并候选。
+ *
+ * 结果：合并执行器里「本地没有就从远端 fetch 下来再合」的那段代码
+ * **是死代码** —— 候选清单不放行，执行器根本不会被叫起来。
+ *
+ * ── 口径 ──────────────────────────────────────────────────────────────
+ *
+ * 返回的 ref 是**可以直接喂给 git 判据**的名字（`slice/x` 或 `origin/slice/x`），
+ * 不是 `refs/...` 全名 —— 因为「合没合进目标」这类判据要拿它去
+ * `merge-base --is-ancestor` / `branch --merged`，那些命令认短名。
+ *
+ * ⚠️ **远端 ref 是只读快照** —— 它不能直接当「可合的分支」用。
+ * 真正要合的时候必须先 fetch 出本地分支（见
+ * `cli/commands/merge-executor.ts` 的 `fetchRemoteSliceBranch`），
+ * 否则「基点漂移」「能否 fast-forward」这些安全判定会带上
+ * 「远端可能领先」的歧义。本函数只回答「产物**在哪**」。
+ *
+ * @param branch 切片分支名（通常 `slice/<id>`）
+ * @param index 分支索引（复用，避免重复问 git）
+ * @param repoRoot 仓库根
+ * @returns 可直接用的 ref 名；本地远端都没有则 null
+ */
+export function resolveBranchRef(
+  branch: string,
+  index: BranchIndex,
+  repoRoot: string,
+): string | null {
+  // 本地优先 —— 本地分支才是「可合」的那个。
+  if (index.branches.has(branch)) return branch;
+
+  // 远端跟踪分支：名字是 `<remote>/<branch>`。
+  // 仓库可能有多个远端（实测 nimrtc 有 `origin` 与 `https-origin`），
+  // 所以不能写死 `origin/` —— 要在索引里找**任意远端**下的同名分支。
+  for (const remote of index.remoteBranches) {
+    const slash = remote.indexOf('/');
+    if (slash < 0) continue;
+    const remoteBranch = remote.slice(slash + 1);
+    if (remoteBranch !== branch) continue;
+
+    // 确认它真的解析成 commit —— 索引里可能有悬空条目。
+    if (git(['rev-parse', '--verify', `refs/remotes/${remote}^{commit}`], repoRoot).ok) {
+      return remote;
+    }
+  }
+  return null;
+}
+
 /** 某路径在某个 ref 的树上存不存在。 */
 export function pathExistsInRef(path: string, ref: string, repoRoot: string): boolean {
   const res = git(['ls-tree', '-r', '--name-only', ref, '--', path], repoRoot);

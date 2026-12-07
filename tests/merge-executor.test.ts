@@ -93,6 +93,60 @@ function readFile(repo: string, file: string): string {
 }
 
 describe('merge orchestration — acceptance', () => {
+  it('切片分支只在远端 → 从远端拉下来再合（远端独有的分支也要合得掉）', async () => {
+    // 病灶（实测 nimrtc，2026-12-04）：`origin/slice/r2-fec-ulpfec-flexfec`
+    // 在远端存在，**本地分支已被删**。
+    //
+    // 执行器的动作是「本地没有就从远端 fetch 出本地分支再合」——
+    // 但这一段长期是**死代码**：候选清单那一关只认本地分支，
+    // 远端独有的切片根本进不了候选清单，执行器不会被叫起来。
+    // （候选清单那一侧的口径补全在 `tests/remote-only-slice-branch.test.ts`。）
+    //
+    // 这个用例钉住执行器这一侧：**分支只在远端时，合并要真的成功**。
+    const repo = makeRepo();
+    const bare = mkdtempSync(join(tmpdir(), 'zelto-merge-remote-bare-'));
+    try {
+      // 一个当远端用的空仓库
+      git(bare, ['init', '--bare', '-b', 'main']);
+
+      // 切片分支：推上远端，然后本地删掉 —— 只剩远端
+      git(repo, ['checkout', '-b', 'slice/remote-only']);
+      writeFileSync(join(repo, 'remote.txt'), 'remote work\n');
+      git(repo, ['add', 'remote.txt']);
+      git(repo, ['commit', '-m', 'remote slice work']);
+      git(repo, ['remote', 'add', 'origin', bare]);
+      git(repo, ['push', '-u', 'origin', 'slice/remote-only']);
+      git(repo, ['checkout', 'main']);
+      git(repo, ['branch', '-D', 'slice/remote-only']);
+
+      const slices = new Map<string, SliceData>([
+        ['remote-only', makeSlice('remote-only', ['remote.txt'])],
+      ]);
+      const plan = await buildMergePlan({
+        ids: ['remote-only'],
+        slices,
+        specDir: join(repo, 'specs', 'slices'),
+      });
+      plan.strategy = 'sequential_ff';
+      for (const phase of plan.phases) phase.strategy = 'sequential_ff';
+
+      const events = new EventStream(mkdtempSync(join(tmpdir(), 'zelto-merge-ev-remote-')));
+      const result = await executeMergePlan(
+        plan,
+        [{ id: 'remote-only', branch: 'slice/remote-only', baseCommit: null }],
+        { events, repoRoot: repo },
+      );
+
+      assert.equal(result.aborted, false, '远端独有的分支不该导致中止');
+      assert.deepEqual(result.merged, ['remote-only'], '远端独有的切片应当合进来');
+      assert.ok(existsInRepo(repo, 'remote.txt'), '产物应当落到目标分支上');
+      assert.equal(result.conflicts.length, 0, '不该报冲突');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(bare, { recursive: true, force: true });
+    }
+  });
+
   it('criterion 1: two parallel slices merge in order, second does not fail on ff-only', async () => {
     const repo = makeRepo();
     try {

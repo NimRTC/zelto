@@ -24,7 +24,9 @@ import {
   buildBranchIndex,
   git,
   isBranchMergedIntoRef,
+  isMergedIntoRef,
   type RefTree,
+  resolveBranchRef,
   verifyArtifactsWithTree,
   worktreeHasChangesAt,
 } from '../git/facts.js';
@@ -173,9 +175,29 @@ export async function collectMergeCandidates(
     )
       continue;
 
+    // ── 分支在哪儿？本地优先，没有就看远端跟踪分支 ────────────────────
+    //
+    // 病灶（实测 nimrtc，2026-12-04）：`origin/slice/r2-fec-ulpfec-flexfec`
+    // 在远端存在，**本地分支已被删**。
+    //
+    // 原来这里只问 `index.branches.has(branch)` —— 那个集合**只有本地分支**。
+    // 于是远端独有的切片走 ADR-071 的「没有分支」分支：
+    //   产物不在落点上 → 不是候选；
+    //   产物在落点上   → 空操作候选。
+    // **两种都不是「该合」** —— 切片卡在「已签字、产物在远端、永远合不进主干」。
+    //
+    // 连带后果：合并执行器里「本地没有就从远端 fetch 下来再合」的那段
+    // 是**死代码** —— 候选清单不放行，执行器根本没机会被叫起来。
+    //
+    // 所以这里问的是「**产物在哪儿**」（本地分支或远端跟踪分支），
+    // 不是「有没有**本地**分支可合」。两件事分开：
+    //   产物在哪儿   → 这里（本地+远端）
+    //   能不能直接合 → 执行器（远端 ref 不可直接合，要先 fetch）
+    const branchRef = resolveBranchRef(branch, index, source.repoRoot);
+
     // ADR-071：**没有分支的切片**也要纳入候选 —— 它可能是
     // 「产物已由人直接提交到目标分支」的切片，合并对它是空操作。
-    if (!index.branches.has(branch)) {
+    if (!branchRef) {
       // ── 已交付的版本：它的切片**没有分支可合** ──────────────────
       //
       // 这一版已经 ship 进主干了（ADR-056 §3.5）：版本分支随 ship 走了，
@@ -231,9 +253,16 @@ export async function collectMergeCandidates(
     //
     // 比的是**切片自己的落点**（effective.ref）—— 已交付的切片落点是主干，
     // 未交付的是版本分支。拿「本次收集的默认目标」比会两边都对不上。
+    //
+    // ⚠️ 远端独有的分支**不在批量索引里**（`branch --merged` 只列本地分支），
+    // 所以那一支要单独问一次 `merge-base --is-ancestor`。
     const mergedAlready = effective.branch
-      ? isBranchMergedIntoRef(index, branch, effective.ref, target?.dir ?? source.repoRoot)
-      : index.mergedIntoHead.has(branch);
+      ? isBranchMergedIntoRef(index, branch, effective.ref, target?.dir ?? source.repoRoot) ||
+        (branchRef !== branch &&
+          isMergedIntoRef(branchRef, effective.ref, target?.dir ?? source.repoRoot))
+      : index.mergedIntoHead.has(branch) ||
+        (branchRef !== branch &&
+          isMergedIntoRef(branchRef, 'HEAD', target?.dir ?? source.repoRoot));
     if (mergedAlready && !worktreeHasChangesAt(source.worktreePath(req.sliceId))) continue;
 
     let baseCommit: string | null = null;

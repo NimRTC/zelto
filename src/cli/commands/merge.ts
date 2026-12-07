@@ -26,6 +26,7 @@
 
 import { join } from 'node:path';
 import { SignManager } from '../../core/gate/sign.js';
+import { buildBranchIndex, resolveBranchRef } from '../../core/git/facts.js';
 import {
   buildRefusal,
   formatRefusals,
@@ -44,7 +45,6 @@ import {
   UnresolvedOwnershipError,
 } from '../../core/version/branch.js';
 import {
-  branchExists,
   executeMergePlan,
   type MergeSliceInfo,
   stashBlockingChanges,
@@ -689,7 +689,20 @@ register('merge', async (args) => {
   // 全部就位 → 空操作合并；有任何缺失 → 仍然拒绝。
   const targetRef = targetLabel === 'main' ? 'HEAD' : `refs/heads/${targetLabel}`;
   const noopSlices = new Set<string>();
-  const missingBranchIds = ids.filter((id) => !branchExists(`slice/${id}`, process.cwd()));
+  // 「分支在哪儿」：本地**或远端跟踪分支**都算（ADR-126 口径）。
+  //
+  // 病灶（实测 nimrtc，2026-12-04）：`origin/slice/r2-fec-ulpfec-flexfec`
+  // 在远端存在、本地分支已被删。原来这里只问本地分支，
+  // 于是远端独有的切片被判成「既没有对应分支，产物也不在目标分支」——
+  // 直接拒绝。而它的产物明明还在（就在远端 ref 上），
+  // 执行器里「从远端拉下来再合」的逻辑根本走不到。
+  //
+  // 远端 ref **不可直接合**（不可改、merge-base 判定带歧义），
+  // 所以真正的动作仍是执行器里的 fetch —— 这里只是**别把它误判成没分支**。
+  const branchIndex = buildBranchIndex(process.cwd());
+  const missingBranchIds = ids.filter(
+    (id) => resolveBranchRef(`slice/${id}`, branchIndex, process.cwd()) === null,
+  );
 
   if (missingBranchIds.length > 0) {
     const unverifiable: Array<{ id: string; missing: string[] }> = [];
