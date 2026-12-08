@@ -45,6 +45,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDist, copyAssets } from './build-dist.mjs';
 import { withBuildLock } from './build-lock.mjs';
+import { collectTestFiles, partitionExclusive } from './test-isolation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -162,10 +163,101 @@ try {
     copyAssets(root, 'dist-test', 'src');
 
     // 4. 跑测试
-    execFileSync(process.execPath, ['--test', 'dist-test/tests/**/*.test.js'], {
-      cwd: root,
-      stdio: 'inherit',
-    });
+    //
+    // ── 为什么要**枚举文件**而不是用 glob（2026-12-08 改）──────────────
+    //
+    // 原实现：`node --test "dist-test/tests/**/*.test.js"`。
+    //
+    // 那个 glob 由 **shell** 展开（Windows 上是 `cmd.exe`）——
+    // 于是「哪些文件被跑」取决于 shell 的 glob 实现。
+    // 而**拆分独占测试**要求「哪些文件跟谁一起跑」是**精确可控**的，
+    // glob 给不了这个。
+    //
+    // 枚举还有一个好处：**0 个文件必须失败**（不许报绿）。
+    // glob 匹配到 0 个文件时 `node --test` 会**静默通过**——
+    // 那正是 CI 里「全绿但一个测试都没跑」那个坑（见 ci.yml 的注释）。
+    //
+    // ── 为什么要**拆成两个进程**（2026-12-08 改）───────────────────────
+    //
+    // 「要独占资源」的测试（`npm install` 本地 tarball、真跑 `pnpm install`）
+    // 与 949 个 suite 挤在同一个 `node --test` 进程里时，会被挤到超时：
+    //
+    //     Error: spawnSync cmd.exe ETIMEDOUT
+    //     Error: EPERM, Permission denied: ...\zelto-install-XXXX
+    //
+    // 那两条是**环境噪声**（并发争抢 + Windows 文件句柄），
+    // 却伪装成「代码坏了」—— 实测单跑该 suite 是 10/10 全绿。
+    //
+    // 修法：把要独占的**单独**跑一个 `node --test` 进程。
+    // 名单与判据见 `test-isolation.mjs`（单一真源，`test-quick.mjs` 也用它）。
+    const testDir = join(root, 'dist-test', 'tests');
+    const allTestFiles = collectTestFiles(testDir).sort();
+    if (allTestFiles.length === 0) {
+      throw new Error(
+        `dist-test/tests/ 下没有找到任何 *.test.js（${testDir}）。` +
+          '这说明要么编译没产出，要么 include 范围变了 —— 不许报绿。',
+      );
+    }
+
+    const { exclusive, shared } = partitionExclusive(allTestFiles);
+    console.log(
+      `[zelto] 测试：${allTestFiles.length} 个文件` +
+        `（并行 ${shared.length} 个 + 独占 ${exclusive.length} 个）`,
+    );
+
+    // 4a. 并行组 —— 挤在一起跑（绝大多数测试）
+    //
+    // 注意 `shared.length === 0` 时**不能**跑 `node --test`（不带文件参数）：
+    // 那样 Node 会去**扫描整个仓库**找测试文件 —— 跑到 `dist-test/` 之外的东西，
+    // 而且跑的根本不是我们枚举出来的那份集合。
+    //
+    // ── 为什么**先记住失败、而不是直接抛** ─────────────────────────────
+    //
+    // 并行组红了就抛出去的话，后面的独占组**根本没跑** ——
+    // 于是「某个用例压根没跑」这件事会被藏起来：
+    // 报告里只说「并行组有失败」，没人知道还有一组没跑。
+    //
+    // 所以：**先跑完全部，再决定报什么错**。
+    let sharedFailed = false;
+    if (shared.length > 0) {
+      try {
+        execFileSync(process.execPath, ['--test', ...shared], {
+          cwd: root,
+          stdio: 'inherit',
+        });
+      } catch {
+        sharedFailed = true;
+      }
+    }
+
+    // 4b. 独占组 —— **每个文件一个进程**，互不干扰
+    //
+    // 为什么「每个文件一个进程」而不是「独占组合跑一个进程」：
+    // 独占的理由就是「要独占」—— 两个都要 `npm install` 的文件
+    // 放在同一个进程里仍然是挤在一起的，只是从 949 个降到 2 个。
+    // 逐个跑，每个都拿到整个机器。
+    //
+    // ── 为什么**并行组红了也要跑完独占组** ─────────────────────────────
+    //
+    // 否则「某个用例根本没跑」这件事会被藏起来。
+    // 独占组自己红了就记下来，但**继续跑下一个**独占文件
+    // （一个文件红了不该让另一个文件根本没跑）。
+    let exclusiveFailed = false;
+    for (const file of exclusive) {
+      console.log(`[zelto] 独占跑：${file.replace(root, '.')}`);
+      try {
+        execFileSync(process.execPath, ['--test', file], {
+          cwd: root,
+          stdio: 'inherit',
+        });
+      } catch {
+        exclusiveFailed = true;
+      }
+    }
+
+    // 两组都跑完了，现在才决定报什么错
+    if (sharedFailed) throw new Error('并行测试里有失败（详见上面的输出）');
+    if (exclusiveFailed) throw new Error('独占测试里有失败（详见上面各独占进程的输出）');
 
     // 4.5 跑 `.cjs` 写的验收测试（**原来一个都没跑过**）
     //

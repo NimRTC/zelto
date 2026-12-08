@@ -48,13 +48,14 @@
 // C1/C3：只读文件 + 纯计算 + 调 tsc，不触网、不调模型。
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, openSync, readdirSync, readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { copyAssets } from './build-dist.mjs';
 import { registerReaderLease, waitForWriterToLeave, withBuildLock } from './build-lock.mjs';
 import { buildFailureReport } from './tap-failure-report.mjs';
+import { collectTestFiles, partitionExclusive } from './test-isolation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const testDir = join(root, 'dist-test', 'tests');
@@ -183,25 +184,12 @@ function assertHangingListCovered() {
   }
 }
 
-/** 递归收集 `*.test.js`。 */
-function collectTestFiles(dir) {
-  const results = [];
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectTestFiles(full));
-    } else if (entry.name.endsWith('.test.js')) {
-      results.push(full);
-    }
-  }
-  return results;
-}
+/**
+ * 递归收集 `*.test.js`。
+ *
+ * 实现来自 `test-isolation.mjs`（单一真源）——
+ * 与 `scripts/test.mjs` 共用同一份，避免两处枚举逻辑漂移。
+ */
 
 // ── 主流程 ──────────────────────────────────────────────────────────────
 //
@@ -282,8 +270,22 @@ try {
       );
     }
 
+    // ── 拆出「要独占资源」的测试（2026-12-08 改）───────────────────────
+    //
+    // 判据与名单见 `test-isolation.mjs`（与 `scripts/test.mjs` 共用同一份）。
+    //
+    // 为什么快测也要拆：`package-availability` 会真跑 `npm pack` + `npm install`，
+    // 与 300 多个 suite 挤在同一个 `node --test` 进程里时会被挤到超时 ——
+    // 实测偶发 `spawnSync cmd.exe ETIMEDOUT`，随后 `rmSync` 撞 Windows
+    // 文件句柄 → `EPERM` → 整条 suite 变 `cancelled`（**假红**）。
+    //
+    // 拆出去之后它独占整个机器，实测 36 秒跑完、10/10 全绿。
+    const { exclusive, shared } = partitionExclusive(selected);
+
     console.log(
-      `[zelto] 快测：${selected.length} 个测试文件（共 ${all.length}，排除慢名单 ${all.length - selected.length} 个）`,
+      `[zelto] 快测：${selected.length} 个测试文件` +
+        `（并行 ${shared.length} 个 + 独占 ${exclusive.length} 个，共 ${all.length}，` +
+        `排除慢名单 ${all.length - selected.length} 个）`,
     );
 
     // 4. 跑测试
@@ -332,16 +334,61 @@ try {
     // CI 只跑一次，固定名就够；带 PID 的那份是**给本地看的**。
     const tapFile = join(root, `test-output-${process.pid}.tap`);
     const out = openSync(tapFile, 'w');
-    let result;
+    let result = { status: 0 };
     try {
-      result = spawnSync(
-        process.execPath,
-        ['--test', '--test-reporter=tap', '--test-timeout=600000', ...selected],
-        {
-          stdio: ['inherit', out, 'inherit'],
-          cwd: root,
-        },
-      );
+      // 4a. 并行组 —— 挤在一起跑
+      //
+      // 注意 `shared.length === 0` 时**不能**跑 `node --test`（不带文件参数）：
+      // 那样 Node 会去**扫描整个仓库**找测试文件 —— 跑到 `dist-test/` 之外的东西，
+      // 而且跑的根本不是我们枚举出来的那份集合。
+      if (shared.length > 0) {
+        result = spawnSync(
+          process.execPath,
+          ['--test', '--test-reporter=tap', '--test-timeout=600000', ...shared],
+          {
+            stdio: ['inherit', out, 'inherit'],
+            cwd: root,
+          },
+        );
+      }
+
+      // 4b. 独占组 —— **每个文件一个进程**，TAP **追加**到同一个文件
+      //
+      // ── 为什么 TAP 追加到同一个文件而不是各写各的 ─────────────────────
+      //
+      // CI 的诊断步骤对这个文件做两件事（见 ci.yml）：
+      //   - `grep -E 'not ok'` 找失败用例；
+      //   - `grep -E '^(...)tests [1-9][0-9]*$'` 断言真的跑了测试。
+      //
+      // 如果独占组各写各的文件，CI 就得改 glob 与判据 —— 而判据一多，
+      // 就有漏掉的可能（「断言跑过测试」那道防线会失效）。
+      //
+      // **追加**（而不是「各写各的再合并」）保证：
+      //   - 失败用例一定出现在 CI grep 的范围里；
+      //   - 顶层摘要一定在文件**末尾**（`tail -8` 取得到）。
+      //
+      // ── 为什么**并行组红了也要跑完独占组** ─────────────────────────────
+      //
+      // 否则「某个用例根本没跑」这件事会被藏起来：
+      // 并行组先红 → 直接跳到失败报告 → 独占组从没跑过 ——
+      // 而报告里只说「并行组有失败」，没人知道还有一组压根没跑。
+      //
+      // 独占组自己红了就记下退出码（**不覆盖**并行组的失败信息，
+      // 但退出码要能反映「有失败」）。
+      for (const file of exclusive) {
+        console.log(`[zelto] 独占跑：${file.replace(root, '.')}`);
+        const r = spawnSync(
+          process.execPath,
+          ['--test', '--test-reporter=tap', '--test-timeout=600000', file],
+          {
+            stdio: ['inherit', out, 'inherit'],
+            cwd: root,
+          },
+        );
+        if (r.status !== 0 && result.status === 0) {
+          result = r;
+        }
+      }
     } finally {
       closeSync(out);
     }
