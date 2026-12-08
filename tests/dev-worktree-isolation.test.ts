@@ -67,6 +67,19 @@ describe('开发工作目录的隔离', () => {
     );
   });
 
+  it('不复制 dist-test/ —— 免得带进「源码不在但产物在」的幽灵测试', () => {
+    const src = read(SCRIPT);
+    // `dist-test/` 是 tsc 的产物。复制它会把主仓里**未跟踪**的源文件的编译结果
+    // 带进 worktree —— 源码不在、测试在、`git status` 干干净净（产物被 ignore）。
+    // 实测踩过：一个并行会话的未跟踪测试文件，其产物被复制进 worktree，
+    // 在那里跑、在那里红，而 worktree 看起来完全干净。
+    assert.match(
+      src,
+      /pattern === 'dist-test'/,
+      'copyArtifacts 没排除 dist-test/ —— 会把主仓的幽灵测试带进 worktree',
+    );
+  });
+
   it('AGENTS.md 里写着这条规则', () => {
     const agents = read(join(ROOT, 'AGENTS.md'));
     assert.ok(
@@ -76,6 +89,89 @@ describe('开发工作目录的隔离', () => {
     assert.ok(
       agents.includes('共享可写状态') || agents.includes('各自一个工作目录'),
       'AGENTS.md 没写清楚「为什么」要隔离 —— 下一个人只会当成可选项',
+    );
+  });
+});
+
+describe('合并验证在隔离环境里做', () => {
+  // ── 为什么这条要钉住 ──────────────────────────────────────────────────
+  //
+  // 「合并后能不能信」这个问题，只有隔离环境能回答。
+  //
+  // 踩过的坑：合并后主仓快测 5 个失败，看起来像合并引入的回归；
+  // 但同一个提交在隔离 worktree 里 30/30 全绿 —— 那 5 个失败是
+  // **别人未提交的在制品**污染的。
+  //
+  // 如果没有 `verify` 这条路，下次遇到同样的情况，还是只能在
+  // 「主仓失败」和「并行会话在改」之间猜。
+
+  it('脚本有 verify 子命令', () => {
+    const src = read(SCRIPT);
+    assert.match(src, /case 'verify'/, '脚本没有 verify 子命令 —— 合并验证没法定型');
+    assert.match(src, /function cmdVerify/, '脚本没有 cmdVerify 实现');
+  });
+
+  it('verify 在自己的 worktree 里跑，不在主仓里跑', () => {
+    const src = read(SCRIPT);
+    // 验证必须 checkout 到目标提交 —— 测的不是它就等于没验。
+    assert.match(
+      src,
+      /checkout',\s*'--detach',\s*resolved/,
+      'verify 没有切到目标提交 —— 测的可能不是被验的那个提交',
+    );
+    // 构建产物必须重建 —— 留着上次的会测到旧代码。
+    assert.match(
+      src,
+      /BUILD_ARTIFACTS[\s\S]{0,200}rmSync/,
+      'verify 没清掉旧的 dist/ 与 dist-test/ —— 会测到上一次的产物',
+    );
+  });
+
+  it('verify 自己建隔离 worktree', () => {
+    const src = read(SCRIPT);
+    assert.match(
+      src,
+      /worktree',\s*'add',\s*'--detach',\s*target,\s*resolved/,
+      'verify 没有为被验的提交建独立 worktree —— 验证就不是隔离的',
+    );
+  });
+
+  it('verify 区分「被杀掉」和「测试失败」', () => {
+    const src = read(SCRIPT);
+    // `spawnSync` 在「被信号杀掉」和「没起来」时 status 都是 null。
+    // 直接判 `status === 0` 会把这两种混成「测试失败」——
+    // 实测踩过：TAP 里写着 10 pass / 0 fail，退出码却是 null，
+    // 于是报成「验证失败」，那是个假红。
+    assert.match(
+      src,
+      /res\.signal/,
+      'verify 没区分「被信号杀掉」和「测试失败」—— 假红会被报成真失败',
+    );
+    assert.match(
+      src,
+      /res\.error/,
+      'verify 没区分「命令跑不起来」和「测试失败」',
+    );
+  });
+
+  it('verify 验完把目录收拾掉', () => {
+    const src = read(SCRIPT);
+    assert.match(src, /function cleanupVerify/, 'verify 没有收拾验证目录的逻辑');
+    // 少了 forceRemoveDir 兜底，Windows 长路径会让目录永远留在那儿。
+    assert.match(
+      src,
+      /cleanupVerify[\s\S]{0,600}forceRemoveDir/,
+      'verify 收拾目录时没有 forceRemoveDir 兜底 —— Windows 长路径会留下垃圾目录',
+    );
+  });
+
+  it('AGENTS.md 写明「以 verify 的结论为准」', () => {
+    const agents = read(join(ROOT, 'AGENTS.md'));
+    assert.ok(agents.includes('verify'), 'AGENTS.md 没提 verify —— 合并验证该在哪做没写下来');
+    assert.ok(
+      agents.includes('主仓工作树不是一个可信的工作区') ||
+        agents.includes('主仓工作树不是一个可信的测试环境'),
+      'AGENTS.md 没写清楚「为什么主仓不可信」—— 下一个人会在主仓里验，然后误判',
     );
   });
 });

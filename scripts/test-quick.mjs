@@ -361,6 +361,22 @@ try {
     const out = openSync(tapFile, 'w');
     let result = { status: 0 };
     try {
+      // ── 为什么传给 `node --test` 的是**相对路径** ────────────────────────
+      //
+      // Windows 的命令行长度上限约 32767 字符。实测（2026-12-08）：
+      // 298 个测试文件的**绝对路径**拼起来是 **39798 字符** ——
+      // **超了**，`node --test` 根本**起不来**
+      // （报「系统找不到指定的文件」，退出码 null）。
+      //
+      // 那个症状极难认：进程没启动 → 退出码是 `null` → TAP 文件里
+      // 只有「独占组」的输出（并行组一个字都没写）→ 摘要写着
+      // `10 pass / 0 fail` —— 但整体退出码是 1。
+      // 「全绿却失败」和「被 kill 导致的失败」看起来一模一样。
+      //
+      // 相对路径只要 8806 字符 —— 稳稳在限内。
+      // 而 `cwd: root` 已经保证相对路径的基准就是仓库根。
+      const toRelative = (p) => p.slice(root.length + 1).replace(/\\/g, '/');
+
       // 4a. 并行组 —— 挤在一起跑
       //
       // 注意 `shared.length === 0` 时**不能**跑 `node --test`（不带文件参数）：
@@ -369,7 +385,12 @@ try {
       if (shared.length > 0) {
         result = spawnSync(
           process.execPath,
-          ['--test', '--test-reporter=tap', '--test-timeout=600000', ...shared],
+          [
+            '--test',
+            '--test-reporter=tap',
+            '--test-timeout=600000',
+            ...shared.map(toRelative),
+          ],
           {
             stdio: ['inherit', out, 'inherit'],
             cwd: root,
@@ -404,7 +425,7 @@ try {
         console.log(`[zelto] 独占跑：${file.replace(root, '.')}`);
         const r = spawnSync(
           process.execPath,
-          ['--test', '--test-reporter=tap', '--test-timeout=600000', file],
+          ['--test', '--test-reporter=tap', '--test-timeout=600000', toRelative(file)],
           {
             stdio: ['inherit', out, 'inherit'],
             cwd: root,

@@ -28,6 +28,8 @@
 //   node scripts/dev-worktree.mjs list           # 列出所有开发工作目录
 //   node scripts/dev-worktree.mjs remove <名字>  # 删掉一个（连带它的构建产物）
 //   node scripts/dev-worktree.mjs prune          # 清掉所有已合并/失效的
+//   node scripts/dev-worktree.mjs run ...        # 在工作目录里跑一条命令
+//   node scripts/dev-worktree.mjs verify <提交>  # 在隔离环境里验某个提交（见下）
 //
 // 名字默认建议用会话标识（如 `dev-cursor-1`）。工作目录落在
 // `.zelto/dev-worktrees/<名字>/` —— 在仓库内但被 gitignore，
@@ -158,9 +160,39 @@ function ensureBase() {
   mkdirSync(DEV_BASE, { recursive: true });
 }
 
-/** 把构建产物复制过去 —— 复制而不是重装依赖，省时间。 */
+/**
+ * 把构建产物复制过去 —— 复制而不是重装依赖，省时间。
+ *
+ * ── 但**不复制 `dist-test/`** ──────────────────────────────────────────
+ *
+ * `dist-test/` 是 **tsc 的产物**，而 tsc 的产物里会混进
+ * **源文件已经不在的**编译结果 —— 那些源文件可能是：
+ *   - 主仓工作树里**别人正在改的未跟踪新文件**；
+ *   - 已经被删掉、但没重新编译过的旧文件。
+ *
+ * 实测（2026-12-08）：主仓工作树里有个未跟踪的
+ * `tests/zd052-zd061-zd068-zd069-closings.test.ts`（并行会话的在制品，
+ * 连 `tsc` 都编译不过）。它**不在 git 里**，所以 worktree 里没有源文件 ——
+ * 但复制过去的 `dist-test/` 里有它的**编译产物**，
+ * 于是那个测试在 worktree 里照样跑、照样红，而 worktree 的 `git status`
+ * **干干净净**（因为产物被 gitignore 了）。
+ *
+ * 那次失败最迷惑人的地方就在这里：**源码不在、测试在、状态干净**。
+ *
+ * 所以 `dist-test/` **不复制** —— 让 `tsc` 按 worktree 里真实的源码重新编译。
+ * 代价是首次要编译一次（几十秒），换来的是「worktree 里跑的就是
+ * worktree 里的代码」这条保证。
+ *
+ * `dist/`（CLI 二进制）**照旧复制** —— 它的产物对应的是**已提交的**代码，
+ * 不存在「源不在但产物在」的问题；而且它重编更慢。
+ */
 function copyArtifacts(from, to) {
   for (const pattern of BUILD_ARTIFACTS) {
+    // `dist-test/` 是 tsc 产物 —— 复制会带进「源码不在但产物在」的幽灵测试。
+    if (pattern === 'dist-test') {
+      console.log(`  跳过 ${pattern}（tsc 产物，重编以免带进幽灵测试）`);
+      continue;
+    }
     const src = join(from, pattern);
     if (!existsSync(src)) continue;
     const dst = join(to, pattern);
@@ -499,6 +531,179 @@ function cmdRun(args) {
   process.exit(res.status ?? 1);
 }
 
+/**
+ * 在**隔离环境**里验一个提交 —— 这是「合并后能不能信」的判定。
+ *
+ * ── 为什么需要它 ──────────────────────────────────────────────────────
+ *
+ * 主仓工作树**不是**一个可信的测试环境，原因是它同时是三样东西：
+ *   - 合并的目标
+ *   - 别的会话/agent 正在改的工作区
+ *   - 测试环境
+ *
+ * 三者冲突时，测试结果反映的是「工作树里此刻有什么」，
+ * 而不是「这个提交对不对」。实测：主仓 5 个失败，
+ * 同一个提交在隔离 worktree 里 30/30 全绿。
+ *
+ * ── 更硬的一条理由 ────────────────────────────────────────────────────
+ *
+ * 这次做这个功能的**当天**，就因为在主仓里改这个脚本，
+ * 被并行会话的一次合并 checkout 覆盖掉了 —— 改到一半的东西没了。
+ * 主仓工作树不只「测试不可信」，**它本身就不是能安全干活的地方**。
+ * 所以：验证在隔离环境里做，实现也在隔离环境里做。
+ *
+ * ── 判据 ──────────────────────────────────────────────────────────────
+ *
+ * **测试结果只有在「工作目录独占」时才可信**（AGENTS.md 那条规则）。
+ * 所以验证必须在隔离 worktree 里做：它只有那个提交的代码，
+ * 没有别人的在制品，`dist/`、`dist-test/`、`.zelto/` 都是自己那份。
+ *
+ * ── 参数 ──────────────────────────────────────────────────────────────
+ *
+ *   dev-worktree.mjs verify <提交>              验某个提交
+ *   dev-worktree.mjs verify <提交> --keep       验完保留工作目录（好进去复现）
+ *   dev-worktree.mjs verify <提交> --no-test    只构建，不跑测试
+ *
+ * 提交可以是任意 git revision：哈希、短哈希、tag、分支名。
+ */
+function cmdVerify(args) {
+  const keep = args.includes('--keep');
+  const noTest = args.includes('--no-test');
+  const rev = args.find((a) => !a.startsWith('--'));
+  if (!rev) die('用法：dev-worktree.mjs verify <提交> [--keep] [--no-test]');
+
+  // 先确认这个提交存在 —— 不然会在建工作目录时才发现，白建一次。
+  const resolved = gitQuiet(['rev-parse', '--verify', `${rev}^{commit}`]);
+  if (!resolved) {
+    die(`提交不存在：${rev}\n  git rev-parse ${rev}^{commit} 失败`);
+  }
+  const short = git(['rev-parse', '--short', resolved]);
+
+  // 工作目录名带提交短哈希 —— 同一提交重复验会复用同一个目录（而不是建一堆）。
+  const name = `verify-${short}`;
+  const target = devPath(name);
+
+  console.log(`[dev-worktree] 在隔离环境里验 ${short}（${rev}）`);
+  console.log('');
+
+  // 已有就复用 —— 省掉一次 pnpm install。
+  if (!existsSync(target)) {
+    ensureBase();
+    if (isRegistered(target)) gitOrNull(['worktree', 'prune']);
+    try {
+      git(['worktree', 'add', '--detach', target, resolved]);
+      copyLocalState(ROOT, target);
+      installDeps(target);
+    } catch (err) {
+      console.error(`[dev-worktree] 建验证环境失败，正在收拾残局 …`);
+      gitOrNull(['worktree', 'remove', '--force', target]);
+      gitOrNull(['worktree', 'prune']);
+      if (existsSync(target)) forceRemoveDir(target);
+      console.error(`[dev-worktree] 失败：${err.message ?? err}`);
+      process.exit(1);
+    }
+  } else {
+    console.log(`  复用已有验证目录（${name}）`);
+  }
+
+  // 切到目标提交 —— 目录可能是上次的残留，停在了别的提交上。
+  const current = gitOrNull(['rev-parse', 'HEAD'], target);
+  if (current !== resolved) {
+    git(['checkout', '--detach', resolved], target);
+    console.log(`  已切到 ${short}`);
+  }
+
+  // 产物不能复用 —— 切提交后 `dist/`、`dist-test/` 是上一次的，留着会测到旧代码。
+  for (const pattern of BUILD_ARTIFACTS) {
+    rmSync(join(target, pattern), { recursive: true, force: true });
+  }
+
+  console.log('');
+  console.log('  ── 构建 ──');
+  const build = spawnSync('pnpm', ['build'], {
+    cwd: target,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+  if (!statusOf(build)) {
+    console.error('');
+    console.error(`[dev-worktree] ${short} 构建失败 —— 验证不通过`);
+    if (!keep) cleanupVerify(name, target);
+    process.exit(1);
+  }
+
+  if (noTest) {
+    console.log('');
+    console.log(`[dev-worktree] ${short} 构建通过（--no-test，跳过测试）`);
+    if (!keep) cleanupVerify(name, target);
+    return;
+  }
+
+  console.log('');
+  console.log('  ── 测试 ──');
+  const test = spawnSync('pnpm', ['test:quick'], {
+    cwd: target,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+
+  console.log('');
+  if (statusOf(test)) {
+    console.log(`[dev-worktree] ✅ ${short} 验证通过（构建 + 测试）`);
+  } else {
+    console.error(`[dev-worktree] ❌ ${short} 验证失败`);
+    console.error('  这个结论在隔离环境里取得 —— 与主仓工作树的状态无关。');
+  }
+
+  if (!keep) cleanupVerify(name, target);
+  process.exit(statusOf(test) ? 0 : 1);
+}
+
+/**
+ * 进程的退出码。
+ *
+ * ── 为什么不能直接用 `res.status` ──────────────────────────────────────
+ *
+ * `spawnSync` 有两种失败形态，它们的 `status` 都是 `null`：
+ *   - 进程**被信号杀掉**（`res.signal` 有值）—— 例如被 OOM 杀掉、
+ *     或者被人手动 kill；
+ *   - 进程**根本没起来**（`res.error` 有值）—— 比如 `pnpm` 不在 PATH 上。
+ *
+ * `null` 不是一个合法的退出码，判成 `null` 就会掉进 falsy 分支，
+ * **「被杀」和「失败」会混成同一个结论**。实测踩过：测试进程被杀，
+ * TAP 里明明写着 `10 pass / 0 fail`，但退出码是 null，
+ * 于是被报成「验证失败」—— 那是个**假红**。
+ *
+ * 所以这里把三种形态分开：
+ *   - 被杀   → 报「被信号 X 杀掉」，明确说不是测试失败；
+ *   - 起不来 → 报「跑不起来」+ 错误信息；
+ *   - 正常退出 → 用退出码（0 = 成功）。
+ */
+function statusOf(res) {
+  if (res.error) {
+    console.error(`[dev-worktree] 命令跑不起来：${res.error.message}`);
+    return false;
+  }
+  if (res.signal) {
+    console.error(`[dev-worktree] 命令被信号 ${res.signal} 杀掉 —— 不是测试失败，是被中断`);
+    return false;
+  }
+  return res.status === 0;
+}
+
+/** 收拾验证目录 —— 验完就该走，别在工作目录里堆东西。 */
+function cleanupVerify(name, target) {
+  gitOrNull(['worktree', 'remove', '--force', target]);
+  gitOrNull(['worktree', 'prune']);
+  // git 删不掉时（Windows 长路径）兜底强删 —— 少了这一步，
+  // 验证目录会一直留在 `.zelto/dev-worktrees/` 里，越攒越多。
+  if (existsSync(target)) {
+    console.log('  git 没能删干净（多半是 Windows 路径过长），直接删目录');
+    forceRemoveDir(target);
+  }
+  console.log(`  （已收拾验证目录 ${name}）`);
+}
+
 /** 现有的开发工作目录名（已登记且目录还在的）。 */
 function listDevNames() {
   if (!existsSync(DEV_BASE)) return [];
@@ -528,6 +733,9 @@ switch (cmd) {
   case 'run':
     cmdRun(rest);
     break;
+  case 'verify':
+    cmdVerify(rest);
+    break;
   default:
     console.log(`[dev-worktree] 用法：
   node scripts/dev-worktree.mjs new <名字>       从当前 HEAD 建隔离工作目录
@@ -535,6 +743,7 @@ switch (cmd) {
   node scripts/dev-worktree.mjs remove <名字>     删除一个（--force 跳过未提交检查）
   node scripts/dev-worktree.mjs prune             清掉失效的登记与孤儿目录
   node scripts/dev-worktree.mjs run <命令...>     在工作目录里跑一条命令（不 cd 也能用）
+  node scripts/dev-worktree.mjs verify <提交>     在隔离环境里验某个提交（构建+测试）
 
   名字建议用会话标识，如 dev-cursor-1。`);
     process.exit(cmd ? 1 : 0);
