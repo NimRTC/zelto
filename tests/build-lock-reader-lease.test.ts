@@ -321,14 +321,7 @@ describe('构建锁 · 读者/写者互等的死锁', () => {
         // 等写者退场 —— 它还活着，所以会走「撤销租约」那条路。
         // 这里给一个短超时：撤销后依然等不到写者 → 抛错，但**撤销已经发生**。
         assert.throws(
-          () =>
-            waitForWriterToLeave(root, 500, () => {
-              revoked = true;
-              if (releaseReader) {
-                releaseReader();
-                releaseReader = null;
-              }
-            }),
+          () => waitForWriterToLeave(root, 500, revoke),
           /写者|dist/,
           '写者一直不走时必须明确报错（fail closed）',
         );
@@ -419,10 +412,7 @@ describe('构建锁 · 读者/写者互等的死锁', () => {
     const runTests = src.indexOf('runTests();');
     assert.ok(lockStart !== -1 && runTests !== -1, '两段都要在');
     const lockEnd = src.indexOf('});', lockStart);
-    assert.ok(
-      runTests > lockEnd,
-      '跑测试必须在写锁闭包**之外** —— 否则读者与写者永远互等',
-    );
+    assert.ok(runTests > lockEnd, '跑测试必须在写锁闭包**之外** —— 否则读者与写者永远互等');
   });
 
   it('`buildDistTest()` 会等读者退场（`dist-test/` 原地覆写要互斥）', () => {

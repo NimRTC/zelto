@@ -44,11 +44,7 @@ import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDist, buildDistTest } from './build-dist.mjs';
-import {
-  registerReaderLease,
-  waitForWriterToLeave,
-  withBuildLock,
-} from './build-lock.mjs';
+import { registerReaderLease, waitForWriterToLeave, withBuildLock } from './build-lock.mjs';
 import { collectTestFiles, partitionExclusive } from './test-isolation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
