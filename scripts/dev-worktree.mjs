@@ -52,7 +52,7 @@
 // 它是**开发工具**，不进 `core/`（C2：core 零第三方依赖、判定确定性）。
 // 它不参与任何判定，不写事件流 —— 它只管「目录从哪来、到哪去」。
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -429,6 +429,88 @@ function cmdPrune() {
   }
 }
 
+/**
+ * 在**开发工作目录**里跑一条命令。
+ *
+ * ── 为什么需要它 ──────────────────────────────────────────────────────
+ *
+ * `new` 建好目录后，人要自己 `cd` 进去再敲命令。
+ * 但**忘了 cd** 的代价很大：那就在**主仓**里跑了 —— 于是：
+ *   - 两个会话共享同一个 `dist-test/` → 半写模块假红；
+ *   - 两个会话共享同一个 `.zelto/` → 状态互相踩。
+ *
+ * 也就是说：**「有工作目录」不等于「用上了工作目录」**。
+ * 这条命令把「用上」变成**一条命令的事**，不必记得 cd。
+ *
+ * ── 为什么默认挑一个工作目录 ──────────────────────────────────────────
+ *
+ * 只给了一个名字就往那跑；没给名字：
+ *   - 恰好有**一个**工作目录 → 用它（这是最常见的情况）；
+ *   - 有**多个** → **报错并列出来**，让人选。
+ *     不猜 —— 猜错就是在主仓或别的会话的目录里跑了，
+ *     那比报错更坏（报错让人花 1 秒，猜错让人花 1 小时查假红）。
+ *   - **一个都没有** → 报错并给出 `new` 的用法。
+ *
+ * ── 参数 ──────────────────────────────────────────────────────────────
+ *
+ *   dev-worktree.mjs run <命令...>              在唯一的工作目录里跑
+ *   dev-worktree.mjs run --name <名字> <命令...> 在指定的工作目录里跑
+ *
+ * `--name` 之后的第一个非选项参数开始就是命令 ——
+ * 这样 `run --name a pnpm test` 与 `run pnpm test` 的解析不会打架。
+ */
+function cmdRun(args) {
+  let name = null;
+  if (args[0] === '--name') {
+    name = args[1];
+    args = args.slice(2);
+  }
+  if (args.length === 0) die('用法：dev-worktree.mjs run <命令...>');
+
+  if (!name) {
+    const names = listDevNames();
+    if (names.length === 0) {
+      die(
+        '还没有任何开发工作目录。\n' +
+          '  先建一个：node scripts/dev-worktree.mjs new <名字>\n' +
+          '  （有了它，两个会话各自一个工作目录，就不会再互踩 dist-test/ 与 .zelto/）',
+      );
+    }
+    if (names.length > 1) {
+      die(
+        `有多个开发工作目录，不猜用哪个：\n${names.map((n) => `  ${n}`).join('\n')}\n` +
+          '  指定一个：node scripts/dev-worktree.mjs run --name <名字> <命令...>',
+      );
+    }
+    name = names[0];
+  }
+
+  const target = devPath(name);
+  if (!existsSync(target)) die(`工作目录不存在：${target}`);
+
+  const [cmd, ...cmdArgs] = args;
+  console.log(`[dev-worktree] 在 ${name} 里跑：${cmd} ${cmdArgs.join(' ')}`);
+  const res = spawnSync(cmd, cmdArgs, {
+    cwd: target,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+  // 退出码**原样传出** —— 调用方要能靠它判断成败。
+  process.exit(res.status ?? 1);
+}
+
+/** 现有的开发工作目录名（已登记且目录还在的）。 */
+function listDevNames() {
+  if (!existsSync(DEV_BASE)) return [];
+  const names = [];
+  for (const d of readdirSync(DEV_BASE)) {
+    const p = join(DEV_BASE, d);
+    // 目录在 + git 认它 → 是有效的
+    if (existsSync(join(p, '.git')) && isRegistered(p)) names.push(d);
+  }
+  return names.sort();
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 switch (cmd) {
   case 'new':
@@ -443,12 +525,16 @@ switch (cmd) {
   case 'prune':
     cmdPrune();
     break;
+  case 'run':
+    cmdRun(rest);
+    break;
   default:
     console.log(`[dev-worktree] 用法：
   node scripts/dev-worktree.mjs new <名字>       从当前 HEAD 建隔离工作目录
   node scripts/dev-worktree.mjs list              列出所有开发工作目录
   node scripts/dev-worktree.mjs remove <名字>     删除一个（--force 跳过未提交检查）
   node scripts/dev-worktree.mjs prune             清掉失效的登记与孤儿目录
+  node scripts/dev-worktree.mjs run <命令...>     在工作目录里跑一条命令（不 cd 也能用）
 
   名字建议用会话标识，如 dev-cursor-1。`);
     process.exit(cmd ? 1 : 0);

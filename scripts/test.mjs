@@ -43,8 +43,12 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDist, copyAssets } from './build-dist.mjs';
-import { withBuildLock } from './build-lock.mjs';
+import { buildDist, buildDistTest } from './build-dist.mjs';
+import {
+  registerReaderLease,
+  waitForWriterToLeave,
+  withBuildLock,
+} from './build-lock.mjs';
 import { collectTestFiles, partitionExclusive } from './test-isolation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,6 +131,8 @@ function trackedAcceptanceTests(repoRoot) {
   }
 }
 
+// ── 第 1 段：构建（**排他**写锁内）────────────────────────────────────
+//
 // 与 `build.mjs` 同理：**不要在这里 `process.exit()`** ——
 // 那会跳过 `withBuildLock` 的 `finally`，把锁留在磁盘上。
 // 抛出去让锁被正常释放，退出码自然非零。
@@ -150,18 +156,106 @@ try {
     buildDist(root);
 
     // 3. 编译单元测试产物
-    const tscBin = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
-    execFileSync(process.execPath, [tscBin, '-p', 'tsconfig.test.json'], {
-      cwd: root,
-      stdio: 'inherit',
-    });
-
-    // 3.5 复制静态资源到 dist-test（ADR-093）
     //
-    // 单元测试跑的是 `dist-test/src/...`，而 `tsc` 不复制非 TS 文件。
-    // `tsconfig.test.json` 的 rootDir 是 `.`，所以资源要落在 `dist-test/src/` 下。
-    copyAssets(root, 'dist-test', 'src');
+    // ── 为什么这一步也要等读者退场（2026-12-08 改）────────────────────
+    //
+    // `tsc -p tsconfig.test.json` **原地覆写** `dist-test/`（它不清空目录）。
+    // 若此时另一个会话正在跑 `node --test` 读 `dist-test/`，
+    // 它会读到**写到一半**的模块：
+    //
+    //     SyntaxError: The requested module './format.js' does not provide
+    //     an export named 'extractSection'
+    //
+    // 源码里明明有那个 export —— 因为文件正被改写。
+    // 这就是今天早上实测到的那条假红。
+    //
+    // `buildDistTest()` 内部会 `waitForReadersToLeave()` ——
+    // 与 `buildDist()` 里 `rmSync(dist)` 之前那一步同款。
+    buildDistTest(root);
+  });
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exitCode = 1;
+}
 
+// ── 第 2 段：跑测试（**读者租约**内，不排他）──────────────────────────
+//
+// ── 为什么不再占着排他写锁（2026-12-08 改）──────────────────────────
+//
+// 此前整段测试都在 `withBuildLock` 里 —— 那是**排他**的。
+// 后果：这段时间里任何 `npm run build` 都被挡住：
+//
+//     [zelto] 已在等待构建 1m0s（持有者 pid 33716 …）
+//
+// 实测（2026-12-08）：两个会话同时跑 `npm test` / `npm run build`，
+// 后者被挡 10 分钟起步 —— 而**它们根本不冲突**：
+// 一个在跑测试（只读 `dist/`），一个在重建 `dist/`。
+//
+// 读者租约把这两件事分开（与 `test-quick.mjs` 同款）：
+//   - 读者登记自己（不排他）→ 多个读者可以同时跑测试；
+//   - 写者在**动手删 `dist/` 之前**先等读者退场。
+//
+// 于是「跑测试」不再占着写锁；构建要等读者读完 ——
+// 而那个等待是**必要且短暂**的（读者读完就退出）。
+//
+// ── 登记租约的**顺序不能反** ─────────────────────────────────────────
+//
+// **先登记租约，再检查有没有写者**。
+// 反过来的话：「读者说没人写 → 写者建锁 → 写者说没人读」——
+// 那个窗口就是「读到一半的目录」。
+if (process.exitCode === 1) {
+  // 第 1 段失败了 —— 别去跑测试（那会拿旧产物报绿）
+} else {
+  let releaseReader = null;
+  try {
+    releaseReader = registerReaderLease(root, 'npm test');
+
+    // ── 发现有活着的写者 → **撤销租约**（解除死锁）────────────────────
+    //
+    // 死锁的形状（2026-12-08 实测发现）：
+    //
+    //   写者 W：拿着写锁 → `buildDistTest()` → 等读者退场
+    //   读者 R：挂着租约 → 等写者退场
+    //
+    // A 等 B，B 等 A —— 环闭上了。
+    //
+    // 解法：读者发现写者活着时，**先撤销自己的租约**。
+    // 租约的语义是「我正在读产物目录」；还没开始读就挂着它是**撒谎** ——
+    // 撒谎会让写者以为有人在读，从而一直等下去。
+    //
+    // 撤销后写者能推进到重建、释放锁；本进程下一轮重新读 owner，
+    // 确认没人写 → 开跑。
+    const revokeLease = () => {
+      if (releaseReader) {
+        releaseReader();
+        releaseReader = null;
+      }
+    };
+    waitForWriterToLeave(root, undefined, revokeLease);
+
+    // 写者可能刚走 —— 重新登记租约（刚才撤销过）
+    if (!releaseReader) {
+      releaseReader = registerReaderLease(root, 'npm test');
+      waitForWriterToLeave(root, undefined, revokeLease);
+    }
+
+    runTests();
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  } finally {
+    if (releaseReader) releaseReader();
+  }
+}
+
+/**
+ * 跑测试（单元 + 验收）。
+ *
+ * 拆成独立函数，是因为第 2 段的控制流要**清晰**：
+ * 「租约 → 等写者 → 跑 → 释放租约」四步不该和构建混在一个大闭包里。
+ */
+function runTests() {
+  {
     // 4. 跑测试
     //
     // ── 为什么要**枚举文件**而不是用 glob（2026-12-08 改）──────────────
@@ -313,8 +407,5 @@ try {
         stdio: 'inherit',
       });
     }
-  });
-} catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exitCode = 1;
+  }
 }

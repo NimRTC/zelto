@@ -55,9 +55,13 @@ const repoRoot = (() => {
 
 type LockApi = typeof import('../scripts/build-lock.mjs');
 
-const { acquireBuildLock, releaseBuildLock, registerReaderLease, waitForReadersToLeave } =
-  (await import(pathToFileURL(join(repoRoot, 'scripts', 'build-lock.mjs')).href)) as LockApi;
-
+const {
+  acquireBuildLock,
+  releaseBuildLock,
+  registerReaderLease,
+  waitForReadersToLeave,
+  waitForWriterToLeave,
+} = (await import(pathToFileURL(join(repoRoot, 'scripts', 'build-lock.mjs')).href)) as LockApi;
 function makeRoot(): string {
   return mkdtempSync(join(tmpdir(), 'zelto-reader-'));
 }
@@ -268,5 +272,177 @@ describe('构建锁 · 陈旧锁接管的竞态', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// ─── 读者/写者**互等**的死锁（2026-12-08）──────────────────────────────
+//
+// ── 病灶 ──────────────────────────────────────────────────────────────
+//
+// 两个 `npm test` 并发时，两边会**互等**：
+//
+//   写者 W：拿着写锁 → `buildDistTest()` → `waitForReadersToLeave()`
+//           → 看到 R 的租约 → 等 R 退场
+//   读者 R：挂着租约 → `waitForWriterToLeave()`
+//           → 看到 W 的写锁 → 等 W 退场
+//
+// A 等 B，B 等 A —— **环闭上了**，两边都等到超时才报错。
+//
+// 为什么之前没暴露：`test-quick.mjs` 早就有租约，但它**不构建** `dist-test/`，
+// 也就不会在「拿租约」的同时去「拿写锁」—— 环闭不上。
+// 这次给 `test.mjs` 也加租约（它要先构建再测试），环就闭上了。
+//
+// ── 修法 ──────────────────────────────────────────────────────────────
+//
+// 读者发现**有活着的写者**时，**先撤销自己的租约**再等。
+// 租约的语义是「我正在读产物目录」；还没开始读就挂着它是**撒谎** ——
+// 撒谎会让写者以为有人在读，从而一直等下去。
+//
+// 撤销后写者能推进到重建、释放锁；读者下一轮重新读 owner，
+// 确认没人写 → 开跑。环打开了。
+describe('构建锁 · 读者/写者互等的死锁', () => {
+  it('发现活着的写者 → **撤销自己的租约**（解除死锁的第一步）', () => {
+    const root = makeRoot();
+    try {
+      // 造一个**活着**的写者（本进程持锁）。
+      const lock = acquireBuildLock(root);
+
+      let releaseReader: (() => void) | null = registerReaderLease(root, 'test-reader');
+      let revoked = false;
+      const revoke = () => {
+        revoked = true;
+        if (releaseReader) {
+          releaseReader();
+          releaseReader = null;
+        }
+      };
+
+      try {
+        // 等写者退场 —— 它还活着，所以会走「撤销租约」那条路。
+        // 这里给一个短超时：撤销后依然等不到写者 → 抛错，但**撤销已经发生**。
+        assert.throws(
+          () =>
+            waitForWriterToLeave(root, 500, () => {
+              revoked = true;
+              if (releaseReader) {
+                releaseReader();
+                releaseReader = null;
+              }
+            }),
+          /写者|dist/,
+          '写者一直不走时必须明确报错（fail closed）',
+        );
+        assert.ok(revoked, '发现活着的写者时必须撤销租约 —— 否则死锁');
+        assert.equal(releaseReader, null, '撤销后不该再持有租约');
+
+        // 关键：**租约文件必须真的没了** —— 否则写者那边还是以为有人在读。
+        const readersDir = join(root, '.build-lock-readers');
+        const files = existsSync(readersDir) ? readdirSync(readersDir) : [];
+        assert.equal(files.length, 0, `撤销后租约文件必须消失，实际还剩：${files.join(', ')}`);
+      } finally {
+        if (releaseReader) releaseReader();
+        releaseBuildLock(lock);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('撤销租约后 → 写者能立刻推进（不再被读者挡住）', () => {
+    const root = makeRoot();
+    try {
+      const lock = acquireBuildLock(root);
+      try {
+        // 读者：登记租约 → 发现写者活着 → 撤销 → 等写者。
+        let releaseReader: (() => void) | null = registerReaderLease(root, 'test-reader');
+        const revoke = () => {
+          if (releaseReader) {
+            releaseReader();
+            releaseReader = null;
+          }
+        };
+        assert.throws(() => waitForWriterToLeave(root, 300, revoke), /写者|dist/);
+        if (releaseReader) releaseReader();
+
+        // 写者这边：现在没有活着的读者了 → 不该被挡。
+        waitForReadersToLeave(root, 500);
+      } finally {
+        releaseBuildLock(lock);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('**没有**撤销回调时保持旧行为（只等，不动租约）', () => {
+    // 为什么要守这条：`waitForWriterToLeave` 以前**没有**第三个参数。
+    // 不传回调时必须保持「只等」—— 不能偷偷删别人的租约。
+    const root = makeRoot();
+    try {
+      const lock = acquireBuildLock(root);
+      const releaseReader = registerReaderLease(root, 'test-reader');
+      try {
+        assert.throws(() => waitForWriterToLeave(root, 300), /写者|dist/);
+
+        // 租约还在 —— 没传回调就不该被动它。
+        const readersDir = join(root, '.build-lock-readers');
+        const files = existsSync(readersDir) ? readdirSync(readersDir) : [];
+        assert.equal(files.length, 1, '没传回调时租约必须原样保留');
+      } finally {
+        releaseReader();
+        releaseBuildLock(lock);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('`test.mjs` **不再**把整段测试放在写锁内（死锁的另一半）', () => {
+    // 这条钉住**实现形状**：`test.mjs` 必须把「构建」与「跑测试」分成两段，
+    // 中间**释放写锁**，测试阶段只拿**读者租约**。
+    //
+    // 为什么形状也要钉：死锁需要两个进程精确地对撞才复现，
+    // 单进程测不出来 —— 只能用**形状**来守。
+    const src = readFileSync(join(repoRoot, 'scripts', 'test.mjs'), 'utf-8');
+
+    // 有写锁（构建阶段）
+    assert.ok(src.includes('withBuildLock(root'), '构建阶段必须拿写锁');
+    // 有读者租约（测试阶段）
+    assert.ok(src.includes('registerReaderLease(root'), '测试阶段必须拿读者租约');
+    // 释放租约的回调（解除死锁）
+    assert.ok(
+      src.includes('waitForWriterToLeave(root, undefined, revokeLease)'),
+      '等待写者时必须传撤销回调 —— 否则读者与写者互等',
+    );
+    // 跑测试那段**不在**写锁闭包里
+    const lockStart = src.indexOf('withBuildLock(root, () => {');
+    const runTests = src.indexOf('runTests();');
+    assert.ok(lockStart !== -1 && runTests !== -1, '两段都要在');
+    const lockEnd = src.indexOf('});', lockStart);
+    assert.ok(
+      runTests > lockEnd,
+      '跑测试必须在写锁闭包**之外** —— 否则读者与写者永远互等',
+    );
+  });
+
+  it('`buildDistTest()` 会等读者退场（`dist-test/` 原地覆写要互斥）', () => {
+    // 为什么这条重要：`tsc -p tsconfig.test.json` **不清空** `dist-test/`，
+    // 而是原地覆写 —— 读者会读到**写到一半**的模块：
+    //
+    //     SyntaxError: The requested module './format.js' does not provide
+    //     an export named 'extractSection'
+    //
+    // 源码里明明有那个 export —— 因为文件正被改写。
+    const src = readFileSync(join(repoRoot, 'scripts', 'build-dist.mjs'), 'utf-8');
+    assert.ok(
+      src.includes('export function buildDistTest'),
+      '必须有独立的 buildDistTest() —— dist-test/ 的保护不能靠调用方自觉',
+    );
+    const fnStart = src.indexOf('export function buildDistTest');
+    const body = src.slice(fnStart, fnStart + 2000);
+    assert.ok(
+      body.includes('waitForReadersToLeave(root)'),
+      'buildDistTest() 必须先等读者退场 —— 否则读者读到半写模块',
+    );
   });
 });

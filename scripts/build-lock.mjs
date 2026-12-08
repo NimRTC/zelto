@@ -472,17 +472,59 @@ export function waitForReadersToLeave(root, timeoutMs = READER_GRACE_MS) {
  * 读者**先登记租约**再调用本函数（顺序不能反 —— 见
  * `waitForReadersToLeave` 的握手说明）。
  *
+ * ── `onWriterPresent` 是**死锁的解法**（2026-12-08）────────────────────
+ *
+ * 两个 `npm test` 并发时，两边会**互等**：
+ *
+ *   写者 W：拿着写锁 → `buildDistTest()` → `waitForReadersToLeave()`
+ *           → 看到 R 的租约 → 等 R 退场
+ *   读者 R：登记了租约 → `waitForWriterToLeave()`
+ *           → 看到 W 的写锁 → 等 W 退场
+ *
+ * A 等 B，B 等 A —— **死锁**，两边都等到超时才报错。
+ *
+ * 解法按本文件**注释里本来就写好的**协议实现：
+ * 读者发现有活着的写者时，**先撤销自己的租约**，再等写者走。
+ *
+ * 为什么撤销是**诚实**的：租约的语义是「我正在读产物目录」。
+ * 既然还没开始读（写者还在改），挂着租约是**撒谎** ——
+ * 撒谎会让写者以为有人在读，从而一直等下去。
+ *
+ * 撤销之后，写者那边就看不到「活着的读者」了，能推进到重建、释放锁；
+ * 读者下一轮重新读 owner，确认没人写 → 开跑。环打开了。
+ *
+ * 租约文件归**调用方**所有（`registerReaderLease` 返回的释放函数），
+ * 本函数不能自己删 —— 所以撤销由**回调**完成：
+ *
  * @param root 仓库根目录
  * @param timeoutMs 等不到就放弃的上限
+ * @param onWriterPresent 发现活着的写者时的回调 —— 用来**撤销自己的租约**。
+ *        传了就撤销（解除死锁）；不传就只等（保持旧行为）。
  */
-export function waitForWriterToLeave(root, timeoutMs = READER_GRACE_MS) {
+export function waitForWriterToLeave(root, timeoutMs = READER_GRACE_MS, onWriterPresent) {
   const lockDir = join(root, LOCK_NAME);
   const deadline = Date.now() + timeoutMs;
+  let revoked = false;
   for (;;) {
     const owner = readOwner(lockDir);
     // 没有锁 / 没有 owner → 没人写
     if (!owner) return;
     // 持有者活着 → 它在写，等它走
+    //
+    // ── 先撤销自己的租约（解除死锁）────────────────────────────────────
+    //
+    // 只撤销**一次**（`revoked`）：撤销之后租约就没了，
+    // 再调一次是空操作；但保持「只做一次」能让意图清楚。
+    if (!revoked && typeof onWriterPresent === 'function') {
+      revoked = true;
+      try {
+        onWriterPresent();
+      } catch {
+        // 撤销失败不致命 —— 下面还是照样等。
+        // 真的撤不掉时，写者那边会等到超时并**明确报错**（fail closed），
+        // 那比「悄悄继续」好。
+      }
+    }
     if (owner.hostname && owner.hostname !== hostname()) {
       sleepSync(200);
       if (Date.now() > deadline) {

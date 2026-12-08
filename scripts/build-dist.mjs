@@ -137,6 +137,60 @@ export function buildDist(root) {
 }
 
 /**
+ * 编译单元测试产物 `dist-test/`。
+ *
+ * ── 为什么单独一个函数，而不是在调用方手写 tsc ───────────────────────
+ *
+ * 因为 `dist-test/` 有**一个 `dist/` 没有的坑**：
+ *
+ *   `buildDist` 清空 `dist/` 再重建（`rmSync` → `tsc`），
+ *   所以「旧内容」不会残留 —— 读者要么看到完整的旧版本，要么看到完整的新版本。
+ *
+ *   而 `tsc -p tsconfig.test.json` 的 `outDir` 是 `dist-test/` ——
+ *   **它不清空目录，直接原地覆写**。于是：
+ *
+ *     进程 A：tsc 正在覆写 `dist-test/src/core/xxx.js`
+ *     进程 B：node --test 正在读 `dist-test/src/core/xxx.js`
+ *
+ *   B 读到 A **写到一半**的模块：
+ *
+ *       SyntaxError: The requested module './format.js' does not provide
+ *       an export named 'extractSection'
+ *
+ *   源码里明明有那个 export —— 因为**文件正被改写**。
+ *   这是 2026-12-08 实测到的假红之一。
+ *
+ * ── 修法 ──────────────────────────────────────────────────────────────
+ *
+ * 动手之前先 `waitForReadersToLeave()` —— 与 `buildDist` 里 `rmSync(dist)`
+ * 之前的那一步同款。
+ *
+ * 租约的语义是「我在读产物目录」——
+ * 现在它**同时**覆盖 `dist/` 与 `dist-test/`（见 `build-lock.mjs`）。
+ *
+ * 等待是**必要且短暂**的：读者读完就退出。
+ * 读者赖着不走时**明确报错**（不硬闯 —— 硬闯就是写到一半的文件）。
+ *
+ * @param root 仓库根目录
+ */
+export function buildDistTest(root) {
+  // 0. 等读者退场 —— 下一步就是原地覆写 `dist-test/`
+  waitForReadersToLeave(root);
+
+  const tscBin = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  execFileSync(process.execPath, [tscBin, '-p', 'tsconfig.test.json'], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+
+  // 复制静态资源到 dist-test（ADR-093）
+  //
+  // 单元测试跑的是 `dist-test/src/...`，而 `tsc` 不复制非 TS 文件。
+  // `tsconfig.test.json` 的 rootDir 是 `.`，所以资源要落在 `dist-test/src/` 下。
+  copyAssets(root, 'dist-test', 'src');
+}
+
+/**
  * 前端静态资源目录（相对 `src/` / `tests/`）→ 编译后的同位置。
  *
  * 目前只有 `adapters/web/frontend/`。写成表而不是单条，是因为

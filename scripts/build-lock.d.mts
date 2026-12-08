@@ -140,7 +140,26 @@ export declare function waitForReadersToLeave(root: string, timeoutMs?: number):
  * 读者**必须先登记租约**再调用本函数（顺序不能反 ——
  * 反过来会出现「读者说没人写 → 写者建锁 → 写者说没人读」的窗口）。
  *
+ * ── `onWriterPresent` 是**死锁的解法**（2026-12-08）────────────────────
+ *
+ * 两个 `npm test` 并发时，两边会**互等**：
+ *
+ *   写者 W：拿着写锁 → 等读者退场
+ *   读者 R：挂着租约 → 等写者退场
+ *
+ * A 等 B，B 等 A —— 环闭上了。
+ *
+ * 解法：读者发现**有活着的写者**时，**先撤销自己的租约**再等。
+ * 租约的语义是「我正在读产物目录」；还没开始读就挂着它是**撒谎** ——
+ * 撒谎会让写者以为有人在读，从而一直等下去。
+ *
  * @param root 仓库根目录
  * @param timeoutMs 等不到就放弃的上限
+ * @param onWriterPresent 发现活着的写者时的回调 —— 用来**撤销自己的租约**。
+ *        传了就撤销（解除死锁）；不传就只等（保持旧行为）。
  */
-export declare function waitForWriterToLeave(root: string, timeoutMs?: number): void;
+export declare function waitForWriterToLeave(
+  root: string,
+  timeoutMs?: number,
+  onWriterPresent?: () => void,
+): void;

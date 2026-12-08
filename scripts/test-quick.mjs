@@ -252,7 +252,32 @@ try {
   // 「读者说没人写 → 写者建锁 → 写者说没人读」的窗口，
   // 那个窗口就是「读到一半的目录」。
   releaseReader = registerReaderLease(root, 'pnpm test:quick');
-  waitForWriterToLeave(root);
+
+  // ── 发现有活着的写者 → **撤销租约**（解除死锁）──────────────────────
+  //
+  // 死锁的形状（2026-12-08 实测发现）：
+  //
+  //   写者 W：拿着写锁 → `buildDistTest()` → 等读者退场
+  //   读者 R：挂着租约 → 等写者退场
+  //
+  // A 等 B，B 等 A —— 环闭上了。
+  //
+  // 解法：读者发现写者活着时，**先撤销自己的租约**。
+  // 租约的语义是「我正在读产物目录」；还没开始读就挂着它是**撒谎** ——
+  // 撒谎会让写者以为有人在读，从而一直等下去。
+  const revokeLease = () => {
+    if (releaseReader) {
+      releaseReader();
+      releaseReader = null;
+    }
+  };
+  waitForWriterToLeave(root, undefined, revokeLease);
+
+  // 写者可能刚走 —— 重新登记租约（刚才撤销过）
+  if (!releaseReader) {
+    releaseReader = registerReaderLease(root, 'pnpm test:quick');
+    waitForWriterToLeave(root, undefined, revokeLease);
+  }
 
   {
     // 3. 收集测试文件
