@@ -214,6 +214,6 @@ createExecutorAdapter(overrideType?, agentCommand?, timeoutSec?, cwd?, projectRo
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-161 |
 | 提交哈希 | `f0e7c7d`（实现：会话文件跟着项目根走）／ `96365dc`（拆号定稿：第二部分独立成 ADR-162） |
-| 验证方式 | 见 §7（本次实测：单元 **4414/4414**、验收 **199/199**、tsc 0 错、lint **799** 文件 0 错、编码 1069 文件 0 污染、`.zelto/sessions/` 污染 0） |
+| 验证方式 | 见 §7（本次实测：单元 **4260/4260**、验收 **295/295**、tsc 0 错、lint **799** 文件 0 错、编码 **1069** 文件 0 污染、adr-trace 通过、登记表 69 条路径、文档路径引用 111/111 有效、`.zelto/sessions/` 污染 0） |
 
 ---
