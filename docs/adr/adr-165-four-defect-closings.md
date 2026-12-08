@@ -309,5 +309,5 @@ budgetWarnThreshold: 0.8   # 不配 = 默认 0.8
 | --- | --- |
 | 所属版本号 | v0.7.1 |
 | 关联 ADR 编号 | ADR-165 |
-| 提交哈希 | （回填） |
+| 提交哈希 | `752d2cd` |
 | 验证方式 | `tests/zd052-zd061-zd068-zd069-closings.test.ts` **24 条全绿**；`npm run lint` 通过；`npm test` 单元部分全绿；验收套件与 HEAD 基线逐条持平 |
