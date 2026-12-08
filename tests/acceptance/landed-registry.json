@@ -1045,7 +1045,11 @@
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
-        "v4-tag-namespace-adr110": "exists"
+        "v4-tag-namespace-adr110": "exists",
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists"
       }
     },
     {
@@ -9578,6 +9582,21 @@
         "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "src/cli/commands/runtime-guard.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
         "v2-tag-namespace": "exists",
         "v3-cicd-compat": "exists",
         "v4-tag-namespace-adr110": "exists"
