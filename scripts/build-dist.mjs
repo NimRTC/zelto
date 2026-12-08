@@ -48,7 +48,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-
+import { waitForReadersToLeave } from './build-lock.mjs';
 import { ensureDependenciesHealthy } from './ensure-deps.mjs';
 
 /**
@@ -74,6 +74,22 @@ export function buildDist(root) {
     // 抛出去，不要 process.exit() —— 见下面 catch 块的说明。
     throw new Error(`依赖检查未通过：${deps.reason}`);
   }
+
+  // 0.5 等读者退场（2026-12-08）
+  //
+  // **为什么这里必须等**：下一步就是 `rmSync(dist)` ——
+  // 若此时有读者（`test-quick.mjs` 拿租约进来的）在跑验收测试，
+  // 它会读到「不存在」：
+  //
+  //     Error: Cannot find module 'D:\MyOpen\Zelto\dist\cli\index.js'
+  //
+  // 那正是 ADR-080 要挡的那件事。
+  //
+  // 此前 `test-quick.mjs` 把**整段测试**放在**写锁**内 ——
+  // 于是构建被挡 10 分钟，而不是「构建等读者读完」这几十秒。
+  //
+  // 读者赖着不走时**明确报错**（不硬闯 —— 硬闯就是读到一半的目录）。
+  waitForReadersToLeave(root);
 
   // 1. 清旧产物（D-1：产物目录必须是当前源码的精确映射）
   rmSync(join(root, 'dist'), { recursive: true, force: true });

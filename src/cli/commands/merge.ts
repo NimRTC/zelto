@@ -27,12 +27,6 @@
 import { join } from 'node:path';
 import { SignManager } from '../../core/gate/sign.js';
 import { buildBranchIndex, resolveBranchRef } from '../../core/git/facts.js';
-import {
-  buildRefusal,
-  formatRefusals,
-  type MergeRefusal,
-  type RefusalCode,
-} from '../../core/merge/refusal.js';
 import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
 import type { MergePlan } from '../../core/sched/merge.js';
 import { formatMergePlan } from '../../core/sched/merge.js';
@@ -44,6 +38,7 @@ import {
   type SliceOwnership,
   UnresolvedOwnershipError,
 } from '../../core/version/branch.js';
+import { parseMergeArgs } from './merge-args.js';
 import {
   executeMergePlan,
   type MergeSliceInfo,
@@ -51,6 +46,7 @@ import {
   verifyArtifactsInRef,
 } from './merge-executor.js';
 import { createMergeOutput, printMergeJson } from './merge-output.js';
+import { createRefusalLedger } from './merge-refusals.js';
 import {
   cleanupMergedSlices,
   collectMergeCandidates,
@@ -101,157 +97,45 @@ function ownershipVersionOf(branch: string): string | null {
  *   zelto merge slice-a --target main (强制合进主干，不走版本分支)
  */
 register('merge', async (args) => {
-  const subCmd = args[0];
-  // 带值的选项 —— 它们的值不是切片 id，必须从 ids 里排除
+  // ── 参数解析（`merge-args.ts`）────────────────────────────────────
   //
-  // 之前只排除了以 `--` 开头的参数，于是 `--target version/v2` 的
-  // 「version/v2」被当成了切片 id，合并时报「Slice(s) not found: version/v2」。
-  const VALUE_OPTIONS = ['--strategy', '--target', '--plan', '--depends-on'];
-
-  const ids = args.filter((a, i) => {
-    if (a.startsWith('--')) return false;
-    // `plan` / `stash` 是子命令名，不是切片 id
-    if (a === 'plan') return false;
-    if (a === 'stash') return false;
-    // 前一个参数是带值选项 → 这个是它的值
-    const prev = args[i - 1];
-    if (prev && VALUE_OPTIONS.includes(prev)) return false;
-    return true;
-  });
-  const asJson = args.includes('--json');
-  const isDryRun = args.includes('--dry-run');
-  const isPlanOnly = subCmd === 'plan';
-  const isStashOnly = subCmd === 'stash';
-  const doPush = args.includes('--push');
+  // 「什么算切片 id」这条判据只有一处，且**能单独测** ——
+  // 此前它埋在 800 行闭包深处，改别处都不会注意到它。
+  const {
+    ids,
+    isPlanOnly,
+    isStashOnly,
+    asJson,
+    isDryRun,
+    doPush,
+    strategyOverride,
+    targetOverride,
+    planArg,
+  } = parseMergeArgs(args);
 
   // ADR-147 决策十二：JSON 模式收走人话，结论进具名字段。
   const out = createMergeOutput(asJson);
   const say = (t: string) => out.say(t);
-  const _fail = (t: string): number => {
-    out.err(t);
-    out.result.error = t.replace(/^❌\s*/, '').split('\n')[0] ?? t;
-    if (asJson) printMergeJson(out.result);
-    return 1;
-  };
 
-  /**
-   * 记一条拒绝并返回退出码（ADR-158）。
-   *
-   * **为什么每条拒绝都要走这里**：分类（actor）、人话、修法、
-   * 一键修全在 `core/merge/refusal.ts` 收口 —— 调用方只报**事实**。
-   * 若各处分头写 `out.result.error = ...`，那条链会重新长出来
-   * （自由文本 → 驾驶舱只能解析人话），而那正是 ADR-147 决策十二
-   * 要消除的东西。
-   *
-   * **同时写 `merge.refused` 事件**（ADR-158 决策六）：
-   * 合并被拒也是一个**动作** —— C4 要求每个动作写 append-only 事件。
-   * 今天它不写事件是**漏**，不是「不需要」：
-   * 事后审计翻事件流，看到的是「这个切片签了字，但没有任何合并记录」，
-   * 人分不清它是「合过但记录丢了」还是「压根没合过」。**追溯链断在这里**。
-   *
-   * @param code 原因码
-   * @param context 上下文（切片 id / 目标 / 策略名）
-   * @param extra 额外证据（冲突文件清单等）
-   */
-  const refuse = async (
-    code: RefusalCode,
-    context: Parameters<typeof buildRefusal>[1] = {},
-    extra: { files?: string[] } = {},
-  ): Promise<number> => {
-    const refusal: MergeRefusal = buildRefusal(code, context, extra);
-    out.result.refusals.push(refusal);
-    out.result.error = refusal.message;
-    await events.append(context.sliceId ?? 'merge', 'merge.refused', 'zelto', {
-      code: refusal.code,
-      actor: refusal.actor,
-      sliceId: refusal.sliceId ?? null,
-      target: context.target ?? out.result.targetLabel ?? null,
-      remedy: refusal.remedy ?? null,
-      message: refusal.message,
-      files: refusal.files ?? null,
-    });
-    return 1;
-  };
-
-  /**
-   * 把已记账的拒绝**按码渲染**并打印（人话模式）。
-   *
-   * ADR-158 决策七：同一码给出同一人话 ——
-   * 渲染函数在 `core/merge/refusal.ts`，CLI 与驾驶舱共用一份。
-   *
-   * **为什么不各自写人话**：各处各写一句 = D-11 的同款病
-   * （同一结论两处产出，且可能不一致）。人话会变，码不会 ——
-   * 所以人话从码渲染，码才是契约。
-   *
-   * @param humanLines 补充上下文（各处的现场信息）—— **不取代**按码渲染
-   */
-  const printRefusals = (humanLines?: string[]): void => {
-    const rendered = formatRefusals(out.result.refusals);
-    for (const l of rendered) console.error(l);
-    if (humanLines && humanLines.length > 0) {
-      console.error('');
-      for (const l of humanLines) console.error(l);
-    }
-  };
-
-  /**
-   * 拒绝并返回退出码 —— **两种输出模式同一套记账**。
-   *
-   * **为什么不再把 `refuse()` 嵌在 `if (asJson)` 里**：
-   * 那样写的话，人话模式（默认）走的是另一条分支 ——
-   * 那里既不往 `refusals` 里记，也不写 `merge.refused` 事件。
-   *
-   * 那不是「人话模式不需要分类」，而是**追溯链断在这里**：
-   * C4 说每个动作写 append-only 事件，而「合并被拒」是绝大多数人
-   * 实际遇到的路径 —— 人话模式下它**一个字都不留**。
-   * 事后审计看到的是「这个切片签了字，但没有任何合并记录」，
-   * 人分不清它是「合过但记录丢了」还是「压根没合过」。
-   *
-   * **所以记账与呈现分开**：
-   * 记账（`refusals` 数组 + 事件）**无条件**做；
-   * 呈现（人话怎么写、`--json` 怎么打）由各调用点自己决定。
-   */
-  const refuseAndPrint = async (
-    code: RefusalCode,
-    context: Parameters<typeof buildRefusal>[1] = {},
-    extra: { files?: string[] } = {},
-    humanLines?: string[],
-  ): Promise<number> => {
-    // 无条件记账 —— 两种模式都要留痕（C4）。
-    const exit = await refuse(code, context, extra);
-    if (asJson) {
-      printMergeJson(out.result);
-    } else {
-      // 人话模式：**按码渲染**（ADR-158 决策七）——
-      // 同一码给出同一人话，CLI 与驾驶舱共用 `core/merge/refusal.ts` 那一份。
-      //
-      // 调用点给的 `humanLines` 是**补充上下文**（各处的措辞带现场信息），
-      // 但**不取代**按码渲染 —— 否则又变成「各处各写一句人话」，
-      // 那正是本 ADR 要消除的漂移。
-      printRefusals(humanLines);
-    }
-    return exit;
-  };
+  // ── 拒绝记账与呈现（`merge-refusals.ts`）──────────────────────────
+  //
+  // ADR-158 决策十：**记账与呈现必须分开** ——
+  // 记账（`refusals` 数组 + `merge.refused` 事件）**无条件**做；
+  // 呈现（人话怎么写、`--json` 怎么打）由各调用点自己决定。
+  //
+  // 拆出来之后这条纪律是**结构上**的：记账只有 `refuse()` 一处，
+  // 呈现只有 `present()` 一处 —— 不靠人记住 17 个拒绝点都写对了。
+  //
+  // （此前这里还有一个 `_fail()` 辅助函数 —— **被定义但从未调用**。
+  //   那是「人话模式也要能记账」的半成品残留，留着会让下一个人
+  //   以为有人话路径。）
+  const ledger = createRefusalLedger(out, events, asJson);
+  const refuse = ledger.refuse;
+  const refuseAndPrint = ledger.refuseAndPrint;
+  const printRefusals = ledger.render;
 
   // --depends-on parsing for dependency graph
   const cliDeps = parseDependsOnArgs(args);
-
-  // Check for --strategy override
-  const strategyIdx = args.indexOf('--strategy');
-  let strategyOverride: string | undefined;
-  if (strategyIdx >= 0 && strategyIdx + 1 < args.length) {
-    strategyOverride = args[strategyIdx + 1];
-  }
-
-  // --target（ADR-056 §3.2）：显式指定合并目标分支
-  const targetIdx = args.indexOf('--target');
-  const targetOverride: string | null =
-    targetIdx >= 0 && targetIdx + 1 < args.length ? args[targetIdx + 1] : null;
-
-  // --plan（ADR-056 §3.2）：归属解析命中多个计划时消歧
-  const planArgIdx = args.indexOf('--plan');
-  const planArg: string | null =
-    planArgIdx >= 0 && planArgIdx + 1 < args.length ? args[planArgIdx + 1] : null;
 
   // ── 合并目标解析（ADR-056 §3.2）────────────────────────────────
   //

@@ -57,7 +57,11 @@ import {
 import { loadPolicy } from '../../core/policy/data-access.js';
 // ADR-126：产物证据（`Refs-Slice:` trailer 在版本分支上）——
 // 补上 ADR-114 那列恒为 0 的「状态文件是否进分支」给不出的信息。
-import { ArtifactGitMemo, defaultArtifactProbe } from '../../core/project/artifact-evidence.js';
+import {
+  ArtifactGitMemo,
+  artifactMissReason,
+  defaultArtifactProbe,
+} from '../../core/project/artifact-evidence.js';
 // ADR-114：分支可见性 —— 「完成」是在盘上完成，还是在版本分支里完成
 import { annotateBranchEvidenceAsync } from '../../core/project/branch-evidence.js';
 // ADR-112：驾驶舱按「根」扫描 —— 版本集成目录里的切片不许看不见
@@ -1436,6 +1440,8 @@ export class WebApi {
           anc: Map<string, { hash: string; subject: string }> | null;
           /** Fix 2：所属版本分支存不存在（null = 不知道） */
           branchPresent: boolean | null;
+          /** 产物在**别的分支**上（`misplaced` 判定用；null = 查了没查到） */
+          other: Map<string, { hash: string; subject: string; fromBranch: string }> | null;
         }
       >();
       for (const v of plan.versions) {
@@ -1460,7 +1466,20 @@ export class WebApi {
         // 与「分支在、这一片还没合并」。每个版本问一次（不是每片一次）。
         const branchPresent =
           (await defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo)) ?? null;
-        artifactByVersion.set(v.version, { own, anc, branchPresent });
+        // `misplaced`（归属错位）：产物在**别的分支**上吗？
+        // 只问「本版查不到」的那些片（正常推进的片不需要这项判定）。
+        let other: Map<string, { hash: string; subject: string; fromBranch: string }> | null = null;
+        const stillMissing = own === null ? [] : ids.filter((id) => !own.has(id) && !anc?.has(id));
+        if (stillMissing.length > 0) {
+          other =
+            (await defaultArtifactProbe.findSliceCommitsOnOtherBranches?.(
+              this.repoRoot,
+              branch,
+              stillMissing,
+              memo,
+            )) ?? null;
+        }
+        artifactByVersion.set(v.version, { own, anc, branchPresent, other });
       }
 
       plans.push({
@@ -1474,10 +1493,12 @@ export class WebApi {
             own: null,
             anc: null,
             branchPresent: null,
+            other: null,
           };
           const own = artifacts.own;
           const anc = artifacts.anc;
           const branchPresent = artifacts.branchPresent;
+          const other = artifacts.other;
           const rows = v.slices.map((s) => {
             const actual = byId.get(s.id) ?? null;
             const hit = own?.get(s.id) ?? null;
@@ -1523,11 +1544,12 @@ export class WebApi {
                * - `misplaced`：产物在别的分支上 —— 归属错位，要查
                * - `unknown`：拿不到证据
                */
-              artifactMissReason: artifactMissReasonFor({
+              artifactMissReason: artifactMissReason({
                 artifactOnBranch,
                 artifactOnAncestor,
                 branchPresent,
                 ancKnown: anc !== null,
+                onOtherBranch: other === null ? null : other.has(s.id),
               }),
             };
           });
@@ -2048,6 +2070,9 @@ export class WebApi {
    *
    * `reason` 必填 —— 与 CLI 同口径：重锚是人做的决定，
    * 理由进事件流，事后审计要能知道「凭什么重锚」。
+   *
+   * 判据落在 **core**（`reanchorSlice`）—— 两端调同一份编排，
+   * 判定不分叉（C3）。这里**不**自己判，省得两处判定漂移。
    */
   async reanchorSlice(
     sliceId: string,
@@ -2072,6 +2097,8 @@ export class WebApi {
       };
     }
 
+    // `reason` 缺失 → 传空串，让 core 判「重锚必须给理由」。
+    // 这样 Web 与 CLI 的拒绝理由**一字不差**（C3：判定不许分叉）。
     const outcome = await reanchorSlice(this.lifecycleContext(ws), sliceId, {
       reason: options.reason ?? '',
     });
@@ -2703,35 +2730,23 @@ function rootLabelOf(root: CockpitRoot): string {
 /**
  * 「分支上查不到」的原因（Fix 2）。
  *
- * 把一个扁平的 false 拆成三种**可行动**的事实 ——
- * 「还没合并」（正常，不用管）/「分支不存在」（要先建分支）/
- * 「归属错位」（要查）。混成一个 false 会让人把常态当成病。
+ * ── 2026-12-08：这里原本有一份**副本**判据 ────────────────────────────
  *
- * @param artifactOnBranch 产物在所属分支上吗（null = 不知道）
- * @param artifactOnAncestor 产物在祖先分支上吗（null = 不知道）
- * @param branchPresent 所属版本分支存不存在（null = 不知道）
- * @param ancKnown 祖先分支上的证据拿没拿到（false = 拿不到）
+ * 驾驶舱此前自己判一遍（`{artifactOnBranch, artifactOnAncestor,
+ * branchPresent, ancKnown}` → 四选一），core 那边也判一遍
+ * （`missReasonFor(branchPresent, onAncestors)`）。
+ *
+ * 两份**判据漂移**：对 `{artifactOnBranch: null, branchPresent: false}`，
+ * core 先判 `branchPresent === false` → `branch-missing`；
+ * web 先判 `artifactOnBranch === null` → `unknown`。
+ *
+ * 同一个仓库、同一个切片、同一时刻，**两个界面给出两个不同的结论** ——
+ * 而 ADR-126 的纪律是「拿不到证据说『未知』，不说『没有』」，
+ * 这条纪律被两份实现各自解释出了不同结果。
+ *
+ * 现在驾驶舱**不自己判了** —— 直接调 core 的 `artifactMissReason`
+ * （判定只留一份，CLI 与 Web 同一口径，C3）。
  */
-function artifactMissReasonFor(input: {
-  artifactOnBranch: boolean | null;
-  artifactOnAncestor: boolean | null;
-  branchPresent: boolean | null;
-  ancKnown: boolean;
-}): 'not-merged-yet' | 'branch-missing' | 'misplaced' | 'unknown' | null {
-  // 有产物（或在祖先上）→ 没有「查不到」这回事
-  if (input.artifactOnBranch === true) return null;
-  if (input.artifactOnAncestor === true) return null;
-  // 拿不到证据 → 说「未知」，不说「没有」（ADR-081 的口径）
-  if (input.artifactOnBranch === null) return 'unknown';
-  // 所属版本分支根本不存在 → 产物没有落点（要先建分支）
-  if (input.branchPresent === false) return 'branch-missing';
-  // 祖先分支的证据拿不到 → 连祖先都查不了，不知道
-  if (!input.ancKnown) return 'unknown';
-  // 分支存不存在都不知道 → 不敢断言「还没合并」（拿不知道的事实说话）
-  if (input.branchPresent === null) return 'unknown';
-  // 分支在、祖先上也没有 → 产物确实还不在所属分支上（正常推进）
-  return 'not-merged-yet';
-}
 
 /** 把一条总览行标注上它来自哪个根（以及它出现过的其它根）。 */
 function withRoot(

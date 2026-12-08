@@ -18,6 +18,7 @@ import {
   planExecutionPhases,
   splitPhaseByAffinity,
 } from '../../core/sched/batch.js';
+import { resolveConflictJudgeMode } from '../../core/sched/conflict-mode.js';
 import { readDependencies, readEffectiveWriteSet, readModuleMap } from './batch-facts.js';
 
 export interface ExecutionPlan {
@@ -58,7 +59,9 @@ export async function buildExecutionPlan(
     ids.map(async (id) => ({ id, writes: await readEffectiveWriteSet(id) })),
   );
 
-  const plan = planExecutionPhases(members, deps);
+  // 判据模式按 git 事实解析（ADR-157 §6.1）：git < 2.38 → 退回路径级硬拦。
+  const judgeMode = resolveConflictJudgeMode().mode;
+  const plan = planExecutionPhases(members, deps, judgeMode);
 
   if (plan.cycle) {
     return {

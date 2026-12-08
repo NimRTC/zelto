@@ -26,6 +26,7 @@ import {
   planExecutionPhases,
   reviewBatch,
 } from '../../core/sched/batch.js';
+import { resolveConflictJudgeMode } from '../../core/sched/conflict-mode.js';
 import { readDependencies, readEffectiveWriteSet, readSliceFacts } from './batch-facts.js';
 import { register } from './shared.js';
 
@@ -68,9 +69,13 @@ register('batch', async (args) => {
   const deps = await readDependencies(ids, args);
 
   // 阶段 = 依赖分层 + 写集冲突降级 —— 与执行器用的是同一份排法
-  const plan = planExecutionPhases(members, deps);
+  //
+  // ⚠️ **判据模式只解析一次**（ADR-157 §6.1）：排阶段与查冲突必须用**同一个**模式，
+  // 否则会出现「阶段说这两片能并行、冲突报告说不能」的自相矛盾。
+  const judgeMode = resolveConflictJudgeMode().mode;
+  const plan = planExecutionPhases(members, deps, judgeMode);
   const phases = plan.cycle ? [] : plan.phases;
-  const conflicts = evaluateBatchConflicts(members, phases);
+  const conflicts = evaluateBatchConflicts(members, phases, judgeMode);
 
   // ── 架构护栏（切片级：只看与本片写集相关的偏离，ADR-027 Q2）──────
   // 整图只扫一次，逐片按写集过滤。无关模块的漂移不拦干净切片。

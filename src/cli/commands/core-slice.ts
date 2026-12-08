@@ -1742,13 +1742,82 @@ register('reanchor', async (args) => {
 
   const isJson = args.includes('--json');
 
-  // 理由必填（ADR-159 决策：重锚是人做的决定，不是机器的例行动作）。
+  // 理由必填（ADR-159 决策 6 / §7.3：重锚是人做的决定，不是机器的例行动作）。
   //
   // 为什么必填：重锚会让「验收摘要变了」这件事**消失** ——
   // 事后审计只能知道「有人重锚过」，不知道「凭什么重锚」。
   // 理由进事件流，审计要能回答「当时凭什么认为这份验收套件是对的」。
+  //
+  // ⚠️ **CLI 这一层也必须自己判**（不只是 core 判）：
+  // 命令行上「没给 `--reason`」与「给了个空字符串」是**两种**用户输入，
+  // 它们该给出**两种**人话：
+  //   · 没给 → 用法错误（Usage），人还没开始做事；
+  //   · 给了空串 → 理由没写（core 的判据），人做了事但没表态。
+  //
+  // 只在 core 判的话，两种输入会撞成同一条错误 —— 人不知道自己漏了什么。
   const reasonIdx = args.indexOf('--reason');
-  const reason = reasonIdx >= 0 ? args[reasonIdx + 1] : undefined;
+  const reasonRaw = reasonIdx >= 0 ? args[reasonIdx + 1] : undefined;
+
+  // `--reason` 后面没跟值（`--reason` 是最后一个参数，或后面紧跟另一个 `--flag`）
+  if (reasonIdx >= 0 && (reasonRaw === undefined || reasonRaw.startsWith('--'))) {
+    if (isJson) {
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          success: false,
+          error: '重锚必须给理由',
+          details: [
+            '`--reason "<为什么现在重锚这一片>"` —— 理由进事件流，事后审计要能知道「凭什么重锚」。',
+          ],
+        }),
+      );
+    } else {
+      console.error('zelto reanchor — ❌ 重锚必须给理由');
+      console.error(
+        '   `--reason "<为什么现在重锚这一片>"` —— 理由进事件流，事后审计要能知道「凭什么重锚」。',
+      );
+    }
+    return 1;
+  }
+
+  if (reasonRaw === undefined) {
+    if (isJson) {
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          success: false,
+          error: '重锚必须给理由',
+          details: [
+            '`--reason "<为什么现在重锚这一片>"` —— 理由进事件流，事后审计要能知道「凭什么重锚」。',
+          ],
+        }),
+      );
+    } else {
+      console.error('zelto reanchor — ❌ 重锚必须给理由');
+      console.error(
+        '   `--reason "<为什么现在重锚这一片>"` —— 理由进事件流，事后审计要能知道「凭什么重锚」。',
+      );
+    }
+    return 1;
+  }
+
+  const reason = reasonRaw.trim();
+  if (!reason) {
+    if (isJson) {
+      console.log(
+        JSON.stringify({
+          sliceId: id,
+          success: false,
+          error: '重锚必须给理由',
+          details: ['理由不能是空串 —— 重锚 = 人确认「这份验收套件就是我要的验收标准」。'],
+        }),
+      );
+    } else {
+      console.error('zelto reanchor — ❌ 重锚必须给理由');
+      console.error('   理由不能是空串 —— 重锚 = 人确认「这份验收套件就是我要的验收标准」。');
+    }
+    return 1;
+  }
 
   try {
     const outcome = await reanchorSlice(
@@ -1758,11 +1827,21 @@ register('reanchor', async (args) => {
         repoRoot: resolveRepoRoot(),
         store,
         events,
-        actor: 'cli',
+        // ADR-159 决策 11：重锚是**人做的决定**，事件里 `actor: 'human'`。
+        //
+        // ⚠️ **不要写成 `'cli'`** —— 那是「机器做的」。
+        // `actor` 说的是「谁做的」，`via` 说的是「在哪儿做的」
+        // （ADR-084 §4：两个维度，不该混成一个字段）。
+        // 这里：人做的（actor=human）、在命令行里做的（via=cli）。
+        //
+        // 写成 `actor: 'cli'` 的话，审计看到的是「机器重锚了」——
+        // 而 zelto 的立身之本是「不替你签字」，重锚在 ADR-159 的语境里
+        // 正是「人确认验收标准」这个表态。
+        actor: 'human',
         via: 'cli',
       },
       id,
-      { reason: reason ?? '' },
+      { reason },
     );
 
     if (!outcome.ok) {

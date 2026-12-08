@@ -169,14 +169,29 @@ register('drift', async (args) => {
 
     // Update slice drift state if errors found
     const hasErrors = issues.some((i) => i.severity === 'error');
-    if (hasErrors !== slice.drift.detected) {
+    //
+    // 为什么要连 `reason` 一起比，而不是只比 `detected`：
+    //
+    // `reason` 存的是**上一次**判定时的错误文本。判定口径会变
+    // （ADR-159 把边界摘要拆成两个字段，错误文案随之改写），
+    // 而 `detected` 只在 true/false 之间翻 —— 一片**一直有**错误的切片，
+    // 它的 `reason` 会**永远停在旧文案**上。
+    //
+    // 实测（nimrtc）：`r6-svc-receive-vp9` 一直报 `spec.hash_mismatch`，
+    // 于是 `drift.reason` 里那句「writes, gateCommands or acceptance tests」
+    // （ADR-153 时代的措辞）在 ADR-159 落地后仍然显示 ——
+    // 人看到的是**已经不存在的**判据描述。
+    //
+    // 所以判据是「**检测结果与文案都**变了才写」——
+    // 文案变了就重写，`drift_detected` 事件也重发（文案变了就是新判定）。
+    const errorMessages = issues
+      .filter((i) => i.severity === 'error')
+      .map((i) => i.message)
+      .join('; ');
+    const nextReason = hasErrors ? errorMessages : null;
+    if (hasErrors !== slice.drift.detected || nextReason !== slice.drift.reason) {
       slice.drift.detected = hasErrors;
-      slice.drift.reason = hasErrors
-        ? issues
-            .filter((i) => i.severity === 'error')
-            .map((i) => i.message)
-            .join('; ')
-        : null;
+      slice.drift.reason = nextReason;
       slice.drift.at = hasErrors ? new Date().toISOString() : null;
       await store.write(slice);
 

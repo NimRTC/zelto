@@ -6,12 +6,18 @@ import type { EventStream, EventType } from '../events/stream.js';
 import { readGateFeedback, renderGateFeedback } from '../gate/feedback.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import type { PolicyConfig } from '../policy/types.js';
+import { resolveRepoRoot } from '../project/repo-root.js';
 import { QUESTION_INSTRUCTIONS } from '../question/index.js';
 import { readHumanFeedback, renderHumanFeedback } from '../review/human-feedback.js';
 import type { SliceData, SliceStore } from '../slice/store.js';
 import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js';
-import { contractPathsOverlap } from './artifact.js';
-import { pathMatches, writeSetsConflictGraded } from './paths.js';
+import {
+  blocksParallel,
+  type ConflictJudgeMode,
+  gradeWriteSetsConflict,
+  resolveConflictJudgeMode,
+} from './conflict-mode.js';
+import { pathMatches } from './paths.js';
 import type {
   AffinityContext,
   ConstraintBundle,
@@ -42,11 +48,34 @@ export class Scheduler {
   private readonly store: SliceStore;
   private readonly events: EventStream;
   private readonly policy: PolicyConfig;
+  /**
+   * 仓库根 —— 问 git 事实用（判 git 版本）。
+   *
+   * 为什么要它：准入期的冲突判据模式取决于「git 支不支持 `merge-tree`」
+   * （ADR-157 §6.1）—— 那是**纯 git 事实**，问 git 就得知道在哪个目录问。
+   *
+   * 默认**上溯 `.git`** 解析，不绑 `process.cwd()` ——
+   * 在子目录里跑 CLI 时 cwd 不是仓库根，git 事实会取错地方
+   * （与 ADR-156 决策 3 同一纪律）。
+   */
+  private readonly repoRoot: string;
 
-  constructor(store: SliceStore, events: EventStream, policy: PolicyConfig) {
+  constructor(store: SliceStore, events: EventStream, policy: PolicyConfig, repoRoot?: string) {
     this.store = store;
     this.events = events;
     this.policy = policy;
+    this.repoRoot = repoRoot ?? resolveRepoRoot();
+  }
+
+  /**
+   * 当前该用哪种冲突判据（ADR-157 §6.1）。
+   *
+   * ⚠️ **每次都重新解析**，不缓存到实例字段 ——
+   * git 版本在一轮判定里不会变（`gitSupportsMergeTree` 内部按进程缓存），
+   * 但**降级状态要能被人看见**（见 `admit` 里的留痕）。
+   */
+  private judgeMode(): ConflictJudgeMode {
+    return resolveConflictJudgeMode(this.repoRoot).mode;
   }
 
   /**
@@ -178,9 +207,18 @@ export class Scheduler {
     // 每片依然只能写自己规格声明的路径 —— 那是写集预约 + PreToolUse 钩子管的，
     // 一条都没改。两片同时写公共文件时，两个 agent 各自在自己的 worktree 里写，
     // 合并期由实测判定。
+    //
+    // ⚠️ **但收窄有一个前提：git ≥ 2.38**（ADR-157 §6.1）——
+    // 合并期的实测兜底靠 `git merge-tree --write-tree`，
+    // 老 git 上那个命令**给不出可靠答案**（退出码仍是 0）。
+    // 所以判据模式由 git 事实决定：git 不支持 → **退回路径级硬拦**
+    // （fail closed：判不了 ≠ 判为安全）。
+    const resolution = resolveConflictJudgeMode(this.repoRoot);
+    const judgeMode = resolution.mode;
+
     const softOverlaps: string[] = [];
     for (const [runningId, writes] of runningWrites) {
-      const graded = writeSetsConflictGraded(slice.writes, writes, contractPathsOverlap);
+      const graded = gradeWriteSetsConflict(judgeMode, slice.writes, writes);
       if (graded.blocking.length > 0) {
         blockedBy.push(runningId);
       }
@@ -216,6 +254,15 @@ export class Scheduler {
     await this.appendEvent(sliceId, 'sched.admitted', actor, {
       sliceId,
       ...(softOverlaps.length > 0 ? { softOverlaps } : {}),
+      // ADR-157 §6.1：降级必须**可见** —— 行为变了就得说出来，
+      // 否则人只觉得「今天怎么这么严」却不知道为什么。
+      ...(resolution.degraded
+        ? {
+            conflictJudgeMode: judgeMode,
+            conflictJudgeDegraded: true,
+            conflictJudgeReason: resolution.reason,
+          }
+        : {}),
     });
 
     return {
@@ -555,12 +602,17 @@ export class Scheduler {
    *
    * ADR-157 §3.2：硬冲突进一步收窄到**契约层**（类型定义 / API 契约）；
    * 普通代码路径重叠放行 —— 合并期 `git merge-tree` 实测兜底。
+   *
+   * ⚠️ **但收窄以 git ≥ 2.38 为前提**（ADR-157 §6.1）：
+   * git 不支持 `merge-tree --write-tree` 时**退回路径级硬拦**，
+   * 不许「放行但不检测」。
    */
   checkConflicts(writesList: string[][]): Array<[number, number]> {
     const conflicts: Array<[number, number]> = [];
+    const judgeMode = this.judgeMode();
     for (let i = 0; i < writesList.length; i++) {
       for (let j = i + 1; j < writesList.length; j++) {
-        if (this.hasOverlap(writesList[i], writesList[j])) {
+        if (this.hasOverlap(writesList[i], writesList[j], judgeMode)) {
           conflicts.push([i, j]);
         }
       }
@@ -568,10 +620,11 @@ export class Scheduler {
     return conflicts;
   }
 
-  private hasOverlap(a: string[], b: string[]): boolean {
+  private hasOverlap(a: string[], b: string[], mode: ConflictJudgeMode): boolean {
     // ADR-107：只追加文档的共享不算并行硬冲突。
     // ADR-157 §3.2：只有契约层（类型定义 / API 契约）才算硬冲突。
-    return writeSetsConflictGraded(a, b, contractPathsOverlap).blocking.length > 0;
+    // ADR-157 §6.1：git 不支持 merge-tree 时**退回路径级硬拦**（fail closed）。
+    return blocksParallel(mode, a, b);
   }
 
   private buildInstructions(

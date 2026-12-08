@@ -559,15 +559,18 @@ function artifactCell(planIndex, id) {
         '所属版本分支（' +
         (p.versionBranch || '?') +
         '）存在，但这一片的产物提交不在它上面，祖先分支上也没有' +
-        ' —— 可能合到了别的分支（归属错位）。要查产物实际落在哪。';
+        ' —— **产物已经落在别的分支上**（别的版本分支或主干）。' +
+        '要查产物实际落在哪，并修计划里的归属。';
       return pb;
     }
-    const b2 = el('span', 'badge live-stale', '⚠ 分支上查不到');
+    // `unknown` —— 拿不到证据（不是 git 仓库 / 读分支失败）。
+    // 措辞必须说「不知道」而不是猜一个原因 —— 与 ADR-126 的口径一致。
+    const b2 = el('span', 'badge live-stale', '⚠ 查不到证据');
     b2.title =
       '所属版本分支（' +
       (p.versionBranch || '?') +
-      '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
-      ' —— 可能合到了别的分支（归属错位），也可能还没合';
+      '）与祖先分支上的 Refs-Slice 提交**拿不到证据**（不是 git 仓库 / 读取失败）' +
+      ' —— 说不出「为什么查不到」，既不报「还没合并」也不报「归属错位」。';
     return b2;
   }
   return el('span', 'muted', '未知');

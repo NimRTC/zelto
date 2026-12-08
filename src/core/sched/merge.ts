@@ -6,7 +6,11 @@
 // See docs/adr-012-parallel-coordination.md §3.4
 
 import type { SliceData } from '../slice/store.js';
-import { contractPathsOverlap } from './artifact.js';
+import {
+  type ConflictJudgeMode,
+  gradeWriteSetsConflict,
+  resolveConflictJudgeMode,
+} from './conflict-mode.js';
 import type { DepGraphNode } from './depgraph.js';
 import { pathsOverlap } from './paths.js';
 
@@ -59,6 +63,24 @@ export interface MergePlan {
  * 5. Mixed: some phases sequential, some parallel → mixed strategy per phase
  */
 export class MergePlanner {
+  /**
+   * 冲突判据模式（ADR-157 §6.1）。
+   *
+   * 缺省按 git 事实解析：git < 2.38 → **路径级硬拦**（fail closed）。
+   *
+   * 为什么合并计划也要管这个：合并计划判 `manual` 的依据是
+   * 「这两片会不会真撞」。git 支持 `merge-tree` 时真撞不撞**合并期实测**
+   * （ADR-157 §3.1），所以计划期只拦契约层；git 不支持时没有实测兜底，
+   * 计划期就**必须**自己拦住所有路径重叠 —— 否则真冲突一路漏到真实合并。
+   *
+   * 显式传入是为了**可测**（降级路径必须在「本机 git 是新版」的机器上也测得到）。
+   */
+  private readonly judgeMode: ConflictJudgeMode;
+
+  constructor(judgeMode: ConflictJudgeMode = resolveConflictJudgeMode().mode) {
+    this.judgeMode = judgeMode;
+  }
+
   /**
    * Generate a merge plan from a dependency graph.
    *
@@ -196,23 +218,26 @@ export class MergePlanner {
    * 为什么合并计划不再按路径重叠判 `manual`：
    * 真冲突在合并期由 `git merge-tree` 实测判定（ADR-157 §3.1），
    * 按路径猜只是「用无信息的近似提前拦掉」—— 猜不准还伤并行度。
+   *
+   * ⚠️ **但那个「实测兜底」以 git ≥ 2.38 为前提**（ADR-157 §6.1）：
+   * git 不支持 `merge-tree --write-tree` 时没有实测兜底，
+   * 于是这里**必须**自己拦住所有路径重叠（`path-level` 降级模式）。
    */
   private findBlockingOverlaps(sliceIds: string[], slices: Map<string, SliceData>): string[] {
     const overlapping = this.findWriteSetOverlaps(sliceIds, slices);
     if (overlapping.length === 0) return [];
 
-    // 契约层重叠：两片之间存在「交集里可能有契约文件」的那一对路径
+    // 判据按模式走：`contract-layer` 只报契约层重叠；
+    // `path-level`（降级）报**任何**代码路径重叠（ADR-107 的 hard 口径）。
     const blocking: string[] = [];
     for (let i = 0; i < sliceIds.length; i++) {
       for (let j = i + 1; j < sliceIds.length; j++) {
         const a = slices.get(sliceIds[i]);
         const b = slices.get(sliceIds[j]);
         if (!a || !b) continue;
-        for (const wa of a.writes) {
-          for (const wb of b.writes) {
-            if (!contractPathsOverlap(wa, wb)) continue;
-            if (!blocking.includes(wa)) blocking.push(wa);
-          }
+        const graded = gradeWriteSetsConflict(this.judgeMode, a.writes, b.writes);
+        for (const p of graded.blocking) {
+          if (!blocking.includes(p)) blocking.push(p);
         }
       }
     }

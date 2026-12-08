@@ -27,6 +27,7 @@ import {
   gitVersion,
   mergeTreePreview,
   resetGitVersionCache,
+  setGitVersionForTest,
 } from '../src/core/git/facts.js';
 
 function git(cwd: string, args: string[]): string {
@@ -81,14 +82,38 @@ function commitLineChange(repo: string, file: string, lineIndex: number, content
 }
 
 describe('ADR-157 — git 版本探测', () => {
-  it('当前 git 支持 merge-tree --write-tree', () => {
+  it('当前 git 支持 merge-tree --write-tree', (t) => {
     resetGitVersionCache();
     const repo = makeRepo();
     try {
-      assert.equal(gitSupportsMergeTree(repo), true, '本机 git 应支持 merge-tree');
       const version = gitVersion(repo);
       assert.ok(version, '版本应能读出来');
-      assert.ok(version!.major > 2 || (version!.major === 2 && version!.minor >= 38));
+
+      // ⚠️ **不能无条件断言「支持」** —— 老 git（< 2.38）上就是不支持。
+      //
+      // 无条件断言会让整个测试套件在老 git 的机器上**必然红**，
+      // 而那不是「zelto 有 bug」，是「环境版本不同」。
+      // 那样这份测试就会变成「环境彩票」：CI 换台机器就红。
+      //
+      // 正确的做法：**按实际版本分支出结论** ——
+      //   · 版本够 → 断言「支持」；
+      //   · 版本不够 → 断言「不支持」（并跳过依赖 merge-tree 的用例）。
+      //
+      // 注意这里断言的是**判定逻辑**，不是「本机 git 够新」——
+      // 后者会随环境漂移。
+      const supported = gitSupportsMergeTree(repo);
+      const expected = version.major > 2 || (version.major === 2 && version.minor >= 38);
+      assert.equal(
+        supported,
+        expected,
+        `版本判定与实际版本不符（version=${version.major}.${version.minor}，supported=${supported}）`,
+      );
+
+      if (!supported) {
+        // 老 git —— 依赖 merge-tree 的用例一律跳过（下面那些 describe 会自己判）。
+        t.skip(`本机 git ${version.major}.${version.minor} < 2.38 —— merge-tree 不可用`);
+        return;
+      }
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
@@ -107,8 +132,39 @@ describe('ADR-157 — git 版本探测', () => {
   });
 });
 
+/**
+ * 需要 git ≥ 2.38 才跑得起来的用例 —— 版本不够就**跳过**。
+ *
+ * 为什么是「跳过」而不是「断言判不了」：
+ * 这一组测的是 **`merge-tree` 的真实行为**（真冲突被捕获、不误报、
+ * 不同位置能干净合并）。老 git 上 `merge-tree` 根本没有 `--write-tree`，
+ * 这些行为**不存在** —— 断言它们等于断言一个不存在的世界。
+ *
+ * 老 git 上的降级路径由 `tests/adr-157-degraded-mode.test.ts` 守着
+ * （那一组不依赖真实 git 版本，用注入点模拟）。
+ *
+ * ⚠️ **「跳过」必须说清楚为什么** —— 否则「测试全绿」里混着
+ * 一大批根本没跑的用例，人会以为覆盖到了。
+ */
+function requireMergeTree(t: { skip: (reason: string) => void }): boolean {
+  resetGitVersionCache();
+  const repo = makeRepo();
+  try {
+    const version = gitVersion(repo);
+    if (gitSupportsMergeTree(repo)) return true;
+    t.skip(
+      `本机 git ${version ? `${version.major}.${version.minor}` : '（版本判不出来）'} < 2.38` +
+        ' —— merge-tree --write-tree 不可用，本用例跳过',
+    );
+    return false;
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+
 describe('ADR-157 — mergeTreePreview 判定', () => {
-  it('同一处冲突 → 判得出、有冲突、冲突文件清单正确', () => {
+  it('同一处冲突 → 判得出、有冲突、冲突文件清单正确', (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       // **两侧都改**同一行 —— 单边修改不算冲突（git 能干净合并）。
@@ -132,7 +188,8 @@ describe('ADR-157 — mergeTreePreview 判定', () => {
     }
   });
 
-  it('单边修改不算冲突（git 能干净合并）', () => {
+  it('单边修改不算冲突（git 能干净合并）', (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       // 只有一侧改 —— 合并时基点就是那一侧的父，git 直接采纳改动
@@ -151,7 +208,8 @@ describe('ADR-157 — mergeTreePreview 判定', () => {
     }
   });
 
-  it('不同处修改同一文件 → 判为干净（不误报）', () => {
+  it('不同处修改同一文件 → 判为干净（不误报）', (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       // **两侧都改**同一个文件，但改的是**不同位置**（首行 vs 末行）
@@ -214,7 +272,8 @@ describe('ADR-157 — mergeTreePreview 判定', () => {
     }
   });
 
-  it('完全不相干的两个文件 → 判为干净', () => {
+  it('完全不相干的两个文件 → 判为干净', (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       git(repo, ['checkout', '-b', 'slice/a']);
@@ -241,7 +300,8 @@ describe('ADR-157 — mergeTreePreview 判定', () => {
     }
   });
 
-  it('预演不碰工作区、索引与 ref（纯只读）', () => {
+  it('预演不碰工作区、索引与 ref（纯只读）', (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       branchWithLineChange(repo, 'slice/a', 'base.txt', 1, 'A_VERSION');
@@ -272,7 +332,8 @@ describe('ADR-157 — mergeTreePreview 判定', () => {
     }
   });
 
-  it('确定性：同一输入两次跑得到同一结论', () => {
+  it('确定性：同一输入两次跑得到同一结论', (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       const b = branchWithLineChange(repo, 'slice/b', 'base.txt', 1, 'B_VERSION');
@@ -289,6 +350,73 @@ describe('ADR-157 — mergeTreePreview 判定', () => {
         { d: second.determinable, c: second.clean, f: second.conflictFiles },
         '同一输入两次结论必须一致（C3）',
       );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('ADR-157 §6.1 — 降级：老 git 上预演判「判不了」，不是判「干净」', () => {
+  it('注入老版本 → 预演判不了，且不误报「干净」', () => {
+    // 这一条是 §6.1 降级纪律在**预演层**的落点。
+    //
+    // 老 git 上 `merge-tree` 只有 `--trivial-merge` 模式，
+    // 而那个模式遇到冲突**退出码仍是 0** —— 不做版本判据的话，
+    // 工具会拿到「一个自信的「合并是干净的」的错误答案」。
+    //
+    // 所以：版本不够 → **判不了**（`determinable: false`），
+    // 由调用方（合并执行器）走真实合并，让真实合并的失败暴露冲突。
+    const repo = makeRepo();
+    try {
+      branchWithLineChange(repo, 'slice/a', 'base.txt', 1, 'A_VERSION');
+      const b = branchWithLineChange(repo, 'slice/b', 'base.txt', 1, 'B_VERSION');
+      commitLineChange(repo, 'base.txt', 1, 'MAIN_VERSION');
+
+      const mainTip = git(repo, ['rev-parse', 'main']).trim();
+      const bTip = git(repo, ['rev-parse', b]).trim();
+
+      setGitVersionForTest({ major: 2, minor: 37 });
+      try {
+        const preview = mergeTreePreview(mainTip, bTip, repo);
+        assert.equal(
+          preview.determinable,
+          false,
+          '老 git 上应判「判不了」—— 判成「干净」等于放行真冲突',
+        );
+        assert.equal(preview.clean, false, '判不了时不得说「干净」');
+        assert.ok(preview.reason, '判不出来时应给出原因');
+      } finally {
+        resetGitVersionCache();
+      }
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('注入「git 不存在」→ 同样判不了（判不了 ≠ 判为安全）', () => {
+    const repo = makeRepo();
+    try {
+      const mainTip = git(repo, ['rev-parse', 'main']).trim();
+      setGitVersionForTest(null);
+      try {
+        const preview = mergeTreePreview(mainTip, mainTip, repo);
+        assert.equal(preview.determinable, false, '版本判不出来时不得判「干净」');
+        assert.equal(preview.clean, false);
+      } finally {
+        resetGitVersionCache();
+      }
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('恢复正常版本后 → 预演又能判了（注入点不留脏状态）', (t) => {
+    if (!requireMergeTree(t)) return;
+    const repo = makeRepo();
+    try {
+      const mainTip = git(repo, ['rev-parse', 'main']).trim();
+      const preview = mergeTreePreview(mainTip, mainTip, repo);
+      assert.equal(preview.determinable, true, '恢复正常版本后应能判');
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

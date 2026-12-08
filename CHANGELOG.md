@@ -431,6 +431,189 @@
   装不上时输出可读错误，而不是抛 Node 的 `ERR_MODULE_NOT_FOUND` 堆栈。
 
 ### Fixed
+- **ADR-157 的「降级必须 fail closed」现在真的实现了**（**P1**）。
+  ADR-157 §6.1 写明：「git 版本低于 2.38（或版本判不出来）时，
+  `git merge-tree --write-tree` 不可用 → 合并期无法实测真冲突 ——
+  按 fail closed 退回**路径级硬拦**」。
+
+  但这条**只实现了一半**：`gitSupportsMergeTree` 仅在
+  `core/git/facts.ts` 的 `mergeTreePreview` 里被调用，而**准入**与
+  **规划**阶段（`sched/engine.ts` 的 `admit`/`hasOverlap`、
+  `sched/batch.ts` 的 `planExecutionPhases`/`evaluateBatchConflicts`、
+  `sched/merge.ts` 的 `MergePlanner`）**无条件**把冲突收窄为
+  契约层判断（`writeSetsConflictGraded`）。
+
+  后果：在 git < 2.38 的机器上，**并行准入照样放行**两片写集真冲突的切片 ——
+  冲突只能等真实 merge 失败才暴露，而那时已经跑了 `commitPendingWorktrees`
+  （有副作用）。fail closed 被架空了。
+
+  - **修法**：新增 `core/sched/conflict-mode.ts` —— 冲突判定模式的**唯一真源**：
+    `resolveConflictJudgeMode()` 探一次 git 版本，
+    `gradeWriteSetsConflict(mode, a, b)` 按模式分级。
+    降级时（git < 2.38 / 版本判不出）退回 `writeSetsConflict().hard`
+    （路径级硬拦），准入直接拒、阶段强制串行、合并计划标 `manual`。
+    `sched.admitted` 事件里带 `conflictJudgeMode` /
+    `conflictJudgeDegraded` / `conflictJudgeReason` ——
+    **降级这件事必须留痕**，否则事后没人知道当时的判定是降级的。
+  - **测试**（`tests/adr-157-degraded-mode.test.ts`，24 个用例）覆盖：
+    模式解析、分级、阶段分区、批次冲突、合并规划。
+    `core/git/facts.ts` 加了 `setGitVersionForTest()` ——
+    让测试能**模拟**旧 git，而不必真装一个。
+    （实测：把 `gitSupportsMergeTree` 的判据改坏 → 用例从 24 掉到 19，5 条红。）
+- **`zelto merge-tree` 的测试不再硬性要求本机 git ≥ 2.38**。
+  `tests/merge-tree-preview.test.ts` 原来直接 `assert.equal(
+  gitSupportsMergeTree(repo), true)` —— 在 git 2.34 的机器上**必红**，
+  而且没有降级用例（那条路径压根没被测过）。
+  现在：版本不够时 `t.skip`（并说明为什么跳过），
+  并补 3 条**注入旧 git 版本**的降级用例。
+- **`zelto reanchor` 现在真的要求人工给理由**（ADR-159 决策 6 / 决策 11）。
+  命令的 usage 里写着「`--reason` 必填」，但**实现里根本没有校验**：
+  `core-slice.ts` 用 `reason ?? ''`，`core/lifecycle/freeze.ts` 用
+  `(options.reason ?? '').trim()` —— **空理由照样重锚成功**，
+  事件里的 `reason` 是空的，且 `actor` 是 `'cli'`（机器做的）。
+
+  这正是 ADR-153 §1 要挡的后门（「事后放宽断言不留痕」）——
+  加重锚理由它仍是那个后门（理由可以是废话），
+  但**至少留了痕**，事后能追责、能看出「这 20 条重锚的理由都一模一样」。
+  不留理由 = 连「假装有人看过」都不留 = 追溯链上一条**无源的**决定。
+
+  - **修法**（三处，缺一不可）：
+    ① `core/lifecycle/freeze.ts`：`reason` 改为**类型层面必填**，
+    空/空白 → `fail()`，且拒绝时**什么都不发生**
+    （不改摘要、不重算边界、不写事件）——
+    判定必须在 core，CLI 与 Web 调同一份编排，判定不许分叉（C3）；
+    ② `src/cli/commands/core-slice.ts`：区分「没给 `--reason`」与
+    「给了空串」两种人话，`actor` 改 `'human'`；
+    ③ `src/adapters/web/api.ts`：不自己判，传空串让 core 判 ——
+    两端的拒绝理由**一字不差**。
+  - **测试**新增 3 条（`tests/adr-159-acceptance-digest-reanchor.test.ts`
+    20 → 23 条）：没给理由 → 拒绝且**什么都不发生**；
+    空白理由 → 拒绝；给了理由 → 通过且理由进事件流。
+- **「查不到产物」的原因现在只有**一份**判据**（ADR-126 Fix 2 收口）。
+  这套判据此前有**两份实现**：
+
+  | 位置 | 形状 |
+  |---|---|
+  | `core/project/artifact-evidence.ts` 的 `missReasonFor` | `(branchPresent, onAncestors)` |
+  | `adapters/web/api.ts` 的 `artifactMissReasonFor` | `({artifactOnBranch, artifactOnAncestor, branchPresent, ancKnown})` |
+
+  两份**判据漂移**：对 `{artifactOnBranch: null, branchPresent: false}`，
+  core 先判 `branchPresent === false` → `branch-missing`，
+  web 先判 `artifactOnBranch === null` → `unknown` ——
+  同一个仓库、同一个切片、同一时刻，**两个界面给出两个不同的结论**。
+
+  ADR-126 的纪律「拿不到证据说『未知』，不说『没有』」没错，
+  **错的是它有两份副本**，各解释一次。
+
+  - **修法**：判定收口到 core 的 `artifactMissReason()` 一处，
+    CLI 与 Web 都调它（C3）。Web 那份副本删掉。
+- **`misplaced`（归属错位）不再是**死分支**。
+  `misplaced` 在类型里、在前端渲染里都有，但**没有任何一条代码路径**
+  能产出它 —— 界面上那个分支永远走不到。
+
+  - **修法**：`ArtifactEvidenceProbe` 加可选探针
+    `findSliceCommitsOnOtherBranches` —— 产物在**别的版本分支/主干**上
+    （不含 `slice/*` 切片分支、不含本分支的祖先分支）。
+    找到 → `misplaced`。
+  - **刻意排除 `slice/*`**：切片分支上有产物 = **还没合并**（`not-merged-yet`），
+    那是**正常形态**。把它报成 `misplaced` 就是把常态说成病。
+    祖先分支上的产物同理（那是「随祖先并入」的正常形态）。
+  - **`null` 与 `undefined` 要分开**：`null` = 「查了但拿不到证据」→
+    退回报 `unknown`（不敢断言「还没合并」）；
+    `undefined` = 「压根没查这一项」→ 落回 `not-merged-yet`
+    （**能力缺失 ≠ 证据缺失**，把它报成 `unknown` 会让整个界面变成一片未知）。
+  - **测试**（`tests/artifact-miss-reason-unified.test.ts`，16 个用例）：
+    判定表全部钉住 + 真 git 仓库里的四种拓扑
+    （别的版本分支 → `misplaced`；切片分支 → `not-merged-yet`；
+    祖先分支 → 不是 `misplaced`；主干 → `misplaced`）。
+- **迁移脚本不再把摘要时刻回填成 `frozenAt`**。
+  `scripts/migrate-adr159-boundary.mjs` 把 `acceptanceDigestAt` 写成
+  `slice.spec.frozenAt` —— 也就是**冻结那一刻**。
+  但摘要是在**迁移那一刻**算出来的（`computeAcceptanceDigest` 读的是
+  **今天**的验收目录内容）。写 `frozenAt` 是在说谎：
+  字段语义是「这份摘要是什么时候被物化的」，
+  而 `frozenAt` 回答的是「冻结是什么时候」—— 那是**另一个问题**。
+
+  后果：审计翻到这一片，看到「摘要在冻结时刻锚定」，
+  而真相是「摘要在迁移时刻锚定，而迁移是**自动**跑的、没有人的确认」——
+  那正是 ADR-159 决策 4 要挡的事（迁移脚本绝不能变成
+  「一个可以重置冻结基线的开关」）。假时刻把它**伪装**成了
+  「冻结时就锚好了」。
+
+  - **修法**：取**迁移的真实时刻**（脚本启动时取一次，全脚本共用），
+    事件 `boundary.rehashed` 里也带上 `acceptanceDigestAt` ——
+    追溯链上查得到。
+  - **测试**新增 1 条（`tests/adr-159-migration-exemption.test.ts` 2 → 3 条）：
+    冻结时刻故意留成 2020 年，确保「写成 frozenAt」与
+    「写成迁移时刻」不可能混淆。
+- **归属判据不再把「没量」报成「0」**（ADR-160）。
+  `core/audit/attribution.ts` 的**精确档**把
+  `unattributedCount`（说不清归属的提交数）硬编码成 `0`，
+  而 git 历史**压根没被扫过**（`commitsOfSlice` 在那条路径上到不了）。
+
+  于是报告说的是「有 0 条提交说不清归属」—— 而真相是「**没量**」。
+  「没量」报成「0」= 用一个肯定的语气说了一件没做过的事；
+  人据此以为追溯链没有断节 —— 而它可能断得很厉害。
+  （与 ADR-081「拿不到证据说『未知』，不说『没有』」同源。）
+
+  - **修法**：`commitsOfSlice` 在**三档都跑**，精确档也报**实测值**；
+    新增 `unattributedCountKnown`（这个数字**是不是量出来的**）
+    与 `historyError`（读失败的原因）——
+    「确实是 0」与「没量」从此能区分开。
+  - **测试**新增 3 条（`tests/adr-160-write-set-attribution.test.ts` 16 → 19 条）：
+    实测值不是硬编码 0；本片声明过的提交不算「说不清归属」；
+    git 读失败时必须说「没量出来」且给出错误原因。
+- **陈旧构建锁的接管不再有**竞态窗口**。
+  `scripts/build-lock.mjs` 此前是「判定陈旧 → 直接 `rmSync` 锁目录」——
+  「判定」与「删除」之间有一个窗口。若这期间原来的持有者
+  **恰好拿到同一个 pid 复活**（pid 复用是真的），
+  它 mkdir 成功 → 它是活着的持有者 → 而接管者紧接着把它的锁删了。
+  结果：两个进程同时写 `dist/`。**那比死锁更糟。**
+
+  - **修法**：改用 **rename 抢锁** —— rename 是原子的
+    （要么成功要么失败），成功即等于拿到所有权；
+    再加一道**二次确认**（rename 前后读 owner 的 pid，变了就放回去）。
+  - **测试**（`tests/build-lock-reader-lease.test.ts`）：形状必须钉住
+    —— 竞态**测不出来**（要两个进程精确地在窗口里撞上），
+    只能用**实现形状**来守。
+- **`pnpm test:quick` 不再把整段测试锁在**写锁**里**。
+  写锁是排他的 —— 于是快测跑的那 10 分钟里，**任何** `npm run build`
+  都被挡住；而快测**只读** `dist/`，它并不需要排他权。
+
+  - **修法**：引入**读者租约**（`.build-lock-readers/`）——
+    读者登记自己（不排他）→ 多个读者可以同时跑；
+    写者在**动手删 `dist/` 之前**先等读者退场
+    （`build-dist.mjs` 的 `waitForReadersToLeave`）。
+    `test-quick.mjs` 拆成两段：写 `dist-test/`（tsc）用写锁（几十秒），
+    跑测试用读者租约（整个测试时长）。写锁持有时间从 10 分钟降到几十秒。
+  - **握手顺序不能反**：读者**先登记租约**再检查写者。
+    反过来的话，「读者检查完说没人写 → 写者建锁 → 写者检查说没人读」
+    那个窗口就是**读到一半的目录**。
+  - 读者赖着不走时**明确报错**（不硬闯）—— 硬闯同样是读到一半的目录。
+  - **测试**（`tests/build-lock-reader-lease.test.ts`，10 个用例）：
+    租约登记/释放、活着的读者挡住写者、死者不挡、
+    **跨主机**的读者保守当成「活着」（不抢活人的锁）。
+
+### Changed
+- **`zelto merge` 的主处理函数拆开了**（**P3**，行为不变）。
+  它此前是**单个 863 行的闭包**（ADR-158 实施后），
+  里面混着三件互不相干的事：参数解析、拒绝记账与呈现、合并编排。
+
+  - **抽出 `cli/commands/merge-args.ts`** —— 「什么算切片 id」这条判据
+    只有一处，且**能单独测**（此前它埋在 800 行深处，改别处都不会注意到它；
+    而它一旦漂移，后果是用户可见的：
+    `zelto merge slice-a --target version/v2` 会报
+    「Slice(s) not found: version/v2」，而用户明明指定了一个**合法**的目标分支）。
+  - **抽出 `cli/commands/merge-refusals.ts`** —— ADR-158 决策十那条纪律
+    （**记账与呈现必须分开**）此前靠「每个拒绝点都手写一遍
+    `await refuse(...)` + `if (asJson) {...} else {...}`」落实，
+    散在 17 个拒绝点里，靠人记住每个都写对了
+    （初版就有一个 `_fail()` 辅助函数**被定义但从未调用** ——
+    那是「人话模式也要能记账」的半成品残留）。
+    拆出来后记账只有 `refuse()` 一处、呈现只有 `present()` 一处 ——
+    纪律变成**结构上**的事，而不是靠人记得。
+  - **测试**新增 10 条（`tests/merge-args.test.ts`）。
+
 - **写集不再被大小写变体绕过**（ADR-155，**行为变更**）。
   ADR-154 决策 2 让 `matchPath` 用 `i` flag（保护域全平台大小写不敏感），
   但 `matchPath` **不只服务保护域** —— 它同时被写集匹配

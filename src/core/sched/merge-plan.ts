@@ -17,6 +17,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { resolveConflictJudgeMode } from '../sched/conflict-mode.js';
 import { DependencyGraph } from '../sched/depgraph.js';
 import type { MergePlan } from '../sched/merge.js';
 import { MergePlanner } from '../sched/merge.js';
@@ -64,7 +65,9 @@ export async function buildMergePlan(input: PlanInput): Promise<MergePlan> {
   }
 
   const sorted = graph.topologicalSort();
-  const planner = new MergePlanner();
+  // 判据模式按 git 事实解析（ADR-157 §6.1）：
+  // git < 2.38 时没有 `merge-tree` 实测兜底 → 合并计划退回路径级硬拦。
+  const planner = new MergePlanner(resolveConflictJudgeMode().mode);
   return planner.planFromDependencyGraph(sorted, input.slices);
 }
 

@@ -7,6 +7,7 @@
 // 本文件只为既有引用保留导出面，**不再有实现** —— 任何语义修改
 // 都必须改 `core/pathspec/`，这里跟着转发即可。
 
+export type { GradedWriteSetConflict } from '../pathspec/index.js';
 export {
   isAppendOnlyDocPath,
   pathInWriteSet,

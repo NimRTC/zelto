@@ -117,6 +117,23 @@ export interface ArtifactEvidenceProbe {
     memo?: ArtifactGitMemo,
   ): Promise<Map<string, { hash: string; subject: string }> | null>;
   /**
+   * **别的**分支上，带 trailer 的提交（用于判定 `misplaced` 归属错位）。
+   *
+   * 范围：**其它版本分支 + 主干**（不含本分支、不含本分支的祖先分支、
+   * 不含 `slice/*` 切片分支）。
+   *
+   * 不含 `slice/*` 是刻意的 —— 切片分支上有产物是**正常**的
+   * 「还没合并」（`not-merged-yet`），不是归属错位。
+   *
+   * 读不到返回 null（= 不知道）。
+   */
+  findSliceCommitsOnOtherBranches?(
+    dir: string,
+    branch: string,
+    sliceIds: string[],
+    memo?: ArtifactGitMemo,
+  ): Promise<Map<string, { hash: string; subject: string; fromBranch: string }> | null>;
+  /**
    * 这个分支的**祖先分支**上（不含它自己），带 trailer 的提交。
    * 「祖先分支」= 本地 `version/*` 中是本分支祖先、且不是本分支的那些。
    * 读不到返回 null。
@@ -375,6 +392,87 @@ export const defaultArtifactProbe: ArtifactEvidenceProbe = {
     return found;
   },
 
+  /**
+   * **别的**分支上的产物提交 —— 用来判定 `misplaced`（归属错位）。
+   *
+   * 范围：**其它版本分支 + 主干**。
+   *
+   * 刻意**不含**：
+   * - 本分支自己（那是 `onBranch` 的事）；
+   * - 本分支的祖先分支（那是 `ancestorOnBranch` 的事 —— 属正常形态）；
+   * - `slice/*` 切片分支（切片分支上有产物 = 还没合并，是**正常**的，
+   *   报成 `misplaced` 会把常态说成病）。
+   *
+   * 读不到返回 null（= 不知道，不猜）。
+   */
+  async findSliceCommitsOnOtherBranches(dir, branch, sliceIds, memo) {
+    if (sliceIds.length === 0) return new Map();
+    const run = memo
+      ? (args: string[], budgetMs: number) => memo.run(dir, args, budgetMs)
+      : (args: string[], budgetMs: number) => execAsync(args, dir, budgetMs);
+    const inside = await run(['rev-parse', '--is-inside-work-tree'], GIT_TIMEOUT_MS);
+    if (!inside.ok || inside.stdout.trim() !== 'true') return null;
+
+    // 本分支的祖先分支要排除掉 —— 它们属于「随祖先并入」，不是错位。
+    const ancRefs = await run(
+      ['for-each-ref', '--format=%(refname:short)', 'refs/heads/version/'],
+      GIT_TIMEOUT_MS,
+    );
+    const ancestorBranches = new Set<string>();
+    if (ancRefs.ok) {
+      for (const ref of ancRefs.stdout
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)) {
+        if (ref === branch) continue;
+        const a = await run(['merge-base', '--is-ancestor', ref, branch], GIT_TIMEOUT_MS);
+        if (a.ok) ancestorBranches.add(ref);
+      }
+    }
+
+    // 候选：其它版本分支 + 主干
+    const candidates: string[] = [];
+    if (ancRefs.ok) {
+      for (const ref of ancRefs.stdout
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)) {
+        if (ref === branch) continue;
+        if (ancestorBranches.has(ref)) continue;
+        candidates.push(ref);
+      }
+    }
+    const mainRef = await run(
+      ['rev-parse', '--verify', 'refs/heads/main^{commit}'],
+      GIT_TIMEOUT_MS,
+    );
+    if (mainRef.ok && mainRef.stdout.trim() && !candidates.includes('main')) {
+      // 主干若是本分支的祖先 → 它上面的产物属于「随祖先并入」，
+      // 不是错位 —— 排除掉。
+      const mainIsAncestor = await run(
+        ['merge-base', '--is-ancestor', 'main', branch],
+        GIT_TIMEOUT_MS,
+      );
+      if (!mainIsAncestor.ok) candidates.push('main');
+    }
+    if (candidates.length === 0) return new Map();
+
+    const log = await run(
+      ['log', ...candidates, '--format=%H%x00%s%x00%(trailers:key=Refs-Slice,valueonly)'],
+      GIT_TIMEOUT_MS * 3,
+    );
+    if (!log.ok) return null;
+
+    const found = new Map<string, { hash: string; subject: string; fromBranch: string }>();
+    // `git log A B` 交错输出 —— 同一个提交可能命中多个分支，
+    // 取**第一个**（最新）的即可，来源分支名用候选里最短的那个（稳定）。
+    const fromBranch = [...candidates].sort((a, b) => a.length - b.length)[0];
+    for (const [id, hit] of parseTrailerLog(log.stdout, new Set(sliceIds))) {
+      found.set(id, { ...hit, fromBranch });
+    }
+    return found;
+  },
+
   async findSliceCommitsOnAncestors(dir, branch, sliceIds, memo) {
     if (sliceIds.length === 0) return new Map();
     const run = memo
@@ -456,47 +554,146 @@ export async function annotateArtifactEvidence<T extends { id: string }>(
   // 探针没实现 `branchExists` 时按「不知道」处理 —— 判定退回旧行为。
   const branchPresent = probe.branchExists ? await probe.branchExists(dir, branch) : null;
 
+  // ── `misplaced` 判定：产物在**别的分支**上吗 ─────────────────────────
+  //
+  // 只有「查不到」的那些片才需要问（问一次，覆盖整批）。
+  // 探针没实现这一项 → `undefined`（**没查**，不是「查了没查到」）。
+  let onOtherBranch: Set<string> | null | undefined;
+  if (missing.length > 0 && probe.findSliceCommitsOnOtherBranches) {
+    const others = await probe.findSliceCommitsOnOtherBranches(dir, branch, missing);
+    onOtherBranch = others === null ? null : new Set(others.keys());
+  }
+
   return rows.map((row) => {
     const hit = found.get(row.id);
     const anc = hit ? undefined : onAncestors?.get(row.id);
     const onBranch = hit !== undefined;
     const onAncestor = onAncestors === null ? null : anc !== undefined;
+    const commitHash = hit?.hash ?? null;
+    const commitSubject = hit?.subject ?? null;
+    const ancestorHash = anc?.hash ?? null;
+    // 有产物（或在祖先上）→ 不是「查不到」这回事
+    if (onBranch || onAncestor) {
+      return {
+        ...row,
+        onBranch,
+        commit: commitHash,
+        subject: commitSubject,
+        ancestorOnBranch: onAncestor,
+        ancestorCommit: ancestorHash,
+        missReason: null,
+      };
+    }
     return {
       ...row,
       onBranch,
-      commit: hit?.hash ?? null,
-      subject: hit?.subject ?? null,
+      commit: commitHash,
+      subject: commitSubject,
       ancestorOnBranch: onAncestor,
-      ancestorCommit: anc?.hash ?? null,
-      missReason: onBranch ? null : onAncestor ? null : missReasonFor(branchPresent, onAncestors),
+      ancestorCommit: ancestorHash,
+      missReason: artifactMissReason({
+        artifactOnBranch: false,
+        artifactOnAncestor: false,
+        branchPresent,
+        ancKnown: onAncestors !== null,
+        onOtherBranch:
+          onOtherBranch === undefined
+            ? undefined
+            : onOtherBranch === null
+              ? null
+              : onOtherBranch.has(row.id),
+      }),
     };
   });
 }
 
 /**
- * 「查不到」的原因 —— 从两个已知事实推出来。
+ * 「查不到」的原因 —— **全仓唯一真源**（Fix 2 收口，2026-12-08）。
  *
- * @param branchPresent 所属版本分支存不存在（null = 不知道）
- * @param onAncestors 祖先分支上的证据拿没拿到（null = 不知道）
+ * ── 为什么收口 ────────────────────────────────────────────────────────
+ *
+ * 这套判据此前有**两份实现**：
+ *
+ * | 位置 | 形状 |
+ * |---|---|
+ * | `core/project/artifact-evidence.ts` 的 `missReasonFor` | `(branchPresent, onAncestors)` |
+ * | `adapters/web/api.ts` 的 `artifactMissReasonFor` | `({artifactOnBranch, artifactOnAncestor, branchPresent, ancKnown})` |
+ *
+ * 两份**判据漂移**：对 `{artifactOnBranch: null, branchPresent: false}`，
+ * core 判 `branch-missing`（先判分支），web 判 `unknown`（先判 null）。
+ * 同一个仓库、同一个切片、同一时刻，**两个界面给出两个不同的结论**。
+ *
+ * 这正是 ADR-126 §「拿不到证据说「未知」，不说「没有」」的纪律被
+ * 两份实现各自解释的结果 —— 纪律是对的，**副本**是错的。
+ *
+ * **修法**：判定只留**一份**（本函数），CLI 与 Web 都调它（C3）。
+ *
+ * ── 判定顺序 ──────────────────────────────────────────────────────────
+ *
+ * 顺序本身就是语义：**先判「更基本的」**。
+ *
+ * 1. 产物在所属分支上 / 在祖先分支上 → **不是「查不到」**（`null`）
+ * 2. 所属版本分支**根本不存在** → `branch-missing`（产物没有落点，要先建分支）
+ * 3. 祖先分支的证据**拿不到** → `unknown`（连祖先都查不了）
+ * 4. 分支存不存在**都不知道** → `unknown`（不敢断言「还没合并」——
+ *    拿不知道的事实说话，违反 ADR-081 的口径）
+ * 5. 产物在**别的分支**上 → `misplaced`（归属错位，要查）
+ * 6. 其余 → `not-merged-yet`（还没合并，正常推进，不用管）
  */
-function missReasonFor(
-  branchPresent: boolean | null,
-  onAncestors: Map<string, { hash: string; subject: string }> | null,
-): ArtifactMissReason {
-  // 分支根本不存在 → 产物没有落点（要人管：先建分支）
-  if (branchPresent === false) return 'branch-missing';
-  // 祖先分支上的证据也拿不到 → 连祖先都查不了，不知道
-  if (onAncestors === null) return 'unknown';
-  // **分支存不存在都不知道** → 不敢断言「还没合并」。
+export interface ArtifactMissReasonInput {
+  /** 产物在所属分支上吗（null = 不知道） */
+  artifactOnBranch: boolean | null;
+  /** 产物在祖先分支上吗（null = 不知道） */
+  artifactOnAncestor: boolean | null;
+  /** 所属版本分支存不存在（null = 不知道） */
+  branchPresent: boolean | null;
+  /** 祖先分支上的证据拿没拿到（false = 拿不到） */
+  ancKnown: boolean;
+  /**
+   * 产物在**别的分支**上吗。
+   *
+   * - `true` → `misplaced`（归属错位）。
+   * - `false` → 产物确实不在任何别的分支上 → `not-merged-yet`。
+   * - `null` → **查了但查不到** → 退回报 `unknown`（不猜）。
+   * - `undefined` → **没查**（调用方不具备这个探针）→ 跳过这条判定，
+   *   落回 `not-merged-yet`。
+   *
+   * `null` 与 `undefined` 的区别很重要：前者是「查了、拿不到证据」
+   * （此时断言「还没合并」是拿不知道的事实说话），后者是「压根没查这项」
+   * （此时不该凭空把结论降级成 `unknown` —— 那是**能力缺失**，
+   * 不是**证据缺失**，把它报成 `unknown` 会让整个界面变成一片未知）。
+   */
+  onOtherBranch?: boolean | null;
+}
+
+export function artifactMissReason(input: ArtifactMissReasonInput): ArtifactMissReason | null {
+  // 有产物（或在祖先上）→ 没有「查不到」这回事
+  if (input.artifactOnBranch === true) return null;
+  if (input.artifactOnAncestor === true) return null;
+  // 所属版本分支根本不存在 → 产物没有落点（要先建分支）
   //
-  // 「还没合并」是一个**肯定**的结论（产物确实不在分支上）。
-  // 分支在不在都没确认就说这句话，是在拿不知道的事实说话 ——
-  // 与 ADR-081「拿不到证据说「未知」，不说「没有」」是同一个原则。
+  // **这一条要排在「拿不到证据」之前** —— 分支不存在是**更基本**的
+  // 事实：连落点都没有，「产物在不在」这个问题就没有意义。
   //
-  // 探针没实现 `branchExists` 时就会落到这里 —— 判定退回「不知道」，
-  // 而不是编一个「还没合并」出来。
-  if (branchPresent === null) return 'unknown';
-  // 分支在、祖先上也没有 → 产物确实还不在所属分支上（正常推进）
+  // （旧的两份实现在这里分叉过 —— core 排前面、web 排后面，
+  //   于是 `{artifactOnBranch: null, branchPresent: false}`
+  //   在两个界面上给出两个不同的码。）
+  if (input.branchPresent === false) return 'branch-missing';
+  // 拿不到证据 → 说「未知」，不说「没有」（ADR-081 的口径）
+  if (input.artifactOnBranch === null) return 'unknown';
+  // 祖先分支的证据拿不到 → 连祖先都查不了，不知道
+  if (!input.ancKnown) return 'unknown';
+  // 分支存不存在都不知道 → 不敢断言「还没合并」（拿不知道的事实说话）
+  if (input.branchPresent === null) return 'unknown';
+  // 产物在别的分支上 → 归属错位（要查产物实际落在哪）
+  if (input.onOtherBranch === true) return 'misplaced';
+  // 别的分支**查了但查不到证据** → 不知道（不敢断言「还在别的分支上」，
+  // 也不敢断言「没合」—— 两头都不能肯定，就只能说不知道）
+  //
+  // `undefined`（压根没查这一项）**不**落到这里 —— 那是能力缺失，
+  // 不是证据缺失，断言「unknown」会把结论凭空降级。
+  if (input.onOtherBranch === null) return 'unknown';
+  // 分支在、祖先上也没有、别的分支上也没有 → 产物确实还不在所属分支上（正常推进）
   return 'not-merged-yet';
 }
 
@@ -506,6 +703,7 @@ export function annotateArtifactEvidenceSync<T extends { id: string }>(
   found: Map<string, { hash: string; subject: string }> | null,
   onAncestors: Map<string, { hash: string; subject: string }> | null = new Map(),
   branchPresent: boolean | null = null,
+  onOtherBranch: Set<string> | null | undefined = undefined,
 ): Array<T & SliceArtifactEvidence> {
   return rows.map((row) => {
     if (found === null) {
@@ -523,14 +721,39 @@ export function annotateArtifactEvidenceSync<T extends { id: string }>(
     const anc = hit ? undefined : onAncestors?.get(row.id);
     const onBranch = hit !== undefined;
     const onAncestor = onAncestors === null ? null : anc !== undefined;
+    const commitHash = hit?.hash ?? null;
+    const commitSubject = hit?.subject ?? null;
+    const ancestorHash = anc?.hash ?? null;
+    if (onBranch || onAncestor) {
+      return {
+        ...row,
+        onBranch,
+        commit: commitHash,
+        subject: commitSubject,
+        ancestorOnBranch: onAncestor,
+        ancestorCommit: ancestorHash,
+        missReason: null,
+      };
+    }
     return {
       ...row,
       onBranch,
-      commit: hit?.hash ?? null,
-      subject: hit?.subject ?? null,
+      commit: commitHash,
+      subject: commitSubject,
       ancestorOnBranch: onAncestor,
-      ancestorCommit: anc?.hash ?? null,
-      missReason: onBranch ? null : onAncestor ? null : missReasonFor(branchPresent, onAncestors),
+      ancestorCommit: ancestorHash,
+      missReason: artifactMissReason({
+        artifactOnBranch: false,
+        artifactOnAncestor: false,
+        branchPresent,
+        ancKnown: onAncestors !== null,
+        onOtherBranch:
+          onOtherBranch === undefined
+            ? undefined
+            : onOtherBranch === null
+              ? null
+              : onOtherBranch.has(row.id),
+      }),
     };
   });
 }

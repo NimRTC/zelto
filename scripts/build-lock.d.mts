@@ -100,3 +100,47 @@ export declare function formatDuration(ms: number): string;
 
 /** 查锁的当前状态 —— 只读，不改任何东西 */
 export declare function inspectBuildLock(root: string): BuildLockStatus;
+
+// ── 读者租约（2026-12-08）───────────────────────────────────────────────
+//
+// 写锁是**排他**的；但只读 `dist/` 的进程（`test-quick.mjs` 跑测试）
+// 不需要排他权 —— 它只是不能被写者「从底下抽走」。
+//
+// 读者租约把这两件事分开：读者登记自己（不排他），
+// 写者在**动手删 `dist/` 之前**先等读者退场。
+
+/** 读者租约目录名（放在仓库根下） */
+export declare const READERS_DIR: string;
+
+/**
+ * 登记一个读者租约 —— 「我正在读 `dist/`，别删它」。
+ *
+ * 租约写在**独立的目录**（`.build-lock-readers/`）而不是锁目录里 ——
+ * 因为锁目录在接管时会被整个删掉，租约不能跟着一起没。
+ *
+ * @param root 仓库根目录
+ * @param label 读者标签（给人看的，如 `pnpm test:quick`）
+ * @returns 释放函数（删掉租约文件）
+ */
+export declare function registerReaderLease(root: string, label?: string): () => void;
+
+/**
+ * 等读者退场 —— 写者在**动手删 `dist/` 之前**必须做这一步。
+ *
+ * 读者赖着不走时**明确报错**（不硬闯 —— 硬闯就是读到一半的目录）。
+ *
+ * @param root 仓库根目录
+ * @param timeoutMs 等不到就放弃的上限
+ */
+export declare function waitForReadersToLeave(root: string, timeoutMs?: number): void;
+
+/**
+ * 等写者退场 —— 读者侧的对偶。
+ *
+ * 读者**必须先登记租约**再调用本函数（顺序不能反 ——
+ * 反过来会出现「读者说没人写 → 写者建锁 → 写者说没人读」的窗口）。
+ *
+ * @param root 仓库根目录
+ * @param timeoutMs 等不到就放弃的上限
+ */
+export declare function waitForWriterToLeave(root: string, timeoutMs?: number): void;

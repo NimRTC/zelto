@@ -10,9 +10,14 @@
 // 见 docs/adr-012-parallel-coordination.md §3.2 / §3.3
 
 import { judgeTrace, severityOf } from '../trace/index.js';
-import { contractPathsOverlap, detectArtifactConflicts } from './artifact.js';
+import { detectArtifactConflicts } from './artifact.js';
+import {
+  blocksParallel,
+  type ConflictJudgeMode,
+  gradeWriteSetsConflict,
+  resolveConflictJudgeMode,
+} from './conflict-mode.js';
 import { DependencyGraph } from './depgraph.js';
-import { writeSetsConflictGraded } from './paths.js';
 
 /** 问题严重程度 */
 export type BatchSeverity = 'error' | 'warning';
@@ -465,10 +470,16 @@ export function splitPhaseByAffinity(
  *
  * 注意：跨阶段的写集重叠不处理——阶段之间本来就允许改同一批文件，
  * 那正是依赖关系的含义。
+ *
+ * @param members 批次成员（id + 写集）
+ * @param deps 依赖图
+ * @param judgeMode 冲突判据模式 —— 缺省按 git 事实解析（ADR-157 §6.1）。
+ *   显式传入是为了**可测**：降级路径必须在「本机 git 是新版」的机器上也能测到。
  */
 export function planExecutionPhases(
   members: WriteSetMember[],
   deps: Map<string, string[]>,
+  judgeMode: ConflictJudgeMode = resolveConflictJudgeMode().mode,
 ): ExecutionPhasePlan {
   const ids = members.map((m) => m.id);
   const depPlan = planBatchPhases(ids, deps);
@@ -496,18 +507,15 @@ export function planExecutionPhases(
       for (let g = 0; g < groups.length; g++) {
         const conflicting = groups[g].filter((otherId) => {
           const other = byId.get(otherId);
-          // ADR-107 + ADR-157 §3.2：
-          // 只有**契约层**的写集重叠才降级为串行 ——
+          // ADR-107 + ADR-157 §3.2 + §6.1：
           //   · ADR-107：只追加文档不算硬冲突；
-          //   · ADR-157：普通代码路径也不算（合并期 `merge-tree` 实测兜底）。
+          //   · ADR-157：普通代码路径也不算（合并期 `merge-tree` 实测兜底）；
+          //   · §6.1：但**git < 2.38 时不收窄** —— 退回路径级硬拦（fail closed）。
           //
           // 收窄的理由（ADR-157 §1.2）：公共文件（types.ts / index.ts）
           // 在中大型项目里几乎必然存在，一律硬拦会让**整个阶段的并行度塌成 1**，
           // 越是值得并行的项目越是被它卡住。
-          return other
-            ? writeSetsConflictGraded(writes, other.writes, contractPathsOverlap).blocking.length >
-                0
-            : false;
+          return other ? blocksParallel(judgeMode, writes, other.writes) : false;
         });
 
         if (conflicting.length === 0) {
@@ -546,8 +554,16 @@ export function planExecutionPhases(
  * - 工件冲突 → 按工件类别分级（error / warning / info）
  *
  * 跨阶段不做检查——阶段之间本来就允许改同一批文件（那正是依赖的含义）。
+ *
+ * @param members 批次成员
+ * @param phases 阶段划分
+ * @param judgeMode 冲突判据模式 —— 缺省按 git 事实解析（ADR-157 §6.1）
  */
-export function evaluateBatchConflicts(members: BatchMember[], phases: string[][]): BatchIssue[] {
+export function evaluateBatchConflicts(
+  members: BatchMember[],
+  phases: string[][],
+  judgeMode: ConflictJudgeMode = resolveConflictJudgeMode().mode,
+): BatchIssue[] {
   const issues: BatchIssue[] = [];
   const byId = new Map(members.map((m) => [m.id, m]));
 
@@ -556,27 +572,32 @@ export function evaluateBatchConflicts(members: BatchMember[], phases: string[][
 
     // 写集重叠
     //
-    // ADR-107 + ADR-157 §3.2：
+    // ADR-107 + ADR-157 §3.2 + §6.1：
     //   · ADR-107：软重叠（只追加文档）= warning，只提示不拦；
     //   · ADR-157：**契约层**重叠 = error（必须拆开）；
-    //     普通代码路径重叠 → **放行**（合并期 `merge-tree` 实测兜底）。
+    //     普通代码路径重叠 → **放行**（合并期 `merge-tree` 实测兜底）；
+    //   · §6.1：git < 2.38 时**不收窄** —— 任何代码路径重叠 = error
+    //     （fail closed：判不了 ≠ 判为安全）。
     //
     // 为什么不再把普通代码重叠判成 error：
     // 那样两片碰同一个公共文件（types.ts / index.ts）就进不了同一阶段，
     // 整个阶段的并行度塌成 1（ADR-157 §1.2）。
+    const degraded = judgeMode === 'path-level';
     for (let i = 0; i < phaseSlices.length; i++) {
       for (let j = i + 1; j < phaseSlices.length; j++) {
         const a = byId.get(phaseSlices[i]);
         const b = byId.get(phaseSlices[j]);
         if (!a || !b) continue;
-        const graded = writeSetsConflictGraded(a.writes, b.writes, contractPathsOverlap);
+        const graded = gradeWriteSetsConflict(judgeMode, a.writes, b.writes);
         if (graded.blocking.length > 0) {
           issues.push({
             sliceId: null,
             severity: 'error',
             code: 'write_set_overlap',
             message:
-              `Phase ${p}: "${a.id}" 与 "${b.id}" 写集重叠（契约层），不能并行开工` +
+              `Phase ${p}: "${a.id}" 与 "${b.id}" 写集重叠` +
+              (degraded ? '（路径级，降级模式）' : '（契约层）') +
+              `，不能并行开工` +
               `（A: ${a.writes.join(', ')} / B: ${b.writes.join(', ')}）`,
           });
         } else if (graded.soft.length > 0) {

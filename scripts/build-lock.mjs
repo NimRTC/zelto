@@ -81,7 +81,16 @@
 //
 // C1：状态只在文件里（owner.json 就在锁目录里）—— 没有内存状态、没有 daemon。
 
-import { mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -100,6 +109,43 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /** 锁目录 mtime 多久不变就当陈旧（兜底判据，兜住「owner.json 缺失/损坏」） */
 const staleMs = 10 * 60 * 1000;
+
+/**
+ * 读者租约目录 —— 只读 `dist/` 的进程在这里登记自己。
+ *
+ * ── 为什么需要它（2026-12-08）─────────────────────────────────────────
+ *
+ * 写锁是**排他**的：拿到它就意味着「我在改 `dist/`」。
+ * 但**只读** `dist/` 的进程（`test-quick.mjs` 跑测试）不需要排他权 ——
+ * 它只是不能被写锁「从底下抽走」。
+ *
+ * 此前 `test-quick.mjs` 把**整段测试**放在写锁内（约 10 分钟）——
+ * 代价是：这 10 分钟里**任何** `npm run build` 都被挡住。
+ *
+ * 两难：
+ *   - 不拿锁 → 并发构建会 `rm -rf dist/` → 验收测试读到「不存在」；
+ *     这正是 ADR-080 要挡的那件事。
+ *   - 拿写锁 → 构建被挡 10 分钟。
+ *
+ * **读者租约**把这两件事分开：
+ *   - 读者登记自己（不排他）→ 多个读者可以同时跑；
+ *   - 写者在**动手删 `dist/` 之前**先等读者退场。
+ *
+ * 于是「跑测试」不再占着写锁；构建要等读者读完 ——
+ * 而等待是**必要且短暂**的（读者读完就退出）。
+ */
+const READERS_DIR = '.build-lock-readers';
+
+/**
+ * 写者等读者退场的**上限**。
+ *
+ * 超过就**明确报错**（fail closed），**不**硬闯 ——
+ * 硬闯就是在读者正读 `dist/` 时把它删掉重建，
+ * 那正是 ADR-080 要挡的「读到一半的目录」。
+ *
+ * 报错的理由要写清「谁在读」—— 人能立刻决定是等还是 kill。
+ */
+const READER_GRACE_MS = 60 * 1000;
 
 /** 等待（同步）—— 用 Atomics.wait，不占事件循环 */
 function sleepSync(ms) {
@@ -197,7 +243,7 @@ function isProcessAlive(pid) {
  * 让「持有者活着但卡住了」与「持有者死了」在**诊断信息**里可区分
  * （见 `describeOwner` 与 `inspectBuildLock`），而不是接管判据。
  */
-function isStaleLock(lockDir) {
+function isStaleLock(lockDir, root) {
   let mtimeMs;
   try {
     mtimeMs = statSync(lockDir).mtimeMs;
@@ -208,6 +254,10 @@ function isStaleLock(lockDir) {
   const owner = readOwner(lockDir);
   if (!owner) {
     // 没有 owner.json —— 兜底判据（老版本留下的锁、或文件被损坏）
+    //
+    // **但要先看读锁**：写锁的 owner 没了、却还有活着的读者时，
+    // 接管写锁会让人在读者正读 `dist/` 的时候把它删掉重建。
+    if (hasLiveReader(root)) return false;
     return Date.now() - mtimeMs > staleMs;
   }
 
@@ -234,8 +284,228 @@ function isStaleLock(lockDir) {
   // （长任务与死锁的区别就在这一条）。
   if (isProcessAlive(owner.pid)) return false;
 
+  // 持有者死了 → 但**还有活着的读者**时不能接管
+  //（读者正在读 `dist/`，接管会去删 `dist/`）。
+  if (hasLiveReader(root)) return false;
+
   // 持有者死了 → 陈旧，立即接管。
   return true;
+}
+
+/**
+ * 这个仓库里有没有**活着的读者**。
+ *
+ * 读锁是「只读 `dist/`」的租约 —— `test-quick.mjs` 用它，
+ * 这样它就不必等写锁（写锁会占住整个 `npm run build` 的时间）。
+ *
+ * 判据与写锁**同形**：读租约文件 → 探活 → 活着就不算失效。
+ *
+ * 租约写在**独立的目录**（`.build-lock-readers/`）而不是锁目录里 ——
+ * 因为锁目录在接管时会被整个删掉，读者租约不能跟着一起没。
+ */
+function hasLiveReader(root) {
+  const readersDir = join(root, READERS_DIR);
+  let entries;
+  try {
+    entries = readdirSync(readersDir, { withFileTypes: true });
+  } catch {
+    return false; // 没有读者目录 → 没人读
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (!entry.name.endsWith('.json')) continue;
+    let parsed;
+    try {
+      const raw = readFileSync(join(readersDir, entry.name), 'utf-8').replace(/^﻿/, '');
+      parsed = JSON.parse(raw);
+    } catch {
+      continue; // 读坏了 → 当它不存在
+    }
+    if (typeof parsed.pid !== 'number' || !Number.isFinite(parsed.pid)) continue;
+    // 跨主机 → 保守当成「活着」（不抢别人的锁）
+    if (parsed.hostname && parsed.hostname !== hostname()) return true;
+    if (isProcessAlive(parsed.pid)) return true;
+  }
+  return false;
+}
+
+/**
+ * 列出活着的读者（给人看的）。
+ *
+ * @returns 读者描述数组
+ */
+function describeLiveReaders(root) {
+  const readersDir = join(root, READERS_DIR);
+  let entries;
+  try {
+    entries = readdirSync(readersDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    try {
+      const raw = readFileSync(join(readersDir, entry.name), 'utf-8').replace(/^﻿/, '');
+      const parsed = JSON.parse(raw);
+      if (typeof parsed.pid !== 'number' || !Number.isFinite(parsed.pid)) continue;
+      const alive =
+        parsed.hostname && parsed.hostname !== hostname() ? true : isProcessAlive(parsed.pid);
+      if (!alive) continue;
+      out.push(
+        `pid ${parsed.pid}${parsed.hostname ? `（${parsed.hostname}）` : ''}` +
+          (parsed.label ? ` ${parsed.label}` : ''),
+      );
+    } catch {
+      // 读坏了 → 当它不存在
+    }
+  }
+  return out;
+}
+
+/**
+ * 登记一个读者租约 —— 「我正在读 `dist/`，别删它」。
+ *
+ * **为什么租约写在独立目录**：锁目录在接管时会被整个删掉。
+ * 租约要是住在里面，读者会在写者接管的那一刻**一起消失** ——
+ * 而读者还活着，还在读 `dist/`。
+ *
+ * @returns 释放函数（删掉租约文件）
+ */
+export function registerReaderLease(root, label = 'reader') {
+  const readersDir = join(root, READERS_DIR);
+  mkdirSync(readersDir, { recursive: true });
+  const leasePath = join(readersDir, `reader-${process.pid}.json`);
+  const write = () => {
+    try {
+      writeFileSync(
+        leasePath,
+        JSON.stringify(
+          {
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+            hostname: hostname(),
+            label,
+          },
+          null,
+          2,
+        ),
+        'utf-8',
+      );
+    } catch {
+      /* 写不进去就走 mtime 兜底 */
+    }
+  };
+  write();
+  // 心跳：让租约的 mtime 保持新鲜（读者活着但租约文件旧了也不该被当成失效）。
+  const timer = setInterval(write, HEARTBEAT_INTERVAL_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  return () => {
+    clearInterval(timer);
+    try {
+      rmSync(leasePath, { force: true });
+    } catch {
+      /* 删不掉就留着 —— 下次探活会发现主人已死 */
+    }
+  };
+}
+
+/**
+ * 等读者退场 —— 写者在**动手删 `dist/` 之前**必须做这一步。
+ *
+ * 为什么等：写锁一拿到就直接 `rm -rf dist/` —— 若此时有读者在跑
+ * 验收测试，它会读到「不存在」：
+ *
+ *     Error: Cannot find module 'D:\MyOpen\Zelto\dist\cli\index.js'
+ *
+ * 那正是 ADR-080 要挡的那件事。区别只是这次的读者是
+ * `test-quick.mjs` 拿**租约**进来的 —— 租约就是「我还在读」的凭据。
+ *
+ * ── 与读者侧的握手（为什么不会死锁）───────────────────────────────────
+ *
+ * 读者侧（`waitForWriterToLeave`）的顺序是：
+ *   1. **先**登记租约；
+ *   2. **再**看有没有活着的写者；
+ *   3. 有写者 → **撤销租约**、等它走、再来一轮。
+ *
+ * 写者侧的顺序是：
+ *   1. **先**拿到写锁；
+ *   2. **再**看有没有活着的读者；
+ *   3. 有读者 → 等它们退场。
+ *
+ * 两个「先」交叉出四种情况，每一种都有出路：
+ *
+ * | 读者登记 | 写者建锁 | 结果 |
+ * |---|---|---|
+ * | 先 | 后 | 写者看到租约 → 等读者退场 ✓ |
+ * | 后 | 先 | 读者看到写者 → 撤销租约、等待、重来 ✓ |
+ * | 同时 | 同时 | 两边各看到对方 → 写者等读者、读者撤销租约后等写者 → 收敛 ✓ |
+ * | 都没 | 都没 | 各走各的 ✓ |
+ *
+ * **关键**：读者登记租约**在**检查写者**之前**。
+ * 若反过来的话，「读者检查完说没人写 → 写者建锁 → 写者检查说没人读
+ * → 两边都以为自己是独占的」—— 那个窗口就是读到一半的目录。
+ *
+ * @param root 仓库根目录
+ * @param timeoutMs 等不到就放弃的上限
+ * @throws 读者赖着不走时**明确报错**（不硬闯 —— 硬闯就是读到一半的目录）
+ */
+export function waitForReadersToLeave(root, timeoutMs = READER_GRACE_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (hasLiveReader(root)) {
+    if (Date.now() > deadline) {
+      const readers = describeLiveReaders(root);
+      throw new Error(
+        `有读者正在读 \`dist/\`，写者不能动手（超过 ${Math.round(timeoutMs / 1000)}s 仍没退场）：` +
+          `${readers.join('、') || '(读者名单读不出来)'}。` +
+          `要么等它们跑完，要么确认它们卡死后手动删 ` +
+          `${join(root, READERS_DIR)} 里的租约文件。`,
+      );
+    }
+    sleepSync(200);
+  }
+}
+
+/**
+ * 等写者退场 —— 读者侧的对偶。
+ *
+ * 读者**先登记租约**再调用本函数（顺序不能反 —— 见
+ * `waitForReadersToLeave` 的握手说明）。
+ *
+ * @param root 仓库根目录
+ * @param timeoutMs 等不到就放弃的上限
+ */
+export function waitForWriterToLeave(root, timeoutMs = READER_GRACE_MS) {
+  const lockDir = join(root, LOCK_NAME);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const owner = readOwner(lockDir);
+    // 没有锁 / 没有 owner → 没人写
+    if (!owner) return;
+    // 持有者活着 → 它在写，等它走
+    if (owner.hostname && owner.hostname !== hostname()) {
+      sleepSync(200);
+      if (Date.now() > deadline) {
+        throw new Error(
+          `有**别的机器**上的写者正在改 \`dist/\`（${owner.hostname}，pid ${owner.pid}）—— ` +
+            `等不到它退场，读者不能开跑（读到一半的目录比报错更坏）。`,
+        );
+      }
+      continue;
+    }
+    if (isProcessAlive(owner.pid)) {
+      sleepSync(200);
+      if (Date.now() > deadline) {
+        throw new Error(
+          `有写者正在改 \`dist/\`（pid ${owner.pid}）—— 等不到它退场，` +
+            `读者不能开跑（读到一半的目录比报错更坏）。`,
+        );
+      }
+      continue;
+    }
+    // 持有者死了 → 锁是陈旧的，写者会自愈。读者可以开跑。
+    return;
+  }
 }
 
 /** 把持有者信息渲染成人能看的样子 */
@@ -317,8 +587,64 @@ export function acquireBuildLock(root, timeoutMs = 15 * 60 * 1000, label = 'buil
     }
 
     // 陈旧锁自愈（ZD-041：持有者探活；心跳只是诊断信息）
-    if (isStaleLock(lockDir)) {
-      rmSync(lockDir, { recursive: true, force: true });
+    //
+    // ── 为什么要「改名 + 重新判定」而不是「直接删」 ──────────────────
+    //
+    // 原实现是：
+    //
+    //     if (isStaleLock(lockDir)) { rmSync(lockDir, ...); continue; }
+    //
+    // 这有一个**竞态窗口**：判定「陈旧」与「删除」之间，
+    // 原来的持有者可能**正好醒来**（或者一个**新的**持有者刚好 mkdir 成功）。
+    //
+    // 那个窗口里发生的事：
+    //
+    //   A 判定「陈旧」（owner 已死）
+    //   B 死掉的 owner 复活？不现实 —— 但**pid 复用**是真的：
+    //      新进程拿到同一个 pid → 它 mkdir 成功 → 它是**活着的持有者**
+    //   A rmSync(lockDir)  ← **把活人的锁删了**
+    //   B 以为自己拿到了锁，开始写 dist/
+    //   A 下一轮 mkdir 成功 → **两个进程同时写 dist/**
+    //
+    // 那比死锁更糟（ADR-080 全文在讲这件事）。
+    //
+    // 修法（**rename 抢锁**，POSIX 与 Windows 都支持的原子操作）：
+    //
+    //   1. 把锁目录 **rename** 成一个唯一的「待清理」名字
+    //      —— rename 是原子的：要么成功，要么失败；
+    //   2. rename 成功 = **这把锁归我了**（别人再也拿不到它）；
+    //   3. 删掉那个「待清理」目录；
+    //   4. 下一轮循环 mkdir 拿到**全新的**锁。
+    //
+    // 步骤 1 与 2 之间**没有窗口** —— rename 本身就是「拿到所有权」。
+    // 唯一的残留风险是「rename 到了一个**活着**的持有者的锁上」——
+    // 那是判定错误，不是竞态。而判定错误由下面的**二次确认**挡住。
+    if (isStaleLock(lockDir, root)) {
+      // ── 二次确认：判定与接管之间，持有者可能已经变了 ───────────────
+      //
+      // 读一次 owner 的 pid，rename **之后**再读一次 ——
+      // 若 pid 变了，说明这期间有人换过锁 → **放弃接管**，
+      // 重新走一轮（下一轮会重新判定）。
+      const pidBefore = readOwner(lockDir)?.pid ?? null;
+      const tombstone = join(root, `${LOCK_NAME}.stale-${process.pid}-${Date.now()}`);
+      try {
+        renameSync(lockDir, tombstone);
+      } catch {
+        // rename 失败（锁刚被别人释放 / 被人抢走）→ 不接管，重新判定。
+        continue;
+      }
+      const pidAfter = readOwner(tombstone)?.pid ?? null;
+      if (pidBefore !== null && pidAfter !== null && pidBefore !== pidAfter) {
+        // 换过锁 → 把它放回去（不硬闯）。
+        try {
+          renameSync(tombstone, lockDir);
+        } catch {
+          /* 放不回去就让它留在那儿 —— 下一个持有者会发现它 */
+        }
+        continue;
+      }
+      // 接管成功：清掉「待清理」目录。
+      rmSync(tombstone, { recursive: true, force: true });
       continue;
     }
 
@@ -493,7 +819,7 @@ export function inspectBuildLock(root) {
     mtimeMs,
     owner,
     ownerAlive,
-    stale: isStaleLock(lockDir),
+    stale: isStaleLock(lockDir, root),
     /**
      * 心跳是否新鲜（距上次触碰 < 心跳间隔的 3 倍）。
      *

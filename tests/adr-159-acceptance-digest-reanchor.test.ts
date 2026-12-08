@@ -295,8 +295,9 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
 
     const events = new EventStream(join(DIR, '.zelto', 'events'));
     const outcome = await reanchorSlice(
-      { store, events, actor: 'cli', via: 'cli', repoRoot: DIR },
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
       'reanchor-1',
+      { reason: '验收套件已由人核对无误' },
     );
     assert.equal(outcome.ok, true, outcome.reason);
 
@@ -339,8 +340,9 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
 
     // 重锚。
     const outcome = await reanchorSlice(
-      { store, events, actor: 'cli', via: 'cli', repoRoot: DIR },
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
       'reanchor-2',
+      { reason: '验收套件已由人核对无误' },
     );
     assert.equal(outcome.ok, true, outcome.reason);
 
@@ -362,7 +364,11 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
     const events = new EventStream(join(DIR, '.zelto', 'events'));
     await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
 
-    await reanchorSlice({ store, events, actor: 'cli', via: 'cli', repoRoot: DIR }, 'reanchor-3');
+    await reanchorSlice(
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
+      'reanchor-3',
+      { reason: '验收套件已由人核对无误' },
+    );
 
     // 重锚之后**又**放宽了断言 —— 必须又报漂移。
     await writeFile(
@@ -406,9 +412,9 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
       await store.write(s);
 
       const outcome = await reanchorSlice(
-        { store, events, actor: 'cli', via: 'cli', repoRoot: DIR },
+        { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
         id,
-        { reason: 'test' },
+        { reason: '验收套件已由人核对无误' },
       );
       assert.equal(outcome.ok, false, `${state} 的切片不该能重锚`);
       assert.match(outcome.reason, new RegExp(state), '拒绝理由里要点名当前状态');
@@ -426,10 +432,91 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
     await store.write(s);
 
     const outcome = await reanchorSlice(
-      { store, events, actor: 'cli', via: 'cli', repoRoot: DIR },
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
       'r5',
+      { reason: '验收套件已由人核对无误' },
     );
     assert.equal(outcome.ok, false, '目录不存在时不该能重锚');
+  });
+
+  // ── ADR-159 决策 6 / §7.3：`--reason` 必填 ──────────────────────
+  //
+  // 这道闸门曾经**只写在文档里** —— 实现用 `options.reason ?? ''`，
+  // 空理由照样重锚成功，事件里 `reason: null`。
+  // 那等于「必填」没有闸门：人可以在不留任何理由的情况下重锚 ——
+  // 而重锚正是「事后放宽断言不留痕」那个后门（ADR-153 §1 要挡的那件事）。
+  it('**没给理由 → 拒绝**（重锚是人做的决定，不是机器的例行动作）', async () => {
+    const acceptDir = 'tests/acceptance/reanchor-no-reason';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const { store, s } = await makeFrozen('reanchor-no-reason', acceptDir);
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+    const previous = s.spec.acceptanceDigest;
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+
+    const outcome = await reanchorSlice(
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
+      'reanchor-no-reason',
+      { reason: '' },
+    );
+
+    assert.equal(outcome.ok, false, '没给理由不该能重锚');
+    assert.match(outcome.reason, /理由/, '拒绝理由要点名「理由」');
+    assert.ok(outcome.details.length > 0, '要告诉人怎么补');
+
+    // ⚠️ **拒绝时什么都不该发生** —— 不改摘要、不重算边界、不写事件。
+    const after = await store.read('reanchor-no-reason');
+    assert.equal(after.spec.acceptanceDigest, previous, '拒绝时验收摘要不该被改');
+    const all = await events.read('reanchor-no-reason');
+    assert.equal(
+      all.filter((e) => e.type === 'acceptance.reanchored').length,
+      0,
+      '拒绝时不该写重锚事件（事件流是追溯的唯一证据载体，不能记没发生过的事）',
+    );
+  });
+
+  it('理由只有空白 → 也拒绝（trim 后为空 = 没表态）', async () => {
+    const acceptDir = 'tests/acceptance/reanchor-blank-reason';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const { store } = await makeFrozen('reanchor-blank-reason', acceptDir);
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+
+    const outcome = await reanchorSlice(
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
+      'reanchor-blank-reason',
+      { reason: '   \t  ' },
+    );
+    assert.equal(outcome.ok, false, '空白理由 = 没表态，不该能重锚');
+  });
+
+  it('给了理由 → 通过，且理由进事件流', async () => {
+    const acceptDir = 'tests/acceptance/reanchor-with-reason';
+    await mkdir(join(DIR, acceptDir), { recursive: true });
+
+    const { store } = await makeFrozen('reanchor-with-reason', acceptDir);
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+
+    await writeFile(join(DIR, acceptDir, 'a.test.ts'), "test('a', () => {});\n", 'utf-8');
+
+    const outcome = await reanchorSlice(
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
+      'reanchor-with-reason',
+      { reason: '验收套件已由人核对无误' },
+    );
+    assert.equal(outcome.ok, true, outcome.reason);
+
+    const all = await events.read('reanchor-with-reason');
+    const reanchored = all.find((e) => e.type === 'acceptance.reanchored');
+    assert.ok(reanchored, '该有重锚事件');
+    assert.equal(
+      (reanchored.payload as { reason?: string }).reason,
+      '验收套件已由人核对无误',
+      '理由必须进事件流 —— 审计要能回答「凭什么重锚」',
+    );
   });
 
   it('重锚留痕：append-only 事件里带**旧摘要**（可审计）', async () => {
@@ -472,15 +559,17 @@ describe('ADR-159 · REANCHOR 重锚验收摘要', () => {
 
     // 先重锚一次。
     const first = await reanchorSlice(
-      { store, events, actor: 'cli', via: 'cli', repoRoot: DIR },
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
       'reanchor-7',
+      { reason: '验收套件已由人核对无误' },
     );
     assert.equal(first.ok, true);
 
     // 再重锚一次 —— 什么都没变。
     const second = await reanchorSlice(
-      { store, events, actor: 'cli', via: 'cli', repoRoot: DIR },
+      { store, events, actor: 'human', via: 'cli', repoRoot: DIR },
       'reanchor-7',
+      { reason: '验收套件已由人核对无误' },
     );
     assert.equal(second.ok, true);
     assert.equal(second.facts?.reanchored, false, '没变化就不该说重锚了');
