@@ -21,7 +21,15 @@
 
 **回归测试**：`tests/llm-design-project-context.test.ts`
 
-**剩余问题（未修）**：模型还是会猜 `third_party/libnice`。原因是需求文档没写 `libjuice`。**修法建议**（下轮）：摘要里单独提取 `third_party/` 或 `vendor/` 下的子目录名，写进「项目现状」；并且在需求阶段就把「允许触及的第三方库」明确写进需求文档。
+**剩余问题**：模型还是会猜 `third_party/libnice`。原因是需求文档没写 `libjuice`。**修法建议**（下轮）：摘要里单独提取 `third_party/` 或 `vendor/` 下的子目录名，写进「项目现状」；并且在需求阶段就把「允许触及的第三方库」明确写进需求文档。
+
+> **已修（前半，后半仍开放）**：摘要提取第三方库名单那部分**已落地** ——
+> 见 ZD-003（`extractVendorLibraries` / `vendorLibraries`，
+> 回归测试 `tests/llm-design-project-context.test.ts`）。
+> 摘要里现在明写「不要凭印象写别的名字（实际 vendored 的是 libjuice，不是 libnice）」。
+>
+> **仍开放**：**需求阶段**就要把「允许触及的第三方库」写进需求文档 ——
+> 那属于需求模板的改动，不在本次修法范围内。
 
 ---
 
@@ -47,7 +55,18 @@
 
 见 ZD-001 的「剩余问题」。摘要里只有 `src/third_party/libjuice/src/Makefile` 这样的**文件路径**，模型得自己推「libjuice 是个库」。更好的做法是单独抽 `third_party/*/` 下的子目录名，列成「项目已依赖的第三方库：libjuice, wolfSSL, ...」。
 
-**待做**。
+**修复（已落地）**：摘要里只有 `src/third_party/libjuice/src/Makefile` 这样的**文件路径**，模型得自己推「libjuice 是个库」。更好的做法是单独抽 `third_party/*/` 下的子目录名，列成「项目已依赖的第三方库：libjuice, wolfSSL, ...」。
+
+实现在 `src/llm/project-context.ts`：`extractVendorLibraries()` 抽出 `vendorLibraries`，
+摘要里单列一段「这些是仓库里**已经 vendored 进来的**库（扫描所得），
+不要凭印象写别的名字（踩过的坑：实际 vendored 的是 libjuice，不是 libnice）」。
+
+**为什么是白名单而不是「凡带 third_party/vendor 字样就算」**：
+只认**约定名**（`third_party` / `vendor` / `vendors`）的**顶层**目录 ——
+vendor 目录内部的嵌套同名目录不算，否则会把库自己的内部结构当成又一个库。
+
+**回归测试**：`tests/llm-design-project-context.test.ts`
+（「库名照样认得出来（它不在 modulesMarkdown 里）」—— 断言 `vendorLibraries` 的内容）。
 
 ---
 
