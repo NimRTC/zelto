@@ -15,7 +15,7 @@ import {
   type BudgetGateAvailability,
   diagnoseBudgetGate,
 } from '../../core/budget/gate-availability.js';
-import { RuntimeBudgetGuard } from '../../core/budget/runtime-guard.js';
+import { DEFAULT_WARN_THRESHOLD, RuntimeBudgetGuard } from '../../core/budget/runtime-guard.js';
 import type { EventStream } from '../../core/events/stream.js';
 import { GateExecutor } from '../../core/gate/executor.js';
 import { resolveScope } from '../../core/gate/scope.js';
@@ -1060,15 +1060,21 @@ export function createRuntimeBudgetGuard(opts: {
   streamJson: boolean;
   /** 取当前会话 id（重试会换会话）。默认用构造时传入的那个。 */
   currentSessionId?: () => string;
+  /** 软阈值比例（0–1）。不传 = 用默认 0.8（ADR-165 §4）。 */
+  warnThreshold?: number;
 }): RuntimeBudgetGuard | null {
   const availability = diagnoseRuntimeBudgetGate(opts);
   if (!availability.available) return null;
 
   const currentSessionId = opts.currentSessionId ?? ((): string => opts.sessionId);
-  const guard = new RuntimeBudgetGuard(opts.limitUsd, () => {
-    const usage = opts.adapter.getLiveUsage?.(currentSessionId());
-    return usage ? { costUsd: usage.costUsd } : null;
-  });
+  const guard = new RuntimeBudgetGuard(
+    opts.limitUsd,
+    () => {
+      const usage = opts.adapter.getLiveUsage?.(currentSessionId());
+      return usage ? { costUsd: usage.costUsd } : null;
+    },
+    opts.warnThreshold ?? DEFAULT_WARN_THRESHOLD,
+  );
   return guard.enabled ? guard : null;
 }
 

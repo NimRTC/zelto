@@ -52,7 +52,10 @@ import {
 } from '../../core/activity/index.js';
 import { budgetGateUnavailableMessage } from '../../core/budget/gate-availability.js';
 import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
-import { budgetInterceptionMessage } from '../../core/budget/runtime-guard.js';
+import {
+  budgetInterceptionMessage,
+  budgetWarningMessage,
+} from '../../core/budget/runtime-guard.js';
 import { ClarifyEngine, type LlmQuestionGenerator } from '../../core/clarify/engine.js';
 import { detectSliceType } from '../../core/gate/types.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
@@ -494,6 +497,8 @@ export async function waitForExitWithWatchdog(opts: {
   const progress = new SliceProgressProbe(process.cwd(), sliceId);
 
   let timer: ReturnType<typeof setInterval> | null = null;
+  // ZD-068 软阈值：告警**只发一次**（每轮轮询喊一遍会把终端刷爆）。
+  let budgetWarned = false;
   const watchdogPromise = new Promise<RunWaitResult>((resolve) => {
     timer = setInterval(async () => {
       // 进展探针先行 —— 它只读文件大小，不会因失败阻断看门狗。
@@ -571,6 +576,32 @@ export async function waitForExitWithWatchdog(opts: {
             // agent 已经退了 —— 停不到也没关系
           }
           return;
+        }
+
+        // ── 软阈值告警（ZD-068）─────────────────────────────────────
+        //
+        // 病灶：只有「超过上限才叫停」这一档。而实测（R4：$15.34 / 上限 $6.00）
+        // 说明：等到超限才叫停，人已经花掉了 2.5 倍的钱 ——
+        // 叫停只挡住「继续烧」，挡不住「已经烧的」。
+        //
+        // 所以在接近上限时（默认 80%）**先说一声**：不停手，但让人和 agent 知道。
+        //
+        // **只告警一次** —— 每轮轮询都喊一遍会把终端刷爆，
+        // 而真正要传达的信息只有一条。
+        if (verdict.status === 'warning' && !budgetWarned) {
+          budgetWarned = true;
+          try {
+            process.stderr.write(
+              `\n${budgetWarningMessage({
+                sliceId,
+                spentUsd: verdict.spentUsd,
+                limitUsd: verdict.limitUsd,
+                threshold: verdict.threshold,
+              })}\n\n`,
+            );
+          } catch {
+            /* 告警写不出去不该影响运行 */
+          }
         }
       }
 
@@ -2635,6 +2666,10 @@ register('run', async (args) => {
               hasPricing: budgetHasPricing,
               streamJson: budgetStreamJson,
               currentSessionId: () => sessionId,
+              // ZD-068 软阈值：配置里配了就用，没配就用默认 0.8。
+              ...(config.budgetWarnThreshold !== undefined
+                ? { warnThreshold: config.budgetWarnThreshold }
+                : {}),
             })
           : null;
     };
@@ -3368,6 +3403,10 @@ register('start', async (args) => {
               hasPricing: budgetHasPricing,
               streamJson: budgetStreamJson,
               currentSessionId: () => sessionId,
+              // ZD-068 软阈值：配置里配了就用，没配就用默认 0.8。
+              ...(cfg.budgetWarnThreshold !== undefined
+                ? { warnThreshold: cfg.budgetWarnThreshold }
+                : {}),
             })
           : null;
     };

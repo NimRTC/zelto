@@ -25,6 +25,7 @@ import {
   countAcceptanceCriteria,
   countAcceptanceTodos,
   listChangedFiles,
+  listLineDeltas,
   type ProgressReport,
   runAcceptanceForProgress,
 } from '../../core/progress/index.js';
@@ -127,12 +128,24 @@ export async function collectSliceProgress(input: {
     // 这里重算一遍必然对不上。
     const violations = new Set((input.violations ?? []).map((v) => v.replace(/\\/g, '/')));
 
+    // ── ZD-052：写集内改动的增删行数 ───────────────────────────────────
+    //
+    // 只算**写集内**的改动 —— 越界的已经在上面单列了，
+    // 这里报的是「合法但可能有问题的大削」。
+    //
+    // 托管文件（zelto 自己写的规格副本 / bundle）也排除 ——
+    // 那些不是 agent 的成果。
+    const lineDeltas = worktree
+      ? listLineDeltas(worktree).filter((d) => !managed.has(d.path) && !violations.has(d.path))
+      : [];
+
     return buildProgressReport({
       criteriaTotal,
       cases: acceptanceRun?.cases ?? [],
       todoCount,
       changedFiles,
       outOfWriteSetFiles: changedFiles.filter((f) => violations.has(f)),
+      lineDeltas,
     });
   } catch {
     return null;

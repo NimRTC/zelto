@@ -7,8 +7,17 @@ export {
   countAcceptanceCriteria,
   countAcceptanceTodos,
   listChangedFiles,
+  listLineDeltas,
   runAcceptanceForProgress,
 } from './collect.js';
+export {
+  type FileLineDelta,
+  formatDeltaLine,
+  isSuspiciousDelta,
+  parseNumstat,
+  parseNumstatLine,
+  pickSuspiciousDeltas,
+} from './line-delta.js';
 export {
   buildProgressReport,
   type CaseResult,

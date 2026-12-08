@@ -16,6 +16,10 @@
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import {
+  BASELINE_SNAPSHOT_VERSION,
+  writeBaselineSnapshot,
+} from '../../core/audit/baseline-snapshot.js';
 import { headCommitHash } from '../../core/git/facts.js';
 import type { WriteGuardKind } from '../../core/ports/index.js';
 import {
@@ -42,7 +46,7 @@ import {
   removeCursorHook,
 } from './hook-install.js';
 import { handleWriteSetViolation } from './run-support.js';
-import { events } from './shared.js';
+import { events, ZELTO_DIR } from './shared.js';
 
 /** zelto 装进 worktree 的 Claude Code 设置文件（相对 worktree 的路径） */
 export const MANAGED_SETTINGS_PATH = CLAUDE_SETTINGS_RELATIVE.replace(/\\/g, '/');
@@ -381,6 +385,27 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
     // ADR-133：C9 的主判定点。追溯时能一眼看出「这一轮的写前判定
     // 是靠钩子还是靠 ACP 的 permission 回调」。
     writeGuard,
+  });
+
+  // ── ADR-160 §7 开放问题 5：基线快照的**第二副本** ───────────────────
+  //
+  // 事件流可能被清理 —— 清理之后，基线就没了，
+  // 归属判据从「精确档」掉到「弱档」，而**没人知道**。
+  //
+  // 所以另存一份到产物目录（`.zelto/artifacts/`）。
+  // 这是**双写**，不是「搬」：
+  //   - 事件流是 C4 的追溯载体，不能删；
+  //   - 产物目录可能被清 —— 那时还有事件流兜底；
+  //   - 两个都没了 → 退弱档，**仍然正确**（只是不够精确）。
+  //
+  // 写失败**不阻断**：判据本身在事件流里，这里只是可用性保障。
+  writeBaselineSnapshot(join(projectRoot, ZELTO_DIR, 'artifacts'), {
+    sliceId: options.sliceId,
+    baselineChanged,
+    baselineHead,
+    worktree: options.worktree ? hookRoot : null,
+    capturedAt: new Date().toISOString(),
+    version: BASELINE_SNAPSHOT_VERSION,
   });
 
   let released = false;

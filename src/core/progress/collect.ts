@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { buildAcceptanceCommand, resolveAcceptance } from '../gate/acceptance.js';
 import { parsePorcelainStatus } from '../sched/audit.js';
 import { extractAcceptanceCriteria } from '../spec/trace-extract.js';
+import { type FileLineDelta, parseNumstat } from './line-delta.js';
 import { type CaseResult, countTodoCases, parseCaseResults } from './report.js';
 
 /**
@@ -134,4 +135,73 @@ export function listChangedFiles(worktree: string): string[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * 列出 worktree 里每个改动文件的**增删行数**（ZD-052）。
+ *
+ * 病灶：agent 把一个 243 行的函数压成 10 行 —— 这次改动**全程合法**
+ * （文件在写集里），而收尾报告只说「改动了 6 个文件」，
+ * 「被削掉 96%」这件事**完全不出现**。
+ *
+ * 口径说明（重要）：
+ *   - 读的是**工作区**相对 HEAD 的差异（`git diff --numstat`）
+ *     加上**已暂存**的差异（`git diff --cached --numstat`）；
+ *   - **不包含基点之后的提交** —— 那些是「已经交付出去的部分」，
+ *     由审计单独算。这里报的是「这一轮在工作区里留下了什么」。
+ *
+ * 拿不到就返回空数组 —— **不猜**。空数组与「没有改动」在判定上等价
+ * （都不判异常），但报告里不会假装有数字。
+ */
+export function listLineDeltas(worktree: string): FileLineDelta[] {
+  const byPath = new Map<string, FileLineDelta>();
+
+  const readNumstat = (args: string[]): void => {
+    try {
+      const out = execFileSync('git', ['-c', 'core.quotePath=false', ...args, '--numstat'], {
+        cwd: worktree,
+        encoding: 'utf-8',
+        timeout: 30_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      for (const delta of parseNumstat(String(out))) {
+        // 工作区与暂存区可能都改了同一个文件 → **累加**（两段差异）。
+        const prev = byPath.get(delta.path);
+        if (!prev) {
+          byPath.set(delta.path, { ...delta });
+          continue;
+        }
+        byPath.set(delta.path, {
+          path: delta.path,
+          added: prev.added < 0 || delta.added < 0 ? -1 : prev.added + delta.added,
+          deleted: prev.deleted < 0 || delta.deleted < 0 ? -1 : prev.deleted + delta.deleted,
+          totalLines: delta.totalLines ?? prev.totalLines,
+        });
+      }
+    } catch {
+      // 读不到就跳过这一段 —— 报告少一项数字，不影响判定。
+    }
+  };
+
+  // 已暂存的改动
+  readNumstat(['diff', '--cached']);
+  // 工作区未暂存的改动
+  readNumstat(['diff']);
+
+  // 未跟踪的新文件：git diff 看不见它们，但它们**全是新增**。
+  for (const file of listChangedFiles(worktree)) {
+    if (byPath.has(file)) continue;
+    const abs = join(worktree, file);
+    try {
+      if (!existsSync(abs)) continue;
+      const text = readFileSync(abs, 'utf-8');
+      const total = text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+      byPath.set(file, { path: file, added: total, deleted: 0, totalLines: total });
+    } catch {
+      // 读不出来（权限 / 二进制）→ 记成「判不出来」
+      byPath.set(file, { path: file, added: -1, deleted: -1, totalLines: null });
+    }
+  }
+
+  return [...byPath.values()];
 }

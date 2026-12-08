@@ -398,14 +398,24 @@ export function evaluateWriteSet(options: WriteSetCheckOptions): WriteSetCheckRe
     if (!pattern) continue;
 
     // ── 保护域：写集要写进 policy/ / .zelto/ / AGENTS.md → 阻断 ──
+    //
+    // ZD-069 剩余问题：这些提示原本是英文，与项目其它中文提示不一致。
+    //
+    // 改法：**中文在前、英文短语保留在括号里**。这样：
+    //   - 人看到的是中文（与其它提示同一个语言）；
+    //   - 英文短语仍然可被 grep、可被既有断言匹配
+    //     （`tests/core/spec/write-set.test.ts` 断言的是 `/protected domain/i`）。
+    //
+    // 不把英文删干净的理由：这些字符串也进事件流与报告，
+    // 删掉会让「历史上说过这句话」再也搜不到。
     if (writeSetHitsProtectedDomain(pattern)) {
-      issues.push(`Write-set path is inside the protected domain: ${pattern}`);
+      issues.push(`写集路径落在保护域内，不允许修改：${pattern}（inside the protected domain）`);
       continue;
     }
 
     // ── 路径逃逸：写出项目根 → 阻断 ──
     if (writeSetEscapesRoot(pattern, projectRoot)) {
-      issues.push(`Write-set path escapes the project root: ${pattern}`);
+      issues.push(`写集路径逃出了项目根：${pattern}（escapes the project root）`);
       continue;
     }
 
@@ -413,7 +423,7 @@ export function evaluateWriteSet(options: WriteSetCheckOptions): WriteSetCheckRe
     if (pattern.includes('*') || pattern.includes('?')) {
       globs.push(pattern);
       if (!globMatchesSomething(pattern, projectRoot)) {
-        advisories.push(`Write-set glob matches no existing file (will be created): ${pattern}`);
+        advisories.push(`写集 glob 没有匹配到任何已有文件（将被新建）：${pattern}`);
       }
       continue;
     }
@@ -426,7 +436,9 @@ export function evaluateWriteSet(options: WriteSetCheckOptions): WriteSetCheckRe
 
     // 不存在 —— 这是 agent 要**新建**的文件，不是错误。
     toCreate.push(pattern);
-    advisories.push(`Write-set path does not exist yet (agent will create it): ${pattern}`);
+    advisories.push(
+      `写集路径还不存在（agent 将新建它）：${pattern}（does not exist yet — agent will create it）`,
+    );
 
     // ── 近名文件在别处 → 「路径可能写错了」的提示 ──
     // 见 findSameNameElsewhere 的说明：写集路径写错 = agent 注定被 hook 拒绝。
@@ -434,8 +446,8 @@ export function evaluateWriteSet(options: WriteSetCheckOptions): WriteSetCheckRe
     if (candidates.length > 0) {
       nearMisses.push({ path: pattern, candidates });
       advisories.push(
-        `Write-set path "${pattern}" does not exist, but a file with the same name exists at: ` +
-          `${candidates.join(', ')} — the write-set path is likely wrong (agent would be denied on the real path)`,
+        `写集路径 "${pattern}" 不存在，但别处有同名文件：` +
+          `${candidates.join(', ')} —— 写集路径很可能写错了（likely wrong path：agent 在真实路径上会被拒）`,
       );
     }
   }

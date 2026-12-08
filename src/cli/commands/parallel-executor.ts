@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { budgetGateUnavailableMessage } from '../../core/budget/gate-availability.js';
 import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
+import { budgetWarningMessage } from '../../core/budget/runtime-guard.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
@@ -302,6 +303,8 @@ export async function waitForExitOrHalt(
   let budgetExceeded = false;
   let spentUsd: number | undefined;
   let limitUsd: number | undefined;
+  // ZD-068 软阈值：告警**只发一次**（每轮轮询喊一遍会把终端刷爆）。
+  let budgetWarned = false;
 
   // 轮询器：看到暂停请求就停掉 agent；agent 先退出就自己收摊
   const watcher = (async () => {
@@ -336,6 +339,27 @@ export async function waitForExitOrHalt(
             // agent 已经退出了 —— 停不到也没关系
           }
           return;
+        }
+
+        // ── 软阈值告警（ZD-068）─────────────────────────────────────
+        //
+        // 与单片路径同一口径：**只告警一次**，不停手。
+        // 并行路径尤其重要 —— 一批 agent 同时烧钱，
+        // 等到超限时钱已经花掉了。
+        if (verdict.status === 'warning' && !budgetWarned) {
+          budgetWarned = true;
+          try {
+            process.stderr.write(
+              `\n${budgetWarningMessage({
+                sliceId: scope,
+                spentUsd: verdict.spentUsd,
+                limitUsd: verdict.limitUsd,
+                threshold: verdict.threshold,
+              })}\n\n`,
+            );
+          } catch {
+            /* 告警写不出去不该影响运行 */
+          }
         }
       }
 
@@ -863,6 +887,10 @@ export async function executeSlicesParallel(
                 hasPricing: budgetHasPricing,
                 streamJson: budgetStreamJson,
                 currentSessionId: () => st.sessionId ?? '',
+                // ZD-068 软阈值：配置里配了就用，没配就用默认 0.8。
+                ...(config.budgetWarnThreshold !== undefined
+                  ? { warnThreshold: config.budgetWarnThreshold }
+                  : {}),
               })
             : null;
         const exitCode = await waitForExitOrHalt(

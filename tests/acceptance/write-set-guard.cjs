@@ -149,11 +149,17 @@ function assertNoWriteSetViolation(options) {
   // 事件流目录（D-29 基线的来源）
   const eventsDir = path.join(root, '.zelto', 'events');
 
+  // 产物目录（基线快照的第二副本 —— ADR-160 §7 开放问题 5）。
+  // 事件流可能被清理 —— 清理后基线从产物目录兜底找回，
+  // 归属判据不至于静默从「精确档」掉到「弱档」。
+  const artifactsDir = path.join(root, '.zelto', 'artifacts');
+
   const result = attribution.attributeSlice({
     sliceId,
     writes: writeSet,
     repoRoot: root,
     eventsDir,
+    artifactsDir,
     // 弱判据档的兜底交给 `isExempt` 判定函数（登记表的完整语义
     // 包含前缀豁免与 `exists` 模式，归属判据的路径列表装不下）。
     exemptPredicate: isExempt,

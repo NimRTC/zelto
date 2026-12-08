@@ -42,6 +42,8 @@
 // 那不是缺陷，是**诚实的边界**：给出能保证的部分，
 // 不给出只能靠猜的部分。
 
+import { type FileLineDelta, formatDeltaLine, pickSuspiciousDeltas } from './line-delta.js';
+
 /** 一条验收用例的状态 */
 export type CaseStatus = 'pass' | 'fail' | 'todo' | 'skipped' | 'other';
 
@@ -82,6 +84,16 @@ export interface ProgressReport {
    * 分开列，「做成了什么」与「什么把轮次废了」不会混为一谈。
    */
   outOfWriteSetFiles: string[];
+  /**
+   * 写集内每个文件的**增删行数**（ZD-052）。
+   *
+   * 为什么加这个：门禁只问「构建过不过、测试绿不绿」，
+   * 于是「一个 243 行的函数被压成 10 行」这类**合法但危险**的改动
+   * 在报告里完全不出现 —— 报告只说「改动了 6 个文件」。
+   *
+   * 这不是判定，是**可见度**（ZD-052 的独立可做那一半）。
+   */
+  lineDeltas: FileLineDelta[];
   /** 判定的整体状态 */
   verdict: 'verified' | 'partial' | 'unverified' | 'unknown';
   /** 一句人话结论 */
@@ -202,9 +214,12 @@ export function buildProgressReport(input: {
   todoCount: number;
   changedFiles: string[];
   outOfWriteSetFiles?: string[];
+  /** ZD-052：写集内每个文件的增删行数 */
+  lineDeltas?: FileLineDelta[];
 }): ProgressReport {
   const { criteriaTotal, cases, todoCount, changedFiles } = input;
   const outOfWriteSetFiles = input.outOfWriteSetFiles ?? [];
+  const lineDeltas = input.lineDeltas ?? [];
 
   const passedNames = cases.filter((c) => c.status === 'pass').map((c) => c.name);
   const failedNames = cases.filter((c) => c.status === 'fail').map((c) => c.name);
@@ -246,6 +261,7 @@ export function buildProgressReport(input: {
     passedNames,
     changedFiles,
     outOfWriteSetFiles,
+    lineDeltas,
     verdict,
     summary,
   };
@@ -339,5 +355,24 @@ export function formatProgressLines(report: ProgressReport): string[] {
     lines.push(`  🚫 写集外改动（${report.outOfWriteSetFiles.length}）—— 这些把这一轮废了：`);
     for (const file of report.outOfWriteSetFiles) lines.push(`     · ${file}`);
   }
+
+  // ── ZD-052：写集内改动的增删行数 ───────────────────────────────────
+  //
+  // 病灶：agent 把 243 行的函数压成 10 行 —— 合法，但危险，
+  // 而报告里只说「改动了 6 个文件」。
+  //
+  // 这里**只报值得多看一眼的**（大幅削除 / 净减少很多 / 被削一半以上）——
+  // 全列出来没人看，等于没报。
+  //
+  // 注意：这些改动**都在写集内**（越界的在上面单列了），
+  // 所以这一段**不是「越界警告」**，是「请人核对一下」的可见度。
+  const suspicious = pickSuspiciousDeltas(report.lineDeltas);
+  if (suspicious.length > 0) {
+    lines.push(
+      `  📉 改动幅度值得核对（${suspicious.length}）—— 这些**在写集内**，不越界，但看一眼：`,
+    );
+    for (const delta of suspicious) lines.push(formatDeltaLine(delta));
+  }
+
   return lines;
 }

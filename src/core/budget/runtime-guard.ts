@@ -28,6 +28,14 @@
  */
 export type BudgetCheckResult =
   | { status: 'ok'; spentUsd: number; limitUsd: number }
+  | {
+      /** 软阈值告警（ZD-068）—— **只告警，不停手** */
+      status: 'warning';
+      spentUsd: number;
+      limitUsd: number;
+      /** 软阈值比例（0.8 = 80%） */
+      threshold: number;
+    }
   | { status: 'exceeded'; spentUsd: number; limitUsd: number }
   | { status: 'unknown'; spentUsd: null; limitUsd: number };
 
@@ -44,10 +52,12 @@ export class RuntimeBudgetGuard {
   /**
    * @param limitUsd 上限（美元）。`Infinity` = 不限 → 永远不判超支。
    * @param readLiveUsage 读运行中累计用量的回调。返回 null = 测不到。
+   * @param warnThreshold 软阈值比例（默认 0.8 = 80%）。**只告警，不停手**。
    */
   constructor(
     private readonly limitUsd: number,
     private readonly readLiveUsage: () => { costUsd: number } | null,
+    private readonly warnThreshold: number = DEFAULT_WARN_THRESHOLD,
   ) {}
 
   /**
@@ -58,6 +68,18 @@ export class RuntimeBudgetGuard {
    */
   get enabled(): boolean {
     return Number.isFinite(this.limitUsd);
+  }
+
+  /**
+   * 软阈值比例（0.8 = 80%）。
+   *
+   * 传进来的值会被**夹到 (0, 1]**：0 或负数会让「告警」变成「立刻告警」，
+   * > 1 则永远不告警（等于关掉）。两个都要夹住。
+   */
+  get warnRatio(): number {
+    if (!Number.isFinite(this.warnThreshold)) return DEFAULT_WARN_THRESHOLD;
+    if (this.warnThreshold <= 0 || this.warnThreshold > 1) return DEFAULT_WARN_THRESHOLD;
+    return this.warnThreshold;
   }
 
   /**
@@ -91,9 +113,32 @@ export class RuntimeBudgetGuard {
     if (spentUsd >= this.limitUsd) {
       return { status: 'exceeded', spentUsd, limitUsd: this.limitUsd };
     }
+
+    // 软阈值：接近上限了，**说一声**（不停手）。
+    //
+    // 病灶（实测 R4：$15.34 / 上限 $6.00）：等到超限才叫停，
+    // 人已经花掉了 2.5 倍的钱 —— 叫停只挡住「继续烧」，挡不住「已烧的」。
+    //
+    // 判据是**比例**（spent / limit），不是绝对金额 ——
+    // 上限 $1 与上限 $100 的「接近」是不同的比例。
+    const ratio = this.warnRatio;
+    if (spentUsd >= this.limitUsd * ratio) {
+      return { status: 'warning', spentUsd, limitUsd: this.limitUsd, threshold: ratio };
+    }
+
     return { status: 'ok', spentUsd, limitUsd: this.limitUsd };
   }
 }
+
+/**
+ * 软阈值的默认比例（80%）。
+ *
+ * 为什么是 80% 而不是 90%：
+ *   90% 时留给「收手」的时间太少 —— agent 在 90% 那一刻才知道，
+ *   而闸门的轮询间隔本身就是分钟级（`RUN_WATCHDOG_INTERVAL_MS`）。
+ *   80% 给了至少两轮轮询的余量。
+ */
+export const DEFAULT_WARN_THRESHOLD = 0.8;
 
 /**
  * 把「超预算」判据抽成一个纯函数（便于测，也便于两处共用同一口径）。
@@ -126,5 +171,31 @@ export function budgetInterceptionMessage(opts: {
     '   注意：这不是「agent 跑砸了」，是「闸门在运行中拦下的」。',
     '   产物可能已经写在 worktree 里 —— 先看现场，别直接重跑（重跑会再烧一遍钱）。',
     '   要放行就调高 budgetLimitUsd（或设为 0 = 不限）再重跑。',
+  ].join('\n');
+}
+
+/**
+ * 软阈值告警的话（ZD-068）。
+ *
+ * 措辞要点（三条，缺一条就白说）：
+ *   1. **说清这是告警不是拦截** —— 人看到「预算」两个字就以为被停了；
+ *   2. **说清还能烧多少** —— 「已经 80%」不给出还剩多少，
+ *      人没法判断「要不要现在收手」；
+ *   3. **给出行动方向** —— 该做什么（收手 / 调上限 / 接受超出）。
+ */
+export function budgetWarningMessage(opts: {
+  sliceId: string;
+  spentUsd: number;
+  limitUsd: number;
+  threshold: number;
+}): string {
+  const pct = Math.round(opts.threshold * 100);
+  const remaining = Math.max(0, opts.limitUsd - opts.spentUsd);
+  return [
+    `⚠️ 预算软阈值：切片 ${opts.sliceId} 已花 $${opts.spentUsd.toFixed(4)} / 上限 $${opts.limitUsd.toFixed(4)}` +
+      `（达到 ${pct}%）。`,
+    `   这**不是拦截** —— agent 还在跑，但只剩 $${remaining.toFixed(4)} 的额度。`,
+    '   建议：该做的先收手（产物通常已经在 worktree 里），或调高 budgetLimitUsd 后重跑。',
+    '   硬闸门还在 —— 花到上限仍会被叫停。',
   ].join('\n');
 }

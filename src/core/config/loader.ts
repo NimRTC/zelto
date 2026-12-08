@@ -262,6 +262,18 @@ export interface ZeltoConfig {
    * 人会看到一个自相矛盾的账。
    */
   budgetLimitUsd?: number;
+  /**
+   * 预算**软阈值**（比例，0–1）—— ZD-068。
+   *
+   * 达到这个比例时**告警**（不停手），让人和 agent 提前知道「快到了」。
+   *
+   * 为什么要有这一档：实测（R4：$15.34 / 上限 $6.00）说明
+   * 「等到超限才叫停」挡不住「已经烧掉的钱」——
+   * 叫停只挡住继续烧，挡不住已烧的 2.5 倍。
+   *
+   * 不配 → 用默认 0.8（80%）。配了必须在 (0, 1] 内，否则按默认。
+   */
+  budgetWarnThreshold?: number;
   /** External project configuration for cross-repo workflows.
    *  When set, `zelto gate` and `zelto slice create` operate in the
    *  target project directory instead of the current working directory. */
@@ -397,6 +409,10 @@ export function loadConfigAt(repoRoot: string): ZeltoConfig {
         ...(parsed.haltTtlSec !== undefined ? { haltTtlSec: parsed.haltTtlSec } : {}),
         // 预算上限（美元）—— 不配就没有这个字段（= 用默认 1.0）。
         ...(parsed.budgetLimitUsd !== undefined ? { budgetLimitUsd: parsed.budgetLimitUsd } : {}),
+        // 预算软阈值（比例）—— 不配就没有这个字段（= 用默认 0.8）。
+        ...(parsed.budgetWarnThreshold !== undefined
+          ? { budgetWarnThreshold: parsed.budgetWarnThreshold }
+          : {}),
         llm: parsed.llm,
         targetProject: parsed.targetProject,
       };
@@ -538,6 +554,8 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   let haltTtlSec: number | undefined;
   /** 预算上限（美元）。`0` = 不限；undefined = 用默认 1.0。 */
   let budgetLimitUsd: number | undefined;
+  /** 预算软阈值（比例，0–1）。undefined = 用默认 0.8。 */
+  let budgetWarnThreshold: number | undefined;
   // worktree: 段（ADR-095 §3.2）—— 生成物清单
   let inWorktreeSection = false;
   let inWorktreePrepareSection = false;
@@ -1089,6 +1107,21 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       continue;
     }
 
+    // ── budgetWarnThreshold：预算软阈值（比例，0–1）──────────────────
+    //
+    // ZD-068 剩余问题：软阈值此前只有「超过上限才叫停」一档，
+    // 人等到超限才知道，已经烧掉 2.5 倍的钱。
+    //
+    // 这一档**只告警，不停手** —— 停手是硬闸门的权限。
+    //
+    // 范围：必须在 (0, 1] 内。`0` 会让「告警」变成「立刻告警」，
+    // `> 1` 则永远不告警（等于关掉）—— 两个都按无效处理（用默认 0.8）。
+    if (trimmed.startsWith('budgetWarnThreshold:')) {
+      const raw = Number.parseFloat(trimmed.slice(20).trim());
+      budgetWarnThreshold = Number.isFinite(raw) && raw > 0 && raw <= 1 ? raw : undefined;
+      continue;
+    }
+
     // ── worktree.prepare 段（ADR-095 §3.2）──────────────────────────
     if (inWorktreeSection) {
       // 嵌套节 `prepare:` —— 缩进比 `worktree:` 深。
@@ -1453,7 +1486,8 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
     web ||
     worktree ||
     haltTtlSec !== undefined ||
-    budgetLimitUsd !== undefined
+    budgetLimitUsd !== undefined ||
+    budgetWarnThreshold !== undefined
     ? {
         gate,
         agent: {
@@ -1489,6 +1523,8 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         ...(haltTtlSec !== undefined ? { haltTtlSec } : {}),
         // 预算上限（美元）。`0` = 不限。
         ...(budgetLimitUsd !== undefined ? { budgetLimitUsd } : {}),
+        // 预算软阈值（比例，0–1）。
+        ...(budgetWarnThreshold !== undefined ? { budgetWarnThreshold } : {}),
         llm,
         ...(targetProject ? { targetProject } : {}),
       }

@@ -49,6 +49,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathInWriteSet } from '../pathspec/index.js';
 import { declaredSliceIds } from '../sched/audit.js';
+import { readBaselineSnapshot } from './baseline-snapshot.js';
 
 /**
  * 判据强度 —— **三档，不压平**。
@@ -130,6 +131,17 @@ export interface AttributionOptions {
    * 事件流里没有再退回显式传入的 `baselineChanged`。
    */
   eventsDir?: string;
+  /**
+   * 产物目录（`.zelto/artifacts`）—— 基线快照的**第二副本**。
+   *
+   * ADR-160 §7 开放问题 5：基线原本只住在事件流里，
+   * 而**事件流可能被清理** —— 清理之后归属判据从「精确档」
+   * 掉到「弱档」，且没人知道。
+   *
+   * 这里给目录就在事件流读不到时**兜底**：
+   * 事件流优先（它是 C4 的唯一载体），快照次之。
+   */
+  artifactsDir?: string;
   /**
    * 弱判据的兜底：**已豁免路径**（来自登记表）。
    *
@@ -484,6 +496,29 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
       }
     }
   }
+
+  // ── ADR-160 §7 开放问题 5：基线快照的**第二副本**兜底 ────────────
+  //
+  // 事件流可能被清理 —— 清理之后，基线就没了，
+  // 归属判据从「精确档」掉到「弱档」，而**没人知道**。
+  //
+  // 所以基线还另存了一份在产物目录（`core/audit/baseline-snapshot.ts`）。
+  // 这里是兜底：**事件流优先**（它是 C4 的唯一载体），
+  // 事件流读不到才用快照。
+  if (!baseline && options.artifactsDir) {
+    const snapshot = readBaselineSnapshot(options.artifactsDir, sliceId);
+    if (snapshot) {
+      baseline = snapshot.baselineChanged;
+      baselineHead = snapshot.baselineHead;
+      // worktree 还在才审它（与事件流路径同一口径）。
+      if (snapshot.worktree && existsSync(snapshot.worktree)) {
+        auditRoot = snapshot.worktree;
+      } else {
+        baseline = null;
+      }
+    }
+  }
+
   if (!baseline && options.baselineChanged) {
     baseline = options.baselineChanged;
     // 调用方显式给了基线 → 它是**调用方那个目录**的基线。

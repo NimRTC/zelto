@@ -146,6 +146,15 @@ try {
       stdio: 'inherit',
     });
 
+    // 1.6 测试环境隔离检查 —— 真实 `process.env` 当输入会让用例随终端漂移（ZD-061）
+    //
+    // 症状是「同一个用例时红时绿」：测的是终端环境，不是函数对不对。
+    // 放在最前面 —— 判据不干净的测试跑起来只会浪费时间。
+    execFileSync(process.execPath, [join(root, 'scripts', 'check-test-env-isolation.mjs')], {
+      cwd: root,
+      stdio: 'inherit',
+    });
+
     // 2. 构建 `dist/` —— 验收测试要跑它
     //
     // 注意：**直接调**，不 fork —— fork 会去拿同一把锁 → **死锁**。
