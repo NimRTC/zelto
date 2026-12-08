@@ -16,6 +16,7 @@
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { headCommitHash } from '../../core/git/facts.js';
 import type { WriteGuardKind } from '../../core/ports/index.js';
 import {
   auditWorktreeWrites,
@@ -272,6 +273,20 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
   // 先拍快照：拍不到就什么都没开始，不留残局。
   const baselineChanged = options.worktree ? snapshotBaselineChanged(hookRoot) : [];
 
+  // ADR-160 §7 开放问题 4：**基线拍下那一刻 worktree 的 HEAD 提交**。
+  //
+  // 为什么必须记：只有基线的**脏文件列表**时，「HEAD 挪没挪过」只能靠
+  // 时间戳比（基线时刻 vs HEAD 的提交时刻）——
+  // 那样只能查出「HEAD 往后挪」，查不出「HEAD 挪到了**一条更早的**提交」。
+  // 记下 commit 哈希就能直接比：**HEAD 现在指的不是基线时那条 → 漂移**。
+  //
+  // 与 `baselineChanged` 拍的是**同一个瞬间**（都在取预约之前）——
+  // 两个快照差半秒，就可能出现「基线是旧的、HEAD 是新的」这种自相矛盾。
+  //
+  // 读不到就记 null（不猜）—— 消费端会把「没有 HEAD 记录」当成
+  // 「判据不足」而不是「没漂移」。
+  const baselineHead = options.worktree ? headCommitHash(hookRoot) : null;
+
   const store = new ReservationStore(reservationDir(projectRoot));
   const reservation = await store.acquire(options.sliceId, {
     writes: options.writes,
@@ -359,6 +374,10 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
     hookInstalled: installed.installed,
     hookCommand: exec.args.join(' '),
     baselineChanged,
+    // ADR-160 §7 开放问题 4：基线拍下那一刻 worktree 的 HEAD 提交。
+    // 消费端（`core/audit/attribution.ts`）用它判「HEAD 挪没挪过」。
+    // null = 读不到（空仓 / git 不可用）—— 消费端按「判据不足」处理。
+    baselineHead,
     // ADR-133：C9 的主判定点。追溯时能一眼看出「这一轮的写前判定
     // 是靠钩子还是靠 ACP 的 permission 回调」。
     writeGuard,

@@ -90,8 +90,24 @@ export interface AttributionResult {
    *
    * 它们**不被算进越界清单**，只报数量 ——
    * 让「追溯链有断节」这件事显形。
+   *
+   * **「0」有两种含义，必须分开**（`unattributedCountKnown`）：
+   * - `unattributedCountKnown: true` → 真的量过了，确实是 0 条；
+   * - `unattributedCountKnown: false` → **没量出来**（git 读失败）→
+   *   此时这个 0 是「没量」，不是「没有」。
+   *
+   * 此前「精确档」硬编码 0 而 git 历史**压根没被扫过** ——
+   * 用肯定的语气说了一件没做过的事，人会据此以为追溯链没有断节。
    */
   unattributedCount: number;
+  /**
+   * `unattributedCount` 这个数字**是不是量出来的**。
+   *
+   * `false` → git 历史读失败（`historyError` 有话说），这个数字不可信。
+   */
+  unattributedCountKnown: boolean;
+  /** git 历史读失败时的错误信息（null = 读到了） */
+  historyError: string | null;
 }
 
 export interface AttributionOptions {
@@ -166,7 +182,12 @@ const BASELINE_EVENT = 'reservation.acquired';
 export function readBaselineFromEvents(
   eventsDir: string,
   sliceId: string,
-): { baselineChanged: string[]; worktree: string | null; baselineTs: string | null } | null {
+): {
+  baselineChanged: string[];
+  worktree: string | null;
+  baselineTs: string | null;
+  baselineHead: string | null;
+} | null {
   const file = join(eventsDir, sliceId, 'events.jsonl');
   if (!existsSync(file)) return null;
 
@@ -183,7 +204,7 @@ export function readBaselineFromEvents(
     let envelope: {
       ts?: string;
       type?: string;
-      payload?: { baselineChanged?: unknown; worktree?: unknown };
+      payload?: { baselineChanged?: unknown; worktree?: unknown; baselineHead?: unknown };
     };
     try {
       envelope = JSON.parse(line);
@@ -195,10 +216,17 @@ export function readBaselineFromEvents(
     if (!Array.isArray(raw)) continue;
     const worktree =
       typeof envelope.payload?.worktree === 'string' ? envelope.payload.worktree : null;
+    // ADR-160 §7 开放问题 4：基线拍下时 worktree 的 HEAD 提交。
+    //
+    // 历史事件**没有**这个字段（补记是后加的）——
+    // 那时判据只能靠时间戳比，只能查出「HEAD 往后挪」。
+    // 这里把它读成 null，由 `headDriftedSinceBaseline` 决定退哪条判据。
+    const head = envelope.payload?.baselineHead;
     return {
       baselineChanged: raw.filter((p): p is string => typeof p === 'string'),
       worktree,
       baselineTs: typeof envelope.ts === 'string' ? envelope.ts : null,
+      baselineHead: typeof head === 'string' && /^[0-9a-f]{40}$/i.test(head) ? head : null,
     };
   }
   return null;
@@ -305,6 +333,31 @@ function headCommitTime(repoRoot: string): string | null {
 }
 
 /**
+ * 读 worktree 当前 HEAD 的**提交哈希**。
+ *
+ * 与 `headCommitTime` 的分工：
+ * - 时间戳答「这条提交**是什么时候**做的」；
+ * - 哈希答「HEAD **现在指着哪一条**」。
+ *
+ * 只有哈希能答「基线拍下时 HEAD 指的那条，现在还在不在 HEAD 上」。
+ *
+ * @returns 40 位十六进制；读不到返回 null
+ */
+function headCommitHash(repoRoot: string): string | null {
+  try {
+    const out = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repoRoot,
+      encoding: 'utf-8',
+    });
+    const h = out.trim();
+    if (!h || !/^[0-9a-f]{40}$/i.test(h)) return null;
+    return h.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 判定 worktree 的 HEAD 是否在基线拍完之后被挪过。
  *
  * ── 为什么需要这个判据 ───────────────────────────────────────────────
@@ -323,25 +376,38 @@ function headCommitTime(repoRoot: string): string | null {
  * 判据成立时，那 24 条里**混着别的会话在主干上干的活** ——
  * 拿它们当「本片越界」就是**假越界**（实测：8 条 → 24 条）。
  *
- * ── 怎么判 ───────────────────────────────────────────────────────────
+ * ── 怎么判：两条判据，一强一弱 ───────────────────────────────────────
  *
- * 基线事件的 `ts`（拍基线的时刻）vs worktree HEAD 的提交时刻。
- * **HEAD 的提交时刻晚于基线时刻** → HEAD 是那之后才到的 → 漂移。
+ * **强判据（提交哈希）** —— ADR-160 §7 开放问题 4 补记的 `baselineHead`：
+ * 基线拍下时 HEAD 指着哪条提交，现在还指着哪条？
+ * 不一样 → **漂移**。
  *
- * 为什么这个判据是可靠的：
- * - 基线的 `ts` 是**事件写入时刻** = 拍基线的那一刻（C4，append-only）；
- * - HEAD 的 `%cI` 是**提交时刻**，不是「checkout 时刻」——
- *   提交时刻早于基线时刻 = 这条提交在基线拍的时候**就已经存在**，
- *   也就意味着它**不是**那之后才被挪进来的。
+ * 这一条能查出**两个方向**的漂移：
+ * - HEAD 往后挪（挪到一条新提交）；
+ * - HEAD 挪到一条**更早的**提交 —— **时间戳判据查不出这个**
+ *   （更早的提交时刻早于基线时刻 → 时间戳判据说「没漂移」）。
  *
- * **局限**：如果有人在基线之后**新建**了一个提交并把它 checkout 进 worktree，
- * 提交时刻会晚于基线 → 判为漂移 → 退弱判据（保守方向，正确）。
- * 反过来，如果有人在基线之后把 HEAD 挪到一条**更早**的提交上，
- * 本判据看不出来 —— 那时要靠 `baselineHead`（ADR-160 §7 开放问题 4）。
+ * **弱判据（时间戳）** —— 历史事件没有 `baselineHead`（补记是后加的），
+ * 只能退回基线时刻 vs HEAD 提交时刻的比较。
+ * 这一条只能查出「往后挪」。
+ *
+ * 强弱都要留：强判据是新切片才有的，历史切片仍要走弱判据。
  *
  * @returns true = 漂移了（不能用精确档）
  */
-function headDriftedSinceBaseline(worktree: string, baselineTs: string | null): boolean {
+function headDriftedSinceBaseline(
+  worktree: string,
+  baselineTs: string | null,
+  baselineHead: string | null,
+): boolean {
+  // ── 强判据：有基线 HEAD 哈希 ──
+  if (baselineHead) {
+    const head = headCommitHash(worktree);
+    if (!head) return true; // 读不到 HEAD → 保守认为漂移
+    return head !== baselineHead.toLowerCase();
+  }
+
+  // ── 弱判据：没有基线 HEAD 哈希（历史事件）──
   if (!baselineTs) return true; // 不知道基线时刻 → 保守认为漂移
   const headTime = headCommitTime(worktree);
   if (!headTime) return true; // 读不到 HEAD → 保守认为漂移
@@ -377,10 +443,15 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
   // 拿主仓的 git status 去减 worktree 的基线 = 拿两把尺子量同一件东西。
   let baseline: string[] | null = null;
   let auditRoot = repoRoot;
+  // 基线拍下时的 HEAD 提交（ADR-160 §7 开放问题 4）——
+  // 有它，HEAD 漂移判定走提交哈希比对（能查出两个方向）；
+  // 没有（历史事件），退回时间戳比对（只查得出「往后挪」）。
+  let baselineHead: string | null = null;
   if (options.eventsDir) {
     const fromEvents = readBaselineFromEvents(options.eventsDir, sliceId);
     if (fromEvents) {
       baseline = fromEvents.baselineChanged;
+      baselineHead = fromEvents.baselineHead;
       // worktree 还在才审它 —— 合并后 worktree 被清理了，
       // 审一个不存在的目录只会得到空结果（「什么都没改」= 静默放行）。
       if (fromEvents.worktree && existsSync(fromEvents.worktree)) {
@@ -393,7 +464,13 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
         //
         // 漂了就退弱判据（保守方向）——
         // 弱判据 = 现状 = 不会比改之前更差。
-        if (headDriftedSinceBaseline(fromEvents.worktree, fromEvents.baselineTs)) {
+        if (
+          headDriftedSinceBaseline(
+            fromEvents.worktree,
+            fromEvents.baselineTs,
+            fromEvents.baselineHead,
+          )
+        ) {
           baseline = null;
         } else {
           auditRoot = fromEvents.worktree;
@@ -414,6 +491,16 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
     // 因为历史切片本来就没有 worktree）。
   }
 
+  // ── 提交归属（辅助证据）────────────────────────────────────────
+  //
+  // 这一条在**每一档**都要报「说不清归属的提交数」——
+  // 之前「精确档」硬编码 0（git 历史压根没被扫过），
+  // 那等于把「没量」说成「没有」（ADR-081 的口径）。
+  //
+  // 它**不是判据**（见文件头 §「为什么不用提交归属当主判据」：
+  // 368 条假越界的实测），只是让「追溯链有断节」这件事显形。
+  const history = commitsOfSlice(repoRoot, sliceId);
+
   if (baseline) {
     const base = new Set(baseline.map((p) => p.replace(/\\/g, '/')));
     const dirty = currentDirtyPaths(auditRoot);
@@ -427,20 +514,44 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
       //
       // 不说 = 让「精确」这个词听起来比实际更可靠 ——
       // 而「判据看起来比实际准」正是本 ADR 要消灭的那类误导。
+      //
+      // 盲区**因 `baselineHead` 而缩小**（ADR-160 §7 开放问题 4）：
+      // 有基线 HEAD 哈希时，HEAD 漂移（含「挪到更早的提交」这个方向）
+      // 会被检出 → 这一档只在 HEAD 确实没动过时才成立。
+      // 历史事件没有 `baselineHead` → 退回时间戳判据，
+      // 只查得出「往后挪」这一个方向 —— 那时盲区仍在。
       reason:
         '判据基于 D-29 运行时基线（开工前的脏文件快照）。' +
         '盲区：基线**不**检测 worktree 的 HEAD 是否在基线之后被挪过 —— ' +
-        'HEAD 漂移时，「基线之后新出现的改动」里会混进主干上后来发生的改动。',
+        'HEAD 漂移时，「基线之后新出现的改动」里会混进主干上后来发生的改动。' +
+        (baselineHead
+          ? '（本片有基线 HEAD 记录，漂移判定走提交哈希比对，' +
+            '「HEAD 挪到更早提交」这个方向也能查出。）'
+          : '（本片无基线 HEAD 记录，漂移判定退回时间戳比对，' +
+            '只查得出「HEAD 往后挪」这一个方向。）'),
       source: 'baseline',
-      ownedCommits: [],
-      unattributedCount: 0,
+      ownedCommits: history.owned,
+      // 「说不清归属」的提交数 —— **实测值**，不是 0。
+      //
+      // 此前这一档硬编码 `0`，而 git 历史**根本没被扫过**
+      // （`commitsOfSlice` 在下面才调，那条路径这一档到不了）。
+      // 于是报告说的是「有 0 条提交说不清归属」——
+      // 而真相是「**没量**」。
+      //
+      // 这与 ADR-081「拿不到证据说『未知』，不说『没有』」是同一条纪律：
+      // 「没量」报成「0」= 用一个肯定的语气说了一件没做过的事。
+      // 人会据此以为追溯链没有断节 —— 而它可能断得很厉害。
+      unattributedCount: history.unattributed.length,
+      unattributedCountKnown: history.error === null,
+      historyError: history.error,
     };
   }
   // ── 弱判据：退回现状（写集 + 豁免表）───────────────────────────
   //
   // 为什么退回现状而不是用提交归属：见文件头的实测（368 条假越界）。
   // 「不比现状差」是这一档的**唯一**承诺 —— 它不假装自己更准。
-  const history = commitsOfSlice(repoRoot, sliceId);
+  //
+  // （`history` 在上面算好了 —— 三档都要报「说不清归属」的提交数。）
 
   // 豁免判定：函数形态优先（保留 `exists` 与前缀两种语义），
   // 否则退回路径列表（只有精确路径）。
@@ -465,6 +576,8 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
       source: 'none',
       ownedCommits: history.owned,
       unattributedCount: history.unattributed.length,
+      unattributedCountKnown: history.error === null,
+      historyError: history.error,
     };
   }
 
@@ -482,6 +595,8 @@ export function attributeSlice(options: AttributionOptions): AttributionResult {
     source: 'registry',
     ownedCommits: history.owned,
     unattributedCount: history.unattributed.length,
+    unattributedCountKnown: history.error === null,
+    historyError: history.error,
   };
 }
 

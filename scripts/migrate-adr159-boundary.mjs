@@ -77,6 +77,34 @@ const refused = [];
 const exempted = [];
 
 /**
+ * 本次迁移的**实际时刻**（ISO 8601）—— 全脚本只取一次。
+ *
+ * ── 为什么不能用 `frozenAt`（2026-12-08 修）────────────────────────────
+ *
+ * 迁移脚本此前把 `acceptanceDigestAt` 回填成 `slice.spec.frozenAt` ——
+ * 也就是**冻结那一刻**。
+ *
+ * 但摘要是在**迁移那一刻**算出来的（`computeAcceptanceDigest(slice, root)`
+ * 读的是**今天**的验收目录内容）。写 `frozenAt` 是在说谎：
+ *
+ *   字段的语义是「这份摘要是什么时候被物化的」（`core/slice/store.ts`：
+ *   「重锚会改写摘要 —— 事后要能回答『这份验收摘要是什么时候、
+ *   由谁、在什么依据下锚定的』」）。
+ *
+ * 写 `frozenAt` 回答的是「冻结是什么时候」—— 那是**另一个问题**。
+ *
+ * 后果：审计翻到这一片，看到「摘要在冻结时刻锚定」，
+ * 而真相是「摘要在迁移时刻锚定，而迁移是**自动**跑的、
+ * 没有人的确认」。**那正是 ADR-159 决策 4 要挡的事**
+ * （迁移脚本绝不能变成「一个可以重置冻结基线的开关」）——
+ * 而假时刻把它**伪装**成了「冻结时就锚好了」。
+ *
+ * 所以这里取**真时刻**：迁移跑的那一刻。
+ * 事件里也带上它（`acceptanceDigestAt`），追溯链上查得到。
+ */
+const migrationAt = new Date().toISOString();
+
+/**
  * 「空验收列表」按 ADR-153 口径算出的摘要。
  *
  * 这是迁移判据的**另一端**：冻结时目录为空 → 存的就是这个摘要。
@@ -263,7 +291,8 @@ for (const file of readdirSync(slicesDir)) {
     if (slice.spec.acceptanceDigest === undefined || slice.spec.acceptanceDigest === null) {
       const digest = computeAcceptanceDigest(slice, root);
       slice.spec.acceptanceDigest = digest;
-      slice.spec.acceptanceDigestAt = slice.spec.frozenAt ?? null;
+      // 迁移时刻（**不是** frozenAt —— 见 `migrationAt` 的说明）
+      slice.spec.acceptanceDigestAt = migrationAt;
       if (!dryRun) {
         const { atomicWriteJson } = await import(distUrl('core/io/atomic-write.js'));
         await atomicWriteJson(path, slice);
@@ -308,7 +337,8 @@ for (const file of readdirSync(slicesDir)) {
   slice.spec.boundaryHash = target;
   const digest = computeAcceptanceDigest(slice, root);
   slice.spec.acceptanceDigest = digest;
-  slice.spec.acceptanceDigestAt = slice.spec.frozenAt ?? null;
+  // 迁移时刻 —— 摘要是在**这一刻**算出来的（见 `migrationAt` 的说明）
+  slice.spec.acceptanceDigestAt = migrationAt;
 
   // 佐证提交（豁免路径才有）—— 事后能回答「凭什么认为这个验收套件是对的」。
   const evidenceCommits = exempted.find((e) => e.file === file)?.commits ?? [];
@@ -321,6 +351,11 @@ for (const file of readdirSync(slicesDir)) {
       previous,
       current: target,
       acceptanceDigest: digest,
+      // 摘要的**实际物化时刻** —— 迁移时刻（**不是** frozenAt）。
+      //
+      // 此前事件里**没有**这个字段，而状态文件里写的是 frozenAt ——
+      // 追溯链上查到的时刻与真相不一致。
+      acceptanceDigestAt: migrationAt,
       adr: 'ADR-159',
       // 有佐证 = 这片的验收内容被合法工程提交改过；
       // 没有 = 冻结时目录就是空的（结构性错位）。
@@ -352,4 +387,25 @@ if (refused.length > 0) {
   console.log('  拒绝迁移的切片需要**人**决定（ADR-159 开放问题 4）：');
   console.log('    - 验收改动是合法的 → 走 `zelto reanchor <id>`（重锚验收摘要）');
   console.log('    - 验收改动不该有   → 走 `zelto sign --revise <id>`（退回重跑）');
+
+  // ── 退出码：拒绝片存在时**必须**非 0 ────────────────────────────────
+  //
+  // 此前本脚本无论拒绝多少片都 exit 0 ——
+  // 于是「迁移跑过了」与「迁移**全跑过了**」在 CI 里长得一模一样。
+  //
+  // 那不是小事：拒绝片的验收摘要**仍然是旧的**（没迁），
+  // 边界摘要也还是 ADR-153 口径 —— 但退出码说「成功」。
+  // CI 绿灯 = 人以为存量处置完了。
+  //
+  // 迁移脚本本来就不该自己决定「拒绝片怎么办」（ADR-159 决策 4：
+  // 迁移脚本绝不能变成「一个可以重置冻结基线的开关」——
+  // 让人逐片决定是 reanchor 还是 sign --revise）。
+  // **正因为它不决定，就必须把「没决定」说出来**，
+  // 而唯一的通道就是退出码。
+  console.error('');
+  console.error(
+    `[zelto] ADR-159 迁移**未完成**：${refused.length} 片被拒绝（验收内容被改过且无提交佐证）。`,
+  );
+  console.error('[zelto] 这些片的验收摘要与边界摘要仍是旧口径 —— 需要人逐片决定（见上方出路）。');
+  process.exitCode = 1;
 }

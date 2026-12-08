@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -72,6 +72,11 @@ function write(dir: string, rel: string, content: string): void {
 function commit(dir: string, message: string): void {
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', message);
+}
+
+/** 读沙箱当前的 HEAD 提交哈希。 */
+function secondHead(dir: string): string {
+  return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
 }
 
 // ─── ① 归属优先：别的会话改的文件不算本片越界 ──────────────────────────
@@ -224,6 +229,77 @@ test('unknown / weak / exact 是三个不同的值，不许压平成布尔', () 
 
   const strengths = new Set([exact.strength, weak.strength, unknown.strength]);
   assert.equal(strengths.size, 3, `三档必须互不相同，实际：${[...strengths].join(', ')}`);
+});
+
+// ─── ④ 「没量」不许说成「0」（ADR-081 的口径）───────────────────────────
+//
+// 「说不清归属的提交数」这个字段，此前在**精确档**硬编码成 0 ——
+// 而 git 历史**压根没被扫过**（`commitsOfSlice` 在那条路径上到不了）。
+//
+// 于是报告说的是「有 0 条提交说不清归属」——
+// 而真相是「**没量**」。
+//
+// 「没量」报成「0」= 用一个肯定的语气说了一件没做过的事。
+// 人据此以为追溯链没有断节 —— 而它可能断得很厉害。
+//
+// 与 ADR-081「拿不到证据说『未知』，不说『没有』」同源。
+
+test('精确档的「说不清归属提交数」是**实测值**，不是硬编码的 0', () => {
+  const dir = makeSandbox();
+  write(dir, 'src/app.ts', 'export const a = 1;\n');
+  // 一条**没有任何切片声明**的提交 —— 它就是「说不清归属」的那一条
+  commit(dir, 'chore: 没人声明的提交');
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/**'],
+    repoRoot: dir,
+    baselineChanged: [],
+  });
+
+  assert.equal(result.strength, 'exact');
+  assert.equal(
+    result.unattributedCount,
+    1,
+    `实测应得 1 条「说不清归属」的提交，实际：${result.unattributedCount}`,
+  );
+  assert.equal(result.unattributedCountKnown, true, '量过了就该说「量过了」');
+  assert.equal(result.historyError, null);
+});
+
+test('本片声明过的提交**不算**「说不清归属」', () => {
+  const dir = makeSandbox();
+  write(dir, 'src/app.ts', 'export const a = 1;\n');
+  commit(dir, 'feat(slice-x): 本片的提交\n\nRefs-Slice: test-slice');
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/**'],
+    repoRoot: dir,
+    baselineChanged: [],
+  });
+
+  assert.equal(result.unattributedCount, 0, '声明过的提交不是「说不清归属」');
+  assert.equal(result.unattributedCountKnown, true, '「确实是 0」与「没量」要能区分开');
+});
+
+test('git 历史读不到时，「说不清归属提交数」必须说「没量出来」而不是「0」', () => {
+  const dir = makeSandbox();
+  write(dir, 'src/app.ts', 'export const a = 1;\n');
+  commit(dir, 'chore: init');
+
+  // 把 .git 弄坏 —— `git log` 会失败
+  rmSync(join(dir, '.git', 'HEAD'), { force: true });
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/**'],
+    repoRoot: dir,
+    baselineChanged: [],
+  });
+
+  assert.equal(result.unattributedCountKnown, false, 'git 读失败 → 必须说「没量出来」');
+  assert.ok(result.historyError, '读失败的原因必须说出来（不能静默）');
 });
 
 // ─── 基线读事件流 ─────────────────────────────────────────────────────
@@ -429,6 +505,241 @@ test('HEAD 未漂移（提交时刻早于基线）→ 保持精确档', () => {
 
   assert.equal(result.strength, 'exact', 'HEAD 未漂移 → 精确档');
   assert.deepEqual(result.violations, ['src/evil.ts']);
+});
+
+// ─── `baselineHead`：HEAD 漂移判定走**提交哈希**（ADR-160 §9）─────────
+//
+// 时间戳判据（§9.1）有个**方向性漏判**：
+// HEAD 被挪到一条**更早**的提交上时，那条提交的提交时刻早于基线时刻
+// → 时间戳判据说「没漂移」→ **错**。
+//
+// 哈希判据没有这个洞：HEAD 现在指的不是基线拍下时那条，就是漂移。
+
+test('HEAD 被挪到一条**更早**的提交 → 哈希判据能查出（时间戳判据查不出）', () => {
+  const wt = makeSandbox();
+  write(wt, 'src/app.ts', 'export const a = 1;\n');
+  commit(wt, 'chore: first');
+  const firstHead = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: wt,
+    encoding: 'utf8',
+  }).trim();
+
+  // 再来一条提交（提交时刻更晚）
+  write(wt, 'src/b.ts', 'export const b = 2;\n');
+  commit(wt, 'chore: second');
+
+  const eventsDir = mkdtempSync(join(tmpdir(), 'zelto-events-'));
+  const sliceDir = join(eventsDir, 'test-slice');
+  mkdirSync(sliceDir, { recursive: true });
+  // 基线拍在**两条提交之后**（时刻在将来）——
+  // 照时间戳判据，HEAD（第一条提交）时刻早于基线 → 判「没漂移」。
+  writeFileSync(
+    join(sliceDir, 'events.jsonl'),
+    `${JSON.stringify({
+      ts: '2099-01-01T00:00:00.000Z',
+      type: 'reservation.acquired',
+      payload: { baselineChanged: [], worktree: wt, baselineHead: secondHead(wt) },
+    })}\n`,
+  );
+
+  // 把 HEAD 挪回**更早**的那条提交
+  git(wt, 'checkout', '-q', firstHead);
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/app.ts'],
+    repoRoot: wt,
+    eventsDir,
+    exemptPaths: ['src/other.ts'],
+  });
+
+  assert.equal(
+    result.strength,
+    'weak',
+    'HEAD 挪到了更早的提交 —— 时间戳判据查不出，哈希判据必须查出 → 退弱判据',
+  );
+});
+
+test('`baselineHead` 与当前 HEAD 一致 → 保持精确档', () => {
+  const wt = makeSandbox();
+  write(wt, 'src/app.ts', 'export const a = 1;\n');
+  commit(wt, 'chore: init');
+  const head = secondHead(wt);
+
+  const eventsDir = mkdtempSync(join(tmpdir(), 'zelto-events-'));
+  const sliceDir = join(eventsDir, 'test-slice');
+  mkdirSync(sliceDir, { recursive: true });
+  writeFileSync(
+    join(sliceDir, 'events.jsonl'),
+    `${JSON.stringify({
+      ts: '2099-01-01T00:00:00.000Z',
+      type: 'reservation.acquired',
+      payload: { baselineChanged: [], worktree: wt, baselineHead: head },
+    })}\n`,
+  );
+
+  write(wt, 'src/evil.ts', 'export const evil = true;\n');
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/app.ts'],
+    repoRoot: wt,
+    eventsDir,
+  });
+
+  assert.equal(result.strength, 'exact', 'HEAD 哈希与基线一致 → 没漂移 → 精确档');
+  assert.deepEqual(result.violations, ['src/evil.ts']);
+});
+
+test('哈希判据**优先于**时间戳判据（不叠加）', () => {
+  // 场景：HEAD 被挪到一条**更早**的提交（哈希判据：漂移），
+  // 且基线时刻在**将来**（时间戳判据：不漂移）。
+  // 两者结论相反 —— 强判据必须**赢**，
+  // 否则「弱判据的漏判被强判据抵消」= 补记白做。
+  const wt = makeSandbox();
+  write(wt, 'src/app.ts', 'export const a = 1;\n');
+  commit(wt, 'chore: first');
+  const firstHead = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: wt,
+    encoding: 'utf8',
+  }).trim();
+  write(wt, 'src/b.ts', 'export const b = 2;\n');
+  commit(wt, 'chore: second');
+
+  const eventsDir = mkdtempSync(join(tmpdir(), 'zelto-events-'));
+  const sliceDir = join(eventsDir, 'test-slice');
+  mkdirSync(sliceDir, { recursive: true });
+  writeFileSync(
+    join(sliceDir, 'events.jsonl'),
+    `${JSON.stringify({
+      ts: '2099-01-01T00:00:00.000Z',
+      type: 'reservation.acquired',
+      payload: { baselineChanged: [], worktree: wt, baselineHead: secondHead(wt) },
+    })}\n`,
+  );
+
+  git(wt, 'checkout', '-q', firstHead);
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/app.ts'],
+    repoRoot: wt,
+    eventsDir,
+    exemptPaths: ['src/other.ts'],
+  });
+
+  assert.equal(result.strength, 'weak', '强判据（哈希）必须赢过弱判据（时间戳）');
+});
+
+test('精确档的措辞**分两种情况**说盲区（不笼统）', () => {
+  // 「精确」这个词听起来比实际更可靠 = 本 ADR 要消灭的那类误导。
+  // 有/无 `baselineHead` 说的必须是**两句话**。
+  const wt = makeSandbox();
+  write(wt, 'src/app.ts', 'export const a = 1;\n');
+  commit(wt, 'chore: init');
+  const head = secondHead(wt);
+
+  const mkEvents = (baselineHead: string | null): string => {
+    const eventsDir = mkdtempSync(join(tmpdir(), 'zelto-events-'));
+    const sliceDir = join(eventsDir, 'test-slice');
+    mkdirSync(sliceDir, { recursive: true });
+    writeFileSync(
+      join(sliceDir, 'events.jsonl'),
+      `${JSON.stringify({
+        ts: '2099-01-01T00:00:00.000Z',
+        type: 'reservation.acquired',
+        payload: { baselineChanged: [], worktree: wt, ...(baselineHead ? { baselineHead } : {}) },
+      })}\n`,
+    );
+    return eventsDir;
+  };
+
+  const withHead = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/app.ts'],
+    repoRoot: wt,
+    eventsDir: mkEvents(head),
+  });
+  const withoutHead = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/app.ts'],
+    repoRoot: wt,
+    eventsDir: mkEvents(null),
+  });
+
+  assert.notEqual(
+    withHead.reason,
+    withoutHead.reason,
+    '有/无基线 HEAD 的盲区说明必须不同 —— 否则「精确」听起来比实际可靠',
+  );
+  assert.match(withHead.reason ?? '', /哈希|提交哈希/, '有基线 HEAD 时要说清走的是哈希比对');
+  assert.match(withoutHead.reason ?? '', /时间戳/, '无基线 HEAD 时要说清退回的是时间戳比对');
+});
+
+test('事件里没有 `baselineHead`（历史事件）→ 退回时间戳判据，档位不因补记而变差', () => {
+  const wt = makeSandbox();
+  write(wt, 'src/app.ts', 'export const a = 1;\n');
+  commit(wt, 'chore: init');
+
+  const eventsDir = mkdtempSync(join(tmpdir(), 'zelto-events-'));
+  const sliceDir = join(eventsDir, 'test-slice');
+  mkdirSync(sliceDir, { recursive: true });
+  writeFileSync(
+    join(sliceDir, 'events.jsonl'),
+    `${JSON.stringify({
+      ts: '2099-01-01T00:00:00.000Z',
+      type: 'reservation.acquired',
+      payload: { baselineChanged: [], worktree: wt },
+    })}\n`,
+  );
+
+  write(wt, 'src/evil.ts', 'export const evil = true;\n');
+
+  const result = attributeSlice({
+    sliceId: 'test-slice',
+    writes: ['src/app.ts'],
+    repoRoot: wt,
+    eventsDir,
+  });
+
+  assert.equal(
+    result.strength,
+    'exact',
+    '历史事件没有基线 HEAD → 走原来的时间戳判据（不漂移）→ 档位与补记前一致（不因补记而变差）',
+  );
+});
+
+test('`readBaselineFromEvents` 读出 `baselineHead`（且只认 40 位十六进制）', () => {
+  const eventsDir = mkdtempSync(join(tmpdir(), 'zelto-events-'));
+  const sliceDir = join(eventsDir, 'test-slice');
+  mkdirSync(sliceDir, { recursive: true });
+  const good = 'a'.repeat(40);
+  writeFileSync(
+    join(sliceDir, 'events.jsonl'),
+    `${JSON.stringify({
+      ts: '2026-12-08T00:00:00.000Z',
+      type: 'reservation.acquired',
+      payload: { baselineChanged: ['a.ts'], worktree: 'C:/wt', baselineHead: good },
+    })}\n`,
+  );
+
+  const read = readBaselineFromEvents(eventsDir, 'test-slice');
+  assert.equal(read?.baselineHead, good, '40 位十六进制 → 认');
+
+  // 写成别的形状 → 不认（当成「没有」）
+  writeFileSync(
+    join(sliceDir, 'events.jsonl'),
+    `${JSON.stringify({
+      ts: '2026-12-08T00:00:00.000Z',
+      type: 'reservation.acquired',
+      payload: { baselineChanged: ['a.ts'], worktree: 'C:/wt', baselineHead: 'not-a-hash' },
+    })}\n`,
+  );
+  assert.equal(
+    readBaselineFromEvents(eventsDir, 'test-slice')?.baselineHead,
+    null,
+    '不是 40 位十六进制 → 当成「没记」而不是「记了个怪东西」',
+  );
 });
 
 // ─── 不变量 ───────────────────────────────────────────────────────────

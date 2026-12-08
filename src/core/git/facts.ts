@@ -182,6 +182,30 @@ export function headRefName(repoRoot: string): string | null {
 }
 
 /**
+ * 当前 HEAD 指向的**提交哈希**（40 位十六进制）—— 一次 git 调用。
+ *
+ * 与 `headRefName` 的分工：
+ * - `headRefName` 答「HEAD 指着哪个**分支**」—— 分离头指针时是 null；
+ * - `headCommitHash` 答「HEAD 指着哪个**提交**」—— 分离头指针时**也有值**。
+ *
+ * 分离头指针（detached HEAD）在 worktree 场景很常见 ——
+ * 切片分支建出来之后，worktree 的 HEAD 常常就是分离的。
+ * 那时用 ref 名去比对「基线拍下时 HEAD 在哪」根本无从下手，
+ * 只有提交哈希能用。
+ *
+ * 空仓（还没有任何提交）时返回 null —— 「没有 HEAD」与
+ * 「HEAD 指向某个提交」必须能区分。
+ */
+export function headCommitHash(repoRoot: string): string | null {
+  const res = git(['rev-parse', 'HEAD'], repoRoot);
+  if (!res.ok) return null;
+  const h = res.stdout.trim();
+  // 空仓时 `git rev-parse HEAD` 会失败；部分版本会回显 "HEAD" 字样。
+  if (!h || !/^[0-9a-f]{40}$/i.test(h)) return null;
+  return h.toLowerCase();
+}
+
+/**
  * 这个分支合没合入某个 ref（走索引，不起子进程）。
  *
  * @param index 分支索引（同一个索引内结果缓存）
@@ -650,8 +674,34 @@ function parseGitVersion(stdout: string): { major: number; minor: number } | nul
  */
 let cachedGitVersion: { major: number; minor: number } | null | undefined;
 
+/**
+ * **测试用**的版本覆盖 —— 模拟「本机 git 是老版本」。
+ *
+ * ── 为什么需要它 ──────────────────────────────────────────────────────
+ *
+ * ADR-157 §6.1 的降级纪律（git < 2.38 → 退回路径级硬拦）必须**可测**。
+ * 但降级路径的真值判据是「本机 git 版本够不够」——
+ * 开发机上装的 git 通常是**新版**（本机 2.49），于是降级路径
+ * 在正常测试运行里**永远走不到**。
+ *
+ * 那怎么办？两条都不行：
+ * - 「装个老 git 再测」—— CI 机器与开发机版本不可控，测试就成了环境彩票；
+ * - 「不测降级路径」—— 那条路径就是**没有测试的代码**，
+ *   而它恰好是 fail closed 的关键分支（判不了时不能判为安全）。
+ *
+ * 所以：**版本探测要能被注入**。这不是给生产代码开后门 ——
+ * 注入点只在测试里调用，且被测的是「判定逻辑」而非「git 本身的行为」。
+ *
+ * ⚠️ **只影响版本探测，不影响 `mergeTreePreview` 的真实调用**：
+ * 覆盖成老版本后 `gitSupportsMergeTree` 返回 false，
+ * `mergeTreePreview` 会**判不了**（不调 merge-tree）——
+ * 这正是降级路径要验证的那件事。
+ */
+let gitVersionOverride: { major: number; minor: number } | null | undefined;
+
 /** 取 git 版本（按进程缓存）。取不到返回 null（= 判不了）。 */
 export function gitVersion(repoRoot: string): { major: number; minor: number } | null {
+  if (gitVersionOverride !== undefined) return gitVersionOverride;
   if (cachedGitVersion !== undefined) return cachedGitVersion;
   const res = git(['--version'], repoRoot);
   cachedGitVersion = res.ok ? parseGitVersion(res.stdout) : null;
@@ -660,6 +710,17 @@ export function gitVersion(repoRoot: string): { major: number; minor: number } |
 
 /** 重置版本缓存 —— 只给测试用（同一进程里要测不同版本的行为）。 */
 export function resetGitVersionCache(): void {
+  cachedGitVersion = undefined;
+  gitVersionOverride = undefined;
+}
+
+/**
+ * 覆盖 git 版本探测结果 —— **只给测试用**。
+ *
+ * @param version 要模拟的版本；传 `null` 表示「模拟判不出来（git 不存在）」
+ */
+export function setGitVersionForTest(version: { major: number; minor: number } | null): void {
+  gitVersionOverride = version;
   cachedGitVersion = undefined;
 }
 

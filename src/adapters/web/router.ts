@@ -515,6 +515,14 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       return;
     }
     const body = ctx.body as { reason?: unknown; scope?: unknown; label?: unknown } | undefined;
+    // ⚠️ **这里不自己判「理由必填」**（ADR-159 §7.3 决策表第三行）：
+    // 「Web 与 CLI 的拒绝理由**一字不差**」（C3）——
+    // 所以 Web 把理由原样传给 core，让 core 判，**由 core 出拒绝理由**。
+    //
+    // 此前这里在 router 层加了一道 400 校验（2026-12-08 误加）——
+    // 那会让 Web 的拒绝理由与 CLI **不一样**（「请填写理由」vs「重锚必须给理由」），
+    // 而且 400 的语义是「请求不完整」，与 ADR 定的「统一走 core 判」冲突。
+    // 已撤。
     const result = await api.reanchorSlice(
       id,
       {

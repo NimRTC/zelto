@@ -1,8 +1,8 @@
 # ADR-160：越界判据要问「谁写的」而不是「现在脏不脏」
 
-**状态**：**提案**（2026-12-07）—— 待人拍板
-**日期**：2026-12-07
-**决策人**：人（待拍板）
+**状态**：**已实施**（2026-12-07 落地；2026-12-08 开放问题 4「`baselineHead` 补记」也已拍板并落地，见 §9）
+**日期**：2026-12-07（§9 补记于 2026-12-08）
+**决策人**：人（开放问题 1/2/3/4 已定；5 仍待拍板）
 **相关**：ADR-144（已落地产物登记表 —— 单一真源）、ADR-046（验收目录按写集豁免）、
 ADR-075（写集边界断言）、ADR-067 D3 + D-69（按切片归属分类提交）、
 ADR-116（ADR 单家与无漂移）、ADR-157（合并期预演：「判不了 ≠ 判为安全」）、
@@ -470,7 +470,15 @@ ADR-157 的纪律：「判不了 ≠ 判为安全」——
 | --- | --- |
 | `src/core/audit/attribution.ts`（**新增**） | 归属判据实现（三档强度 + 基线同源校验 + HEAD 漂移检测） |
 | `tests/acceptance/write-set-guard.cjs`（**新增**） | 判据的**消费端** —— 9 份套件共用的唯一入口 |
-| `tests/acceptance/<9 份套件>/acceptance.test.cjs` | 越界判据改读新判据；删掉各自抄的 `inWriteSet` 等死代码 |
+| `tests/acceptance/adr-134-symlink-containment/acceptance.test.cjs` | 越界判据改读新判据；删掉各自抄的 `inWriteSet` 等死代码 |
+| `tests/acceptance/adr-135-incomplete-changeset/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/adr-136-checkable-path-shape/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/adr-139-resume-guard-reinstall/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/v1-acceptance-triage/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/v2-adr-trace/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/v2-tag-namespace/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/v3-cicd-compat/acceptance.test.cjs` | 同上 |
+| `tests/acceptance/v4-tag-namespace-adr110/acceptance.test.cjs` | 同上 |
 | `tests/adr-160-write-set-attribution.test.ts`（**新增**） | 守门测试（16 条） |
 | `tests/acceptance/landed-registry.json` | **未改动** —— 登记表仍是豁免的单一真源 |
 
@@ -559,14 +567,24 @@ ADR-144 把**排除表**收敛成一份登记表，但**写集匹配**（glob �
    此时本片的 worktree 已不存在、运行时基线可能已被清理。
    备选：CI 上按 git 历史判（本文方案二）；或 CI 专门保留事件流产物。
 
-4. **要不要补记 `baselineHead`（worktree 拍基线时的 HEAD commit）？**
-   这是 §2.5.0 前提二的解法，也是**让精确判据真正可信**的前提。
+4. ~~**要不要补记 `baselineHead`（worktree 拍基线时的 HEAD commit）？**~~
+   **已拍板**（2026-12-08）：**补记**。这是 §2.5.0 前提二的解法，
+   也是**让精确判据真正可信**的前提。
    - 改动面：`src/cli/commands/runtime-guard.ts`（拍基线时一并记 HEAD）
      + `reservation.acquired` 的 payload 加一个字段；
-   - **不改 schema**（payload 是自由对象），但**改运行时行为** → 要走切片；
+   - **不改 schema**（payload 是自由对象），但**改运行时行为** → 走切片；
    - 收益：精确档能检测 HEAD 漂移，不 drifted 才用精确档。
 
-   **本 ADR 不擅自定** —— 涉及运行时行为变更，按 AGENTS.md 要停下来问。
+   **落地的两条判据，一强一弱**（见 §9）：
+
+   | 判据 | 依据 | 能查出什么 | 谁用 |
+   |---|---|---|---|
+   | **强** | `baselineHead`（提交哈希） | HEAD 挪到**任何**别的提交 —— 含「挪到一条**更早**的提交」 | 新切片（有 `baselineHead` 的事件） |
+   | **弱** | 基线时刻 vs HEAD 提交时刻 | 只有「HEAD 往后挪」 | 历史事件（补记之前拍的基线） |
+
+   强弱都留着：历史切片的事件里**没有** `baselineHead`，
+   只能走时间戳判据 —— 那个判据查不出的方向（HEAD 挪到更早的提交）
+   在本 ADR 落地**之前**一直是**看不见的盲区**。
 
 5. **worktree 清理后要不要保留基线快照？**
    现在基线只在事件流里，事件流可能被清理（§4.5）。
@@ -597,6 +615,91 @@ ADR-144 把**排除表**收敛成一份登记表，但**写集匹配**（glob �
 **换句话说**：本 ADR 把「假红灯」消灭在**新建切片**上，
 但**没有**让**历史切片**的判据变强 —— 那个需要信息补录（开放问题 4、5），
 而信息补录要么改运行时，要么改契约，都得人拍板。
+
+---
+
+---
+
+## 9. `baselineHead` 的落地（2026-12-08，开放问题 4 已定）
+
+### 9.1 为什么记 commit 哈希，不记时间戳
+
+§2.5.0 前提二说：基线只回答「开工前就已经脏的」，
+**不**回答「HEAD 挪过之后算谁的」。修它的判据是「HEAD 挪没挪过」。
+
+**时间戳判据**（本 ADR 落地前的做法）比的是
+「基线事件的 `ts`」vs「HEAD 的提交时刻（`%cI`）」：
+
+| HEAD 被挪到 | 提交时刻 | 时间戳判据 | 对不对 |
+|---|---|---|---|
+| 一条**新**提交 | 晚于基线 | 判「漂移」 | ✅ 对 |
+| 一条**更早**的提交 | 早于基线 | 判「**没漂移**」 | ❌ **错** |
+
+「挪到更早的提交」这条漏判不是小事 ——
+那条提交里的改动**不属于**本片，混进来就是**假越界**
+（正是本 ADR 要消灭的那类假越界）。
+
+**哈希判据**比的是「基线拍下时 HEAD 指哪条提交」vs「HEAD 现在指哪条」：
+不一样就是漂移，**两个方向都查得出**。
+
+### 9.2 两条判据并存（强弱分明）
+
+| 判据 | 依据 | 能查出 | 谁用 |
+|---|---|---|---|
+| **强** | `baselineHead`（40 位十六进制提交哈希） | HEAD 挪到**任何**别的提交 | 新切片 —— 事件里有 `baselineHead` |
+| **弱** | 基线时刻 vs HEAD 提交时刻 | 只有「往后挪」 | **历史事件**（补记之前拍的基线，事件里没有这个字段） |
+
+强弱并存的理由不是「两头都要」，而是**历史切片的基线就是没有哈希** ——
+补记只对**之后**拍的基线生效。历史切片的漂移判定能力**不会变差**
+（仍是原来那条时间戳判据），也不会变好。
+
+**强判据优先**：有 `baselineHead` 就**只**走哈希判据 ——
+不再叠加时间戳判据。两者的结论在「往后挪」时一致，
+在「挪到更早的提交」时哈希判据更准，叠加只会让弱判据的漏判
+被强判据**抵消**（那就等于没补记）。
+
+### 9.3 「读不到」的三种情形，都判漂移
+
+| 情形 | 判据 | 为什么 |
+|---|---|---|
+| 事件里没有 `baselineHead`（历史） | 走**弱**判据 | 只能这样 |
+| 有 `baselineHead` 但 `git rev-parse HEAD` 读不到 | 判**漂移** | 空仓 / git 不可用 → 判据**不足**（ADR-081：拿不到证据说「未知」，不说「没有」） |
+| 有 `baselineHead` 但 HEAD 哈希读出来不是 40 位 | 判**漂移** | 同上 |
+
+「读不到」一律往**保守**方向走（判漂移 → 退弱判据）——
+弱判据 = 现状 = **不会比改之前更差**（本 ADR §2.5 的底线）。
+
+### 9.4 改动面
+
+| 位置 | 改动 |
+|---|---|
+| `src/core/git/facts.ts` | 新增 `headCommitHash(repoRoot)` —— 一次 `git rev-parse HEAD`，返回 40 位十六进制；读不到返回 null |
+| `src/cli/commands/runtime-guard.ts` | 拍基线时**一并**取 HEAD（与 `baselineChanged` 同一瞬间 —— 两个快照差半秒就可能自相矛盾）；写进 `reservation.acquired` 的 payload |
+| `src/core/audit/attribution.ts` | `readBaselineFromEvents` 读出 `baselineHead`；`headDriftedSinceBaseline` 改成**强判据优先**（有哈希走哈希，没哈希退回时间戳） |
+| `contracts/schemas/event-envelope.json` | **不用改** —— `payload` 是自由对象 |
+| `src/core/events/stream.ts` | **不用改** —— 事件类型不变 |
+
+**不变量**（C1–C9）：
+- C2：`core/git/facts.ts` 只用 `node:child_process`；`core/audit/attribution.ts` 不 import `adapters/`；
+- C3：新增的 `git rev-parse HEAD` 是**本地只读**调用 —— 不调模型、不触网；
+- C1：`baselineHead` 落在**已有的** append 里，不新增状态文件；
+- C4：事件流只追加；哈希链用**键排序**序列化（`stableStringify`）→ 加 payload 字段**不破链**。
+
+⚠️ **写 `null` 不写 `undefined`**：`stableStringify` 会**丢弃** `undefined` 值的键
+（`core/events/chain.ts` 的 `.filter(([, v]) => v !== undefined)`）——
+同一逻辑内容会算出不同的 hash。读不到 HEAD 时写 `null`。
+
+### 9.5 「精确档」的措辞也跟着变
+
+精确档的 `reason` 里原本有一句盲区说明：
+「基线**不**检测 worktree 的 HEAD 是否在基线之后被挪过」。
+现在它必须**分两种情况**说：
+
+- 有 `baselineHead` → 「漂移判定走提交哈希比对，『HEAD 挪到更早提交』这个方向也能查出」；
+- 没有 → 「漂移判定退回时间戳比对，只查得出『HEAD 往后挪』这一个方向」。
+
+不说 = 让「精确」这个词听起来比实际更可靠 ——
+而「判据看起来比实际准」正是本 ADR 要消灭的那类误导。
 
 ---
 
@@ -641,4 +744,32 @@ v4-tag-namespace-adr110            old=  8 new=  8  weak
 历史切片的判据强度被如实标成 `weak`，而**没有**被悄悄放松或悄悄收紧。
 
 **新建切片**才会拿到 `exact` 档 —— 那才是本 ADR 消灭「假红灯」的地方。
+
+### 实施结果（2026-12-08：开放问题 4 —— `baselineHead` 补记）
+
+**落地了什么**：
+
+| 位置 | 改动 |
+| --- | --- |
+| `src/core/git/facts.ts` | 新增 `headCommitHash(repoRoot)` —— `git rev-parse HEAD`，40 位十六进制 |
+| `src/cli/commands/runtime-guard.ts` | 拍基线时一并取 HEAD，写进 `reservation.acquired` 的 payload |
+| `src/core/audit/attribution.ts` | 读出 `baselineHead`；漂移判定改成**强判据优先**（哈希 → 时间戳） |
+
+**守门测试**：`tests/adr-160-write-set-attribution.test.ts` 22 条全绿
+（原 16 条 + 新 6 条）：
+
+- HEAD 被挪到一条**更早**的提交 → 哈希判据能查出（时间戳判据查不出）；
+- `baselineHead` 与当前 HEAD 一致 → 保持精确档；
+- 哈希判据**优先于**时间戳判据（不叠加 —— 叠加等于补记白做）；
+- 精确档的措辞**分两种情况**说盲区（有/无基线 HEAD 是**两句话**）；
+- 事件里没有 `baselineHead`（历史事件）→ 退回时间戳判据，**档位不因补记而变差**；
+- `readBaselineFromEvents` 只认 40 位十六进制。
+
+**契约**：`contracts/schemas/event-envelope.json` **不用改** ——
+`payload` 是自由对象；事件**类型**不变 → `src/core/events/stream.ts` 不用改；
+哈希链用键排序序列化 → 加 payload 字段**不破链**。
+
+**不变量**：C2（`core/` 只用 Node 内置、不 import `adapters/`）、
+C3（`git rev-parse HEAD` 是本地只读，不调模型不触网）、
+C1（落在已有的 append 里，不新增状态文件）、C4（事件只追加）。
 
