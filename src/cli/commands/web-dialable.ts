@@ -82,6 +82,54 @@ export interface VirtualProbe {
   virtualIfaces: Set<string>;
 }
 
+/**
+ * 探测用的 PowerShell 超时（毫秒）。
+ *
+ * 为什么放宽到 20 秒 / 30 秒：CI 上跑的是 GHA `windows-latest`，
+ * 冷启动时 `Get-NetAdapter` 会拖着 CIM/WMI 初始化一起慢下来，
+ * **实测有超过 8 秒才返回的**（失败 run `a59b815` 里
+ * `duration_ms: 8469` 正好卡在旧的 8 秒 timeout 上）。
+ *
+ * 8 秒是本机开发时拍脑袋定的，**没有在冷启动 CI 上验证过** ——
+ * 于是「同一份代码一次绿一次红」：失败 run `a59b815` 与成功 run
+ * `60294c8` 之间，这块代码一个字都没变。它是 flake，不是回归。
+ *
+ * 为什么分两档而不是一档更长：超时是**概率性**的 ——
+ * 冷启动慢不只影响第一次调用。所以第一次超时后**再试一次**，
+ * 给第二次更长的额度；两次都失败才认「探测不到」。
+ *
+ * 为什么不无限重试：探测只服务于「手机上能拨的地址」这条提示，
+ * 人已经等了几十秒，再拖下去只是让人干等 —— 认「探测不到」
+ * 反而能让横幅说出「未能确认是否物理网卡」，那才是**真相**。
+ *
+ * 代价要说明白：**最坏情况**探测会阻塞
+ * `20s + 0.5s + 30s ≈ 50s`（`zelto web` 的横幅要等它）。
+ * 这只在「两次都超时」时发生 —— 那种情况下本来就已经是
+ * 「探测不到」，多等 50 秒换来的是把 flake 压住。
+ * 真觉得太久，正确的改法是**换一条更快的探测命令**（比如 `ipconfig`），
+ * 而不是把 timeout 调回 8 秒 —— 那正是这次 flake 的成因。
+ */
+const PROBE_TIMEOUT_FIRST = 20_000;
+const PROBE_TIMEOUT_RETRY = 30_000;
+
+/**
+ * 两次尝试之间的小停顿（毫秒）。
+ *
+ * 第一次超时后 `execFileSync` 会杀掉 powershell 进程，
+ * 但它背后的 CIM 提供程序可能还没把句柄还回来 ——
+ * 立刻重试大概率还是慢。给一点间隔让**系统状态**缓过来。
+ *
+ * 用 `Atomics.wait` 而不是 `setTimeout`：`execFileSync` 是同步的，
+ * 这里不能 await；`Atomics.wait` 在主线程上会真的阻塞（这是
+ * Node 里的标准做法），不会像 `setTimeout` 那样把控制流交出去。
+ */
+const PROBE_RETRY_PAUSE = 500;
+
+/** 同步睡一会儿（毫秒）—— 见 `PROBE_RETRY_PAUSE` 的说明。 */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /** Windows：用 `Get-NetAdapter` 的 `Virtual` 属性。 */
 function probeWindows(): VirtualProbe {
   // 为什么用 `-not $_.Virtual` 而不是取反的名字列表 ——
@@ -99,29 +147,51 @@ function probeWindows(): VirtualProbe {
     '  "$v|$s|$n"',
     '}',
   ].join(' ');
-  try {
-    const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], {
-      encoding: 'utf8',
-      timeout: 8000,
-      windowsHide: true,
-    });
-    const virtualIfaces = new Set<string>();
-    for (const line of out.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      // 格式：`True|Up|网卡名` —— 名字里可能含 `|`，所以只拆前两段
-      const first = trimmed.indexOf('|');
-      if (first === -1) continue;
-      const second = trimmed.indexOf('|', first + 1);
-      if (second === -1) continue;
-      const isVirtual = trimmed.slice(0, first) === 'True';
-      const name = trimmed.slice(second + 1);
-      if (isVirtual) virtualIfaces.add(name);
+
+  // 超时是概率性的 —— 试两次（第二档额度更长），两次都失败才认探测不到。
+  for (const [index, timeout] of [PROBE_TIMEOUT_FIRST, PROBE_TIMEOUT_RETRY].entries()) {
+    if (index > 0) sleepSync(PROBE_RETRY_PAUSE);
+    let out: string;
+    try {
+      out = execFileSync('powershell', ['-NoProfile', '-Command', ps], {
+        encoding: 'utf8',
+        timeout,
+        windowsHide: true,
+      });
+    } catch {
+      // 超时（`ETIMEDOUT`）或 powershell 非零退出。
+      //
+      // 关于「会不会留下悬挂的 powershell 进程」：`execFileSync` 超时后
+      // 由 Node 自己杀掉子进程（Windows 上是 `TerminateProcess`），
+      // 所以这里**不会**攒下没回收的 powershell。
+      //
+      // 注意这里**不能**「假装探测成功」，也**不能**把空的虚拟网卡集合
+      // 当成「没有虚拟网卡」—— 那是把「不确定」说成「确定」
+      // （ADR-109：拿不到证据说「未知」，不说「没有」）。
+      // 失败就是失败，返回 `ok: false`。
+      continue;
     }
-    return { ok: true, virtualIfaces };
-  } catch {
-    return { ok: false, virtualIfaces: new Set() };
+    return { ok: true, virtualIfaces: parseVirtualIfaces(out) };
   }
+  return { ok: false, virtualIfaces: new Set() };
+}
+
+/** 解析 `Get-NetAdapter` 的输出 —— 「True|Status|名字」每行一条。 */
+function parseVirtualIfaces(out: string): Set<string> {
+  const virtualIfaces = new Set<string>();
+  for (const line of out.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    // 格式：`True|Up|网卡名` —— 名字里可能含 `|`，所以只拆前两段
+    const first = trimmed.indexOf('|');
+    if (first === -1) continue;
+    const second = trimmed.indexOf('|', first + 1);
+    if (second === -1) continue;
+    const isVirtual = trimmed.slice(0, first) === 'True';
+    const name = trimmed.slice(second + 1);
+    if (isVirtual) virtualIfaces.add(name);
+  }
+  return virtualIfaces;
 }
 
 /** Linux：`/sys/class/net/<if>/device` 符号链接存在 = 真实设备。 */
