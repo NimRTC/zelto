@@ -22,6 +22,7 @@ import {
   register,
   resolveTargetDir,
   store,
+  worktreeManager,
   ZELTO_DIR,
 } from './shared.js';
 import { runSignReview } from './sign-review.js';
@@ -119,6 +120,42 @@ register('gate', async (args) => {
 
     const worktreePath = existingWorktreePath(id);
     const gateRoot = worktreePath ?? targetDir ?? undefined;
+
+    // ── ZD-075：工作目录残留 → 明确报错，不在错误的根上跑门禁 ─────────
+    //
+    // 病灶（实测 nimrtc-zelto `version/v9` 的 `v1-bwe-loss-window`，2026-12-08）：
+    //   门禁在 **75 毫秒**里就失败了，报
+    //     `CMake Error: Could not read directory "build": The directory does not exist.`
+    //   而主工作区里的 `build/` **好好地存在着** —— 门禁**找错了根**。
+    //
+    // `existingWorktreePath()` 现在只认「可用的 worktree」，所以残留目录
+    // 不会被当成执行根（`gateRoot` 会退回 `targetDir`）。但那样等于
+    // **悄悄换了根** —— 人看到的是「门禁在主工作区跑」，而这片的产物
+    // 根本不在那儿；而门禁在主工作区跑出来的报错仍然指不到原因。
+    //
+    // 所以这里**明确拦下并说清楚**：
+    //   - 错误信息指名道姓说「工作目录不是可用的 worktree」，
+    //     并给出处理办法（ZD-075 修法 B）；
+    //   - 不用任何「像 CMake 配置错」的措辞 —— 那种措辞会把人引向
+    //     agent 的代码和规格，而两者都是对的。
+    const staleNotice = worktreeManager().unusableWorktreeMessage(id);
+    if (staleNotice) {
+      if (isJson) {
+        console.log(
+          JSON.stringify({
+            sliceId: id,
+            passed: false,
+            code: 'worktree_unusable',
+            error: staleNotice,
+          }),
+        );
+      } else {
+        console.error(`zelto gate ${id} — ❌ ${staleNotice}`);
+        console.error('');
+        console.error('  门禁**没有**执行 —— 它不会在一个空的/残缺的工作目录上跑。');
+      }
+      return 1;
+    }
 
     // ── spec-md 校验（CLI 特有：它是「规格格式」检查，不是门禁命令）────
     //

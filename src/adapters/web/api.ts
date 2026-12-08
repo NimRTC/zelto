@@ -2141,6 +2141,28 @@ export class WebApi {
     }
 
     const config = loadConfigAt(ws.root.dir);
+
+    // ── ZD-075：工作目录残留 → 明确报错，不在错误的根上跑门禁 ─────────
+    //
+    // 病灶（实测 nimrtc-zelto `version/v9` 的 `v1-bwe-loss-window`，2026-12-08）：
+    //   门禁在 **75 毫秒**里就失败了，报
+    //     `CMake Error: Could not read directory "build": The directory does not exist.`
+    //   而主工作区里的 `build/` **好好地存在着** —— 门禁**找错了根**。
+    //
+    // `exists()` 现在只认「可用的 worktree」，残留目录不会被当成执行根。
+    // 但那样等于**悄悄换了根** —— 报错仍然指不到原因。
+    // 所以这里**明确拦下并说清楚**（与 CLI 的 `zelto gate` 同一份口径，C3）。
+    const staleNotice = ws.worktrees.unusableWorktreeMessage(sliceId);
+    if (staleNotice) {
+      return {
+        ok: false,
+        reason: staleNotice,
+        details: ['门禁**没有**执行 —— 它不会在一个空的/残缺的工作目录上跑。'],
+        advisories: [],
+        facts: { sliceId, passed: false, code: 'worktree_unusable' },
+      };
+    }
+
     const gateRoot = ws.worktrees.exists(sliceId) ? ws.worktrees.pathFor(sliceId) : undefined;
 
     const outcome = await runGate(

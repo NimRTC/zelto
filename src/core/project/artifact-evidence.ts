@@ -38,6 +38,26 @@
 
 import { spawn } from 'node:child_process';
 
+// ZD-076：产物证据的判据必须是**一份**，不是两份。
+//
+// 病灶（实测 nimrtc-zelto `version/v7` / `version/v8`，2026-12-04）：
+//   驾驶舱上几乎所有切片都显示「⚠ 仅在盘上 / 尚未合并」——
+//   **6/6 是假阴性**：产物全都在分支上、且已经是 `main` 的祖先。
+//
+// 根因：产物证据只扫 `Refs-Slice:` trailer，而 trailer 在**提交那一刻**
+// 就可能已经丢了 ——
+//
+//   - `feat(r5-ladder-split): slice approved`  ← zelto 的提交约定（标题）
+//   - `v2: SVT-AV1 -> dav1d round trip + …`    ← 人工提交的收尾提交
+//
+// 两者都**没有** trailer。写集审计（`core/sched/audit.ts`）认这两种形态
+// （`declaredSliceIds()`），产物证据却不认 —— 于是同一个事实，
+// 两个模块各有一份判据，方向是「审计放行 / 证据否定」。
+//
+// 修法：**收敛成一份** —— 直接复用 `declaredSliceIds()`。
+// 它是纯函数、不碰 git、不落状态，符合 core/ 的 C1/C2/C3。
+import { declaredSliceIds } from '../sched/audit.js';
+
 /**
  * 「分支上查不到」的**原因**。
  *
@@ -249,34 +269,63 @@ const execAsync = (
   });
 
 /**
- * 默认探针 —— 一次 `git log` 拿全部分支历史里的 trailer。
+ * 默认探针 —— 一次 `git log` 拿全部分支历史里的**切片提交**。
  *
  * 为什么要**一次**拿全量而不是逐片问：
  *   `git log --grep` 逐片问 = N 次进程（实测 nimrtc-v14 一次 30–200ms，
- *   25 片就是几秒）。一次 `git log` + 格式化成 `%H%x00%s%x00%(trailers…)`
+ *   25 片就是几秒）。一次 `git log` + 格式化输出
  *   一次读全量，几十毫秒。
+ *
+ * ── ZD-076：格式串从「只取 trailer」改成「取整个提交信息」─────────────
+ *
+ * 原来：`--format=%H%x00%s%x00%(trailers:key=Refs-Slice,valueonly)`
+ *   → 只拿 trailer 的**值**。人/agent 手动提交的提交没有 trailer
+ *     → 产物证据把它判成「这片没做」（假阴性）。
+ *
+ * 现在：`--format=%x1e%H%x00%B`
+ *   → `%B` 是**整个提交信息**（标题 + 正文 + trailer），
+ *     交给 `declaredSliceIds()` 判 —— 它认 trailer，也认
+ *     `feat(<id>): slice approved` / `Merge slice <id>` 标题约定。
+ *
+ * **记录分隔符为什么是 `\x1e`（RS）**：
+ *   `%B` 是**多行**的。按行拆会碎掉（一条提交的第一行与第二行
+ *   会被当成两条记录）。`\x1e`（ASCII Record Separator）在提交信息里
+ *   不会出现，且 git 的 `%x1e` 能安全地嵌进 `--format`。
+ *   字段分隔用 `\x00`（NUL）—— 与 `core/sched/audit.ts` 的
+ *   `sliceCommits()` 同一套约定（`%H%x00%B%x00%x00`）。
  */
-const parseTrailerLog = (
+const parseSliceCommits = (
   stdout: string,
   wanted: Set<string>,
   found: Map<string, { hash: string; subject: string }> = new Map(),
 ): Map<string, { hash: string; subject: string }> => {
-  for (const line of stdout.split('\n')) {
-    if (!line.trim()) continue;
-    const parts = line.split('\0');
-    const hash = parts[0];
-    const subject = parts[1] ?? '';
-    const trailer = parts.slice(2).join(' ');
+  for (const record of stdout.split('\x1e')) {
+    if (!record.trim()) continue;
+    const sep = record.indexOf('\0');
+    if (sep < 0) continue;
+    const hash = record.slice(0, sep).trim();
+    const body = record.slice(sep + 1);
     if (!hash) continue;
-    // trailer 可能是 `a, b` 或 `a b` —— 两种分隔都认
-    for (const id of trailer.split(/[,\s]+/).filter(Boolean)) {
+    // 判据只有一份：`declaredSliceIds()` —— trailer **或** 标题约定。
+    // 精确匹配：`v1-a` 不会命中 `v1-ab`。
+    for (const id of declaredSliceIds(body)) {
       if (!wanted.has(id)) continue;
       // 取**最新**的那个提交（git log 是新→旧，第一次命中就是最新的）
-      if (!found.has(id)) found.set(id, { hash: hash.slice(0, 8), subject });
+      if (!found.has(id)) {
+        found.set(id, { hash: hash.slice(0, 8), subject: body.split('\n', 1)[0].trim() });
+      }
     }
   }
   return found;
 };
+
+/**
+ * `git log` 的格式串 —— 一次全量读出所有切片提交。
+ *
+ * `%x1e` 记录分隔（一条提交一整段）· `%H` 完整哈希 · `%x00` 字段分隔 ·
+ * `%B` 整个提交信息。
+ */
+const SLICE_COMMIT_LOG_FORMAT = '--format=%x1e%H%x00%B';
 
 /**
  * 这些 id 的命中提交里，哪些**已经在 `branch` 的祖先版本分支上**。
@@ -310,12 +359,9 @@ const ancestorsContaining = async (
     if (a.ok) ancestors.push(ref);
   }
   if (ancestors.length === 0) return new Set();
-  const log = await run(
-    ['log', ...ancestors, '--format=%H%x00%s%x00%(trailers:key=Refs-Slice,valueonly)'],
-    GIT_TIMEOUT_MS * 3,
-  );
+  const log = await run(['log', ...ancestors, SLICE_COMMIT_LOG_FORMAT], GIT_TIMEOUT_MS * 3);
   if (!log.ok) return null;
-  return new Set(parseTrailerLog(log.stdout, new Set(sliceIds)).keys());
+  return new Set(parseSliceCommits(log.stdout, new Set(sliceIds)).keys());
 };
 
 /**
@@ -372,16 +418,13 @@ export const defaultArtifactProbe: ArtifactEvidenceProbe = {
     const branchExists = await run(['rev-parse', '--verify', `${branch}^{commit}`], GIT_TIMEOUT_MS);
     if (!branchExists.ok) return null;
 
-    const log = await run(
-      ['log', branch, '--format=%H%x00%s%x00%(trailers:key=Refs-Slice,valueonly)'],
-      GIT_TIMEOUT_MS * 3,
-    );
+    const log = await run(['log', branch, SLICE_COMMIT_LOG_FORMAT], GIT_TIMEOUT_MS * 3);
     if (!log.ok) return null;
 
     // 先解析全量，再看每个 id 的**首个**提交是不是本版自己的（祖先带来的不算）——
     // 用 `--not <ancestors>` 会让同一 id 的「本版提交比祖先提交旧」时落到祖先去，
     // 判错归属。这里逐 id 判定：首个命中提交若已在本分支祖先上，就不算本版产物。
-    const all = parseTrailerLog(log.stdout, new Set(sliceIds));
+    const all = parseSliceCommits(log.stdout, new Set(sliceIds));
     if (all.size === 0) return new Map();
     const ancHas = await ancestorsContaining(dir, branch, [...all.keys()], memo);
     const found = new Map<string, { hash: string; subject: string }>();
@@ -457,17 +500,14 @@ export const defaultArtifactProbe: ArtifactEvidenceProbe = {
     }
     if (candidates.length === 0) return new Map();
 
-    const log = await run(
-      ['log', ...candidates, '--format=%H%x00%s%x00%(trailers:key=Refs-Slice,valueonly)'],
-      GIT_TIMEOUT_MS * 3,
-    );
+    const log = await run(['log', ...candidates, SLICE_COMMIT_LOG_FORMAT], GIT_TIMEOUT_MS * 3);
     if (!log.ok) return null;
 
     const found = new Map<string, { hash: string; subject: string; fromBranch: string }>();
     // `git log A B` 交错输出 —— 同一个提交可能命中多个分支，
     // 取**第一个**（最新）的即可，来源分支名用候选里最短的那个（稳定）。
     const fromBranch = [...candidates].sort((a, b) => a.length - b.length)[0];
-    for (const [id, hit] of parseTrailerLog(log.stdout, new Set(sliceIds))) {
+    for (const [id, hit] of parseSliceCommits(log.stdout, new Set(sliceIds))) {
       found.set(id, { ...hit, fromBranch });
     }
     return found;
@@ -500,14 +540,11 @@ export const defaultArtifactProbe: ArtifactEvidenceProbe = {
     }
     if (ancestors.length === 0) return new Map();
 
-    const log = await run(
-      ['log', branch, '--format=%H%x00%s%x00%(trailers:key=Refs-Slice,valueonly)'],
-      GIT_TIMEOUT_MS * 3,
-    );
+    const log = await run(['log', branch, SLICE_COMMIT_LOG_FORMAT], GIT_TIMEOUT_MS * 3);
     if (!log.ok) return null;
     // `--not <ancestors>`：只看「本分支有、祖先没有」的提交 —— 一个 trailer
     // 若只在祖先分支上，它就不是本版自己的产物，交给 ancestorOnBranch 那列。
-    const hits = parseTrailerLog(log.stdout, new Set(sliceIds));
+    const hits = parseSliceCommits(log.stdout, new Set(sliceIds));
     // 同一提交可能同时挂在多个祖先分支上 —— 取分支名最短的那个（version/v1 < version/v10 的边界情况）
     const fromBranch = [...ancestors].sort((a, b) => a.length - b.length)[0];
     const found = new Map<string, { hash: string; subject: string; fromBranch: string }>();

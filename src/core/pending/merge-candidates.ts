@@ -549,29 +549,72 @@ async function alreadyLandedIn(
   // 事件里记的 `target` 是**那次合并**的目标（D-74）：
   // 合进 `version/v1` 的切片记 `version/v1`，哪怕后来这一版 ship 进了主干。
   // 所以事件比对用 eventLabel，不是落点。
+  //
+  // ── ZD-077：三条判据是「或」关系，不是「短路」关系 ───────────────────
+  //
+  // 病灶（实测 nimrtc-zelto `r2r5r6r7-plan-status-flip`，2026-12-04）：
+  //
+  //   事件记的是 `target: 'version/v7'`，而归属解析算出的 `eventLabel`
+  //   是 `'main'`（这片**没被登记进任何版本计划** → 落到第 4 级兜底
+  //   「合入主干」）。
+  //
+  //   原来这里写成：
+  //     if (h.target !== undefined) {
+  //       if (h.target === label) return true;
+  //       continue;                    // ← 这里
+  //     }
+  //     if (h.mergeCommit) { …祖先关系… }
+  //
+  //   `continue` 把**祖先关系兜底整个跳过了** ——
+  //   而 `75ea719f` **就是 `main` 的祖先**，却判成「没合过」。
+  //   于是驾驶舱上凭空多出一条假待办「已签字，等着合进目标」。
+  //
+  // 为什么这不是「偶然」：D-74 的设计**明确承认**
+  // 「事件记的 target」与「算出的落点」**必然不等**
+  // （合进 `version/v1` 的片，后来这一版 ship 进了主干）。
+  // 而祖先关系是**唯一**能跨这个不等成立的判据 ——
+  // `continue` 恰好让它永远跑不到。
+  //
+  // 所以：三条判据并列，都不成立才换下一条历史事件。
+  // 祖先关系是**纯 git 事实**（`merge-base --is-ancestor` / `rev-list`），
+  // 不猜、不靠写集推断 —— 符合 ADR-079「git 事实，不猜」。
+  // 它只会让「已合」判得更准，**不会**把「没合」判成「已合」：
+  // 祖先关系为真就意味着那个 commit **确实**在目标分支的历史里。
   const label = effective.eventLabel;
   for (const h of history) {
-    // 事件记了落点 → 直接比
-    if (h.target !== undefined) {
-      if (h.target === label) return true;
-      continue;
-    }
+    // 判据一：事件记的落点与算出的落点一致。
+    if (h.target !== undefined && h.target === label) return true;
 
-    // 历史事件没记落点 → 用 mergeCommit 的祖先关系验证（git 事实，不猜）
+    // 判据二：mergeCommit 是目标 ref 的祖先（git 事实，不猜）。
+    //
+    // **这一条必须在「事件记了落点」时也跑** ——
+    // D-74 承认两者会不等，而祖先关系是唯一能跨这个不等成立的判据。
     if (h.mergeCommit) {
       if (isAncestorOfAnyRef(h.mergeCommit, effective.refs, source.repoRoot, reachableCache)) {
         return true;
       }
       // mergeCommit 不在目标上 —— 可能是历史重写/rebase 导致的孤儿 commit。
-      // 此时的兜底判据是**产物是否在目标 ref 的树上**（写集核实）。
-      if (await artifactsPresentOn(source, sliceId, effective, treeCache, deletedCache)) {
-        return true;
+      //
+      // 此时**才**用「产物是否在目标 ref 的树上」（写集核实）兜底 ——
+      // 而且**只在事件没记落点时**才用：
+      //
+      // 写集核实是**弱证据**（文件在树上不代表这片合过去了 ——
+      // 可能是别的提交带来的）。事件记了落点却对不上时，
+      // 说「产物在树上」等于替 git 改判 —— 那正是本缺陷的另一种形态
+      // （制造假的「已合」）。所以那种情况下**只**认祖先关系，
+      // 判不成「已合」就如实说没合。
+      if (h.target === undefined) {
+        if (await artifactsPresentOn(source, sliceId, effective, treeCache, deletedCache)) {
+          return true;
+        }
       }
       continue;
     }
 
     // 又没落点又没 commit → 只剩空操作事件可作证
-    if (h.mode === 'noop' && label === 'main') return true;
+    if (h.target === undefined && h.mode === 'noop' && label === 'main') {
+      return true;
+    }
   }
   void branchIndex;
   return false;

@@ -12,6 +12,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -370,16 +371,113 @@ export class WorktreeManager {
   }
 
   /**
-   * 该切片是否已有 worktree 目录。
+   * 该切片的工作目录**在盘上吗**（只判目录存在，不问它是不是 worktree）。
    *
-   * id 不合法时返回 false（而不是抛错）：这是一个**判据**。
+   * 与 `exists()` 的区别很重要：
+   *
+   * - `exists()` = 「**有一个可用的 worktree**」（门禁/合并据此决定在哪跑）
+   * - `hasDirectory()` = 「有一个目录」（**清理**据此决定要不要动手删）
+   *
+   * 为什么要分开（ZD-075）：残留的空目录（`git worktree remove` 被占用打断）
+   * 对 `exists()` 是「没有 worktree」—— 门禁不该在它上面跑；
+   * 但对清理来说它**确实是个要处理的目录** —— 不删它就永远占着地方。
+   * 用一个判据兼两用 → 要么门禁踩坑，要么残留目录永远不清。
    */
-  exists(sliceId: string): boolean {
+  hasDirectory(sliceId: string): boolean {
     try {
       return existsSync(this.pathFor(sliceId));
     } catch {
       return false;
     }
+  }
+
+  /**
+   * 该切片是否已有**可用的** worktree。
+   *
+   * ── ZD-075：判据是「是不是一个能用的 worktree」，不是「目录在不在」────
+   *
+   * 病灶（实测 nimrtc-zelto `version/v9` 的 `v1-bwe-loss-window`，2026-12-08）：
+   *
+   *   门禁在 **75 毫秒**里就失败了，报
+   *     `CMake Error: Could not read directory "build": The directory does not exist.`
+   *
+   *   而主工作区里的 `build/` **好好地存在着** —— 门禁**找错了根**。
+   *
+   * 根因：`exists()` 原来只问「目录在不在」（`existsSync`），于是
+   * **残留的空目录**、被锁住删不掉的目录、只建了一半的目录，
+   * 在它眼里**全都是「worktree 存在」**。
+   * 门禁于是把那个空目录当成执行根 → 找不到 `build` 子目录 → 75ms 退出。
+   *
+   * 更糟的是那条报错**指不到原因** —— 它长得像一个正常的 CMake 配置错误，
+   * 人第一反应是「agent 把 `CMakeLists.txt` 改坏了」，而两个方向都是错的。
+   *
+   * ── 判据：目录存在 **且** 它是一个 worktree ─────────────────────────
+   *
+   * 「是 worktree」有两条事实可问（都已存在于本类内）：
+   *
+   * 1. `looksLikeWorktree()` —— 目录里有 `.git` **指针文件**
+   *    （worktree 的 `.git` 是文件，主仓的才是目录）；
+   * 2. `isRegistered()` —— `git worktree list` 里登记着这个路径
+   *    （指针文件没了但 git 还登记着 —— 摘登记失败的中间态）。
+   *
+   * 两条是「或」关系：任一成立就算有可用的 worktree。
+   *
+   * **性能**：`.git` 指针文件检查是一次 `stat`（廉价）；
+   * 只有它不存在时才问 git（一次子进程）。
+   * 健康路径（目录里有 `.git`）零 git 调用。
+   */
+  exists(sliceId: string): boolean {
+    try {
+      const target = this.pathFor(sliceId);
+      if (!existsSync(target)) return false;
+      // 目录在 ≠ worktree 在。残留的空目录、删到一半的目录、
+      // 只建了一半的目录都必须被认成「没有 worktree」。
+      if (this.looksLikeWorktree(target)) return true;
+      // 慢速路径：指针文件没了但 git 还登记着（摘登记失败的中间态）
+      return this.isRegistered(target);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 这个切片的工作目录处于哪种状态。
+   *
+   * - `missing` —— 目录都不在（正常：还没建过 / 已经删干净了）
+   * - `usable`  —— 目录在，且是一个可用的 worktree
+   * - `stale`   —— 目录在，但**不是**可用的 worktree（残留目录，ZD-075）
+   *
+   * `stale` 是要**说出来**的：它会让门禁在错误的根上跑（ZD-075），
+   * 而且 ZD-016/ZD-017 的兜底救不了它（没有 `.git` 指针文件可作证）。
+   */
+  status(sliceId: string): 'missing' | 'usable' | 'stale' {
+    try {
+      const target = this.pathFor(sliceId);
+      if (!existsSync(target)) return 'missing';
+      return this.looksLikeWorktree(target) || this.isRegistered(target) ? 'usable' : 'stale';
+    } catch {
+      return 'missing';
+    }
+  }
+
+  /**
+   * 工作目录残留（`status() === 'stale'`）时，给人看的诊断。
+   *
+   * 为什么要有这条消息（ZD-075）：门禁在残留目录上跑出来的报错
+   * （「`build` 目录不存在」）**指不到原因** —— 它长得像 CMake 配置错，
+   * 矛头指向 agent 的代码和规格，而两者都是对的。
+   * 这条消息要指名道姓地说清「根不可用」与「怎么修」。
+   */
+  unusableWorktreeMessage(sliceId: string): string | null {
+    if (this.status(sliceId) !== 'stale') return null;
+    const target = this.pathFor(sliceId);
+    return [
+      `切片 ${sliceId} 的工作目录不是可用的 worktree：${target}`,
+      '  目录还在，但里面没有 .git 指针文件，git 侧也没有登记这个 worktree。',
+      '  常见原因：上一次 `git worktree remove` 被文件占用打断（目录内容删掉了，目录本身没删掉 —— 见 ZD-017）。',
+      '  处理：确认没有进程占用该目录后删除它，然后重跑（zelto 下次起跑时会重建 worktree）：',
+      `     rmdir /s /q "${target}"`,
+    ].join('\n');
   }
 
   // ─── 版本工作目录（ADR-056）───────────────────────────────────────────────
@@ -619,6 +717,33 @@ export class WorktreeManager {
   async create(sliceId: string, options: CreateWorktreeOptions = {}): Promise<WorktreeInfo> {
     const branch = options.branch ?? this.branchFor(sliceId);
     const target = this.pathFor(sliceId);
+
+    // ── ZD-075：目录在，但**不是**一个可用的 worktree ──────────────
+    //
+    // 这种目录（残留的空目录、删到一半的目录）不能「复用」——
+    // `git worktree add` 会因为路径已存在而直接失败，
+    // 于是这个切片**永远建不出 worktree**。
+    //
+    // 处理：先尽力删掉这个残留目录，再走正常创建流程。
+    // 删不掉（被进程占用 —— ZD-017）→ 明确报错并说清怎么办，
+    // **不**静默复用（静默复用 = 门禁在空根上跑，ZD-075 的老病灶）。
+    if (existsSync(target) && !this.looksLikeWorktree(target) && !this.isRegistered(target)) {
+      const removed = this.deleteDirectoryDirectly(target);
+      if (!removed) {
+        throw new WorktreeError(
+          [
+            `切片 ${sliceId} 的工作目录残留且无法删除：${target}`,
+            '  目录在，但里面没有 .git 指针文件，git 侧也没有登记 —— 不是可用的 worktree。',
+            '  常见原因：上一次 `git worktree remove` 被文件占用打断（见 ZD-017）。',
+            '  处理：确认没有进程占用该目录后删除它，再重跑：',
+            `     rmdir /s /q "${target}"`,
+          ].join('\n'),
+          'worktree add',
+          'stale worktree directory could not be removed',
+        );
+      }
+      // 删掉了 → 继续往下走正常创建流程
+    }
 
     if (existsSync(target)) {
       // 复用已有 worktree：submodule 可能还没初始化过（上一轮跑挂了、
@@ -1552,11 +1677,11 @@ export class WorktreeManager {
     } catch {
       return false;
     }
-    const normalizedTarget = target.replace(/\\/g, '/').replace(/\/+$/, '');
+    const normalizedTarget = normalizePathForCompare(target);
     for (const line of output.split('\n')) {
       if (!line.startsWith('worktree ')) continue;
-      const path = line.slice('worktree '.length).trim().replace(/\\/g, '/').replace(/\/+$/, '');
-      if (path === normalizedTarget) return true;
+      const path = line.slice('worktree '.length).trim();
+      if (normalizePathForCompare(path) === normalizedTarget) return true;
     }
     return false;
   }
@@ -2156,6 +2281,34 @@ export function isDirectory(path: string): boolean {
     return lstatSync(path).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/**
+ * 两条路径是不是**同一个**路径（用于比对 git 报出来的路径与自己拼的路径）。
+ *
+ * ── 为什么不能直接比字符串 ────────────────────────────────────────────
+ *
+ * Windows 上 `os.tmpdir()` 等路径可能返回 8.3 **短名**（`ADMINI~1`），
+ * 而 git 始终报告**长名**（`C:/Users/Administrator/...`）。
+ * 两者 `replace(/\\/g,'/')` 之后**仍然不等** —— 于是
+ * `isRegistered()` 会把「明明登记着的 worktree」判成「没登记」。
+ *
+ * 后果很具体（ZD-075）：指针文件被删、git 仍登记着的那个中间态，
+ * 会被判成「残留目录」→ 门禁拒绝跑、清理时直接删目录 ——
+ * 而 git 侧还留着悬空登记。
+ *
+ * `list()` 里早就踩过同一个坑（它的注释写着「不能依赖 path.relative 做匹配」）。
+ * 这里用同一个修法：**解析成真实路径再比**。
+ *
+ * 解析不出来（目录已不存在 / 权限不足）→ 退回「归一化后的字符串」。
+ */
+function normalizePathForCompare(path: string): string {
+  const slashed = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  try {
+    return realpathSync.native(path).replace(/\\/g, '/').replace(/\/+$/, '');
+  } catch {
+    return slashed;
   }
 }
 

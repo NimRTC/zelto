@@ -271,7 +271,13 @@ export async function cleanupMergedSlices(
   const manager = worktreeManager();
   for (const id of ids) {
     try {
-      if (manager.exists(id)) {
+      // ZD-075：判据是「**目录**在不在」，不是「worktree 在不在」。
+      //
+      // 残留目录（`git worktree remove` 被占用打断留下的）不是可用的
+      // worktree，但它**确实是个要清理的目录** —— 不删它就永远占着地方。
+      //
+      // 用 `exists()` 判会漏掉它（那里判的是「可用的 worktree」）。
+      if (manager.hasDirectory(id)) {
         // 强制删除：到这一步这个切片已经合进目标分支了，worktree 里剩下的
         // 未跟踪文件是 zelto 自己放的托管文件（规格副本、约束包镜像），
         // 不是 agent 的产物 —— agent 的产物在合并前已经提交并合入。

@@ -1570,7 +1570,11 @@ register('abandon', async (args) => {
     });
 
     // Remove the isolated worktree (if any) — failures are reported, not swallowed
-    if (worktreeManager().exists(id)) {
+    //
+    // ZD-075：判据是「**目录**在不在」，不是「worktree 在不在」。
+    // 残留目录（删到一半的）不是可用的 worktree，但它**确实是个要清理的目录** ——
+    // 放弃切片时它应该被一并清掉，而不是被跳过。
+    if (worktreeManager().hasDirectory(id)) {
       try {
         await removeWorktree(id, { force: true });
         console.log(`  Worktree:   removed (${worktreeManager().relativePathFor(id)})`);
