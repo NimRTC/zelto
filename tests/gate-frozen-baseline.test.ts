@@ -87,7 +87,7 @@ describe('ADR-086/092 · gate 冻结基线校验', () => {
     );
     assert.equal(out.ok, false);
     assert.equal(out.facts?.code, 'frozen_baseline_drift');
-    // ADR-161 决策 8：措辞**不许断言未经证实的原因**。
+    // ADR-162 决策 5：措辞**不许断言未经证实的原因**。
     //
     // 原来这里断言「规格在冻结后被修改」—— 那是在**没查过**的情况下
     // 断言「有人改了规格」。真相可能是「基线从来没钉住」。

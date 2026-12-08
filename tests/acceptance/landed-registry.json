@@ -940,30 +940,15 @@
       "path": "docs/adr/adr-162-spec-drift-attribution-and-fake-hash.md",
       "owners": [],
       "exempt": {
-        "adr-134-symlink-containment": "always",
-        "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always",
-        "adr-139-resume-guard-reinstall": "always",
-        "v1-acceptance-triage": "always",
-        "v2-adr-trace": "always",
-        "v2-tag-namespace": "always",
-        "v3-cicd-compat": "always",
-        "v4-tag-namespace-adr110": "always"
-      }
-    },
-    {
-      "path": "tests/adr-162-spec-drift-attribution.test.ts",
-      "owners": [],
-      "exempt": {
-        "adr-134-symlink-containment": "always",
-        "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always",
-        "adr-139-resume-guard-reinstall": "always",
-        "v1-acceptance-triage": "always",
-        "v2-adr-trace": "always",
-        "v2-tag-namespace": "always",
-        "v3-cicd-compat": "always",
-        "v4-tag-namespace-adr110": "always"
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
       }
     },
     {
@@ -1056,10 +1041,6 @@
       "path": "docs/实战缺陷记录-nimrtc-v14.md",
       "owners": [],
       "exempt": {
-        "adr-134-symlink-containment": "always",
-        "adr-135-incomplete-changeset": "always",
-        "adr-136-checkable-path-shape": "always",
-        "adr-139-resume-guard-reinstall": "always",
         "v1-acceptance-triage": "exists",
         "v2-adr-trace": "always",
         "v2-tag-namespace": "exists",
@@ -5627,6 +5608,21 @@
     },
     {
       "path": "tests/adr-161-session-store-project-root.test.ts",
+      "owners": [],
+      "exempt": {
+        "adr-134-symlink-containment": "exists",
+        "adr-135-incomplete-changeset": "exists",
+        "adr-136-checkable-path-shape": "exists",
+        "adr-139-resume-guard-reinstall": "exists",
+        "v1-acceptance-triage": "exists",
+        "v2-adr-trace": "exists",
+        "v2-tag-namespace": "exists",
+        "v3-cicd-compat": "exists",
+        "v4-tag-namespace-adr110": "exists"
+      }
+    },
+    {
+      "path": "tests/adr-162-spec-drift-attribution.test.ts",
       "owners": [],
       "exempt": {
         "adr-134-symlink-containment": "exists",

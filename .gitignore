@@ -40,6 +40,9 @@ test_out.txt
 test_err.txt
 test-out.txt
 test-err.txt
+# 同族产物（编号变体）—— 同一次调试可能落成 test-out2.txt
+test-out*.txt
+test-err*.txt
 # 快测的 TAP 输出（CI 用它断言「真的跑了测试」）
 test-output.tap
 run*.txt

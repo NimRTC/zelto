@@ -1910,7 +1910,7 @@ register('version', async (args) => {
         }
 
         const specHash = hashSpecFile(specPath);
-        // ADR-161 决策 7：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+        // ADR-162 决策 1：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
         if (!specHash) {
           f.error('BLOCKED', `规格文件读不到，拒绝冻结：${specPath}`);
           return 1;

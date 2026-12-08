@@ -3828,7 +3828,7 @@ if (!specHash) {
 = 假装当初钉住了 = 撒谎。正确的路径是**走人**：`zelto refreeze` ——
 一次显式的、有人负责的状态变更，不是后台悄悄修数据。
 
-**回归测试**：`tests/adr-161-session-store-project-root.test.ts` ——
+**回归测试**：`tests/adr-162-spec-drift-attribution.test.ts` ——
 守「`hashSpecFile` 对不存在的规格返回 `null`（而不是假哈希）」、
 「`freeze.ts` 的**代码行**里不许再出现 `sha256:${Date.now()}` 兜底」
 （注释里可以**提到**这个写法，那当反例用）、真哈希形状是 64 位十六进制。
@@ -3891,7 +3891,7 @@ commit message 里明写着「规格按实测改写」）、**2 片**是假哈�
 例：`v3-cicd-compat` 现在报
 「规格在冻结后被提交改过（有据可查）：7d22322 (2026-11-25T13:00:39+08:00)」。
 
-**回归测试**：`tests/adr-161-session-store-project-root.test.ts` ——
+**回归测试**：`tests/adr-162-spec-drift-attribution.test.ts` ——
 三档各守一例，外加「不是 git 仓 → `unknown`，不抛」。
 
 > **测试里踩到的坑（值得记一笔）**：归因判据比的是「提交时刻 vs 冻结时刻」，

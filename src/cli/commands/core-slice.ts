@@ -737,7 +737,7 @@ async function pruneSlices(): Promise<number> {
  * ── 为什么要有这个 ────────────────────────────────────────────────────
  *
  * 切片从「起草」到「冻结」之间，规格文件可能还没写。
- * 而**冻结必须钉住一份真的规格**（ADR-161 决策 7：
+ * 而**冻结必须钉住一份真的规格**（ADR-162 决策 1：
  * 钉不住就拒绝，不写假哈希）——
  * 于是「规格还没写」这条路径不能靠**假哈希**兜底，只能靠**占位规格**。
  *
@@ -1223,7 +1223,7 @@ register('check', async (args) => {
     if (slice.spec.frozenHash) {
       const currentHash = hashSpecFile(slice.spec.path);
       if (currentHash && currentHash !== slice.spec.frozenHash) {
-        // ADR-161 决策 8：措辞不许断言未经证实的原因（见 `core/lifecycle/gate.ts`）。
+        // ADR-162 决策 5：措辞不许断言未经证实的原因（见 `core/lifecycle/gate.ts`）。
         const evidence = attributeSpecDrift(
           slice.spec.path,
           slice.spec.frozenAt ?? null,
@@ -1433,7 +1433,7 @@ register('clarify', async (args) => {
       });
       const afterConverge = await store.read(id);
 
-      // ADR-161 决策 7：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+      // ADR-162 决策 1：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
       //
       // 「规格还没写」这条路径靠**占位规格**兜底，不靠假哈希 ——
       // 与 `zelto freeze` 走同一份实现（`ensurePlaceholderSpec`）。
@@ -1509,7 +1509,7 @@ register('clarify', async (args) => {
     await store.transit(id, 'CLARIFY_CONVERGED');
     const afterConverge = await store.read(id);
 
-    // ADR-161 决策 7：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+    // ADR-162 决策 1：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
     //
     // 「规格还没写」这条路径靠**占位规格**兜底，不靠假哈希 ——
     // 与 `zelto freeze` 走同一份实现（`ensurePlaceholderSpec`）。
@@ -2999,7 +2999,7 @@ register('start', async (args) => {
 
       const { hashSpecFile } = await import('./shared.js');
       const specHash = hashSpecFile(specPath);
-      // ADR-161 决策 2：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
+      // ADR-162 决策 1：钉不住就不许冻结 —— 不写假哈希（见 `core/lifecycle/freeze.ts`）。
       if (!specHash) {
         console.error(`❌ 规格文件读不到，拒绝冻结：${specPath}`);
         return 1;
