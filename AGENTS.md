@@ -108,6 +108,37 @@ tests/acceptance/    验收测试骨架
 - 可以在不 freeze、不签字的情况下直接改代码——只要改完能跑通测试、lint 通过
 - 不要求"做完即停等签字"，可以连续做下去
 
+### 多个会话/agent 同时改这个仓库时：各自一个工作目录
+
+**同一棵工作树上同时改、同时跑测试，得到的结果不可信。** 实测踩过三次，
+成因都是**共享可写状态**：
+
+| 现象 | 根因 |
+|---|---|
+| `SyntaxError: The requested module './format.js' does not provide an export named 'extractSection'`（假的，源码里明明有） | 另一个会话跑到一半重编了 `dist-test/`，模块在加载瞬间被换掉 |
+| TAP 输出里有**两份**顶层摘要，第二份开头是某个用例名的**后半截** | 两个进程各开一个 fd 指向同一个固定名文件，各自从偏移量 0 开始写 → 互相覆盖 |
+| 6 个「改动不越写集」的验收测试红，报的却是**别人**的文件 | 未跟踪的新文件被算成越界 —— 工作树里有什么，取决于**别人**做到哪了 |
+
+所以：**每个会话/agent 用自己的 git worktree**，各自有独立的
+`dist/`、`dist-test/`、`.zelto/`。
+
+```bash
+node scripts/dev-worktree.mjs new dev-cursor-1   # 建一个隔离工作目录
+node scripts/dev-worktree.mjs list                # 看有哪些
+node scripts/dev-worktree.mjs remove dev-cursor-1 # 收拾
+```
+
+工作目录落在 `.zelto/dev-worktrees/<名字>/`（在仓库内但被 gitignore）。
+脚本会：复制 `dist/`、`dist-test/`（省得重编）、**复制 `.zelto/` 的本地状态**
+（`config.yaml`、凭据配置等 —— 缺了它测试会红）、`pnpm install` 依赖。
+
+> 为什么不直接用 `git worktree add`：Windows 上路径过长时
+> `git worktree remove` 会报「Filename too long」删不掉目录，脚本里用
+> `robocopy /MIR` 兜底收拾。
+
+**隔离之后仍然要人合并** —— 和「签字不自动合并」同一条纪律：
+工作目录是临时隔离区，成果由人决定怎么合回主干。
+
 **但硬约束 C1–C9（有效 7 条，C6 并入 C2、C8 并入 C5）永远不破**，与是否走切片无关：
 
 - `core/` 依旧零第三方依赖、不 import `adapters/`

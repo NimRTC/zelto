@@ -50,6 +50,10 @@ test-err*.txt
 # 带 PID 是为了并发安全（见 scripts/test-quick.mjs）——
 # 固定名会让两个并发的 test:quick 把 TAP 交错写在一起。
 test-output*.tap
+# 开发 zelto 自身时的隔离工作目录（见 scripts/dev-worktree.mjs）——
+# 几个会话/agent 同时改这个仓库时，各自一个工作目录，
+# 免得「共享可写状态」制造假红。
+.zelto/dev-worktrees/
 run*.txt
 unmapped.txt
 arch-dump.json
