@@ -197,7 +197,14 @@ export interface ZeltoConfig {
     apiKey?: string;
     baseUrl?: string;
     model?: string;
-    pricing?: Record<string, { inputPer1k: number; outputPer1k: number }>;
+    /**
+     * 定价档（ADR-163 决策 10）。
+     *
+     * 字段**可以缺** —— 缺 = 该档不完整 = **不可用**。
+     * 此前缺字段会被静默填 0，而 0 的意思是「这一档按免费算」——
+     * 那会让预算闸门**延后开火**（静默失效，且失效方向不安全）。
+     */
+    pricing?: Record<string, { inputPer1k?: number; outputPer1k?: number }>;
   };
   /**
    * worktree 的**准备阶段**（ADR-095 §3.2）。
@@ -539,7 +546,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   let currentPrepareCommand: { run: string; timeoutSec?: number } | null = null;
   let currentPrepareCommandIndent = 0;
   const worktreePrepareCommands: Array<{ run: string; timeoutSec?: number }> = [];
-  const llmPricing: Record<string, { inputPer1k: number; outputPer1k: number }> = {};
+  const llmPricing: Record<string, { inputPer1k?: number; outputPer1k?: number }> = {};
   let targetProjectPath = '';
   let targetProjectSpecDir = '';
   let targetProjectDepth = 0;
@@ -1170,7 +1177,16 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         const modelMatch = trimmed.match(/^([^\s:]+):\s*$/);
         if (modelMatch) {
           currentPricingModel = modelMatch[1];
-          llmPricing[currentPricingModel] = { inputPer1k: 0, outputPer1k: 0 };
+          // ADR-163 决策 10：**不预填 0**。
+          //
+          // 此前预填 `{ inputPer1k: 0, outputPer1k: 0 }` —— 于是某档漏写
+          // `inputPer1k` 时，那个值**静默变成 0**，而 0 的意思是
+          // 「这一档按免费算」→ 折算出的金额偏小 → 预算闸门**延后开火**。
+          //
+          // 静默失效的方向必须一律往「更保守」走：缺字段 = 该档不可用，
+          // 由 `resolvePricePerKToken` 返回 null（测不到 → 不判定超支，
+          // 但起跑前会告警「没配单价」）。
+          llmPricing[currentPricingModel] = {};
         } else if (currentPricingModel && trimmed.startsWith('inputPer1k:')) {
           const val = Number.parseFloat(trimmed.slice(11).trim());
           if (!Number.isNaN(val)) llmPricing[currentPricingModel].inputPer1k = val;

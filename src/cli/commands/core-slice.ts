@@ -117,6 +117,7 @@ import {
   markSliceStalled,
   precheckWriteSetAgainstPolicy,
   readBudgetLimit,
+  recordBudgetGateSpend,
   resolveWriteSet,
   revertRunAbortedBeforeStart,
   settleRunCost,
@@ -2546,9 +2547,34 @@ register('run', async (args) => {
     // 上限从配置读（`budgetLimitUsd`，0 = 不限）。拿不到运行中用量的适配器
     // → 这里拿不到闸门 → 退回老口径（起跑前查一次 + 跑完复判）。
     const budgetLimitUsd = await readBudgetLimit();
-    const budgetGuard =
+
+    // ── ADR-163：诊断是闸门可用性的**唯一判据** ─────────────────────
+    //
+    // 病灶（ZD-068 的换皮复发）：此前「造闸门」查两条（上限有限 + 适配器有
+    // `getLiveUsage` 方法），「诊断」查四条（再加 pricing / streamJson）——
+    // 两套判据必然漂移。漂出来的后果：
+    //
+    //   shell + `streamJson: true` + **缺 pricing**
+    //     → 闸门造得出来（非 null）
+    //     → 但每次 `check()` 都是 `unknown`（没单价折不出金额）
+    //     → **永不开火**，而告警只在 `!budgetGuard` 时触发 → **也不告警**
+    //
+    // 也就是「一个永远开不了火的闸门，在报告里长得像一个正常的闸门」。
+    //
+    // 现在：**诊断先跑，闸门按诊断的结果造**。两边用同一个判据，
+    // 「有闸门」与「闸门能开火」才是同一件事。
+    const budgetHasPricing = resolvePricePerKToken(config.llm?.model, config.llm?.pricing) !== null;
+    // 只有 shell 适配器受 streamJson 影响；其它适配器原生支持运行中用量。
+    const budgetStreamJson = config.agent.streamJson === true || adapterType !== 'claude-agent';
+
+    const budgetAvailability =
       budgetLimitUsd !== null
-        ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
+        ? diagnoseRuntimeBudgetGate({
+            adapter,
+            limitUsd: budgetLimitUsd,
+            hasPricing: budgetHasPricing,
+            streamJson: budgetStreamJson,
+          })
         : null;
 
     // ── ZD-068：**开跑前就说清楚「运行中没有闸门」** ──────────────────
@@ -2564,26 +2590,51 @@ register('run', async (args) => {
     // 这不是指责配置错了（缺配置是合法选择），只是让它**可见**。
     //
     // 注意「不限」（`budgetLimitUsd: 0`）**不报警** —— 那是明确的人为意图。
-    if (budgetLimitUsd !== null && !budgetGuard) {
-      const availability = diagnoseRuntimeBudgetGate({
-        adapter,
-        limitUsd: budgetLimitUsd,
-        hasPricing: resolvePricePerKToken(config.llm?.model, config.llm?.pricing) !== null,
-        // 只有 shell 适配器受 streamJson 影响；其它适配器原生支持运行中用量。
-        streamJson: config.agent.streamJson === true || adapterType !== 'claude-agent',
-      });
-      if (!availability.available && availability.reason === 'not_measurable') {
-        for (const line of budgetGateUnavailableMessage({
-          sliceId: id,
-          limitUsd: budgetLimitUsd,
-          cause: availability.cause,
-          ...(adapterType ? { adapterType } : {}),
-        })) {
-          console.error(line);
-        }
-        console.error('');
+    //
+    // ADR-163：告警条件从「闸门为 null」改成「诊断说测不到」——
+    // 前者是**代理指标**，后者是**事实**。
+    if (
+      budgetAvailability &&
+      !budgetAvailability.available &&
+      budgetAvailability.reason === 'not_measurable'
+    ) {
+      for (const line of budgetGateUnavailableMessage({
+        sliceId: id,
+        limitUsd: budgetLimitUsd as number,
+        cause: budgetAvailability.cause,
+        ...(adapterType ? { adapterType } : {}),
+      })) {
+        console.error(line);
       }
+      console.error('');
     }
+
+    // 闸门本体：**每轮 attempt 重建**（ADR-163 决策 6/7）。
+    //
+    // 守卫是**会话级**的，不是轮次级的 —— 重试会换 `sessionId`，
+    // 而闭包捕获的是「造闸门那一刻的会话」：
+    // 换会话后 `getLiveUsage(newSessionId)` 返回 null → `unknown`
+    // → **不判定超支** → 重试轮次根本没有闸门。
+    //
+    // 而重试正是超支最典型的场景（第一轮烧到接近上限，重试再烧一轮）。
+    //
+    // 这里的 `sessionId` 是 `let`（重试时被改），所以用**现取**的回调：
+    // 读用量时问「当前是谁」，而不是「造闸门时是谁」。
+    let budgetGuard: RuntimeBudgetGuard | null = null;
+    const rebuildBudgetGuard = (): void => {
+      budgetGuard =
+        budgetLimitUsd !== null && budgetAvailability?.available
+          ? createRuntimeBudgetGuard({
+              adapter,
+              sessionId,
+              limitUsd: budgetLimitUsd,
+              hasPricing: budgetHasPricing,
+              streamJson: budgetStreamJson,
+              currentSessionId: () => sessionId,
+            })
+          : null;
+    };
+    rebuildBudgetGuard();
 
     while (attempt <= maxRetries) {
       // 活进程看门狗（ADR-074）：CLI 先死、agent 变孤儿、会话文件换壳……
@@ -2628,6 +2679,13 @@ register('run', async (args) => {
         budgetExceededThisRun = true;
         const spentUsd = waited.spentUsd ?? 0;
         const limitUsd = waited.limitUsd ?? budgetLimitUsd ?? 0;
+        // ADR-163 决策 4/5：**记账** —— 与并行路径同一口径。
+        // 被闸门叫停的那一轮花在账本上必须**认账**
+        // （`settleRunCost` 不走这条路，而它是 `budget.spent` 的唯一入口）。
+        //
+        // 不记的后果不是「少记一次」—— 是「累计花费永远偏低」，
+        // 而闸门实际拦下的金额恰恰是判断「这个上限设得合不合理」的唯一依据。
+        await recordBudgetGateSpend(id, adapter, sessionId, spentUsd, limitUsd);
         await events.append(id, 'run.aborted', 'zelto', {
           sliceId: id,
           exitCode: null,
@@ -2749,6 +2807,17 @@ register('run', async (args) => {
             const started = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
             sessionId = started.sessionId;
           }
+
+          // ADR-163 决策 6/7：换会话后**重建守卫**。
+          //
+          // 守卫是**会话级**的 —— 它读的是「这个会话累计花了多少」。
+          // 换会话后旧守卫读新会话 → 读不到 → `unknown` → 不判定超支
+          // → 重试轮次**根本没有闸门**。而重试正是超支最典型的场景。
+          //
+          // 注意：即使这里忘了重建，`currentSessionId` 回调也会让守卫
+          // 读到**当前**会话 —— 但新会话的累计用量是从零开始的，
+          // 旧会话烧掉的钱不会带过来。所以重建是必须的。
+          rebuildBudgetGuard();
 
           // Restart progress display
           progressTimer = setInterval(() => {
@@ -3249,11 +3318,56 @@ register('start', async (args) => {
     let budgetExceededThisRun = false;
 
     // ZD-007：运行中预算闸门（与单片前台路径同一口径）。
+    //
+    // ADR-163：诊断是闸门可用性的**唯一判据** —— 与前台路径同一套。
+    // 此前后台路径**连告警都没有**（只有前台有），而后台恰恰是
+    // 无人盯着的那条路 —— 更该说清楚「上限只是事后统计」。
     const budgetLimitUsd = await readBudgetLimit();
-    const budgetGuard =
+    const budgetHasPricing = resolvePricePerKToken(cfg.llm?.model, cfg.llm?.pricing) !== null;
+    const budgetStreamJson = cfg.agent.streamJson === true || adapterType !== 'claude-agent';
+
+    const budgetAvailability =
       budgetLimitUsd !== null
-        ? createRuntimeBudgetGuard({ adapter, sessionId, limitUsd: budgetLimitUsd })
+        ? diagnoseRuntimeBudgetGate({
+            adapter,
+            limitUsd: budgetLimitUsd,
+            hasPricing: budgetHasPricing,
+            streamJson: budgetStreamJson,
+          })
         : null;
+
+    if (
+      budgetAvailability &&
+      !budgetAvailability.available &&
+      budgetAvailability.reason === 'not_measurable'
+    ) {
+      for (const line of budgetGateUnavailableMessage({
+        sliceId: id,
+        limitUsd: budgetLimitUsd as number,
+        cause: budgetAvailability.cause,
+        ...(adapterType ? { adapterType } : {}),
+      })) {
+        console.error(line);
+      }
+      console.error('');
+    }
+
+    // ADR-163 决策 6/7：守卫**每轮重建**，且 sessionId **现取**。
+    let budgetGuard: RuntimeBudgetGuard | null = null;
+    const rebuildBudgetGuard = (): void => {
+      budgetGuard =
+        budgetLimitUsd !== null && budgetAvailability?.available
+          ? createRuntimeBudgetGuard({
+              adapter,
+              sessionId,
+              limitUsd: budgetLimitUsd,
+              hasPricing: budgetHasPricing,
+              streamJson: budgetStreamJson,
+              currentSessionId: () => sessionId,
+            })
+          : null;
+    };
+    rebuildBudgetGuard();
 
     while (attempt <= maxRetries) {
       // 活进程看门狗（ADR-074）—— 与单片路径同一个等法
@@ -3288,6 +3402,9 @@ register('start', async (args) => {
         budgetExceededThisRun = true;
         const spentUsd = waited.spentUsd ?? 0;
         const limitUsd = waited.limitUsd ?? budgetLimitUsd ?? 0;
+        // ADR-163 决策 4/5：**记账** —— 与单片前台、并行路径同一口径。
+        // 处置与前台一致，记账也必须一致 —— 口径不许漂移。
+        await recordBudgetGateSpend(id, adapter, sessionId, spentUsd, limitUsd);
         await events.append(id, 'run.aborted', 'zelto', {
           sliceId: id,
           exitCode: null,
@@ -3371,6 +3488,9 @@ register('start', async (args) => {
             const started = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
             sessionId = started.sessionId;
           }
+          // ADR-163 决策 6/7：换会话（且换了适配器）后**重建守卫** ——
+          // 守卫读的是「这个会话累计花了多少」，跨会话读不到 → 不判定超支。
+          rebuildBudgetGuard();
           progressTimer = setInterval(() => {
             const e = Math.floor((Date.now() - startTime) / 1000);
             process.stdout.write(progressLine(adapter, sessionId, e));

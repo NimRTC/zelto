@@ -319,10 +319,20 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
   // 心跳文件是**状态快照**（整份覆盖）；「有没有结论」仍只看事件流。
   let heartbeatSessionId: string | null = null;
   let heartbeatAgentPid: number | null = null;
+  /**
+   * ADR-164：收尾阶段状态 —— 看门狗靠它判「卡在哪一步」。
+   *
+   * 记在**已有的**心跳文件里（不新增状态载体 → C1），
+   * 阶段推进由 `finishRun` 的 `onPhase` 回调推进。
+   */
+  let heartbeatFinishPhase: string | undefined;
+  let heartbeatFinishPhaseSince: string | undefined;
   const stopHeartbeat = startSupervisorHeartbeat(args.projectRoot, args.taskId, () => ({
     runId,
     agentPid: heartbeatAgentPid,
     sessionId: heartbeatSessionId,
+    finishPhase: heartbeatFinishPhase,
+    finishPhaseSince: heartbeatFinishPhaseSince,
   }));
 
   // ── 1. 起 agent ────────────────────────────────────────────────────────
@@ -576,6 +586,110 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
     // ── 3. 写收尾 ─────────────────────────────────────────────────────────
     const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
     const { finishRun } = await import('./run-finish.js');
+
+    // ── ADR-164：收尾看门狗 ─────────────────────────────────────────────
+    //
+    // ADR-125 §2（一直待做）：收尾**过程中**挂住要能被看见。
+    // 实测确认那一节「一行都没写」——`finishRun` 全程无超时、无阶段记录，
+    // 所以「卡在哪一步」无从取；而 `task-watchdog` 的判据是「主管 pid 不在」，
+    // 收尾挂住时主管**还活着** → 什么都不发生。
+    //
+    // 本看门狗是**主管自己的一部分**（不新增进程 → C1）：
+    //   - 判据：当前阶段停了多久（`decideFinishWatchdog`，core 里的纯函数）；
+    //   - 阈值：**按阶段分** —— 门禁阶段本来就可能跑满 `gate.timeoutSec`
+    //     且会重试，照抄它会**误杀正在正常跑门禁的收尾**（误杀比挂住更糟：
+    //     挂住只是浪费时间，误杀是把好产物判成失败）；
+    //   - 处置：写 `run.aborted`（带卡在哪个阶段）→ 然后退出。
+    //
+    // 计时器必须 `unref` —— 否则它自己把进程吊住（ADR-125 第一节修过的病）。
+    const { advanceFinishPhase, decideFinishWatchdog, finishPhaseLabel } = await import(
+      '../../core/lifecycle/finish-watchdog.js'
+    );
+    const { loadConfigAt } = await import('../../core/config/loader.js');
+    // 主管是 detach 起来的 —— cwd 不一定是项目根（ADR-161 同款理由）。
+    // 阈值必须按**这个项目**的配置来算，不能按进程的 cwd。
+    const gateConfig = loadConfigAt(args.projectRoot).gate;
+    const gateTimeoutSec = gateConfig.timeoutSec ?? 120;
+    const gateRetryMax = gateConfig.retry?.max ?? 0;
+
+    /** 当前收尾阶段与进入时刻（看门狗的判据输入）。 */
+    let finishState: {
+      phase: import('../../core/lifecycle/finish-watchdog.js').FinishPhase;
+      since: number;
+    } = {
+      phase: 'record',
+      since: Date.now(),
+    };
+
+    /**
+     * 看门狗判定：卡住了就写事件并退出。返回 true = 已处置（该退出了）。
+     *
+     * **为什么处置放在这里而不是直接 `process.exit`**：
+     * `process.exit` 会**跳过 `finally` 块** → 写集预约不释放、钩子不撤
+     * → 下一片撞写集冲突（预约不释放 = 整个队列卡住）。
+     * 所以处置顺序是「写事件 → 释放预约 → 退出」，
+     * 释放失败也**照样退**（残留预约有 `zelto reservation reap` 兜底，
+     * 但**挂在进程表上**更糟 —— ADR-125 第一节的契约）。
+     */
+    const onFinishWatchdogTick = async (): Promise<boolean> => {
+      const decision = decideFinishWatchdog({
+        phase: finishState.phase,
+        phaseSince: finishState.since,
+        now: Date.now(),
+        timeoutSec: gateTimeoutSec,
+        gateRetryMax,
+      });
+      if (decision.action !== 'abort') return false;
+
+      const label = finishPhaseLabel(decision.phase);
+      log(
+        `收尾看门狗：卡在「${label}」已 ${Math.round(decision.stuckMs / 1000)}s ` +
+          `（阈值 ${Math.round(decision.thresholdMs / 1000)}s）—— 主动退出`,
+      );
+      try {
+        await events.append(args.sliceId, 'run.aborted', 'zelto', {
+          sliceId: args.sliceId,
+          runId,
+          supervisorPid,
+          agentPid: heartbeatAgentPid,
+          // ADR-125 三：主管自身的结论用 phase=supervisor 标出
+          phase: 'supervisor',
+          // ADR-164：卡在哪一步（`phase` 已被占用 → 用新字段名）
+          finishPhase: decision.phase,
+          finishPhaseLabel: label,
+          finishPhaseSince: new Date(finishState.since).toISOString(),
+          stuckMs: decision.stuckMs,
+          thresholdMs: decision.thresholdMs,
+          reason: `finish_watchdog_timeout: 收尾卡在「${label}」`,
+          supervisor: true,
+        });
+      } catch {
+        // 写不出事件也必须退（ADR-125 第一节的契约：报错也不许挂在进程表上）
+      }
+      // 释放写集预约 + 撤钩子 —— `process.exit` 会跳过 `finally`，
+      // 这里手动做一遍。释放失败不阻断退出。
+      if (guard) {
+        try {
+          await guard.release();
+          log('写集预约已释放（看门狗处置）');
+        } catch {
+          /* 残留的预约会被 `zelto reservation reap` 清理 */
+        }
+      }
+      return true;
+    };
+
+    const finishWatchdogTimer = setInterval(() => {
+      void onFinishWatchdogTick().then((handled) => {
+        if (!handled) return;
+        clearInterval(finishWatchdogTimer);
+        // 退出去 —— 收尾卡住不许挂在进程表上（ADR-125 一）
+        process.exit(1);
+      });
+    }, 5000);
+    // 这个定时器不该阻止进程退出（ADR-125 一）
+    (finishWatchdogTimer as unknown as { unref?: () => void }).unref?.();
+
     const result = await finishRun({
       sliceId: args.sliceId,
       sessionId,
@@ -594,7 +708,14 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       runId,
       supervisorPid,
       write: log,
+      // ADR-164：阶段推进 —— 推进即更新看门狗的判据输入
+      onPhase: (phase) => {
+        finishState = advanceFinishPhase(finishState, phase, Date.now());
+        heartbeatFinishPhase = phase;
+        heartbeatFinishPhaseSince = new Date(finishState.since).toISOString();
+      },
     });
+    clearInterval(finishWatchdogTimer);
     log(`收尾完成：ok=${result.ok} state=${result.state} violated=${result.violated}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

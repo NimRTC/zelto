@@ -24,6 +24,7 @@
 // C3: 判定确定性 —— 这里全是文件读取与纯计算，不调模型、不触网
 
 import { SignManager } from '../../core/gate/sign.js';
+import type { FinishPhase } from '../../core/lifecycle/finish-watchdog.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { formatProgressLines, type ProgressReport } from '../../core/progress/index.js';
 import { classifyStall } from '../../core/stall/classifier.js';
@@ -109,6 +110,17 @@ export interface FinishRunOptions {
    * 默认 stdout。
    */
   write?: (line: string) => void;
+  /**
+   * 收尾阶段推进的回调（ADR-164）。
+   *
+   * 为什么要它：ADR-125 §2 的判据是「收尾卡在哪一步」，
+   * 而收尾流水线**没有阶段记录** —— 「进度事件」只能覆盖门禁那一步
+   * （`gate.executed` / `gate.result`）。没有这个回调，
+   * 看门狗就不知道该拿什么去比时间。
+   *
+   * 由**监督进程侧**接（写进主管心跳文件）；前台路径不接（人看得见终端）。
+   */
+  onPhase?: (phase: FinishPhase) => void;
 }
 
 /**
@@ -202,6 +214,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
     runPhase = 'foreground',
     runId = null,
     supervisorPid = null,
+    onPhase,
   } = options;
   const write = options.write ?? ((line: string) => console.log(line));
   /** 本轮身份与 pid 拆分 —— 每条收尾事件都带上（ADR-129 一 / 三）。 */
@@ -211,6 +224,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
   };
 
   // ── 1. 记账（ADR-041 §3.1 / ADR-092）─────────────────────────────────
+  onPhase?.('record');
   if (!alreadyRecorded) {
     try {
       await store.recordRun(sliceId, { ok: exitCode === 0, exitCode, phase: runPhase });
@@ -227,6 +241,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
   // 惰性还保证了它只在**真的要写事件**时才跑：
   // 审计通过（没有越界）时，事件由下面的失败分支/成功分支写，
   // 那两条路径各自需要时才采集。
+  onPhase?.('audit');
   let progress: ProgressReport | null = null;
   let progressCollected = false;
   /**
@@ -253,6 +268,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
   const withinBounds = await enforceWriteSet(sliceId, guard, progressPayload);
 
   // ── 3. agent 失败：停机（ADR-047）─────────────────────────────────────
+  onPhase?.('settle');
   if (exitCode !== 0) {
     // agent 失败 ≠ 没有越界 —— 失败的那一轮同样可能写了越界的文件。
     // 越界文件清单是人决定「扩写集还是重做规格」的唯一依据；
@@ -332,6 +348,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
       }
     }
 
+    onPhase?.('done');
     return {
       ok: false,
       state: 'frozen',
@@ -356,6 +373,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
     }
     write(`   Slice "${sliceId}" is suspended — answer with:`);
     write(`   zelto answer ${question.id} "<your answer>"`);
+    onPhase?.('done');
     return {
       ok: true,
       state: 'suspended',
@@ -384,6 +402,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
       for (const line of formatProgressLines(progress)) write(line);
     }
 
+    onPhase?.('done');
     return {
       ok: false,
       state: 'frozen',
@@ -394,6 +413,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
   }
 
   // ── 6. 状态迁移 + 花费结算 + 门禁 + 签字请求 ──────────────────────────
+  onPhase?.('transit');
   await store.transit(sliceId, 'RUN_FINISH');
 
   // 花费结算（ADR-035）：先记账，再复判预算。
@@ -439,6 +459,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
         }
       : null;
     printOutcome(budgetExhaustedMessage({ sliceId }, cost.spent, cost.limit, artifacts), write);
+    onPhase?.('done');
     return {
       ok: true,
       state: 'frozen',
@@ -450,6 +471,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
 
   if (isHotfix) {
     // Hotfix: skip gate, auto-sign, write hotfix event
+    onPhase?.('sign');
     await store.transit(sliceId, 'GATE_PASS');
     await events.append(sliceId, 'slice.hotfix', 'zelto', {
       sliceId,
@@ -460,6 +482,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
     const signReq = await signManager.request(sliceId, 'zelto');
     await signManager.approve(signReq.id, 'zelto');
     write(`  ⏭ Hotfix: gate skipped, auto-approved (${signReq.id})`);
+    onPhase?.('done');
     return {
       ok: true,
       state: 'signed',
@@ -471,7 +494,9 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
   }
 
   // 跑门禁 + 发签字请求
+  onPhase?.('gate');
   await autoGateAfterRun(sliceId);
+  onPhase?.('done');
   return {
     ok: true,
     state: 'frozen',

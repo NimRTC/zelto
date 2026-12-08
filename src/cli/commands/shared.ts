@@ -1126,33 +1126,52 @@ export function resolveCursorGateway(
  *
  * 兜底：**恰好一档**时用它（不猜模型名，但价格唯一，没得选错）。
  * 两档以上且模型对不上 → 不猜 → null。
+ *
+ * ── ADR-163 决策 10：不完整的档**不可用** ─────────────────────────────
+ *
+ * 某档漏写 `inputPer1k` 或 `outputPer1k` 时，该档**不可用**（返回 null），
+ * 而不是按 0 折算。
+ *
+ * 为什么不能按 0：0 的意思是「这一档按免费算」→ 折算出的金额偏小 →
+ * 预算闸门**延后开火** —— 静默失效，而且失效方向**不安全**。
+ * 返回 null 是「测不到」：同样不判定超支，但起跑前会**告警**
+ * 「没配单价」—— 两个方向的差别就在这。
  */
 export function resolvePricePerKToken(
   model: string | undefined,
-  pricing: Record<string, { inputPer1k: number; outputPer1k: number }> | undefined,
+  pricing: Record<string, { inputPer1k?: number; outputPer1k?: number }> | undefined,
 ): { input: number; output: number } | null {
   if (!pricing) return null;
 
   const entries = Object.entries(pricing);
   if (entries.length === 0) return null;
 
+  /** 档不完整 → 不可用（ADR-163 决策 10）。 */
+  const usable = (entry: { inputPer1k?: number; outputPer1k?: number } | undefined): boolean =>
+    entry !== undefined &&
+    typeof entry.inputPer1k === 'number' &&
+    typeof entry.outputPer1k === 'number';
+
   if (model) {
     // 模型名可能带前缀（`deepseek/deepseek-chat`）—— 后缀匹配。
     const exact = pricing[model];
     if (exact) {
-      return { input: exact.inputPer1k, output: exact.outputPer1k };
+      if (!usable(exact)) return null;
+      return { input: exact.inputPer1k as number, output: exact.outputPer1k as number };
     }
     const suffixMatch = entries.find(([key]) => model.endsWith(key));
     if (suffixMatch) {
       const entry = suffixMatch[1];
-      return { input: entry.inputPer1k, output: entry.outputPer1k };
+      if (!usable(entry)) return null;
+      return { input: entry.inputPer1k as number, output: entry.outputPer1k as number };
     }
   }
 
   // 恰好一档 → 用它（没得选错）
   if (entries.length === 1) {
     const entry = entries[0][1];
-    return { input: entry.inputPer1k, output: entry.outputPer1k };
+    if (!usable(entry)) return null;
+    return { input: entry.inputPer1k as number, output: entry.outputPer1k as number };
   }
 
   return null;

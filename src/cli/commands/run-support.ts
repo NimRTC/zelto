@@ -16,6 +16,7 @@ import {
   diagnoseBudgetGate,
 } from '../../core/budget/gate-availability.js';
 import { RuntimeBudgetGuard } from '../../core/budget/runtime-guard.js';
+import type { EventStream } from '../../core/events/stream.js';
 import { GateExecutor } from '../../core/gate/executor.js';
 import { resolveScope } from '../../core/gate/scope.js';
 import { SignManager } from '../../core/gate/sign.js';
@@ -341,6 +342,53 @@ export async function recordAdapterUsage(
     console.error(`  ⚠️  Could not record usage: ${msg}`);
   }
   return usage.costUsd;
+}
+
+/**
+ * 把**闸门判定时读到的**花费记进账本（ADR-163 决策 5）。
+ *
+ * 为什么需要这条独立通道：
+ *   被闸门叫停时，`settleRunCost` **不会被调用** ——
+ *   而它才是写 `budget.spent` 的唯一入口。于是那一轮花的钱
+ *   在账本上**记为 0**（`BudgetCollector.getSpent` 只读 `budget.spent` 事件）。
+ *
+ *   后果不是「少记一次」—— 是「累计花费永远偏低」，
+ *   而闸门实际拦下的金额恰恰是判断「这个上限设得合不合理」的唯一依据。
+ *
+ * 为什么用**闸门判定时的**金额，而不是叫停后再去 `getUsage`：
+ *   1. 叫停之后 agent 已经死了，`getUsage` 未必还能拿到最终用量；
+ *   2. 更重要的是 —— **闸门当时知道的数字**才是「为什么被拦」的那个数字。
+ *      用事后读到的另一个数字，账本就和「拦住的理由」对不上了。
+ *
+ * @param spentUsd 闸门判定时读到的累计花费（null = 测不到 → 不记）
+ * @param limitUsd 上限（写进事件里，让人一眼看出超了多少）
+ * @param eventStream 事件流（默认用共享实例；测试可注入自己的）
+ */
+export async function recordBudgetGateSpend(
+  sliceId: string,
+  adapter: ExecutorAdapter,
+  sessionId: string,
+  spentUsd: number,
+  limitUsd: number,
+  eventStream?: EventStream,
+): Promise<void> {
+  if (!Number.isFinite(spentUsd) || spentUsd < 0) return;
+
+  const payload: Record<string, unknown> = {
+    amount: spentUsd,
+    source: 'budget_gate',
+    adapter: adapter.name,
+    sessionId,
+    limitUsd,
+  };
+
+  try {
+    await (eventStream ?? events).append(sliceId, 'budget.spent', 'zelto', payload);
+  } catch (err) {
+    // 写事件失败不是致命的 —— 账单漏记不该让整个 run 崩掉。
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`  ⚠️  Could not record budget-gate spend: ${msg}`);
+  }
 }
 
 /** 一次运行的花费结算结果。 */
@@ -970,26 +1018,55 @@ export async function readBudgetLimit(): Promise<number | null> {
  * 而「上限从哪来」「运行中用量从哪读」是**接线**（CLI/）。
  * 分开是为了让 core 不认识适配器（C2）。
  *
- * 三种情况返回 null（= 不拦）：
+ * 四种情况返回 null（= 不拦）：
  * 1. 上限是「不限」（`budgetLimitUsd: 0` → Infinity）—— 没有上限就没有闸门；
- * 2. 适配器**没有** `getLiveUsage` —— 跑不到运行中用量，拦不了
- *    （Claude Code 的 shell 适配器就属于这种：json 输出中途拿不到）；
- * 3. 配置里没有单价 —— 折不出金额，同样拦不了。
+ * 2. 适配器**没有** `getLiveUsage` —— 跑不到运行中用量，拦不了；
+ * 3. 配置里没有单价 —— 折不出金额，同样拦不了；
+ * 4. shell 适配器没开 `streamJson` —— 中途拿不到用量。
  *
- * 第 2、3 条尤其要说清楚：**拦不了不等于放行无阻**，
+ * 第 2、3、4 条尤其要说清楚：**拦不了不等于放行无阻**，
  * 起跑前那次检查与跑完后的复判仍在（那是老的两道闸门）。
  * 但运行中**确实**没有第三道闸门 —— 这是事实，不该被含糊过去。
+ *
+ * ── ADR-163：判据必须与诊断**合一** ────────────────────────────────
+ *
+ * 此前这里只查前两条（上限有限 + 有 `getLiveUsage` 方法），
+ * 而诊断（`core/budget/gate-availability.ts`）查四条 ——
+ * 两套判据必然漂移，实测漂移出的后果是：
+ *
+ *   shell + `streamJson: true` + **缺 pricing**
+ *     → 闸门造得出来（非 null）
+ *     → 但 `getLiveUsage` 每次都返回 null（没有单价折不出金额）
+ *     → 每次 `check()` 都是 `unknown` → **永不开火**
+ *     → 而告警只在 `!budgetGuard` 时触发 → **也不告警**
+ *
+ * 也就是：**一个永远开不了火的闸门，在报告里长得像一个正常的闸门。**
+ * 那正是 ZD-068 原始病灶的换皮复发（而且比原版更隐蔽）。
+ *
+ * 所以：**造闸门之前先问诊断**，诊断说测不到就不造。
+ * 「有闸门」与「闸门能开火」必须是同一件事。
+ *
+ * @param hasPricing 是否配了单价（折算金额的前提）
+ * @param streamJson shell 适配器是否开了 stream-json（其它适配器传 true）
+ * @param currentSessionId 取当前会话 id 的回调 —— **每次读用量时现取**，
+ *        不闭包捕获（ADR-163 决策 7：闭包捕获的是「造闸门那一刻的会话」，
+ *        换会话就失效 —— 而重试正是换会话的场景）。
  */
 export function createRuntimeBudgetGuard(opts: {
   adapter: ExecutorAdapter;
   sessionId: string;
   limitUsd: number;
+  hasPricing: boolean;
+  streamJson: boolean;
+  /** 取当前会话 id（重试会换会话）。默认用构造时传入的那个。 */
+  currentSessionId?: () => string;
 }): RuntimeBudgetGuard | null {
-  if (!Number.isFinite(opts.limitUsd)) return null;
-  if (typeof opts.adapter.getLiveUsage !== 'function') return null;
+  const availability = diagnoseRuntimeBudgetGate(opts);
+  if (!availability.available) return null;
 
+  const currentSessionId = opts.currentSessionId ?? ((): string => opts.sessionId);
   const guard = new RuntimeBudgetGuard(opts.limitUsd, () => {
-    const usage = opts.adapter.getLiveUsage?.(opts.sessionId);
+    const usage = opts.adapter.getLiveUsage?.(currentSessionId());
     return usage ? { costUsd: usage.costUsd } : null;
   });
   return guard.enabled ? guard : null;
@@ -1009,6 +1086,11 @@ export function createRuntimeBudgetGuard(opts: {
  *   实测三轮连撞（超支 2.5 倍 / 5 倍 / 2 倍），每次都是
  *   `budgetLimitUsd: 6` 看着像闸门，实际**从来没开过火**，
  *   而人直到超支才从数字里反推出来。
+ *
+ * ── ADR-163：本函数是闸门可用性的**唯一判据** ───────────────────────
+ *
+ * `createRuntimeBudgetGuard` 现在也走这里 —— 两边用同一个判据，
+ * 才不会出现「诊断说测不到、闸门却造出来了」。
  *
  * @param hasPricing 是否配了单价（折算金额的前提）
  * @param streamJson shell 适配器是否开了 stream-json（其它适配器传 true）

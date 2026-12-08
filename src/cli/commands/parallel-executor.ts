@@ -13,6 +13,7 @@
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { budgetGateUnavailableMessage } from '../../core/budget/gate-availability.js';
 import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
@@ -33,11 +34,13 @@ import {
   autoGateAfterRun,
   checkBudget,
   createRuntimeBudgetGuard,
+  diagnoseRuntimeBudgetGate,
   gateCommandsForSlice,
   gateScopeForSlice,
   handleAgentFailure,
   markSliceStalled,
   readBudgetLimit,
+  recordBudgetGateSpend,
   resolveWriteSet,
   revertRunAbortedBeforeStart,
   settleRunCost,
@@ -57,6 +60,7 @@ import {
   loadConfig,
   loadPolicyConfig,
   resolveAgentCommand,
+  resolvePricePerKToken,
   store,
   worktreeManager,
   writeGuardForAdapter,
@@ -802,6 +806,38 @@ export async function executeSlicesParallel(
   // 两处漂移的后果是「单片按 $1 拦、并行按 $100 拦」。
   const budgetLimitUsd = await readBudgetLimit();
 
+  // ADR-163：并行路径此前**连告警都没有**（只有单片前台有），
+  // 而并行恰恰是**烧钱最快**的场景（一批 agent 同时跑）。
+  //
+  // 诊断是闸门可用性的唯一判据（与单片路径同一套）。
+  const budgetHasPricing = resolvePricePerKToken(config.llm?.model, config.llm?.pricing) !== null;
+  const budgetStreamJson = config.agent.streamJson === true || adapterType !== 'claude-agent';
+  const budgetAvailability =
+    budgetLimitUsd !== null
+      ? diagnoseRuntimeBudgetGate({
+          adapter: adapters[0],
+          limitUsd: budgetLimitUsd,
+          hasPricing: budgetHasPricing,
+          streamJson: budgetStreamJson,
+        })
+      : null;
+
+  if (
+    budgetAvailability &&
+    !budgetAvailability.available &&
+    budgetAvailability.reason === 'not_measurable'
+  ) {
+    for (const line of budgetGateUnavailableMessage({
+      sliceId: '(并行批次)',
+      limitUsd: budgetLimitUsd as number,
+      cause: budgetAvailability.cause,
+      ...(adapterType ? { adapterType } : {}),
+    })) {
+      console.error(line);
+    }
+    console.error('');
+  }
+
   const results = await Promise.allSettled(
     states.map(async (st, i) => {
       if (haltedIds.has(st.id)) {
@@ -815,12 +851,18 @@ export async function executeSlicesParallel(
         //
         // ZD-007：同一处也在听**预算闸门** —— 并行路径同样会烧钱，
         // 而且并行时烧得更快（一批 agent 同时跑）。
+        //
+        // ADR-163 决策 7：sessionId **现取** —— 重试会换会话，
+        // 守卫读的是「这个会话累计花了多少」，跨会话读不到。
         const budgetGuard =
-          budgetLimitUsd !== null
+          budgetLimitUsd !== null && budgetAvailability?.available
             ? createRuntimeBudgetGuard({
                 adapter: adapters[i],
                 sessionId: st.sessionId,
                 limitUsd: budgetLimitUsd,
+                hasPricing: budgetHasPricing,
+                streamJson: budgetStreamJson,
+                currentSessionId: () => st.sessionId ?? '',
               })
             : null;
         const exitCode = await waitForExitOrHalt(
@@ -854,6 +896,18 @@ export async function executeSlicesParallel(
             spentUsd: exitCode.spentUsd ?? 0,
             limitUsd: exitCode.limitUsd ?? 0,
           });
+
+          // ADR-163 决策 4/5：**记账** —— 与单片路径同一口径。
+          // 被闸门叫停的那一轮花在账本上必须**认账**
+          // （`settleRunCost` 不走这条路，而它是 `budget.spent` 的唯一入口）。
+          await recordBudgetGateSpend(
+            st.id,
+            adapters[i],
+            st.sessionId,
+            exitCode.spentUsd ?? 0,
+            exitCode.limitUsd ?? 0,
+          );
+
           await events.append(st.id, 'run.aborted', 'zelto', {
             sliceId: st.id,
             exitCode: null,

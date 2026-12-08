@@ -38,6 +38,18 @@ export interface SupervisorHeartbeat {
   sessionId: string | null;
   /** 写这份心跳的时刻（ISO） */
   at: string;
+  /**
+   * 收尾阶段（ADR-164）—— **收尾中才有**。
+   *
+   * 为什么加它：ADR-125 §2 的判据是「收尾卡在哪一步」，
+   * 而「进度事件」只能覆盖门禁那一步（`gate.executed` / `gate.result`）。
+   * 心跳是**已有的**状态载体（不新增文件 → C1），且整份覆盖、不产生事件流噪音。
+   *
+   * 阶段名取值见 `core/lifecycle/finish-watchdog.ts` 的 `FinishPhase`。
+   */
+  finishPhase?: string;
+  /** 进入当前收尾阶段的时刻（ISO）—— 「卡了多久」的起点 */
+  finishPhaseSince?: string;
 }
 
 /** 心跳文件路径（相对项目根）。 */
@@ -60,6 +72,9 @@ export function writeSupervisorHeartbeat(
       agentPid: beat.agentPid ?? null,
       sessionId: beat.sessionId ?? null,
       at: beat.at ?? new Date().toISOString(),
+      // ADR-164：收尾阶段（只在收尾中才有）
+      ...(beat.finishPhase ? { finishPhase: beat.finishPhase } : {}),
+      ...(beat.finishPhaseSince ? { finishPhaseSince: beat.finishPhaseSince } : {}),
     };
     writeFileSync(path, `${JSON.stringify(payload)}\n`, 'utf-8');
   } catch {
@@ -83,6 +98,11 @@ export function readSupervisorHeartbeat(
       agentPid: typeof parsed.agentPid === 'number' ? parsed.agentPid : null,
       sessionId: typeof parsed.sessionId === 'string' ? parsed.sessionId : null,
       at: typeof parsed.at === 'string' ? parsed.at : '',
+      // ADR-164：收尾阶段（老心跳文件没有这两个字段 → undefined）
+      ...(typeof parsed.finishPhase === 'string' ? { finishPhase: parsed.finishPhase } : {}),
+      ...(typeof parsed.finishPhaseSince === 'string'
+        ? { finishPhaseSince: parsed.finishPhaseSince }
+        : {}),
     };
   } catch {
     return null;
@@ -98,7 +118,14 @@ export function readSupervisorHeartbeat(
 export function startSupervisorHeartbeat(
   projectRoot: string,
   taskId: string,
-  getBeat: () => { runId: string; agentPid: number | null; sessionId: string | null },
+  getBeat: () => {
+    runId: string;
+    agentPid: number | null;
+    sessionId: string | null;
+    /** ADR-164：收尾阶段（只在收尾中才有） */
+    finishPhase?: string;
+    finishPhaseSince?: string;
+  },
   intervalMs: number = SUPERVISOR_HEARTBEAT_MS,
 ): () => void {
   const beat = (): void => {
