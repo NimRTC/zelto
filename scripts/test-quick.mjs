@@ -53,7 +53,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { copyAssets } from './build-dist.mjs';
-import { withBuildLock } from './build-lock.mjs';
+import { registerReaderLease, waitForWriterToLeave, withBuildLock } from './build-lock.mjs';
 import { buildFailureReport } from './tap-failure-report.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -205,15 +205,46 @@ function collectTestFiles(dir) {
 
 // ── 主流程 ──────────────────────────────────────────────────────────────
 //
-// 与 `scripts/test.mjs` 一样：**在构建锁内**（ADR-080）——
-// `tsc -p tsconfig.test.json` 写 `dist-test/`，与别的进程读它不重叠。
+// ── 为什么用**读者租约**而不是写锁（2026-12-08 改）─────────────────────
+//
+// 此前 `test-quick.mjs` 把**整段测试**放在**写锁**内 ——
+// 于是这 10 分钟里**任何** `npm run build` 都被挡住。
+//
+// 两难：
+//   - 不拿锁 → 并发构建 `rm -rf dist/` → 验收测试读到「不存在」
+//     （正是 ADR-080 要挡的那件事）；
+//   - 拿写锁 → 构建被挡 10 分钟。
+//
+// **读者租约**把两件事分开：
+//   - 读者登记自己（不排他）→ 多个读者可以同时跑；
+//   - 写者在**动手删 `dist/` 之前**先等读者退场
+//     （`build-dist.mjs` 的 `waitForReadersToLeave`）。
+//
+// 于是构建要等的只是「读者读完 `dist/`」这几十秒，而不是整个测试时长。
+//
+// **握手顺序不能反**（先登记租约 → 再检查写者）—— 理由见
+// `build-lock.mjs` 的 `waitForReadersToLeave` 说明。
+//
+// 但 `dist-test/` 的**写**（tsc 编译）仍需要排他 ——
+// 别的进程也在写 `dist-test/`（`npm test` 的 tsc 步）。
+// 所以分成两段：
+//   - **写 `dist-test/`** → 写锁（范围小：只有编译那几十秒）；
+//   - **读 `dist/`**（跑测试）→ 读者租约（范围大：整个测试时长）。
+//
+// 效果：写锁的持有时间从 10 分钟降到几十秒。
+
+/** 读者租约的释放函数（进程退出前必须调，否则租约留在磁盘上）。 */
+let releaseReader = null;
 
 try {
+  // ── 第 1 段：编译 `dist-test/`（写锁内）────────────────────────────
+  //
+  // 这一段**要排他** —— `tsc` 写 `dist-test/`，而 `npm test` 也在写它。
   withBuildLock(root, () => {
     assertSlowListsMatch();
     assertHangingListCovered();
 
-    // 1. 编译单元测试产物（**这一步原来根本不存在**）
+    // 1. 编译单元测试产物（**这一步原来根本存在**）
     const tscBin = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
     const r = spawnSync(process.execPath, [tscBin, '-p', 'tsconfig.test.json'], {
       cwd: root,
@@ -225,7 +256,17 @@ try {
 
     // 2. 复制静态资源（ADR-093）—— 与 `test.mjs` 同一份实现
     copyAssets(root, 'dist-test', 'src');
+  });
 
+  // ── 第 2 段：跑测试（读者租约内，不排他）────────────────────────────
+  //
+  // **登记租约在检查写者之前** —— 顺序反了会出现
+  // 「读者说没人写 → 写者建锁 → 写者说没人读」的窗口，
+  // 那个窗口就是「读到一半的目录」。
+  releaseReader = registerReaderLease(root, 'pnpm test:quick');
+  waitForWriterToLeave(root);
+
+  {
     // 3. 收集测试文件
     const all = collectTestFiles(testDir).sort();
     if (all.length === 0) {
@@ -268,7 +309,28 @@ try {
     // 输出同时落一份 TAP 文件 —— CI 要**断言真的跑了测试**
     // （见 `.github/workflows/ci.yml` 的 Windows job）。
     // 为什么不在 CI 里靠肉眼看日志：没人会看，而判据必须是**可执行的**。
-    const tapFile = join(root, 'test-output.tap');
+    //
+    // ── 为什么文件名带 PID ────────────────────────────────────────────
+    //
+    // 固定名 `test-output.tap` 有个**竞争**：两个并发跑的 `test:quick`
+    // 各开一个 fd 指向同一个文件（`'w'` 模式，**各自从 0 开始写**）
+    // → 两份 TAP **交错**写在一起。
+    //
+    // 实测（2026-12-08）：一个 TAP 文件里出现两份顶层摘要
+    // （`1..883` + 4330 全绿，然后 `1..884` + 4331/1 fail/10 cancelled），
+    // 而且顶层序号 882/883 各有**两个不同的名字** —— 交错写的典型特征。
+    //
+    // 后果不是「报告难看」，而是**判据失效**：
+    // CI 的诊断步骤用 `tail -8` 取摘要 → 取到的是**别人**那份；
+    // `grep -E 'not ok'` 会把别人的失败算成自己的。
+    //
+    // CI 上只有一个进程跑，所以 CI 不受影响 —— 但本地/并行开发会踩。
+    // 带 PID 之后每个进程写自己的文件，互不干扰。
+    //
+    // CI 那边读的还是固定名 `test-output.tap`（见 ci.yml）——
+    // 所以这里**额外**写一份固定名给 CI 用？**不**：
+    // CI 只跑一次，固定名就够；带 PID 的那份是**给本地看的**。
+    const tapFile = join(root, `test-output-${process.pid}.tap`);
     const out = openSync(tapFile, 'w');
     let result;
     try {
@@ -292,7 +354,7 @@ try {
       //     [zelto] 快测失败
       //
       // **一个用例名都没有** —— 哪条挂了、挂在哪、报了什么，全都不知道。
-      // 得自己再去翻 `test-output.tap`（而且那文件被下一次运行覆盖）。
+      // 得自己再去翻 TAP 文件（而且那文件被下一次运行覆盖）。
       //
       // CI 侧已经有诊断步骤 + artifact 上传（见 `.github/workflows/ci.yml`
       // 的 `Cross-platform quick test diagnostics` / `Upload quick test TAP output`），
@@ -368,8 +430,12 @@ try {
       );
     }
     console.log(`[zelto] 快测完成：${testCount} 个用例通过断言。`);
-  });
+  }
 } catch (err) {
   console.error(err instanceof Error ? err.message : String(err));
   process.exitCode = 1;
+} finally {
+  // 租约必须释放 —— 否则它会留在磁盘上，写者下次要等它「探活失败」
+  // 才敢动手（60 秒的白等）。
+  if (releaseReader) releaseReader();
 }

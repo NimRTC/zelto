@@ -160,3 +160,44 @@ describe('快测脚本 · 失败时抛的不是光秃秃一句', () => {
     assert.match(source, /buildFailureReport\(/, '失败时没有走失败报告 —— 详情仍然被吞掉');
   });
 });
+
+describe('快测的 TAP 文件 · 并发安全', () => {
+  it('TAP 文件名带 PID —— 两个并发跑不会把 TAP 交错写在一起', () => {
+    const source = readFileSync(join(process.cwd(), 'scripts', 'test-quick.mjs'), 'utf-8');
+
+    // 固定名 → 两个进程各开一个 fd 指向同一文件（'w' 模式各自从 0 开始写）
+    // → 两份 TAP 交错 → 判据读到「别人那份」。
+    //
+    // 实测（2026-12-08）：一个 TAP 文件里出现两份顶层摘要，
+    // 顶层序号 882/883 各有两个不同的名字 —— 交错写的典型特征。
+    assert.doesNotMatch(
+      source,
+      /join\(root,\s*['"`]test-output\.tap['"`]\)/,
+      'TAP 文件名是固定的 —— 两个并发跑的 test:quick 会把 TAP 交错写在一起',
+    );
+    assert.match(
+      source,
+      /test-output-\$\{process\.pid\}\.tap/,
+      'TAP 文件名没带 PID —— 并发跑会互相覆盖',
+    );
+  });
+
+  it('CI 的诊断与上传步骤按 glob 找 TAP 文件', () => {
+    const ci = readFileSync(join(process.cwd(), '.github', 'workflows', 'ci.yml'), 'utf-8');
+    // CI 读不到带 PID 的固定名 → 诊断步骤会找不到文件 → 报「没跑到任何测试」。
+    assert.match(
+      ci,
+      /test-output\*\.tap/,
+      'CI 没有按 glob 找 TAP 文件 —— 脚本改名后诊断步骤会找不到',
+    );
+  });
+
+  it('.gitignore 忽略带 PID 的 TAP 文件', () => {
+    const ignore = readFileSync(join(process.cwd(), '.gitignore'), 'utf-8');
+    assert.match(
+      ignore,
+      /test-output\*\.tap/,
+      '.gitignore 没忽略带 PID 的 TAP 文件 —— 每次跑快测都会脏一次工作树',
+    );
+  });
+});

@@ -158,10 +158,22 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if [ ! -f test-output.tap ]; then
-            echo "::error::test-output.tap 不存在 —— 快测脚本没跑到写 TAP 那一步（构建阶段就失败了？）"
+          # ── 找 TAP 文件 ──────────────────────────────────────────────
+          #
+          # 脚本写的是 `test-output-<pid>.tap`（带 PID 是为了**并发安全**：
+          # 两个 `test:quick` 并发跑时，固定名会让两份 TAP 交错写在一起，
+          # 判据就会读到「别人那份」—— 见 scripts/test-quick.mjs 的注释）。
+          #
+          # CI 上只有一个进程跑，但**用 glob 找**更抗变化：
+          # 万一将来脚本改了命名，这里不用跟着改。
+          #
+          # 取**最新**的那个 —— CI 只跑一次，只会有一个。
+          TAP=$(ls -t test-output*.tap 2>/dev/null | head -1)
+          if [ -z "$TAP" ]; then
+            echo "::error::找不到 test-output*.tap —— 快测脚本没跑到写 TAP 那一步（构建阶段就失败了？）"
             exit 1
           fi
+          echo "TAP 文件：$TAP"
 
           # 第二道防线：断言真的跑了测试（脚本已拦，这里再钉一道，
           # 免得将来有人把脚本换回裸 glob）。
@@ -183,7 +195,7 @@ jobs:
           # 为什么前缀仍**不写死**：脚本已显式钉 `--test-reporter=tap`，
           # 输出是 `# tests N`；但判据不写死前缀，成本是零，
           # 而写死的收益只是「读起来整齐」—— 收益不抵「多一处要同步的东西」。
-          if ! grep -qE '^([#ℹ][^ ]* )?tests [1-9][0-9]*$' test-output.tap; then
+          if ! grep -qE '^([#ℹ][^ ]* )?tests [1-9][0-9]*$' "$TAP"; then
             echo "::error::Windows job 没有跑到任何测试 —— 跨平台覆盖是空的"
             exit 1
           fi
@@ -194,9 +206,9 @@ jobs:
           # 但子测试的失败行可能被缩进包着，
           # 所以这里用 `not ok` 的**子串**匹配（不锚行首）。
           echo "---- 失败用例 ----"
-          grep -E 'not ok' test-output.tap | head -40 || true
+          grep -E 'not ok' "$TAP" | head -40 || true
           echo "---- 摘要 ----"
-          grep -E '^([#ℹ][^ ]* )?(tests|pass|fail) ' test-output.tap | tail -8
+          grep -E '^([#ℹ][^ ]* )?(tests|pass|fail) ' "$TAP" | tail -8
 
       # ── 把 TAP 原文上传 ────────────────────────────────────────────
       #
@@ -207,7 +219,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-quick-test-tap
-          path: test-output.tap
+          # 用 glob（脚本写的是 `test-output-<pid>.tap`）——
+          # 命名要是变了，这里不用跟着改。
+          path: test-output*.tap
           # 文件不存在时**不**让整个 job 失败 ——
           # 那说明是构建阶段就挂了，失败原因在 build 步骤的日志里，
           # 不该由一个「上传产物」的步骤来报红。

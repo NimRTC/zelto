@@ -3,6 +3,9 @@ dist
 dist-test
 # 构建锁（ADR-080）—— 临时目录，进程退出就没了
 .build-lock
+# 读者租约（2026-12-08）—— 只读 `dist/` 的进程在这里登记自己
+# 写者在删 `dist/` 之前要等这些租约的持有者退场
+.build-lock-readers
 .zelto/
 .DS_Store
 *.log
@@ -44,7 +47,9 @@ test-err.txt
 test-out*.txt
 test-err*.txt
 # 快测的 TAP 输出（CI 用它断言「真的跑了测试」）
-test-output.tap
+# 带 PID 是为了并发安全（见 scripts/test-quick.mjs）——
+# 固定名会让两个并发的 test:quick 把 TAP 交错写在一起。
+test-output*.tap
 run*.txt
 unmapped.txt
 arch-dump.json

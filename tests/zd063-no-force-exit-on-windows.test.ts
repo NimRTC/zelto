@@ -57,6 +57,29 @@
 //
 //   注：`server.close()` **救不了** —— 崩的是连接池里的客户端 socket。
 //
+// ── 崩溃是**时序相关**的，不是版本的确定函数（2026-12-08 更正）─────────
+//
+//   原来这里写的是「在受影响的版本上**必现**」——
+//   那个说法**过强**，实测证明是错的。
+//
+//   上游 nodejs/node#61999 的评论区里有两处互相矛盾的实测：
+//
+//   | 观测者 | Node | 结论 |
+//   |---|---|---|
+//   | brianrob（2026-08-02） | 24.16.0 | "we're seeing this issue" |
+//   | MikeMcC399 | 24.18.0 | 本地 Windows 11 25H2 **崩** / GHA `windows-latest` **不崩** |
+//   | MikeMcC399 | 26.5.0 | 本地 **崩** / GHA **不崩** |
+//
+//   **同一个版本，换台机器就可能不崩** —— 崩溃取决于连接池的 socket
+//   恰好在 `process.exit()` 前有没有被关掉，是**时序**不是**版本号**。
+//
+//   实测本机 Node v24.16.0（2026-12-08）：单次崩溃率 **98.3%**（59/60），
+//   另一轮 18/20、20/20 —— 崩是真的，但**不是 100%**。
+//
+//   所以判据不能是「跑一次，必须崩」—— 撞上那 1.7% 就是**假红**，
+//   而那个红**不代表任何东西**（不是「绕行方案该撤了」，是「时序没撞上」）。
+//   改成跑 N 次取「崩过就算崩」（见 `PROBE_RUNS`）。
+//
 // ── 本文件钉住的 ──────────────────────────────────────────────────────
 //
 //   1. **最小复现**：纯 node:http + 2 次 fetch + `process.exit()`，
@@ -152,6 +175,14 @@ const IS_WINDOWS = process.platform === 'win32';
  *
  * `null` = 未知版本（比如未来的 27.x）→ 判据**只做实测**，
  * 不拿矩阵的预期去卡（否则 Node 出新版本就必红）。
+ *
+ * ── 注意：矩阵是「倾向」，不是「保证」 ─────────────────────────────
+ *
+ * 崩溃是**时序相关**的（见文件头）—— 同一个版本，换台机器就可能不崩。
+ * 所以这个矩阵答的是「这个版本**有没有这个 bug**」，
+ * 不是「这个版本**这一次跑**会不会崩」。
+ *
+ * 「这一次」的抖动由 `PROBE_RUNS`（跑 N 次取「崩过就算崩」）吸收。
  */
 export function expectedToCrash(nodeVersion: string = process.version): boolean | null {
   const m = /^v(\d+)\.(\d+)\.(\d+)/.exec(nodeVersion);
@@ -172,6 +203,44 @@ export function expectedToCrash(nodeVersion: string = process.version): boolean 
   // 未来版本：未知 → 不拿矩阵卡它。
   return null;
 }
+
+/**
+ * 探针**跑几次**才算「这个版本崩不崩」。
+ *
+ * ## 为什么不能只跑一次
+ *
+ * 这个崩溃是**时序相关**的 —— 上游 nodejs/node#61999 的评论区里
+ * 有两处互相矛盾的实测：
+ *
+ *   - brianrob（2026-08-02）："we're seeing this issue when using v24.16.0"
+ *   - MikeMcC399 的对照表：同一个 24.18.0，
+ *     **本地 Windows 11 25H2 崩、GHA `windows-latest` 不崩**
+ *
+ * 也就是说：**同一个版本，换台机器就可能不崩**。
+ * 崩溃取决于连接池的 socket 恰好在 `process.exit()` 前有没有被关掉 ——
+ * 是**时序**，不是**版本号**。
+ *
+ * 实测本机 Node v24.16.0（2026-12-08）：单次崩溃率 **98.3%**（59/60），
+ * 另一轮 18/20、20/20 —— 抖动是真的，不是幻觉。
+ *
+ * ## 所以判据是「N 次里崩过没有」
+ *
+ * 单次实测要求「必须崩」，撞上那 1.7% 就会**假红** ——
+ * 而那个红**不代表任何东西**（不是「绕行方案该撤了」，
+ * 是「这次时序没撞上」）。
+ *
+ * 跑 N 次取「崩过就算崩」：
+ *   - 受影响的版本 → N 次里至少崩 1 次 → 哨兵继续生效；
+ *   - 修好的版本 → N 次**一次都不崩** → 哨兵报「可以撤绕行方案了」。
+ *
+ * N=5 而不是 20：按实测单次崩溃率 98.3% 算，
+ *   N=1 → 漏判率 1.67%（每 1000 次 CI 跑漏约 **17 次**）
+ *   N=2 → 漏判率 0.028%（每 1000 次约 0.3 次）
+ *   N=5 → 漏判率 < 0.0001%（每 1000 次约 0 次）
+ * N=5 已经把「偶发假红」压到比 CI 偶发机率还低，
+ * 而 5 次的耗时（每次 ~250ms，约 1.3 秒）可以接受。
+ */
+export const PROBE_RUNS = 5;
 
 describe('ZD-063：测试进程不许硬退', () => {
   // ── ① 最小复现：证明这个 bug 还在 ──────────────────────────────────
@@ -220,12 +289,24 @@ describe('ZD-063：测试进程不许硬退', () => {
     const scriptPath = join(tmpdir(), `zelto-zd063-${process.pid}-${Date.now()}.cjs`);
     writeFileSync(scriptPath, script, 'utf-8');
     try {
-      const result = spawnSync(process.execPath, [scriptPath], {
-        encoding: 'utf-8',
-        timeout: 60_000,
-      });
-      const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-      const crashed = output.includes('UV_HANDLE_CLOSING');
+      // ── 跑 N 次，取「崩过就算崩」 ──────────────────────────────────
+      //
+      // 为什么不是跑一次：崩溃是**时序相关**的（见 `PROBE_RUNS` 的注释）——
+      // 实测本机 Node 24.16.0 跑 20 次崩 19 次，不是 20/20。
+      // 跑一次要求「必须崩」，撞上那 5% 就是**假红**，
+      // 而那个红不代表任何东西（不是「绕行方案该撤了」，是「时序没撞上」）。
+      const outputs: string[] = [];
+      let crashCount = 0;
+      for (let i = 0; i < PROBE_RUNS; i++) {
+        const result = spawnSync(process.execPath, [scriptPath], {
+          encoding: 'utf-8',
+          timeout: 60_000,
+        });
+        const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+        outputs.push(output);
+        if (output.includes('UV_HANDLE_CLOSING')) crashCount++;
+      }
+      const crashed = crashCount > 0;
       const expected = expectedToCrash();
 
       // ── 判据：**实测结果 == 版本矩阵的预期** ────────────────────────
@@ -245,7 +326,7 @@ describe('ZD-063：测试进程不许硬退', () => {
       // 版本矩阵未知（未来的 27.x）→ 只报实测结果，不拿矩阵卡它。
       if (expected === null) {
         console.log(
-          `[zd063] Node ${process.version} 的版本矩阵未知 —— 实测崩溃=${crashed}，不据此判红。`,
+          `[zd063] Node ${process.version} 的版本矩阵未知 —— 实测崩溃=${crashed}（${crashCount}/${PROBE_RUNS}），不据此判红。`,
         );
         return;
       }
@@ -255,13 +336,14 @@ describe('ZD-063：测试进程不许硬退', () => {
         expected,
         `libuv 断言的实测结果与版本矩阵对不上。\n` +
           `Node ${process.version} —— 预期「${expected ? '崩' : '不崩'}」，实测「${crashed ? '崩' : '不崩'}」。\n` +
+          `探针跑了 ${PROBE_RUNS} 次，崩了 ${crashCount} 次。\n` +
           (expected
-            ? '这个版本**受影响**却没崩 —— 要么 Node 修了（那正是撤掉绕行方案的信号：\n' +
+            ? '这个版本**受影响**却一次都没崩 —— 要么 Node 修了（那正是撤掉绕行方案的信号：\n' +
               '  请同时删掉 filter-tests.mjs 里「不传 --test-force-exit」的说明与理由），\n' +
               '  要么版本矩阵错了（请更新 expectedToCrash 的矩阵并写明依据）。\n'
             : '这个版本**不受影响**却崩了 —— 说明这个版本上绕行方案**确实要留着**\n' +
               '  （不传 --test-force-exit 仍是对的），但版本矩阵错了（请更新并写明依据）。\n') +
-          `实际输出：\n${output}`,
+          `实际输出：\n${outputs.join('\n---\n')}`,
       );
     } finally {
       rmSync(scriptPath, { force: true });
