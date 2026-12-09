@@ -2973,6 +2973,12 @@ parallel / detach 主进程）在**开跑前**算好，写进 `run.started` 与�
 
 **剩余问题**：三个裁决选项**都要 owner 拍板**（规格措辞 / 代码搬移 / checker 规则）；工具只负责「checker 例外表 vs 规格窄豁免不一致就红」，不替人选。
 
+**跟进状态（2026-12-09）**：**已移交 nimrtc 侧处理，从 zelto 待办移除。**
+这是 nimrtc 项目自身的架构收口问题（`engine_media.cpp` 与 `tools/check_engine_layering.py`），
+不是 zelto 工具的缺陷 —— zelto 侧没有可单独落地的代码改动。
+移交说明见 `docs/zd-054-nimrtc-handoff.md`（可直接转给 nimrtc 的 owner）。
+nimrtc 侧选定方案后如需 zelto 提供「单一真源核对」机制，再另开条目。
+
 ---
 
 ## ZD-055：人在版本工作目录里，`zelto merge --target version/<同一版>` 永远「找不到工作目录」—— 版本目录在**外层**
