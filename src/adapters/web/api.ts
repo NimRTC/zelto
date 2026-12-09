@@ -43,6 +43,11 @@ import {
   runGate,
 } from '../../core/lifecycle/index.js';
 import { MetricsCollector } from '../../core/metrics/collector.js';
+// ZD-079：超时之后的**取证** —— 纯 git 事实查询 + 纯渲染（core/ 不 import adapters/）。
+import {
+  diagnoseOperation,
+  type OperationDiagnosis,
+} from '../../core/operation/diagnosis.js';
 // ADR-147 决策一：草稿处置调 core —— CLI 与 Web 驾驶舱同一份。
 import { confirmDraft, type DraftKind, discardDraft } from '../../core/pending/draft-actions.js';
 // 「眼下该做什么」—— 与 CLI 的 `zelto next` / `suggest` / `dashboard` 同一份判定
@@ -89,6 +94,7 @@ import { SliceStore } from '../../core/slice/store.js';
 import { isSliceStalled } from '../../core/stall/classifier.js';
 import {
   branchOfVersion,
+  planVersionTagName,
   readVersionPlans,
   resolveSliceOwnership,
 } from '../../core/version/branch.js';
@@ -337,6 +343,27 @@ interface MergeRefusalPayload {
   remedy?: string;
   remedyAction?: { type: string; [key: string]: unknown };
   files?: string[];
+}
+
+/**
+ * ZD-079：超时之后的**取证结论**（跨 JSON 边界的形状）。
+ *
+ * 与 `MergeRefusalPayload` **刻意对齐**（ADR-158 的同一套纪律）：
+ * 码 + 归因 + 人话 + 证据 + 修法。前端用**同一套渲染逻辑**处理两者。
+ *
+ * **为什么要有它**：超时不是「失败」也不是「成功」，是「**不知道**」。
+ * 而「不知道」必须变成一个**三态结论**（已完成 / 做了一半 / 没动过）
+ * 外加**证据**—— 否则驾驶舱只能说那句笼统的「可能已经执行了一部分」，
+ * 而那句话把一个已经成功的交付说成了半成品（v9 实测）。
+ */
+interface OperationDiagnosisPayload {
+  code: string;
+  outcome: 'completed' | 'partial' | 'not-started' | 'unknown';
+  actor: 'human' | 'system' | 'none';
+  message: string;
+  evidence: string[];
+  remedy?: string[];
+  operation: string;
 }
 
 export class WebApi {
@@ -2416,6 +2443,14 @@ export class WebApi {
      * `remedy` / `remedyAction`），前端直接用。
      */
     refusals?: MergeRefusalPayload[];
+    /**
+     * ZD-079：超时之后的**取证结论**。
+     *
+     * 只在**超时**时给（非超时的失败走 ADR-158 的 `refusals` 码表）。
+     * 超时不是「失败」也不是「成功」，是「不知道」——
+     * 而「不知道」必须变成一个**三态结论 + 证据**。
+     */
+    diagnosis?: OperationDiagnosisPayload;
   }> {
     if (ids.length === 0) {
       return { ok: false, reason: '没有要合并的切片。' };
@@ -2436,6 +2471,25 @@ export class WebApi {
             refusals?: MergeRefusalPayload[];
           }
         | undefined;
+
+      // ZD-079：超时之后**去查** —— 别笼统地说「可能部分执行」。
+      //
+      // 超时的真实形态可能是「**已经做完了**」（v9 实测：tag 打了、合并完成了，
+      // 只是驾驶舱这边的等待被掐断）。笼统的话会把一个成功的操作
+      // 说成「不确定的半成品」，人不敢重试也不敢收尾 —— 最坏是白跑一遍。
+      if (run.timedOut) {
+        const diagnosis = diagnoseOperation({
+          repoRoot: ws.root.dir,
+          kind: 'merge',
+          sliceIds: ids,
+        });
+        return {
+          ok: false,
+          reason: diagnosis.message,
+          diagnosis: diagnosis as unknown as OperationDiagnosisPayload,
+        };
+      }
+
       return {
         ok: false,
         reason: run.reason ?? '合并失败。',
@@ -2564,6 +2618,14 @@ export class WebApi {
     targetBranch?: string | null;
     tag?: string | null;
     conflicts?: string[];
+    /**
+     * ZD-079：超时之后的**取证结论**（三态 + 证据 + 下一步）。
+     *
+     * 只在**超时**时给。超时不是「失败」也不是「成功」，是「不知道」——
+     * 而「不知道」必须变成一个**三态结论 + 证据**，
+     * 否则一句话「可能已经执行了一部分」会把成功的交付说成半成品。
+     */
+    diagnosis?: OperationDiagnosisPayload;
   }> {
     const ws = await this.resolveScopeWorkspace(loc);
     if (!ws) return { ok: false, reason: '找不到对应的执行目录。' };
@@ -2573,6 +2635,27 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, args);
     if (!run.ok) {
+      // ZD-079：超时之后**去查** —— 别笼统地说「可能部分执行」。
+      //
+      // v9 的实测形态正是这里：tag 打了、版本分支已合入（**交付成功**），
+      // 只是驾驶舱这边的等待被掐断。
+      // 笼统的话会把一个成功的操作说成「不确定的半成品」——
+      // 人不敢重试（怕合两次）、不敢收尾 —— 最坏是这一版白跑。
+      if (run.timedOut) {
+        const diagnosis = diagnoseOperation({
+          repoRoot: ws.root.dir,
+          kind: 'ship',
+          versionLabel,
+          versionBranch: `version/${versionLabel}`,
+          tag: await resolveShipTag(ws, versionLabel, planId),
+        });
+        return {
+          ok: false,
+          reason: diagnosis.message,
+          diagnosis: diagnosis as unknown as OperationDiagnosisPayload,
+        };
+      }
+
       const data = run.data as { conflicts?: string[]; error?: string } | undefined;
       return {
         ok: false,
@@ -3101,4 +3184,40 @@ function parseClientChecks(raw: unknown): { ok: true } | { ok: false; reason: st
     }
   }
   return { ok: true };
+}
+
+/**
+ * 解析一次交付要打的 **tag 名**（ZD-079 取证用）。
+ *
+ * 判据与 CLI `zelto version ship` **完全同源**（ADR-110）：
+ * `version.tag ?? planVersionTagName(planId, label)`。
+ *
+ * **为什么要算它**：取证的第一条事实就是「tag 在不在」。
+ * 而 tag 名是**按计划寻址**的（`plan-<planId>/v<label>`）——
+ * 不算出来就不知道该查哪个 ref。
+ *
+ * 查不到计划 → 返回 `null`（**不编**）——
+ * 取证模块拿不到 tag 就只报「没打 tag」，那是事实的一部分，不是全部。
+ */
+async function resolveShipTag(
+  ws: { zeltoDir: string },
+  versionLabel: string,
+  planId: string | null,
+): Promise<string | null> {
+  try {
+    const plans = readVersionPlans(join(ws.zeltoDir, 'versions'));
+    // 指定了 plan 就用它；没指定就找**唯一**含有这个 label 的计划。
+    // 找到多个 → 不猜（返回 null），多个计划共用 v1/v2 标签是真实存在的。
+    const candidates = plans.filter(
+      (p) => !planId || p.id === planId || p.id.replace(/^plan-/, '') === planId,
+    );
+    for (const plan of candidates) {
+      const version = plan.versions.find((v) => v.version === versionLabel);
+      if (!version) continue;
+      return version.tag ?? planVersionTagName(plan.id, versionLabel);
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

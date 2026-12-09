@@ -37,6 +37,7 @@ export {
 } from './slice-state.js';
 export {
   emptyPendingFacts,
+  type PendingActionKind,
   type PendingFact,
   type PendingFacts,
   type PendingItem,

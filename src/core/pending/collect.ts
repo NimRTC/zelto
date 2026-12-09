@@ -19,7 +19,7 @@ import type { SliceData } from '../slice/store.js';
 import { collectPlanningDrafts } from './drafts.js';
 import { collectMergeCandidates, type MergeCandidateSource } from './merge-candidates.js';
 import { collectAutoResolved, collectLongRunning, collectVersionTodos } from './slice-state.js';
-import { emptyPendingFacts, type PendingFact, type PendingFacts } from './types.js';
+import { emptyPendingFacts, type PendingActionKind, type PendingFact, type PendingFacts } from './types.js';
 
 /** 收集所需的依赖（注入 —— core/ 不认识全局单例）。 */
 export interface PendingSource extends MergeCandidateSource {
@@ -71,6 +71,9 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       title: slice.title,
       prepare: '处理停机现场',
       action: `zelto stall ${id}`,
+      // 停机片的动作是「恢复以便重跑」—— `resume`（ZD-078）。
+      // 这一条是 `resume` **唯一**正确的用途：判据是「停过机」。
+      actionKind: 'resume',
       reason: `停机分类 ${slice.stall.class}`,
       at: slice.updatedAt,
     });
@@ -125,6 +128,20 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
         req.status === 'revised'
           ? `zelto run ${req.sliceId}`
           : `zelto check ${req.sliceId} && zelto freeze ${req.sliceId}`,
+      // ZD-078：分类是「退回待重跑」，但**动作**不是「续跑」。
+      //
+      // 「退回待重跑」是**人说了要改**（`sign --revise`）——
+      // 这片**从来没停机过**（`stall.class === null`），
+      // 而 `resume` 的判据恰恰是「停过机」→ 走 resume **必然失败**。
+      //
+      // 所以这里必须把动作**显式**说出来：
+      //   - `revised` → 重跑（`run`）—— 带着评审意见再跑一遍；
+      //   - `returned` → 冻结（`freeze`）—— 改完规格重新钉基线
+      //     （`zelto check && zelto freeze` 的两段里，
+      //      冻结端点自己做写集与追溯预检，前端没有、也不该有「check」端点）。
+      //
+      // 前端**不许**从 `kind` 反推动作（ADR-147 同一条纪律）。
+      actionKind: req.status === 'revised' ? 'run' : 'freeze',
       reason: '人说了要改，但还没改 —— 每多放一天就多错一天',
       at: req.decidedAt ?? req.requestedAt,
     });
@@ -264,6 +281,11 @@ export function collectSliceStateTodos(
       title: slice.title,
       prepare: SLICE_STATE_PREPARE[slice.state] ?? '看看这片',
       action: action.replaceAll('<id>', id),
+      // ZD-078：动作类型随事实一起给 —— 前端据此选端点。
+      // `clarifying` / `running` 没有对应端点 → 不给（前端不许自己猜）。
+      ...(SLICE_STATE_ACTION_KIND[slice.state]
+        ? { actionKind: SLICE_STATE_ACTION_KIND[slice.state] }
+        : {}),
       reason: `切片状态 ${slice.state}`,
       at: slice.updatedAt,
     });
@@ -277,6 +299,20 @@ const SLICE_STATE_ACTION: Record<string, string | undefined> = {
   clarifying: 'zelto clarify <id>',
   frozen: 'zelto run <id> --dry-run',
   running: 'zelto events <id>',
+};
+
+/**
+ * 切片状态 → 动作类型（驾驶舱据此选端点）。
+ *
+ * 与 `SLICE_STATE_ACTION` **必须一一对应** ——
+ * 命令里含哪个动作，类型就是哪个（ZD-078）。
+ *
+ * `clarifying`（答问）与 `running`（看事件）没有对应端点 →
+ * 不给类型。前端遇到没有 `actionKind` 的待办**不许**自己挑一个端点。
+ */
+const SLICE_STATE_ACTION_KIND: Record<string, PendingActionKind | undefined> = {
+  draft: 'freeze',
+  frozen: 'run',
 };
 
 /** 切片状态 → 这一步在做什么。 */
