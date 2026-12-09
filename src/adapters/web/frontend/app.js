@@ -1651,6 +1651,9 @@ function renderOneRefusal(r, where) {
  */
 function renderOperationDiagnosis(diag) {
   var box = el('div', 'refusal-box');
+  var code;
+  var ev;
+  var rem;
 
   // 三态 → 人话 + 颜色。
   //
@@ -1667,10 +1670,10 @@ function renderOperationDiagnosis(diag) {
   var st = states[diag.outcome] || { label: diag.outcome || '未知', tone: 'live-dead' };
 
   var head = el('div', 'refusal-head');
-  head.appendChild(el('span', 'badge ' + st.tone, st.label));
+  head.appendChild(el('span', `badge ${st.tone}`, st.label));
   // 码本身要看得见 —— 它是契约的一部分（与 ADR-158 的拒绝码同一纪律）。
   if (diag.code) {
-    var code = el('code', 'refusal-code', diag.code);
+    code = el('code', 'refusal-code', diag.code);
     code.title = '原因码（契约的一部分）';
     head.appendChild(code);
   }
@@ -1682,16 +1685,16 @@ function renderOperationDiagnosis(diag) {
 
   // 证据 —— 「为什么这么判」的**事实**。
   if (diag.evidence && diag.evidence.length > 0) {
-    var ev = el('div', 'refusal-files');
+    ev = el('div', 'refusal-files');
     for (const e of diag.evidence) {
-      ev.appendChild(el('div', 'muted small', '· ' + e));
+      ev.appendChild(el('div', 'muted small', `· ${e}`));
     }
     box.appendChild(ev);
   }
 
   // 下一步 —— 人能自己敲的那些命令。
   if (diag.remedy && diag.remedy.length > 0) {
-    var rem = el('div', 'refusal-remedy');
+    rem = el('div', 'refusal-remedy');
     rem.appendChild(el('span', 'muted small', '下一步：'));
     for (const r of diag.remedy) {
       rem.appendChild(el('div', null, r));

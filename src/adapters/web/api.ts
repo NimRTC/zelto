@@ -44,10 +44,7 @@ import {
 } from '../../core/lifecycle/index.js';
 import { MetricsCollector } from '../../core/metrics/collector.js';
 // ZD-079：超时之后的**取证** —— 纯 git 事实查询 + 纯渲染（core/ 不 import adapters/）。
-import {
-  diagnoseOperation,
-  type OperationDiagnosis,
-} from '../../core/operation/diagnosis.js';
+import { diagnoseOperation } from '../../core/operation/diagnosis.js';
 // ADR-147 决策一：草稿处置调 core —— CLI 与 Web 驾驶舱同一份。
 import { confirmDraft, type DraftKind, discardDraft } from '../../core/pending/draft-actions.js';
 // 「眼下该做什么」—— 与 CLI 的 `zelto next` / `suggest` / `dashboard` 同一份判定
