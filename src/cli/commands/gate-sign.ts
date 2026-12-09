@@ -3,6 +3,10 @@
 import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import {
+  type CriteriaCoverageReport,
+  formatCriteriaCoverage,
+} from '../../core/gate/criteria-coverage.js';
 import type { SignRequest } from '../../core/gate/sign.js';
 import { SignManager } from '../../core/gate/sign.js';
 // ADR-086：门禁编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
@@ -274,6 +278,7 @@ register('gate', async (args) => {
         path: string | null;
         command: string | null;
         reason: string | null;
+        criteriaCoverage?: CriteriaCoverageReport;
       } | null;
       retryCount?: number;
       totalDurationMs?: number;
@@ -439,6 +444,11 @@ register('gate', async (args) => {
       console.log(`  Acceptance: ${icon} ${acceptance.status}${target}`);
       if (acceptance.command) {
         console.log(`    Command: ${acceptance.command}`);
+      }
+      if (acceptance.criteriaCoverage?.applicable) {
+        for (const line of formatCriteriaCoverage(acceptance.criteriaCoverage)) {
+          console.log(`    ${line}`);
+        }
       }
       if (acceptance.reason) {
         console.log(`    Reason:  ${acceptance.reason}`);

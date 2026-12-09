@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import type { EventStream, EventType } from '../events/stream.js';
 // 路径匹配走 core/pathspec 的单一实现（与 sched 准入层、arch 层同源），
 // 不再经 sched —— gate 不依赖调度器。
@@ -22,6 +22,11 @@ import {
   resolveAcceptance,
   verifyAcceptanceRanTests,
 } from './acceptance.js';
+import {
+  type AcceptanceSourceFile,
+  evaluateCriteriaCoverage,
+  formatCriteriaCoverage,
+} from './criteria-coverage.js';
 import {
   extractGateFailures,
   GATE_NARROWING_MANIFEST_PREFIX,
@@ -638,6 +643,23 @@ export class GateExecutor {
       outcome.reason = `【${failure.label}】\n${detail}`;
     }
 
+    // ZD-053（ADR-166）：验收标准的编号覆盖核对。
+    // 规格里的每条验收标准编号，都要在验收断言名里出现（或声明由别人验）。
+    // 只在验收真的跑了之后做 —— 跑都没跑，谈不上覆盖。
+    // 结论挂在既有 gate.result 的 payload 上，不新增事件类型（C4）。
+    const coverage = evaluateCriteriaCoverage(
+      readSpecText(this.projectRoot, slice),
+      readAcceptanceSources(this.projectRoot, target.files),
+    );
+    if (coverage.applicable) {
+      outcome.criteriaCoverage = coverage;
+      if (coverage.missing > 0 && outcome.status === 'passed') {
+        outcome.status = 'failed';
+        const lines = formatCriteriaCoverage(coverage).join('\n');
+        outcome.reason = `【验收编号覆盖不全】\n${lines}`;
+      }
+    }
+
     await this.appendEvent(slice.id, 'gate.result', actor, {
       sliceId: slice.id,
       passed: outcome.status === 'passed',
@@ -1059,4 +1081,39 @@ export class GateExecutor {
       return null; // Non-fatal: skip check if we can't read .gitmodules
     }
   }
+}
+
+/**
+ * 读本片的规格正文（ZD-053 / ADR-166 用）。
+ *
+ * 规格路径来自切片记录；读不到返回空串 —— 核对此后自然判「不适用」，
+ * 不会因为读不到规格而把门禁判红（规格缺失是冻结前就该拦的事）。
+ */
+function readSpecText(projectRoot: string, slice: SliceData): string {
+  const rel = slice.spec?.path;
+  if (!rel) return '';
+  try {
+    return readFileSync(join(projectRoot, rel), 'utf-8');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 读验收测试文件的内容（ZD-053 / ADR-166 用）。
+ *
+ * `files` 是门禁实际跑的文件（相对 gate root）。读不到的跳过 ——
+ * 跑都跑过了却读不到，说明文件在跑完之后被删了，那不是覆盖问题。
+ */
+function readAcceptanceSources(gateRoot: string, files: string[]): AcceptanceSourceFile[] {
+  const sources: AcceptanceSourceFile[] = [];
+  for (const rel of files) {
+    const abs = isAbsolute(rel) ? rel : join(gateRoot, rel);
+    try {
+      sources.push({ path: rel, content: readFileSync(abs, 'utf-8') });
+    } catch {
+      /* 读不到就跳过 */
+    }
+  }
+  return sources;
 }
