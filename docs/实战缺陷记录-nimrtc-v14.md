@@ -894,9 +894,9 @@ const values = rawValue.split(',').map((v) => v.trim()).filter(Boolean);
 - 逗号分隔格式仍然可用（向后兼容）
 - `trace.requirements` 同样接受 JSON 数组
 
-**剩余问题**：`zelto set` 的 `--help` 里没说明数组字段接受哪两种格式 ——
-下一个人还是会猜。下一步要么在 `--help` 里写清，要么让 `set` 在检测到
-「以 `[` 开头但解析失败」时给出「你是不是想写 JSON 数组」的提示。
+**剩余问题**：~~`zelto set` 的 `--help` 里没说明数组字段接受哪两种格式~~ —— **已补（2026-12-09 核对）**：
+`src/cli/commands/slice-detail.ts` 的数组字段解析现在两种格式都收（JSON 数组首选、逗号分隔兼容），
+`--help` 与错误信息都写明了两种格式，且「以 `[` 开头但解析失败」会**明确报错**而不是退回逗号分隔静默写坏。
 
 ---
 
@@ -1028,14 +1028,13 @@ if (halted) {
 - `tests/zd023-stale-halt-request.test.ts` 新增 3 个用例
   （新鲜的仍拦、过期的放行、过期的**仍在盘上**不被静默删除）
 
-**剩余问题**：（未做）：
+**剩余问题**：~~（未做）~~ —— **两条都已补（2026-12-09 核对）**：
 
-1. 事件流里的 `batch.halted` 没区分「人真的喊停」与「读到陈旧请求」。
-   修完准入 + TTL 后这条路径基本不会误触发了，但记下 `requestedAt` 与
-   `runStartedAt` 仍能让事后追溯一眼看出差了多少。
-2. TTL 是硬编码的 30 分钟，没有配置项，也没暴露到 `zelto config`。
-   有人想「我这一轮暂停要留 2 小时」时只能用 `--ttl` 之类的入口 ——
-   目前 `HaltStore.request()` 支持传 TTL 参数，但 CLI 没暴露。
+1. `batch.halted` 事件现在带 `requestedAt` 与 `expiresAt`（`src/cli/commands/halt.ts`），
+   事后回看能一眼看出「这次拉闸打算管多久」；「人真的喊停」与「读到陈旧请求」
+   仍靠 `reason` + 时间戳区分，没有独立的 `source` 字段。
+2. TTL 已三级化：`--ttl`（本次）> `config.yaml` 的 `haltTtlSec` > 默认 30 分钟
+   （`src/core/config/loader.ts`、`src/core/project/initializer.ts` 有注释示例）。
 
 ---
 
@@ -1659,10 +1658,9 @@ CI 报的东西跟 main 的真实状态无关。
 
 ### 剩余问题
 
-1. **未跟踪的验收文件仍然是「看不见的契约」** ——
-   收窄让 CI 不再误报，但人如果想让某个验收在 main 上跑，
-   仍然必须**先把它提交进仓库**。这个约束现在是隐式的，
-   值得在 `zelto spec draft` 的提示里讲明白。
+1. ~~**未跟踪的验收文件仍然是「看不见的契约」**~~ —— **已缓解（ZD-026 附修，2026-12-09 核对）**：
+   收窄本身是有意的，约束也在 `scripts/test.mjs` 的注释里写明了；
+   仍未做的是「在 `zelto spec draft` 的提示里讲明白」这一句人话。
 2. **`.ts` 写的验收测试不受影响** —— 它们走 `tsc` 编译进 `dist-test/`，
    编译产物天然只包含工作区里**有源文件**的那些。
    也就是说两条路径的收窄口径一致，但实现方式不同。
@@ -2862,9 +2860,12 @@ parallel / detach 主进程）在**开跑前**算好，写进 `run.started` 与�
 **回归测试**：`tests/adr-129-run-identity.test.ts` —— 同输入同 id、attempt 区分、毫秒不影响、
 `r1` 与 `r10` 精确区分；源码锚点断言各条 `run.aborted` 的 `runId` 都由 `makeRunId` 派生。
 
-**剩余问题**：hook 事件（PreToolUse 判定）尚未带 `runId` —— 它们靠会话 id 归到轮次，
-在多轮交错时仍只能近似归属。事件流本身不做「配对完整性」检查（`zelto audit` 不报
-「某轮缺一端」），只是不再**假装**有结论。
+**剩余问题**：~~hook 事件（PreToolUse 判定）尚未带 `runId`~~ —— **已补（ADR-130，2026-12-09 核对）**：
+`src/hook/pretool.ts` 的事件信封带 `run` 与 payload `runId`，来源优先级为
+`ZELTO_RUN_ID` / `--run-id` 的真 runId，取不到时用任务文件里的当前轮推导值（带 `derived:` 前缀），
+再取不到就如实置 `null` —— 不拿「最新会话文件」冒充。仍开放的是后半句：
+事件流本身不做「配对完整性」检查（`zelto audit` 不报「某轮缺一端」），
+只是不再**假装**有结论。
 
 ---
 
@@ -3005,7 +3006,7 @@ zelto merge v1-rtcp-processor-collaborator --target version/v3
 实测 `versionPathFor('v3')` 在 `version-worktrees/v3` 下返回真实目录（exists=true），
 `zelto merge … --target version/v3` 成功 fast-forward 并清理了 worktree 与切片分支。
 
-**剩余问题**：「外层基准」的判定依赖**当前检出分支是 `version/<label>`**（git 事实）。若人把版本工作目录拷到别处、或检出的是游离 HEAD，会退回子仓基准、再次报「工作目录不存在」—— 这是有意的保守方向（判不出来就当版本上下文不成立），但错误信息应提示这一点，尚未做。
+**剩余问题**：~~「外层基准」的判定依赖**当前检出分支是 `version/<label>`**（git 事实）。若人把版本工作目录拷到别处、或检出的是游离 HEAD，会退回子仓基准、再次报「工作目录不存在」—— 这是有意的保守方向（判不出来就当版本上下文不成立），但错误信息应提示这一点，尚未做。~~ —— **已补（2026-12-09）**：新增 `WorktreeManager.versionLookupHint()`，`zelto merge` 在「版本工作目录不存在」时按 git 事实分两种措辞 —— 不在版本分支（含游离 HEAD）时点明「外层基准判定跳过了」并给出 `git switch version/<label>`；已在版本分支上仍找不到时改用「目录真不在」的措辞。回归测试：`tests/zd055-zd069-why-and-version-hint.test.ts`（main / 游离 HEAD / 版本分支三种前提）。保守方向本身不变。
 
 ---
 
@@ -3832,8 +3833,10 @@ CLI 的成功提示改为以**状态迁移的结果**为准，不再以「门禁
 
 **剩余问题**：
 
-- `budgetLimitUsd` 的**软阈值**（接近上限时提前告警）尚未实现 ——
-  当前只有「超过上限才叫停」这一档。
+- ~~`budgetLimitUsd` 的**软阈值**（接近上限时提前告警）尚未实现~~ ——
+  **已实现（ADR-165，提交 `752d2cd`，2026-12-09 核对）**：
+  `budgetWarnThreshold` 默认 0.8，接近上限时提前告警，超过上限的叫停判定保持不变；
+  详见下方 ADR-165 补记。
 
 ---
 
@@ -3908,7 +3911,8 @@ CLI 的成功提示改为以**状态迁移的结果**为准，不再以「门禁
 
 **剩余问题**：
 
-- **软阈值**（接近上限提前告警）仍未实现。
+- ~~**软阈值**（接近上限提前告警）仍未实现。~~ —— **已实现（ADR-165，提交 `752d2cd`）**：
+  `budgetWarnThreshold` 默认 0.8。以下这条仍然开放。
 - **`getLiveUsage` 与 `getUsage` 的金额可能不一致**（流式估算 vs 最终精确）——
   闸门可能在最后一刻才跨线。根治需要适配器上报**累计**用量而不是估算值。
 
@@ -3987,8 +3991,12 @@ deny 规则与只对人生效的规则**不**算被遮蔽。
 - **准入提示中文化已实现**（ADR-165，提交 `752d2cd`）：保护域、项目根逃逸、待新建路径及近名候选等提示改为中文；保留 `protected domain`、`escapes the project root`、`does not exist`、`likely wrong` 等英文短语兼容既有断言。回归覆盖见 `tests/zd052-zd061-zd068-zd069-closings.test.ts`；判定边界未因此放宽。
 - **存量规格**里若有指向保护域的写集条目，冻结时会被拦（这是**修正**，
   但要留痕说明「以前能过是因为准入层漏判」）。
-- 修法 D 只在 `zelto check` 里报。`zelto why` 走的是**单路径**判定，
-  不列被遮蔽的规则 —— 可以补，但不影响正确性。
+- ~~修法 D 只在 `zelto check` 里报。`zelto why` 走的是**单路径**判定，
+  不列被遮蔽的规则 —— 可以补，但不影响正确性。~~ —— **已补（2026-12-09）**：
+  `zelto why <path>` 现在并排列出**命中该目标**的被遮蔽规则（`shadowed` 字段，
+  `--json` 也带），只对项目策略的写操作报，与目标无关的规则不出现；
+  回归测试 `tests/zd055-zd069-why-and-version-hint.test.ts`。
+  仍开放的是「why 的多路径/批量解释」—— 那属于新功能，不在本条范围。
 
 ---
 
@@ -4321,6 +4329,40 @@ log 格式换成 `--format=%x1e%H%x00%B`（用 ASCII 记录分隔符 `\x1e` 隔�
 **回归测试**：`tests/zd077-pending-merge-ancestor-fallback.test.ts`
 （祖先兜底不被跳过；反向测试 —— 祖先**不是**目标 ref 的祖先时仍要合，
 免得兜底变成「什么都认」；D-74 场景专项）。
+
+## ZD-078：驾驶舱把「退回重跑」配成了「续跑」按钮 —— 必然失败的动作被摆在人面前
+
+**场景**：驾驶舱「待办」里有一类「退回待重跑」（人对签字请求选了 `--revise`，see `sign` 决策）。
+那一片**从来没停机过**（`stall.class === null`），下一步就是 `zelto run <id>` 重跑。
+但驾驶舱那一行给的按钮是「↻ 续跑」—— 点下去 CLI 回一句 `Slice "x" is not stalled`。
+同一时刻在命令行里，CLI 给的是 `zelto run <id>`：**同一个事实，两个入口的命令相反。**
+
+**根因**：前端按 `kind`（`rerun` / `sliceState`）**猜**动作，并把「退回待重跑」
+一概映射成 `doResume`。而 `resume` 的判据只有一条 ——「这片停过机没有」：
+对没停机过的片它必然失败。更糟的是另一类也没逃掉：同是 `sliceState`，
+`draft` 该冻结、`frozen` 该开跑，前端却只能用 `indexOf('freeze')` 去解析 `action` 那句人话 ——
+人话一改（文案调整、加旗标），判定就**静默**失效。
+
+**后果**：人点一下报错，会以为**驾驶舱坏了**（原始病灶就是这样报上来的）。
+更深的风险是「**必然失败的按钮**」比「没有按钮」更糟：它让人花时间去点、
+去怀疑自己操作错，而不是去重跑。而解析人话那条路是同一类隐患 ——
+文本是给人看的，它会改；拿它当数据源 = 前端一份随时失效的判定副本。
+
+**修复**（提交 `8365642`）：
+1. **动作类型从服务端来**：`PendingFact.actionKind`（`'run' | 'freeze' | 'resume' | ...`）
+   随事实一起收集（`core/pending/collect.ts`），前端**只认**这个字段 ——
+   不许按 id 前缀、`kind` 或 `action` 人话反推。
+2. **`resume` 只剩一个正当用途**：真停过机的片（`stall.class !== null`）。
+   「退回待重跑」映射 `run`、「待冻结」映射 `freeze`。
+3. **没有 `actionKind` 就不配按钮**：宁可这一行没有按钮，也不给一个必然失败的按钮。
+4. **`resume` 编排层加分诊**（`core/lifecycle/resume.ts#diagnoseNotStalled`）：
+   没停机却被调 `resume` 时，按**最新一条**签字请求分诊 ——
+   `revised` → 提示 `zelto run <id>`；`returned` → 提示改规格后重新冻结；
+   认不出来就返回 `null`，按原样报错，**不猜**。
+
+**回归测试**：`tests/zd078-rerun-action-not-resume.test.ts`
+（「退回待重跑」的 `actionKind` 必须是 `run`；真停机才给 `resume`；
+`resume` 对 `revised` 片给出含 `zelto run` 的诊断；认不出的签字状态不出诊断）。
 
 ## ZD-079：超时只掐了 CLI 进程，且之后**没人去查** —— 已完成的交付被说成「不确定的半成品」
 

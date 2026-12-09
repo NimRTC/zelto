@@ -193,6 +193,9 @@ register('merge', async (args) => {
         `❌ 版本 "${label}" 的工作目录不存在：${manager.versionRelativePathFor(label)}`,
       );
       console.error(`   先跑 zelto version start ${label} —— 它会建这个目录。`);
+      // ZD-055：判不出「外层基准」时要说清前提，否则人以为自己没跑过 start。
+      const hint = manager.versionLookupHint(label);
+      if (hint) console.error(hint);
       process.exit(1);
     }
     return { dir: manager.versionPathFor(label), label: branch };

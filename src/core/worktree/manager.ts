@@ -557,6 +557,16 @@ export class WorktreeManager {
 
   /** 当前检出的是不是 `version/<label>` 分支（repoRoot 下的 git 事实）。 */
   private isOnVersionBranch(): boolean {
+    return this.currentBranchRef()?.startsWith('version/') ?? false;
+  }
+
+  /**
+   * 当前 HEAD 的分支名；游离 HEAD 返回 `null`。
+   *
+   * 与 `isOnVersionBranch` 共用同一条 git 事实，避免两处各问一次 git，
+   * 也避免「分支判定」与「给人看的提示」两份口径漂移。
+   */
+  private currentBranchRef(): string | null {
     try {
       const head = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
         cwd: this.repoRoot,
@@ -564,10 +574,40 @@ export class WorktreeManager {
         timeout: 15_000,
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      return head.startsWith('version/');
+      // 游离 HEAD 时 `--abbrev-ref` 返回字面量 "HEAD"。
+      return head === '' || head === 'HEAD' ? null : head;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  /**
+   * 「版本工作目录找不到」时的补充提示（ZD-055 剩余问题）。
+   *
+   * 病灶：版本工作目录的**外层基准**判定依赖一条 git 事实 ——
+   * 当前检出的是 `version/<label>` 分支。若人把版本目录拷到别处、
+   * 或检出的是**游离 HEAD**，判定会退回本仓基准，于是又一次报
+   * 「工作目录不存在」—— 保守方向是对的（判不出来就当版本上下文不成立），
+   * 但错误信息里**必须说出这个前提**，否则人会以为自己没跑过 `version start`。
+   *
+   * 只在「判定确实没发生」时给提示；版本分支上找不到目录是另一类问题
+   * （目录真不在，或建在别处），用不同的措辞。
+   *
+   * @returns 给人看的提示行（多行已缩进），或 `null`（无额外可说）。
+   */
+  versionLookupHint(label: string): string | null {
+    const branch = this.currentBranchRef();
+    if (branch?.startsWith('version/')) {
+      return [
+        `   当前检出的是 ${branch} —— 外层基准判定已经生效过，但仍没找到这一版的工作目录。`,
+        `   若目录被拷到别处，请在最初 \`zelto version start ${label}\` 的那层仓库里执行。`,
+      ].join('\n');
+    }
+    return [
+      `   注意：当前 HEAD ${branch === null ? '是游离 HEAD（detached）' : `在 ${branch} 分支上`}，不在 version/${label} 上 ——`,
+      '   因此「外层基准」判定按保守方向**跳过**了（判不出来就当版本上下文不成立）。',
+      `   若你确实站在版本工作目录里，请先 git switch version/${label} 再重试。`,
+    ].join('\n');
   }
 
   /** 版本工作目录的相对仓库根路径 */
