@@ -32,6 +32,8 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { killProcessTree } from '../process-tree.js';
+
 /**
  * merge 的等待上限（毫秒）。
  *
@@ -143,11 +145,25 @@ export async function runCli(
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      try {
-        child.kill();
-      } catch {
-        // 已经退了 —— 无所谓
-      }
+      // 杀干净：先温和终止整棵树，宽限后再强杀（ZD-079）。
+      //
+      // 为什么不能只用 `child.kill()`：`zelto version ship` 内部用
+      // `execFileSync` 跑 git 子进程 —— 那些 git **不是** CLI 的子进程，
+      // `child.kill()` 杀不到它们（Windows 上更杀不掉）。
+      // ADR-055 早就为 agent 修过这个问题（`adapters/process-tree.ts`），
+      // **驾驶舱这条路径一直没接上**。
+      //
+      // 于是「超时」的真实形态是：CLI 死了，但 git 还在跑，
+      // 它可能**继续把这次交付做完** —— 而驾驶舱这边已经在报失败了。
+      // 这就是「同一个操作，两个出口结论相反」的来源。
+      //
+      // 实测（nimrtc `version/v9` 交付，2026-12-08 19:07）：
+      // 驾驶舱报「执行超时 —— 可能已经执行了一部分」，而 git 里
+      // **tag 打了、合并完成了** —— 交付其实是成功的。
+      void killProcessTree(child.pid, { force: false });
+      setTimeout(() => {
+        void killProcessTree(child.pid, { force: true });
+      }, 3000);
       resolvePromise({
         ok: false,
         timedOut: true,

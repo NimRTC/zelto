@@ -764,6 +764,8 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
         // 前端要按「谁该动手」分色、给一键修按钮（决策八）。
         // 不透传的话前端只能解析 `error` 人话 —— 那正是本 ADR 要断的链。
         ...(result.refusals ? { refusals: result.refusals } : {}),
+        // ZD-079：超时之后的**取证诊断** —— 三态 + 证据 + 修法。
+        ...(result.diagnosis ? { diagnosis: result.diagnosis } : {}),
       });
       return;
     }
@@ -878,6 +880,9 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
         error: result.reason,
         reason: result.reason,
         ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+        // ZD-079：超时之后的**取证诊断** —— 三态 + 证据 + 修法。
+        // 前端按它渲染，不解析人话。
+        ...(result.diagnosis ? { diagnosis: result.diagnosis } : {}),
       });
       return;
     }
