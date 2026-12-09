@@ -62,7 +62,7 @@ function makeProject(dir: string): { baseCommit: string } {
 
   const baseCommit = git(['rev-parse', 'HEAD'], dir).trim();
 
-  git(['checkout', '-q', '-b', 'version/vx'], dir);
+  git(['checkout', '-q', '-b', 'version/v1'], dir);
   mkdirSync(join(dir, 'src'), { recursive: true });
   writeFileSync(join(dir, 'src', 'feature.txt'), 'feature\n', 'utf-8');
   git(['add', '-A'], dir);
@@ -72,22 +72,22 @@ function makeProject(dir: string): { baseCommit: string } {
   mkdirSync(join(dir, '.zelto', 'slices'), { recursive: true });
   mkdirSync(join(dir, '.zelto', 'versions'), { recursive: true });
   writeFileSync(
-    join(dir, '.zelto', 'versions', 'plan-1.json'),
+    join(dir, '.zelto', 'versions', 'plan-1730563200000.json'),
     JSON.stringify(
       {
-        id: 'plan-1',
+        id: 'plan-1730563200000',
         title: '测试计划',
         status: 'confirmed',
         createdAt: '2026-01-01T00:00:00.000Z',
         versions: [
           {
-            version: 'vx',
+            version: 'v1',
             dependsOn: [],
             description: '测试版本',
             slices: [{ id: 'vx-slice', title: '片', module: 'm', writes: [] }],
             integrationTestDir: 'tests/integration/vx',
             status: 'integrated',
-            branch: 'version/vx',
+            branch: 'version/v1',
             baseCommit,
           },
         ],
@@ -130,7 +130,7 @@ function makeProject(dir: string): { baseCommit: string } {
 /** 跑一次 `zelto version ship vx`，返回 { stdout, stderr, code } */
 function runShip(cwd: string): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-  const r = spawnSync('node', [cli, 'version', 'ship', 'vx'], { cwd, encoding: 'utf-8' });
+  const r = spawnSync('node', [cli, 'version', 'ship', 'v1'], { cwd, encoding: 'utf-8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
 }
 
@@ -215,12 +215,12 @@ describe('D-70：ship 必须区分「主干前进」与「主干历史被改写�
 
     assert.ok(out.includes('rebase'), `分叉提示应当给出 rebase 解法：\n${out}`);
     assert.ok(out.includes('共同祖先'), `分叉提示应当说清共同祖先：\n${out}`);
-    assert.ok(out.includes('version/vx'), `分叉提示应当点名版本分支：\n${out}`);
+    assert.ok(out.includes('version/v1'), `分叉提示应当点名版本分支：\n${out}`);
   });
 
   it('版本基点没记录时不误报分叉（保守：不乱说）', () => {
     // 把计划里的 baseCommit 清掉 —— 判据没有依据时不该喊「分叉」
-    const planPath = join(repo, '.zelto', 'versions', 'plan-1.json');
+    const planPath = join(repo, '.zelto', 'versions', 'plan-1730563200000.json');
     const plan = JSON.parse(readFileSync(planPath, 'utf-8')) as Record<string, unknown>;
     const versions = plan.versions as Array<Record<string, unknown>>;
     versions[0].baseCommit = null;

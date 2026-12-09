@@ -3,6 +3,7 @@ export {
   isAutoResolvable,
   isSliceStalled,
 } from './classifier.js';
+export { stallNextStep } from './next-step.js';
 export type { DeadSlice, OrphanShell, ReapResult } from './reap.js';
 export {
   classifyOrphanShell,

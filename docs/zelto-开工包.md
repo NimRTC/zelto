@@ -1,4 +1,4 @@
-# zelto 开工包
+﻿# zelto 开工包
 
 > 版本: v0.7.1 · 最后更新: 2026-12-02
 > 项目定位与目标见 `docs/zelto-项目目标.md`
@@ -281,7 +281,7 @@ zelto/
 │   │   ├── contracts/     契约管理
 │   │   ├── route/         路由
 │   │   └── spec/          规格引擎
-│   ├── cli/               CLI 实现（68 个命令）
+│   ├── cli/               CLI 实现（69 个命令）
 │   ├── hook/              独立 hook
 │   └── adapters/          适配器（claude-agent）
 ├── contracts/schemas/     JSON Schema（6 个）

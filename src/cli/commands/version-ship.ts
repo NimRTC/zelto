@@ -25,6 +25,7 @@ import {
 } from '../../core/sched/audit.js';
 import {
   branchOfVersion,
+  checkVersionTagName,
   planVersionTagName,
   versionBranchName,
 } from '../../core/version/branch.js';
@@ -635,15 +636,48 @@ export async function handleVersionShip(
     return 1;
   }
 
+  // ── 要打的 tag 名，在**动手之前**就验一遍（ADR-166）──────────────
+  //
+  // 两个入口都能造出非法 tag：
+  //   ① `version.tag` —— 人显式钉的锚点（ADR-078），优先于派生值；
+  //   ② 派生值 `planVersionTagName(planId, label)` —— 计划 id 不是
+  //      `plan-<13 位数字>` 时（实测仓库里就有 `plan-prj-1792663328329`），
+  //      拼出来的名字会被 `scripts/tag-namespace.mjs` 判非法。
+  //
+  // 为什么**必须在这里**拦，而不是等发布闸门拦：
+  //   ship 是**创建 tag 的地方**。让它打出一个自己门禁拒绝的名字，
+  //   等于把错误推迟到下一次 `build.mjs --release` —— 而那时
+  //   `tag-namespace.mjs` 读的是**全量 git tag**，一条历史脏 tag
+  //   就能让发布闸门自锁（ADR-110 缺陷一的形状，换个入口再踩一遍）。
+  //   在源头拦，错误出现在「谁、什么时候、想打什么名字」这一刻。
+  //
+  // 只在**真要打 tag** 时验（`--no-tag` 不验）：人明说这次不打 tag，
+  // 名字是否合规就不影响任何事实（C3：判定只针对会发生的动作）。
+  const plannedTag = noTag
+    ? null
+    : (version.tag ?? planVersionTagName(targetPlan.id, versionLabel));
+  if (plannedTag) {
+    const tagCheck = checkVersionTagName(plannedTag);
+    if (!tagCheck.valid) {
+      const source = version.tag ? '计划里显式钉的 version.tag' : '按计划 id 派生';
+      f.error(
+        'INVALID_TAG_NAME',
+        `${tagCheck.reason}\n` +
+          `  这一版的 tag 会是 "${plannedTag}"（来源：${source}）。\n` +
+          `  修法：zelto plan patch ${targetPlan.id} --version ${versionLabel} ` +
+          '--tag <合法名字> --yes；或用 --no-tag 明确这次不打 tag。',
+      );
+      return 1;
+    }
+  }
+
   if (isDryRun) {
     // ADR-147 决策十二：dry-run 的 JSON 必须带**要打的 tag 名** ——
     // D-63 的教训是「dry-run 显示的与实际做的不一样」比「没有 dry-run」更坏。
     //
     // 标签名与**实际 ship 用的一致** ——
     // 即 `version.tag ?? planVersionTagName(planId, versionLabel)`（见下方 tag 计算处）。
-    const tagForDisplay = noTag
-      ? null
-      : (version.tag ?? planVersionTagName(targetPlan.id, versionLabel));
+    const tagForDisplay = plannedTag;
     if (asJson) {
       // D-63：说真名 —— 人要在**动手前**知道会合到哪。
       const cur = git(['rev-parse', '--abbrev-ref', 'HEAD'], process.cwd());
@@ -777,7 +811,13 @@ export async function handleVersionShip(
   //
   // `version.tag` 优先：那是**人显式钉的锚点**（ADR-078 的语义），
   // 不该被自动派生覆盖。
-  const tag = version.tag ?? planVersionTagName(targetPlan.id, versionLabel);
+  //
+  // 这里复用 `plannedTag`（上面已经过 ADR-166 的命名判定），
+  // 不另算一遍 —— 两处各算一次就是「同一个问题有两处判定」，
+  // 一处改了另一处没改，又回到「工具造自己拒绝的东西」这个病。
+  // `--no-tag` 时 `plannedTag` 是 null，但 `tag` 仍要算出来：
+  // 后面判「这一版**有没有** tag」要用它（D-73），那是 git 事实，不是本次动作。
+  const tag = plannedTag ?? version.tag ?? planVersionTagName(targetPlan.id, versionLabel);
   let tagged = false;
   // ADR-147 决策十二：JSON 模式不打人话（会污染 stdout 的 JSON 解析）。
   const say = (m: string) => {

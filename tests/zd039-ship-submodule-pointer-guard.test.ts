@@ -91,7 +91,7 @@ function makeProject(dir: string, vendorRepo: string): void {
   git(['commit', '-q', '-m', 'add vendor'], dir);
 
   // 版本分支：从 main 建，上面有一份产物
-  git(['checkout', '-q', '-b', 'version/vx'], dir);
+  git(['checkout', '-q', '-b', 'version/v1'], dir);
   mkdirSync(join(dir, 'src'), { recursive: true });
   writeFileSync(join(dir, 'src', 'feature.txt'), 'feature\n', 'utf-8');
   git(['add', '-A'], dir);
@@ -102,22 +102,22 @@ function makeProject(dir: string, vendorRepo: string): void {
   mkdirSync(join(dir, '.zelto', 'slices'), { recursive: true });
   mkdirSync(join(dir, '.zelto', 'versions'), { recursive: true });
   writeFileSync(
-    join(dir, '.zelto', 'versions', 'plan-1.json'),
+    join(dir, '.zelto', 'versions', 'plan-1730563200000.json'),
     JSON.stringify(
       {
-        id: 'plan-1',
+        id: 'plan-1730563200000',
         title: '测试计划',
         status: 'confirmed',
         createdAt: '2026-01-01T00:00:00.000Z',
         versions: [
           {
-            version: 'vx',
+            version: 'v1',
             dependsOn: [],
             description: '测试版本',
             slices: [{ id: 'vx-slice', title: '片', module: 'm', writes: [] }],
             integrationTestDir: 'tests/integration/vx',
             status: 'integrated',
-            branch: 'version/vx',
+            branch: 'version/v1',
             baseCommit: null,
           },
         ],
@@ -160,12 +160,12 @@ function runShip(
   extra: string[] = [],
 ): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-  const r = spawnSync('node', [cli, 'version', 'ship', 'vx', ...extra], { cwd, encoding: 'utf-8' });
+  const r = spawnSync('node', [cli, 'version', 'ship', 'v1', ...extra], { cwd, encoding: 'utf-8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
 }
 
 function readEvents(dir: string, type: string): Array<Record<string, unknown>> {
-  const file = join(dir, '.zelto', 'events', 'version-vx', 'events.jsonl');
+  const file = join(dir, '.zelto', 'events', 'version-v1', 'events.jsonl');
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf-8')
     .split('\n')
@@ -251,7 +251,7 @@ describe('ZD-039：ship 守卫与 merge 同口径 —— submodule 指针错位�
 
     // 主干确实没动 —— 守卫失败时不许合并
     const head = git(['rev-parse', 'HEAD'], repo).trim();
-    const ff = gitSafe(['merge-base', '--is-ancestor', 'version/vx', head], repo);
+    const ff = gitSafe(['merge-base', '--is-ancestor', 'version/v1', head], repo);
     assert.equal(ff.ok, false, '被拦下的 ship 不许把版本分支合进主干');
   });
 

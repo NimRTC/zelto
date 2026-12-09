@@ -1,4 +1,4 @@
-# zelto 场景功能地图
+﻿# zelto 场景功能地图
 
 > 版本: v0.7.1 · 最后更新: 2026-12-02（文档同步至代码当前状态）
 > 项目定位与目标见 `docs/zelto-项目目标.md`
@@ -544,7 +544,7 @@ zelto/
 │   │   ├── project/       既有项目扫描与治理初始化
 │   │   ├── arch/          架构偏离检查（设计模块图 vs 实际 import 图，只读报告）
 │   │   └── contracts/     契约注册表
-│   ├── cli/               CLI 命令实现（68 个命令）
+│   ├── cli/               CLI 命令实现（69 个命令）
 │   ├── hook/              独立可执行判定进程（+ PreToolUse 钩子）
 │   ├── llm/               AI 流水线草案生成（仅产出草稿，不参与判定）
 │   └── adapters/          执行器适配器（acp / claude-agent / claude-agent-sdk / cursor-agent / ai-chat / web）

@@ -23,6 +23,7 @@
 // C4: 事件是追溯的唯一证据载体 —— 这次修正也必须留痕。
 
 import { createInterface } from 'node:readline';
+import { checkVersionTagName } from '../../core/version/branch.js';
 import {
   applyPlanPatch,
   findDuplicateSliceIds,
@@ -132,6 +133,11 @@ function parsePlanPatch(args: string[]): PlanPatch {
   // D-73 修的是「以后 ship 会以 git 事实为准」；
   // 历史遗留的错误记录靠这个选项修 —— 且修正会写 `draft.revised` 事件，
   // 不留「谁在什么时候把 tag 改成什么」的痕迹就是追溯链上的谎言。
+  //
+  // 名字合法性在 `planPatch()` 入口判（ADR-166）—— 那里能返回退出码，
+  // 这里只负责把值放进 patch。判定不放在这个纯解析函数里，
+  // 是为了让「解析」与「校验」各自可单测（`tests/plan-patch.test.ts`
+  // 直接调 applyPlanPatch，不经过 CLI）。
   const tagOpt = optionValue(args, '--tag');
   if (tagOpt !== undefined) {
     v.tag = tagOpt === 'none' ? null : tagOpt;
@@ -321,6 +327,28 @@ export async function planPatch(args: string[]): Promise<number> {
   if (!(await versionStore.exists(id))) {
     f.error('NOT_FOUND', `Version plan "${id}" not found.`);
     return 1;
+  }
+
+  // ── tag 名的合法性（ADR-166）──
+  //
+  // 这是**造出非法 tag 的第二条路**：`--tag` 写进计划的 `version.tag`
+  // 优先于派生值（ADR-078 的钉子语义），所以钉一个 `plan-0.7.1/v3`
+  // 进来，`version ship` 就照打 —— 然后发布闸门（读全量 git tag 的
+  // `tag-namespace.mjs`）自锁。
+  //
+  // 判在**写盘之前**：拒绝一个坏名字不该留下任何痕迹
+  //（C4 的等价物是「没发生就不记」）。
+  const tagPatches = patch.versions.filter((v) => v.tag !== undefined && v.tag !== null);
+  for (const tp of tagPatches) {
+    const tagCheck = checkVersionTagName(tp.tag as string);
+    if (!tagCheck.valid) {
+      f.error(
+        'INVALID_TAG_NAME',
+        `${tagCheck.reason}\n` +
+          `  用 --tag none 清掉 ${tp.version} 的 tag 记录，或换一个合法名字。`,
+      );
+      return 1;
+    }
   }
 
   const plan = await versionStore.read(id);

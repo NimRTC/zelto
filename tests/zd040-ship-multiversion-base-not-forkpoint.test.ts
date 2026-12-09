@@ -97,16 +97,16 @@ function makeChainProject(dir: string): { v2Tip: string; forkPoint: string } {
   mkdirSync(join(dir, '.zelto', 'slices'), { recursive: true });
   mkdirSync(join(dir, '.zelto', 'versions'), { recursive: true });
   writeFileSync(
-    join(dir, '.zelto', 'versions', 'plan-1.json'),
+    join(dir, '.zelto', 'versions', 'plan-1730563200000.json'),
     JSON.stringify(
       {
-        id: 'plan-1',
+        id: 'plan-1730563200000',
         title: '测试计划',
         status: 'confirmed',
         createdAt: '2026-01-01T00:00:00.000Z',
         versions: [
           {
-            version: 'vx',
+            version: 'v1',
             dependsOn: [],
             description: '测试版本',
             slices: [{ id: 'vx-slice', title: '片', module: 'm', writes: [] }],
@@ -154,7 +154,7 @@ function makeChainProject(dir: string): { v2Tip: string; forkPoint: string } {
 
 function runShip(cwd: string): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-  const r = spawnSync('node', [cli, 'version', 'ship', 'vx'], { cwd, encoding: 'utf-8' });
+  const r = spawnSync('node', [cli, 'version', 'ship', 'v1'], { cwd, encoding: 'utf-8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
 }
 
@@ -189,7 +189,7 @@ describe('ZD-040：多版本链里 baseCommit ≠ 分叉点 —— ship 不许�
 
   it('反向：版本分支被 rebase 过（baseCommit 不在它的历史里）→ 仍报分叉', () => {
     makeChainProject(repo);
-    const planPath = join(repo, '.zelto', 'versions', 'plan-1.json');
+    const planPath = join(repo, '.zelto', 'versions', 'plan-1730563200000.json');
     const slicePath = join(repo, '.zelto', 'slices', 'vx-slice.json');
     const planText = readFileSync(planPath, 'utf-8');
     const sliceText = readFileSync(slicePath, 'utf-8');
@@ -219,7 +219,10 @@ describe('ZD-040：多版本链里 baseCommit ≠ 分叉点 —— ship 不许�
     // 写回后被 git 视为「未跟踪」→ ship 的工作区守卫会拦。
     // 放到 index 里（不 commit）—— 这等价于 makeChainProject 里
     // `.zelto/` 创建后直接跑 ship 的形态（`isZeltoStatePath` 豁免仅针对**已跟踪**文件）。
-    git(['add', '-f', '.zelto/versions/plan-1.json', '.zelto/slices/vx-slice.json'], repo);
+    git(
+      ['add', '-f', '.zelto/versions/plan-1730563200000.json', '.zelto/slices/vx-slice.json'],
+      repo,
+    );
     git(['commit', '-q', '-m', 'zelto state for the rebase scenario'], repo);
 
     // 自检：baseCommit 确实已经不在 version/v3 的历史里

@@ -11,6 +11,7 @@ import {
   readSliceLivenessRecord,
 } from '../../core/activity/index.js';
 import { AuditTrail } from '../../core/audit/trail.js';
+import { readGateFeedback } from '../../core/gate/feedback.js';
 // ADR-086：续跑编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
 import { resumeSlice } from '../../core/lifecycle/resume.js';
 import { MetricsCollector } from '../../core/metrics/collector.js';
@@ -24,6 +25,7 @@ import {
   findOrphanShells,
   isSliceStalled,
   reapDeadSlices,
+  stallNextStep,
 } from '../../core/stall/index.js';
 import { colors, formatSection, formatWarning } from '../color.js';
 import { writeOutput } from '../output.js';
@@ -1074,6 +1076,9 @@ register('stall', async (args) => {
     console.log('');
     console.log('死切片 = 状态卡在 running 且带停机分类（提问回路 agent_question 除外）。');
     console.log('空壳   = 状态卡在 running、无停机分类，但进程已死或心跳早过阈值（D-30）。');
+    console.log(
+      'zelto stall <id> 还会给出关键路径（最近一次门禁/验收失败的命令与用例）与下一步建议。',
+    );
     console.log('--reap 把它们退回 frozen；停机分类保留，人仍需逐片 zelto resume。');
     return 0;
   }
@@ -1149,6 +1154,39 @@ register('stall', async (args) => {
         }
       } else {
         console.log('Stall:  (auto-resolved, no active stall)');
+      }
+
+      // ── 关键路径（优化方案 #5）───────────────────────────────────────
+      // 失败证据本来就在事件流里（gate.result / acceptance），不另造来源。
+      try {
+        const feedback = await readGateFeedback(events, id);
+        if (feedback.length > 0) {
+          console.log('');
+          console.log('Key path（最近一次失败的关键路径）：');
+          for (const f of feedback) {
+            const stage = f.stage === 'acceptance' ? '验收' : '门禁';
+            console.log(`  ✗ [${stage}] ${f.command}`);
+            for (const line of f.reason.split('\n').slice(0, 8)) console.log(`      ${line}`);
+            if (f.output) {
+              const tail = f.output.split('\n').filter(Boolean).slice(-5);
+              if (tail.length > 0) {
+                console.log('      输出尾部：');
+                for (const line of tail) console.log(`        ${line}`);
+              }
+            }
+          }
+        } else {
+          console.log('');
+          console.log('Key path：事件流里没有可提取的失败证据（门禁可能还没跑过）。');
+        }
+      } catch {
+        /* 证据读不出来不阻断展示 */
+      }
+
+      const advice = stallNextStep(slice.stall.class);
+      if (advice) {
+        console.log('');
+        console.log(`Next step：${advice}`);
       }
       return 0;
     } catch {

@@ -299,6 +299,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     summary: '开 PR 并把追溯链内嵌进 PR 正文（批准权仍在 zelto）',
     detail: '--open, --base <branch>, --print-body, --json',
   },
+  {
+    name: 'doctor',
+    group: '治理与运行时',
+    args: '',
+    summary: '一条命令诊断仓库健康（只读）：构建锁/依赖/工作树/事件链',
+    detail: '--json',
+  },
 
   // ─── AI 流水线 ─────────────────────────────────────────────────────────
   {

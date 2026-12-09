@@ -55,7 +55,7 @@ function makeProject(dir: string, opts: { noop: boolean }): { baseCommit: string
 
   const baseCommit = git(['rev-parse', 'HEAD'], dir).trim();
 
-  git(['checkout', '-q', '-b', 'version/vx'], dir);
+  git(['checkout', '-q', '-b', 'version/v1'], dir);
   mkdirSync(join(dir, 'src'), { recursive: true });
   writeFileSync(join(dir, 'src', 'feature.txt'), 'feature\n', 'utf-8');
   git(['add', '-A'], dir);
@@ -66,28 +66,28 @@ function makeProject(dir: string, opts: { noop: boolean }): { baseCommit: string
   if (opts.noop) {
     // 把版本分支的提交**搬到 main 上** —— 版本分支的产物已在目标分支，
     // ship 会走空操作路径（git merge 报 "Already up to date"）。
-    git(['merge', '-q', '--no-ff', 'version/vx', '-m', 'hand landed'], dir);
+    git(['merge', '-q', '--no-ff', 'version/v1', '-m', 'hand landed'], dir);
   }
 
   mkdirSync(join(dir, '.zelto', 'slices'), { recursive: true });
   mkdirSync(join(dir, '.zelto', 'versions'), { recursive: true });
   writeFileSync(
-    join(dir, '.zelto', 'versions', 'plan-1.json'),
+    join(dir, '.zelto', 'versions', 'plan-1730563200000.json'),
     JSON.stringify(
       {
-        id: 'plan-1',
+        id: 'plan-1730563200000',
         title: '测试计划',
         status: 'confirmed',
         createdAt: '2026-01-01T00:00:00.000Z',
         versions: [
           {
-            version: 'vx',
+            version: 'v1',
             dependsOn: [],
             description: '测试版本',
             slices: [{ id: 'vx-slice', title: '片', module: 'm', writes: [] }],
             integrationTestDir: 'tests/integration/vx',
             status: 'integrated',
-            branch: 'version/vx',
+            branch: 'version/v1',
             baseCommit,
             // 显式钉住 tag 名（ADR-078 的钉子语义）。
             //
@@ -95,7 +95,7 @@ function makeProject(dir: string, opts: { noop: boolean }): { baseCommit: string
             // 那是**锚点正确性**，与 tag 叫什么名字无关。
             // tag 的命名规则归 ADR-110 管（`planVersionTagName`），
             // 让这里跟着派生规则走 = 两处判定，必然走偏（ADR-106 §5）。
-            tag: 'vx',
+            tag: 'plan-1730563200000/v1',
           },
         ],
       },
@@ -137,13 +137,13 @@ function makeProject(dir: string, opts: { noop: boolean }): { baseCommit: string
 /** 跑一次 `zelto version ship vx` */
 function runShip(cwd: string): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-  const r = spawnSync('node', [cli, 'version', 'ship', 'vx'], { cwd, encoding: 'utf-8' });
+  const r = spawnSync('node', [cli, 'version', 'ship', 'v1'], { cwd, encoding: 'utf-8' });
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
 }
 
 /** 读某个版本的事件流里的某类事件 */
 function readEvents(dir: string, type: string): Array<Record<string, unknown>> {
-  const file = join(dir, '.zelto', 'events', 'version-vx', 'events.jsonl');
+  const file = join(dir, '.zelto', 'events', 'version-v1', 'events.jsonl');
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf-8')
     .split('\n')
@@ -214,7 +214,7 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
     // D-71 核心：tag 不能指向「目标分支当前位置」——
     // 那个位置可能是**别的版本** ship 留下的提交。
     // 空操作合并时锚点必须是**版本分支 tip**。
-    const versionTip = git(['rev-parse', 'version/vx'], repo).trim();
+    const versionTip = git(['rev-parse', 'version/v1'], repo).trim();
     assert.equal(
       tagged,
       versionTip,
@@ -235,9 +235,9 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
     const firstCommit = git(['rev-parse', 'HEAD'], repo).trim();
 
     git(['reset', '-q', '--hard', 'HEAD~1'], repo);
-    git(['merge', '-q', '--no-ff', 'version/vx', '-m', 'hand landed'], repo);
+    git(['merge', '-q', '--no-ff', 'version/v1', '-m', 'hand landed'], repo);
 
-    const planPath = join(repo, '.zelto', 'versions', 'plan-1.json');
+    const planPath = join(repo, '.zelto', 'versions', 'plan-1730563200000.json');
     const plan = JSON.parse(readFileSync(planPath, 'utf-8')) as Record<string, unknown>;
     const versions = plan.versions as Array<Record<string, unknown>>;
     versions[0].status = 'integrated';
@@ -273,7 +273,7 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
     // 病灶的实质不是「tag 名字一样」—— 同一个版本本来就该用同一个 tag 名。
     // 实质是「tag 指向了**别的版本**留下的提交」。
     // 所以判据是：空操作时锚点 = 版本分支 tip（这一版的产物汇聚点）。
-    const versionTip = git(['rev-parse', 'version/vx'], repo).trim();
+    const versionTip = git(['rev-parse', 'version/v1'], repo).trim();
     assert.equal(
       last.anchorCommit,
       versionTip,
@@ -298,40 +298,40 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
     makeProject(repo, { noop: false });
 
     // 加一个 v2 版本：分支与提交都与 v1 不同
-    git(['checkout', '-q', '-b', 'version/vy'], repo);
+    git(['checkout', '-q', '-b', 'version/v2'], repo);
     mkdirSync(join(repo, 'src'), { recursive: true });
     writeFileSync(join(repo, 'src', 'other.txt'), 'other\n', 'utf-8');
     // 只 add 这一个文件 —— `git add -A` 会把未跟踪的 `.zelto/` 状态目录
     // 一起提交进去，切回 main 时那些文件就跟着消失了。
     git(['add', '--', 'src/other.txt'], repo);
-    git(['commit', '-q', '-m', 'version vy work'], repo);
-    const vyTip = git(['rev-parse', 'HEAD'], repo).trim();
+    git(['commit', '-q', '-m', 'version v2 work'], repo);
+    const v2Tip = git(['rev-parse', 'HEAD'], repo).trim();
     git(['checkout', '-q', 'main'], repo);
 
-    const planPath = join(repo, '.zelto', 'versions', 'plan-1.json');
+    const planPath = join(repo, '.zelto', 'versions', 'plan-1730563200000.json');
     const plan = JSON.parse(readFileSync(planPath, 'utf-8')) as Record<string, unknown>;
     const versions = plan.versions as Array<Record<string, unknown>>;
     versions.push({
-      version: 'vy',
+      version: 'v2',
       dependsOn: [],
       description: '第二版',
-      slices: [{ id: 'vy-slice', title: '片', module: 'm', writes: [] }],
-      integrationTestDir: 'tests/integration/vy',
+      slices: [{ id: 'v2-slice', title: '片', module: 'm', writes: [] }],
+      integrationTestDir: 'tests/integration/v2',
       status: 'integrated',
-      branch: 'version/vy',
+      branch: 'version/v2',
       baseCommit: git(['rev-parse', 'HEAD'], repo).trim(),
       // 同上：显式钉住，让断言与派生规则解耦。
-      tag: 'vy',
+      tag: 'plan-1730563200000/v2',
     });
     writeFileSync(planPath, JSON.stringify(plan, null, 2), 'utf-8');
     writeFileSync(
-      join(repo, '.zelto', 'slices', 'vy-slice.json'),
+      join(repo, '.zelto', 'slices', 'v2-slice.json'),
       JSON.stringify({
-        id: 'vy-slice',
+        id: 'v2-slice',
         title: '片',
         state: 'completed',
-        spec: { path: 'specs/slices/vy-slice.md', frozenHash: null, frozenAt: null },
-        acceptance: { dir: 'tests/acceptance/vy-slice/', oracleSrc: null },
+        spec: { path: 'specs/slices/v2-slice.md', frozenHash: null, frozenAt: null },
+        acceptance: { dir: 'tests/acceptance/v2-slice/', oracleSrc: null },
         baseCommit: null,
         drift: { detected: false, reason: null, at: null },
         trace: { requirements: [], contracts: [], tests: [] },
@@ -349,35 +349,35 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
 
     // 先 ship v1（正常合并，产生提交 X）
     const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-    const shipV1 = spawnSync('node', [cli, 'version', 'ship', 'vx'], {
+    const shipV1 = spawnSync('node', [cli, 'version', 'ship', 'v1'], {
       cwd: repo,
       encoding: 'utf-8',
     });
     assert.equal(shipV1.status, 0, `v1 ship 应当成功：${shipV1.stdout}\n${shipV1.stderr}`);
 
     // 再 ship v2 —— 它的产物也已经在 main 上（空操作）
-    git(['merge', '-q', '--no-ff', 'version/vy', '-m', 'vy landed'], repo);
+    git(['merge', '-q', '--no-ff', 'version/v2', '-m', 'v2 landed'], repo);
     const plan2 = JSON.parse(readFileSync(planPath, 'utf-8')) as Record<string, unknown>;
     (plan2.versions as Array<Record<string, unknown>>).forEach((v) => {
       v.status = 'integrated';
     });
     writeFileSync(planPath, JSON.stringify(plan2, null, 2), 'utf-8');
 
-    const shipV2 = spawnSync('node', [cli, 'version', 'ship', 'vy'], {
+    const shipV2 = spawnSync('node', [cli, 'version', 'ship', 'v2'], {
       cwd: repo,
       encoding: 'utf-8',
     });
     assert.equal(shipV2.status, 0, `v2 ship 应当成功：${shipV2.stdout}\n${shipV2.stderr}`);
 
-    const tagV1 = git(['rev-parse', 'vx^{}'], repo).trim();
-    const tagV2 = git(['rev-parse', 'vy^{}'], repo).trim();
+    const tagV1 = git(['rev-parse', 'plan-1730563200000/v1^{}'], repo).trim();
+    const tagV2 = git(['rev-parse', 'plan-1730563200000/v2^{}'], repo).trim();
 
     assert.notEqual(
       tagV1,
       tagV2,
       '两个版本的 tag 不能指向同一个提交（那正是 v1 与 v4 撞车的病灶）',
     );
-    assert.equal(tagV2, vyTip, '空操作的 v2 tag 必须锚在自己的版本分支 tip 上');
+    assert.equal(tagV2, v2Tip, '空操作的 v2 tag 必须锚在自己的版本分支 tip 上');
   });
 
   it('空操作合并 → 输出明说「没有产生新提交」', () => {
@@ -418,10 +418,10 @@ describe('D-71：ship 的 mergeCommit 必须是「本次合并产生的」，空
 
     // 现在把版本分支的提交搬到 main 上 → 第二次 ship 走空操作
     git(['reset', '-q', '--hard', 'HEAD~1'], repo);
-    git(['merge', '-q', '--no-ff', 'version/vx', '-m', 'hand landed'], repo);
+    git(['merge', '-q', '--no-ff', 'version/v1', '-m', 'hand landed'], repo);
 
     // 版本状态已被第一次 ship 置为 delivered —— 复位到 integrated 才能再 ship
-    const planPath = join(repo, '.zelto', 'versions', 'plan-1.json');
+    const planPath = join(repo, '.zelto', 'versions', 'plan-1730563200000.json');
     const plan = JSON.parse(readFileSync(planPath, 'utf-8')) as Record<string, unknown>;
     const versions = plan.versions as Array<Record<string, unknown>>;
     versions[0].status = 'integrated';

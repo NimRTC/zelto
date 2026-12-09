@@ -79,7 +79,12 @@ function makeProject(dir: string): { baseCommit: string } {
             // 不是「派生出来的 tag 长什么样」——派生规则归 ADR-110 管
             // （`planVersionTagName` 另有单测）。
             // 显式钉住才能让本测试的断言与派生规则解耦。
-            tag: 'vx',
+            //
+            // 钉的名字必须是**合法形态**（ADR-166）：`vx` 这种裸 tag
+            // 会被 `version ship` 当场拒绝（它正是 ADR-110 要取代的形态），
+            // 于是本测试连「第一次 ship」都跑不过 —— 那不是在测 D-73。
+            // 这里用一个合法的版本锚点形态；它由人显式钉，不经过派生。
+            tag: 'plan-1730563200000/v1',
           },
         ],
       },
@@ -186,11 +191,11 @@ describe('D-73：二次 ship 不应抹掉版本计划里的 tag 记录', () => {
     const res = runShip(repo);
     assert.equal(res.code, 0, `ship 应当成功：${res.stdout}\n${res.stderr}`);
 
-    assert.equal(readPlanTag(repo), 'vx', '第一次 ship 后计划里应记下 tag');
+    assert.equal(readPlanTag(repo), 'plan-1730563200000/v1', '第一次 ship 后计划里应记下 tag');
     const delivered = readDelivered(repo);
     assert.equal(delivered.length, 1);
     const payload = delivered[0].payload as Record<string, unknown>;
-    assert.equal(payload.tag, 'vx', '第一次 ship 后事件里应记下 tag');
+    assert.equal(payload.tag, 'plan-1730563200000/v1', '第一次 ship 后事件里应记下 tag');
   });
 
   it('二次 ship：计划里的 tag 记录**仍然保留**（不被抹成 undefined）', () => {
@@ -198,14 +203,18 @@ describe('D-73：二次 ship 不应抹掉版本计划里的 tag 记录', () => {
 
     const first = runShip(repo);
     assert.equal(first.code, 0, `第一次 ship 应当成功：${first.stdout}\n${first.stderr}`);
-    assert.equal(readPlanTag(repo), 'vx', '前置事实：第一次 ship 记下了 tag');
+    assert.equal(readPlanTag(repo), 'plan-1730563200000/v1', '前置事实：第一次 ship 记下了 tag');
 
     // 第二次 ship —— tag 已存在
     resetVersionToIntegrated(repo);
     const second = runShip(repo);
     assert.equal(second.code, 0, `第二次 ship 应当成功：${second.stdout}\n${second.stderr}`);
 
-    assert.equal(readPlanTag(repo), 'vx', '二次 ship 不应抹掉计划里已有的 tag 记录（D-73）');
+    assert.equal(
+      readPlanTag(repo),
+      'plan-1730563200000/v1',
+      '二次 ship 不应抹掉计划里已有的 tag 记录（D-73）',
+    );
   });
 
   it('二次 ship：事件里的 tag 不为 null', () => {
@@ -219,7 +228,11 @@ describe('D-73：二次 ship 不应抹掉版本计划里的 tag 记录', () => {
     const delivered = readDelivered(repo);
     assert.equal(delivered.length, 2, '应当有两条 version.delivered 事件');
     const last = delivered[1].payload as Record<string, unknown>;
-    assert.equal(last.tag, 'vx', '二次 ship 的事件里 tag 不应为 null —— tag 确实在 git 里');
+    assert.equal(
+      last.tag,
+      'plan-1730563200000/v1',
+      '二次 ship 的事件里 tag 不应为 null —— tag 确实在 git 里',
+    );
   });
 
   it('计划 / 事件 / git 三方一致（不打架）', () => {

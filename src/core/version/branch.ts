@@ -183,6 +183,97 @@ export function planVersionTagName(planId: string, label: string): string {
   return `plan-${plan}/v${version || 'unnamed'}`;
 }
 
+/**
+ * ADR-110 的两条命名规则 —— **这里是唯一真源**。
+ *
+ * `scripts/tag-namespace.mjs` 有一份逐字相同的正则（那个脚本要能独立跑，
+ * 不能 import `dist/`）。两份必须同源，`tests/adr-166-*.test.ts` 用一组
+ * 正反例把「脚本接受 = 内核接受」钉死 —— 一处放宽而另一处没放宽，
+ * 就是「工具造出自己拒绝的东西」这个病本身。
+ */
+export const VERSION_ANCHOR_TAG_PATTERN = /^plan-(\d{13})\/v(\d+)$/;
+export const RELEASE_ANCHOR_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
+
+/** tag 名判定结果 —— 与 `checkVersionLabel` 同形状（valid + 原因）。 */
+export interface VersionTagCheck {
+  valid: boolean;
+  /** 不合法的原因（valid 为 true 时为 null） */
+  reason: string | null;
+}
+
+/**
+ * 这个 tag 名符不符合 ADR-110 的命名规则。
+ *
+ * **为什么这条必须存在**：`planVersionTagName()` 只负责**拼字符串**，
+ * 它不判断拼出来的东西合不合法。而「拼一个名字出来」与「这个名字合法」
+ * 是两件事 —— 计划 id 一旦不是 `plan-<13 位数字>`（实测仓库里就有
+ * `plan-prj-1792663328329` 这种），拼出来的 `plan-prj-.../v1` 会被
+ * `scripts/tag-namespace.mjs` 判定非法，于是**工具能在自己门上撞出红来**：
+ * `version ship` 打出一个 tag，而发布闸门（`build.mjs --release` →
+ * `tag-namespace.mjs`，读全量 `git tag`）当场自锁。
+ *
+ * 实测（2026-12-09）：
+ *
+ * ```
+ * planVersionTagName('plan-prj-1792663328329', 'v1')
+ *   → 'plan-prj-1792663328329/v1'
+ * node scripts/tag-namespace.mjs plan-prj-1792663328329/v1  → 退出码 1
+ * ```
+ *
+ * 同一个病灶的另一个入口是 `version.tag`（人显式钉的锚点，ADR-078）——
+ * 它优先于派生值，所以钉一个 `plan-0.7.1/v3` 进计划，ship 就照打。
+ * 两处都要过这一条判定，否则修一处等于没修。
+ *
+ * **判不出来时按「不合法」处理**（fail closed）：与 ADR-156
+ * 「判不了 ≠ 判为安全」同一条纪律 —— 放行一个说不清的名字，
+ * 等于把「这门锁坏了」说成「这门不用锁」。
+ */
+export function checkVersionTagName(tag: string): VersionTagCheck {
+  const trimmed = tag.trim();
+  if (!trimmed) {
+    return { valid: false, reason: 'tag 名不能为空' };
+  }
+  if (RELEASE_ANCHOR_TAG_PATTERN.test(trimmed)) {
+    return { valid: true, reason: null };
+  }
+  if (VERSION_ANCHOR_TAG_PATTERN.test(trimmed)) {
+    return { valid: true, reason: null };
+  }
+
+  // ── 说清「哪里不对」而不是只说「不合法」 ──
+  //
+  // 分两种情况给不同的话，因为**修法不一样**：
+  //   ① 是 plan-* 形态但 planId 不合规 → 改计划 id，或显式钉一个合法 tag
+  //   ② 根本不是这两个形态 → 完全是另一个名字（裸 `v1` / 旧 `plan-0.7.1/v3`）
+  if (/^plan-/.test(trimmed)) {
+    const m = /^plan-(.+)\/v(.+)$/.exec(trimmed);
+    if (m) {
+      const planPart = m[1];
+      if (!/^\d{13}$/.test(planPart)) {
+        return {
+          valid: false,
+          reason:
+            `tag "${trimmed}" 的计划 id "${planPart}" 不是 13 位数字 —— ` +
+            'ADR-110 的版本锚点要求 plan-<13 位数字>/v<n>。' +
+            '（计划 id 形如 `plan-prj-123` 时派生不出合法 tag，' +
+            '需要显式钉一个合法名字，或改用 plan- 加 13 位时间戳形态的计划 id）',
+        };
+      }
+    }
+    return {
+      valid: false,
+      reason: `tag "${trimmed}" 不是合法的版本锚点形态 —— 须是 plan-<13 位数字>/v<n>`,
+    };
+  }
+
+  return {
+    valid: false,
+    reason:
+      `tag "${trimmed}" 既不是版本锚点（plan-<13 位数字>/v<n>）也不是发布锚点（v<major.minor.patch>）` +
+      ' —— 裸版本 tag（v1 / v2 / v3）与旧形态（plan-0.7.1/v3）都已由 ADR-110 取代',
+  };
+}
+
 /** 切片归属解析的结果 */
 export type SliceOwnership =
   | {

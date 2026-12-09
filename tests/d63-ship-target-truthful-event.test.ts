@@ -50,7 +50,7 @@ function makeProject(dir: string): void {
   git(['commit', '-q', '-m', 'init'], dir);
 
   // 版本分支：从 main 建，上面有一份产物
-  git(['checkout', '-q', '-b', 'version/vx'], dir);
+  git(['checkout', '-q', '-b', 'version/v1'], dir);
   mkdirSync(join(dir, 'src'), { recursive: true });
   writeFileSync(join(dir, 'src', 'feature.txt'), 'feature\n', 'utf-8');
   git(['add', '-A'], dir);
@@ -61,22 +61,22 @@ function makeProject(dir: string): void {
   mkdirSync(join(dir, '.zelto', 'slices'), { recursive: true });
   mkdirSync(join(dir, '.zelto', 'versions'), { recursive: true });
   writeFileSync(
-    join(dir, '.zelto', 'versions', 'plan-1.json'),
+    join(dir, '.zelto', 'versions', 'plan-1730563200000.json'),
     JSON.stringify(
       {
-        id: 'plan-1',
+        id: 'plan-1730563200000',
         title: '测试计划',
         status: 'confirmed',
         createdAt: '2026-01-01T00:00:00.000Z',
         versions: [
           {
-            version: 'vx',
+            version: 'v1',
             dependsOn: [],
             description: '测试版本',
             slices: [{ id: 'vx-slice', title: '片', module: 'm', writes: [] }],
             integrationTestDir: 'tests/integration/vx',
             status: 'integrated',
-            branch: 'version/vx',
+            branch: 'version/v1',
             baseCommit: null,
           },
         ],
@@ -124,7 +124,7 @@ function runShip(
   extra: string[] = [],
 ): { stdout: string; stderr: string; code: number } {
   const cli = join(process.cwd(), 'dist', 'cli', 'index.js');
-  const r = execFileSyncSafe(cli, ['version', 'ship', 'vx', ...extra], cwd);
+  const r = execFileSyncSafe(cli, ['version', 'ship', 'v1', ...extra], cwd);
   return r;
 }
 
@@ -139,7 +139,7 @@ function execFileSyncSafe(
 
 /** 读某个版本的事件流里的某类事件 */
 function readEvents(dir: string, type: string): Array<Record<string, unknown>> {
-  const file = join(dir, '.zelto', 'events', 'version-vx', 'events.jsonl');
+  const file = join(dir, '.zelto', 'events', 'version-v1', 'events.jsonl');
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf-8')
     .split('\n')
@@ -181,7 +181,7 @@ describe('D-63：ship 的事件必须说真话 —— 合到哪个分支就写�
 
     // 交叉验证：git 说 vx 的产物确实在 feat/other 上
     assert.ok(
-      git(['branch', '--contains', 'version/vx'], repo).includes('feat/other'),
+      git(['branch', '--contains', 'version/v1'], repo).includes('feat/other'),
       'git 应该确认版本分支的产物在 feat/other 上',
     );
   });
