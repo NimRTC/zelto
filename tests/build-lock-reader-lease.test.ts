@@ -42,6 +42,7 @@ import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const repoRoot = (() => {
   let dir = dirname(fileURLToPath(import.meta.url));
@@ -413,6 +414,46 @@ describe('构建锁 · 读者/写者互等的死锁', () => {
     assert.ok(lockStart !== -1 && runTests !== -1, '两段都要在');
     const lockEnd = src.indexOf('});', lockStart);
     assert.ok(runTests > lockEnd, '跑测试必须在写锁闭包**之外** —— 否则读者与写者永远互等');
+  });
+
+  for (const script of ['test.mjs', 'test-quick.mjs']) {
+    it(`${script} 连续遇到写者后仍须持有租约才能开始测试`, () => {
+      const src = readFileSync(join(repoRoot, 'scripts', script), 'utf-8');
+      const start = src.indexOf('const revokeLease =');
+      const wait = src.indexOf('waitForWriterToLeave(root, undefined, revokeLease);', start);
+      const end = src.indexOf('while (!releaseReader)', wait);
+      assert.ok(start >= 0 && end >= 0, '撤销后必须循环重试登记');
+      const closing = /\n\s*\}/.exec(src.slice(end));
+      assert.ok(closing);
+      const body = src.slice(start, end + closing.index + closing[0].length);
+      let leases = 1;
+      let attempts = 0;
+      runInNewContext(`${body}\nif (!releaseReader) throw new Error('missing lease');`, {
+        root: '',
+        releaseReader: () => {
+          leases -= 1;
+        },
+        registerReaderLease: () => {
+          leases += 1;
+          return () => {
+            leases -= 1;
+          };
+        },
+        waitForWriterToLeave: (_root: string, _timeout: unknown, revoke: () => void) => {
+          if (attempts++ < 3) revoke();
+        },
+      });
+      assert.equal(attempts, 4);
+      assert.equal(leases, 1, '测试开始时必须保留一个有效租约');
+    });
+  }
+
+  it('快测原地编译前也必须等待读者退场', () => {
+    const src = readFileSync(join(repoRoot, 'scripts', 'test-quick.mjs'), 'utf-8');
+    const lock = src.indexOf('withBuildLock(root');
+    const wait = src.indexOf('waitForReadersToLeave(root)', lock);
+    const compile = src.indexOf('const tscBin', lock);
+    assert.ok(wait > lock && wait < compile);
   });
 
   it('`buildDistTest()` 会等读者退场（`dist-test/` 原地覆写要互斥）', () => {

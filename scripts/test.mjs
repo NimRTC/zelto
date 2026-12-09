@@ -41,7 +41,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDist, buildDistTest } from './build-dist.mjs';
 import { registerReaderLease, waitForWriterToLeave, withBuildLock } from './build-lock.mjs';
@@ -239,7 +239,7 @@ if (process.exitCode === 1) {
     waitForWriterToLeave(root, undefined, revokeLease);
 
     // 写者可能刚走 —— 重新登记租约（刚才撤销过）
-    if (!releaseReader) {
+    while (!releaseReader) {
       releaseReader = registerReaderLease(root, 'npm test');
       waitForWriterToLeave(root, undefined, revokeLease);
     }
@@ -320,7 +320,7 @@ function runTests() {
     let sharedFailed = false;
     if (shared.length > 0) {
       try {
-        execFileSync(process.execPath, ['--test', ...shared], {
+        execFileSync(process.execPath, ['--test', ...shared.map((file) => relative(root, file))], {
           cwd: root,
           stdio: 'inherit',
         });

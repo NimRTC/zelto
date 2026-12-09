@@ -53,7 +53,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { copyAssets } from './build-dist.mjs';
-import { registerReaderLease, waitForWriterToLeave, withBuildLock } from './build-lock.mjs';
+import {
+  registerReaderLease,
+  waitForReadersToLeave,
+  waitForWriterToLeave,
+  withBuildLock,
+} from './build-lock.mjs';
 import { buildFailureReport } from './tap-failure-report.mjs';
 import { collectTestFiles, partitionExclusive } from './test-isolation.mjs';
 
@@ -232,6 +237,8 @@ try {
     assertSlowListsMatch();
     assertHangingListCovered();
 
+    // 原地编译前必须等读者退场，避免并发测试读到半写模块。
+    waitForReadersToLeave(root);
     // 1. 编译单元测试产物（**这一步原来根本存在**）
     const tscBin = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
     const r = spawnSync(process.execPath, [tscBin, '-p', 'tsconfig.test.json'], {
@@ -274,7 +281,7 @@ try {
   waitForWriterToLeave(root, undefined, revokeLease);
 
   // 写者可能刚走 —— 重新登记租约（刚才撤销过）
-  if (!releaseReader) {
+  while (!releaseReader) {
     releaseReader = registerReaderLease(root, 'pnpm test:quick');
     waitForWriterToLeave(root, undefined, revokeLease);
   }
