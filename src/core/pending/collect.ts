@@ -19,7 +19,12 @@ import type { SliceData } from '../slice/store.js';
 import { collectPlanningDrafts } from './drafts.js';
 import { collectMergeCandidates, type MergeCandidateSource } from './merge-candidates.js';
 import { collectAutoResolved, collectLongRunning, collectVersionTodos } from './slice-state.js';
-import { emptyPendingFacts, type PendingActionKind, type PendingFact, type PendingFacts } from './types.js';
+import {
+  emptyPendingFacts,
+  type PendingActionKind,
+  type PendingFact,
+  type PendingFacts,
+} from './types.js';
 
 /** 收集所需的依赖（注入 —— core/ 不认识全局单例）。 */
 export interface PendingSource extends MergeCandidateSource {

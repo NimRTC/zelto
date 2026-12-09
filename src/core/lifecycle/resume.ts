@@ -166,10 +166,7 @@ export async function resumeSlice(
  *
  * @returns 给人看的诊断（含出路），或 `null`（不是「被退回」这一类）
  */
-async function diagnoseNotStalled(
-  ctx: LifecycleContext,
-  sliceId: string,
-): Promise<string | null> {
+async function diagnoseNotStalled(ctx: LifecycleContext, sliceId: string): Promise<string | null> {
   let latest: { status: string } | undefined;
   try {
     const signs = new SignManager(join(ctx.repoRoot, '.zelto'), ctx.events, ctx.store);
