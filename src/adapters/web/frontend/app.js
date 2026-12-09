@@ -1124,9 +1124,12 @@ function pendingActions(it) {
 
     case 'sliceState': {
       // 未开始的片：冻结（draft）或开跑（frozen）。
-      // 具体是哪个由**服务端**的 action 决定 —— 前端不猜。
-      const action = it.action || '';
-      if (action.indexOf('freeze') >= 0) {
+      //
+      // ZD-078：具体是哪个**由服务端给的 `actionKind` 决定** —— 前端不猜，
+      // 也不许去解析 `action` 那句人话（`indexOf('freeze')` 这种）。
+      // 人话会改（文案调整、命令加旗标），解析人话 = 前端一份随时会失效的判定。
+      const kind = it.actionKind;
+      if (kind === 'freeze') {
         const fid = it.id;
         return [
           {
@@ -1139,7 +1142,7 @@ function pendingActions(it) {
           },
         ];
       }
-      if (action.indexOf('run') >= 0) {
+      if (kind === 'run') {
         const rid = it.id;
         return [
           {
@@ -1156,18 +1159,47 @@ function pendingActions(it) {
     }
 
     case 'rerun': {
-      // 退回待重跑 —— 续跑（恢复以便重跑）。
+      // 退回待重跑 —— **重跑**，不是「续跑」。
+      //
+      // ZD-078：这里的原实现是 `doResume`（「↻ 续跑」），
+      // 而「退回待重跑」这一类是**人说了要改**（`sign --revise`）——
+      // 这片**从来没停机过**（`stall.class === null`）。
+      // `resume` 的判据恰恰是「停过机」→ 走 resume **必然失败**，
+      // 而且与 CLI 对同一片给出的命令**相反**（CLI 给的是 `zelto run <id>`）。
+      //
+      // 动作由服务端给的 `actionKind` 决定（`run` / `freeze`）——
+      // 前端不按 `kind` 猜，也不解析 `action` 人话。
+      const rrKind = it.actionKind;
       const rrId = it.id;
-      return [
-        {
-          label: '↻ 续跑',
-          tone: 'warn',
-          hint: '恢复这片以便重跑',
-          run: (btn) => {
-            doResume(rrId, btn, loc);
+      if (rrKind === 'run') {
+        return [
+          {
+            label: '▶ 重跑',
+            tone: 'warn',
+            hint: '带着评审意见重跑这片（不是「恢复」—— 它没停机过）',
+            run: (btn) => {
+              doRun(rrId, btn, loc);
+            },
           },
-        },
-      ];
+        ];
+      }
+      if (rrKind === 'freeze') {
+        return [
+          {
+            label: '❄ 重新冻结',
+            tone: 'warn',
+            hint: '改完规格重新钉基线（退回上游 —— 方向不对，改规格去）',
+            run: (btn) => {
+              doFreeze(rrId, btn, true, loc);
+            },
+          },
+        ];
+      }
+      // 没有 `actionKind` —— **不配按钮**。
+      //
+      // 宁可这一行没有按钮，也不要给一个**必然失败**的按钮：
+      // 人点一下报错，会以为驾驶舱坏了（ZD-078 的原始病灶）。
+      return [];
     }
 
     default:
@@ -1452,6 +1484,10 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
     if (run.body?.refusals && run.body.refusals.length > 0) {
       body.appendChild(renderMergeRefusals(run.body.refusals, where));
     }
+    // ZD-079：超时之后的**取证结论**（三态 + 证据 + 下一步）。
+    if (run.body?.diagnosis) {
+      body.appendChild(renderOperationDiagnosis(run.body.diagnosis));
+    }
     ok.disabled = false;
     ok.textContent = '⚡ 确认合并';
   });
@@ -1593,6 +1629,80 @@ function renderOneRefusal(r, where) {
 }
 
 /**
+ * 渲染**超时之后的取证结论**（ZD-079）。
+ *
+ * 超时不是「失败」也不是「成功」，是「**不知道**」——
+ * 而「不知道」必须变成一个**三态结论 + 证据 + 下一步**：
+ *
+ * | 结论 | 含义 | 人该做什么 |
+ * |---|---|---|
+ * | `completed` | 已经做完了 | 收尾，**别重跑** |
+ * | `partial` | 做了一半 | 按清单收尾，**别重跑** |
+ * | `not-started` | 根本没动过 | 排查为什么卡，可以重跑 |
+ * | `unknown` | 查不出来 | 只能人查 |
+ *
+ * **为什么值得单独渲染**：笼统一句「可能已经执行了一部分」会把一个
+ * **已经成功**的交付说成「不确定的半成品」——
+ * 人被这句话吓住：不敢重试（怕合两次）、不敢收尾、不敢确认 ——
+ * 最坏的结果是这一版白跑（v9 实测）。
+ *
+ * **前端不判断结论**：服务端给的是结构化的 `diagnosis`
+ * （码 + 三态 + 归因 + 证据 + 下一步）—— 前端照着摆出来。
+ */
+function renderOperationDiagnosis(diag) {
+  var box = el('div', 'refusal-box');
+
+  // 三态 → 人话 + 颜色。
+  //
+  // `completed` 用**绿**（那是好消息，别做成红色）；
+  // `partial` 用**黄**（要人收尾）；
+  // `not-started` 用中性（可以重跑，不危险）；
+  // `unknown` 用红（真的不知道 —— 别装作没事）。
+  var states = {
+    completed: { label: '已经做完了', tone: 'live-finished' },
+    partial: { label: '做了一半', tone: 'live-stale' },
+    'not-started': { label: '没有开始', tone: 'live-finished' },
+    unknown: { label: '查不出来', tone: 'live-dead' },
+  };
+  var st = states[diag.outcome] || { label: diag.outcome || '未知', tone: 'live-dead' };
+
+  var head = el('div', 'refusal-head');
+  head.appendChild(el('span', 'badge ' + st.tone, st.label));
+  // 码本身要看得见 —— 它是契约的一部分（与 ADR-158 的拒绝码同一纪律）。
+  if (diag.code) {
+    var code = el('code', 'refusal-code', diag.code);
+    code.title = '原因码（契约的一部分）';
+    head.appendChild(code);
+  }
+  box.appendChild(head);
+
+  if (diag.message) {
+    box.appendChild(el('p', 'refusal-msg', diag.message));
+  }
+
+  // 证据 —— 「为什么这么判」的**事实**。
+  if (diag.evidence && diag.evidence.length > 0) {
+    var ev = el('div', 'refusal-files');
+    for (const e of diag.evidence) {
+      ev.appendChild(el('div', 'muted small', '· ' + e));
+    }
+    box.appendChild(ev);
+  }
+
+  // 下一步 —— 人能自己敲的那些命令。
+  if (diag.remedy && diag.remedy.length > 0) {
+    var rem = el('div', 'refusal-remedy');
+    rem.appendChild(el('span', 'muted small', '下一步：'));
+    for (const r of diag.remedy) {
+      rem.appendChild(el('div', null, r));
+    }
+    box.appendChild(rem);
+  }
+
+  return box;
+}
+
+/**
  * 交付预览弹层 —— 显示**要打的 tag**（ADR-147 决策四 / D-63）。
  *
  * tag 是不可变锚点 —— 打错了改不回来。所以预览必须显示确切的 tag 名。
@@ -1656,6 +1766,14 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
     var errLine = el('p', 'modal-err');
     errLine.textContent = msg;
     body.appendChild(errLine);
+    // ZD-079：超时之后的**取证结论**（三态 + 证据 + 下一步）。
+    //
+    // v9 实测：交付其实**成功**了（tag 打了、合并完成了），
+    // 只是驾驶舱这边的等待被掐断。笼统的「超时」会让人不敢收尾 ——
+    // 最坏是这一版白跑。所以要把「已经做完了」明确说出来。
+    if (run.body?.diagnosis) {
+      body.appendChild(renderOperationDiagnosis(run.body.diagnosis));
+    }
     ok.disabled = false;
     ok.textContent = '⚡ 确认交付';
   });

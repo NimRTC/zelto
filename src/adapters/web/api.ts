@@ -30,8 +30,7 @@ import { loadConfigAt } from '../../core/config/index.js';
 import { DesignStore } from '../../core/design/store.js';
 import { type EventEnvelope, EventStream } from '../../core/events/stream.js';
 import { SignManager } from '../../core/gate/sign.js';
-// 主仓当前分支 —— 「合入目标」的事实（D-63：不能写死 'main'）。
-import { buildBranchIndex, git } from '../../core/git/facts.js';
+import { buildBranchIndex } from '../../core/git/facts.js';
 import { HaltStore } from '../../core/halt/index.js';
 import type { HaltRequest } from '../../core/halt/store.js';
 // ADR-086：驾驶舱的油门 —— freeze / gate / resume 直接调 core 编排，
@@ -44,9 +43,11 @@ import {
   runGate,
 } from '../../core/lifecycle/index.js';
 import { MetricsCollector } from '../../core/metrics/collector.js';
-// ZD-079：超时之后**去查 git 事实**，而不是编一个结论。
-// 判定在 core/（纯 git 事实 + 纯查表）—— 与 CLI 共用一份实现（D-11）。
-import { diagnoseOperation, type OperationDiagnosis } from '../../core/operation/diagnosis.js';
+// ZD-079：超时之后的**取证** —— 纯 git 事实查询 + 纯渲染（core/ 不 import adapters/）。
+import {
+  diagnoseOperation,
+  type OperationDiagnosis,
+} from '../../core/operation/diagnosis.js';
 // ADR-147 决策一：草稿处置调 core —— CLI 与 Web 驾驶舱同一份。
 import { confirmDraft, type DraftKind, discardDraft } from '../../core/pending/draft-actions.js';
 // 「眼下该做什么」—— 与 CLI 的 `zelto next` / `suggest` / `dashboard` 同一份判定
@@ -91,7 +92,6 @@ import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js
 import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
 import { SliceStore } from '../../core/slice/store.js';
 import { isSliceStalled } from '../../core/stall/classifier.js';
-// ADR-110：版本 tag 按计划寻址（`plan-<planId>/v<label>`）。
 import {
   branchOfVersion,
   planVersionTagName,
@@ -346,26 +346,23 @@ interface MergeRefusalPayload {
 }
 
 /**
- * 超时诊断的结构化载荷（ZD-079）。
+ * ZD-079：超时之后的**取证结论**（跨 JSON 边界的形状）。
  *
- * **为什么自己定义而不用 `core/operation/diagnosis.ts` 的 `OperationDiagnosis`**：
- * 那边的类型是 core 内部用的；这里要跨 JSON 边界，
- * 形状要**扁平**且可 JSON 序列化（与 {@link MergeRefusalPayload} 同一套理由）。
+ * 与 `MergeRefusalPayload` **刻意对齐**（ADR-158 的同一套纪律）：
+ * 码 + 归因 + 人话 + 证据 + 修法。前端用**同一套渲染逻辑**处理两者。
+ *
+ * **为什么要有它**：超时不是「失败」也不是「成功」，是「**不知道**」。
+ * 而「不知道」必须变成一个**三态结论**（已完成 / 做了一半 / 没动过）
+ * 外加**证据**—— 否则驾驶舱只能说那句笼统的「可能已经执行了一部分」，
+ * 而那句话把一个已经成功的交付说成了半成品（v9 实测）。
  */
 interface OperationDiagnosisPayload {
-  /** 原因码（契约的一部分 —— 前端按它分色，不解析人话） */
   code: string;
-  /** 三态结论：`completed` / `partial` / `not-started` / `unknown` */
-  outcome: string;
-  /** 谁该动手 */
+  outcome: 'completed' | 'partial' | 'not-started' | 'unknown';
   actor: 'human' | 'system' | 'none';
-  /** 人话 */
   message: string;
-  /** 证据 —— 「为什么这么判」的事实 */
   evidence: string[];
-  /** 修法命令 */
   remedy?: string[];
-  /** 操作名（`合并` / `交付`） */
   operation: string;
 }
 
@@ -2447,11 +2444,11 @@ export class WebApi {
      */
     refusals?: MergeRefusalPayload[];
     /**
-     * 超时后的**取证诊断**（ZD-079）。
+     * ZD-079：超时之后的**取证结论**。
      *
-     * 只有超时才有 —— 其它失败走 `refusals`（ADR-158 的码表）。
-     * 超时那条路**绕过**了 `refusals`，所以它需要自己的一份结构化结论：
-     * 三态（已完成 / 做了一半 / 没开始）+ 证据 + 修法。
+     * 只在**超时**时给（非超时的失败走 ADR-158 的 `refusals` 码表）。
+     * 超时不是「失败」也不是「成功」，是「不知道」——
+     * 而「不知道」必须变成一个**三态结论 + 证据**。
      */
     diagnosis?: OperationDiagnosisPayload;
   }> {
@@ -2463,28 +2460,6 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, ['merge', ...ids, '--json']);
     if (!run.ok) {
-      // ZD-079：**超时要去查 git 事实**，不能编一个结论。
-      //
-      // 实测（nimrtc `version/v9`，2026-12-08）：驾驶舱报「可能已经执行了
-      // 一部分」，而 git 里合并**已经完成** —— 合并是成功的，
-      // 只是驾驶舱这边报的是「不确定的半成品」。
-      //
-      // 所以这里把诊断结果**带出去**（前端按三态渲染），
-      // 而不是只丢一句人话。
-      if (run.timedOut) {
-        const diagnosis = this.diagnoseTimeout({
-          repoRoot: ws.root.dir,
-          kind: 'merge',
-          sliceIds: ids,
-          targetBranch: this.currentBranchName(ws.root.dir),
-        });
-        return {
-          ok: false,
-          reason: diagnosis.message,
-          ...(diagnosis.diagnosis ? { diagnosis: diagnosis.diagnosis } : {}),
-        };
-      }
-
       // CLI 失败时也可能给出结构化结论（冲突明细、拒绝码）—— 有就带上，
       // 让人知道**为什么**失败，而不是只看到一个「失败」。
       //
@@ -2496,6 +2471,25 @@ export class WebApi {
             refusals?: MergeRefusalPayload[];
           }
         | undefined;
+
+      // ZD-079：超时之后**去查** —— 别笼统地说「可能部分执行」。
+      //
+      // 超时的真实形态可能是「**已经做完了**」（v9 实测：tag 打了、合并完成了，
+      // 只是驾驶舱这边的等待被掐断）。笼统的话会把一个成功的操作
+      // 说成「不确定的半成品」，人不敢重试也不敢收尾 —— 最坏是白跑一遍。
+      if (run.timedOut) {
+        const diagnosis = diagnoseOperation({
+          repoRoot: ws.root.dir,
+          kind: 'merge',
+          sliceIds: ids,
+        });
+        return {
+          ok: false,
+          reason: diagnosis.message,
+          diagnosis: diagnosis as unknown as OperationDiagnosisPayload,
+        };
+      }
+
       return {
         ok: false,
         reason: run.reason ?? '合并失败。',
@@ -2625,7 +2619,11 @@ export class WebApi {
     tag?: string | null;
     conflicts?: string[];
     /**
-     * 超时后的**取证诊断**（ZD-079）—— 见 {@link WebApi.merge} 的同名字段。
+     * ZD-079：超时之后的**取证结论**（三态 + 证据 + 下一步）。
+     *
+     * 只在**超时**时给。超时不是「失败」也不是「成功」，是「不知道」——
+     * 而「不知道」必须变成一个**三态结论 + 证据**，
+     * 否则一句话「可能已经执行了一部分」会把成功的交付说成半成品。
      */
     diagnosis?: OperationDiagnosisPayload;
   }> {
@@ -2637,28 +2635,24 @@ export class WebApi {
 
     const run = await runCli(ws.root.dir, args);
     if (!run.ok) {
-      // ZD-079：超时**不等于**失败，也不等于**成功** —— 超时 = 「不知道」。
+      // ZD-079：超时之后**去查** —— 别笼统地说「可能部分执行」。
       //
-      // 实测（nimrtc `version/v9`，2026-12-08 19:07）：驾驶舱报「超时，
-      // 可能已经执行了一部分」，而 git 里 **tag 打了、合并完成了** ——
-      // 这一版交付**成功**了，只是流程在「打 tag 之后、写事件/更新计划之前」
-      // 被掐断。驾驶舱那时报的是「不确定的半成品」，人不敢重试也不敢收尾。
-      //
-      // 所以这里去查 git 事实，给出**三态**结论。
+      // v9 的实测形态正是这里：tag 打了、版本分支已合入（**交付成功**），
+      // 只是驾驶舱这边的等待被掐断。
+      // 笼统的话会把一个成功的操作说成「不确定的半成品」——
+      // 人不敢重试（怕合两次）、不敢收尾 —— 最坏是这一版白跑。
       if (run.timedOut) {
-        const diagnosis = this.diagnoseTimeout({
+        const diagnosis = diagnoseOperation({
           repoRoot: ws.root.dir,
           kind: 'ship',
           versionLabel,
-          planId,
           versionBranch: `version/${versionLabel}`,
-          tag: await this.shipTagFor(versionLabel, planId),
-          targetBranch: this.currentBranchName(ws.root.dir),
+          tag: await resolveShipTag(ws, versionLabel, planId),
         });
         return {
           ok: false,
           reason: diagnosis.message,
-          ...(diagnosis.diagnosis ? { diagnosis: diagnosis.diagnosis } : {}),
+          diagnosis: diagnosis as unknown as OperationDiagnosisPayload,
         };
       }
 
@@ -2680,81 +2674,6 @@ export class WebApi {
       branch: data?.branch ?? null,
       targetBranch: data?.targetBranch ?? null,
     };
-  }
-
-  /**
-   * 超时之后的**取证**（ZD-079）。
-   *
-   * 判定全在 core（`core/operation/diagnosis.ts`）—— 与 CLI 共用一份实现。
-   *
-   * @returns 人话（`message`）+ 结构化诊断（`diagnosis`）
-   */
-  private diagnoseTimeout(input: {
-    repoRoot: string;
-    kind: 'merge' | 'ship';
-    versionLabel?: string;
-    planId?: string | null;
-    versionBranch?: string | null;
-    tag?: string | null;
-    sliceIds?: string[];
-    targetBranch?: string | null;
-  }): { message: string; diagnosis: OperationDiagnosisPayload } {
-    const d: OperationDiagnosis = diagnoseOperation({
-      repoRoot: input.repoRoot,
-      kind: input.kind,
-      ...(input.versionLabel ? { versionLabel: input.versionLabel } : {}),
-      ...(input.planId ? { planId: input.planId } : {}),
-      ...(input.versionBranch ? { versionBranch: input.versionBranch } : {}),
-      ...(input.tag ? { tag: input.tag } : {}),
-      ...(input.sliceIds ? { sliceIds: input.sliceIds } : {}),
-      ...(input.targetBranch ? { targetBranch: input.targetBranch } : {}),
-    });
-    return {
-      message: d.message,
-      diagnosis: {
-        code: d.code,
-        outcome: d.outcome,
-        actor: d.actor,
-        message: d.message,
-        evidence: d.evidence,
-        ...(d.remedy ? { remedy: d.remedy } : {}),
-        operation: d.operation,
-      },
-    };
-  }
-
-  /** 主仓当前分支名 —— 「合入目标」的事实（D-63：不能写死 'main'）。 */
-  private currentBranchName(repoRoot: string): string | null {
-    const res = git(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot);
-    if (!res.ok) return null;
-    const name = res.stdout.trim();
-    return name || null;
-  }
-
-  /**
-   * 这一版要打的 tag 名。
-   *
-   * 与 CLI 的算法**一致**（`planVersionTagName(planId, label)`，
-   * 且计划里显式写的 `version.tag` 优先 —— ADR-078 的语义）。
-   *
-   * **为什么不能写死**：D-63 的教训 —— 「dry-run 显示的与实际做的不一样」
-   * 比「没有 dry-run」更坏。诊断里说的 tag 名必须是**真名**。
-   *
-   * **为什么读计划**：计划里显式钉的 tag（`version.tag`）**优先于**派生值。
-   * 只派生不读计划的话，计划里钉了 `plan-x/v9` 而诊断说 `plan-y/v9` ——
-   * 那会让「查 tag 在不在」这一步查的是**另一个名字**，结论必然错。
-   */
-  private async shipTagFor(versionLabel: string, planId: string | null): Promise<string | null> {
-    if (!planId) return null;
-    try {
-      const plan = await this.versions.read(planId);
-      const v = plan.versions.find((x) => x.version === versionLabel);
-      if (v?.tag) return v.tag;
-    } catch {
-      // 读不到计划 —— 落到派生名（下面）。
-    }
-    // 计划里显式钉的 tag 优先；否则按 ADR-110 派生。
-    return planVersionTagName(planId, versionLabel);
   }
 
   /**
@@ -3265,4 +3184,40 @@ function parseClientChecks(raw: unknown): { ok: true } | { ok: false; reason: st
     }
   }
   return { ok: true };
+}
+
+/**
+ * 解析一次交付要打的 **tag 名**（ZD-079 取证用）。
+ *
+ * 判据与 CLI `zelto version ship` **完全同源**（ADR-110）：
+ * `version.tag ?? planVersionTagName(planId, label)`。
+ *
+ * **为什么要算它**：取证的第一条事实就是「tag 在不在」。
+ * 而 tag 名是**按计划寻址**的（`plan-<planId>/v<label>`）——
+ * 不算出来就不知道该查哪个 ref。
+ *
+ * 查不到计划 → 返回 `null`（**不编**）——
+ * 取证模块拿不到 tag 就只报「没打 tag」，那是事实的一部分，不是全部。
+ */
+async function resolveShipTag(
+  ws: { zeltoDir: string },
+  versionLabel: string,
+  planId: string | null,
+): Promise<string | null> {
+  try {
+    const plans = readVersionPlans(join(ws.zeltoDir, 'versions'));
+    // 指定了 plan 就用它；没指定就找**唯一**含有这个 label 的计划。
+    // 找到多个 → 不猜（返回 null），多个计划共用 v1/v2 标签是真实存在的。
+    const candidates = plans.filter(
+      (p) => !planId || p.id === planId || p.id.replace(/^plan-/, '') === planId,
+    );
+    for (const plan of candidates) {
+      const version = plan.versions.find((v) => v.version === versionLabel);
+      if (!version) continue;
+      return version.tag ?? planVersionTagName(plan.id, versionLabel);
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

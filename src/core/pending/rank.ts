@@ -145,6 +145,9 @@ export function rankPending(facts: PendingFacts): PendingItem[] {
         ...(f.versionPlanId ? { versionPlanId: f.versionPlanId } : {}),
         ...(f.versionLabel ? { versionLabel: f.versionLabel } : {}),
         ...(f.versionAction ? { versionAction: f.versionAction } : {}),
+        // ZD-078：动作类型同样随待办传下去 ——
+        // 前端按它选端点，不按 `kind` 猜（分类 ≠ 动作）。
+        ...(f.actionKind ? { actionKind: f.actionKind } : {}),
       });
     }
   }

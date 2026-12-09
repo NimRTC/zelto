@@ -47,6 +47,32 @@ export type PendingKind =
   | 'sliceState'
   | 'longRunning';
 
+/**
+ * 待办的**动作类型** —— 这一条待办**实际要做的事**。
+ *
+ * 与 `PendingKind`（分类）是**两个维度**：
+ * 分类回答「这属于哪一类待办」（给人看、用来分组排序），
+ * 动作回答「点下去该调哪个端点」（给机器用）。
+ *
+ * **为什么必须分开**（ZD-078）：
+ * 「退回待重跑」分类是 `rerun`，但它的动作是 **`run`** ——
+ * 不是 `resume`。`resume` 的判据是「这片停机过」，
+ * 而被 `sign --revise` 退回的片**从来没停机过**（`stall.class === null`），
+ * 所以走 `resume` **必然失败**。
+ *
+ * 分类是「人说的要改」，动作是「这件事该怎么落地」——
+ * 两者不重合是**常态**，不是例外。
+ */
+export type PendingActionKind =
+  /** 重跑（带着评审意见再跑一遍）—— 端点 `POST /run` */
+  | 'run'
+  /** 恢复停机片以便重跑 —— 端点 `POST /resume` */
+  | 'resume'
+  /** 冻结规格 —— 端点 `POST /freeze` */
+  | 'freeze'
+  /** 跑门禁 —— 端点 `POST /gate` */
+  | 'gate';
+
 /** 一条待办 —— 切片/草稿 + 一句「现在该做什么」。 */
 export interface PendingItem {
   /** 类别 */
@@ -87,6 +113,24 @@ export interface PendingItem {
    * 种类**只从事实里来** —— 不许从 id 前缀反推。
    */
   draftKind?: 'require' | 'design' | 'plan';
+  /**
+   * 这一条待办的**动作类型** —— 驾驶舱据此选端点。
+   *
+   * 为什么不让前端从 `kind` 反推（ZD-078）：
+   * `kind` 是**分类**（给人看的：停机 / 退回待重跑 / 待签字 …），
+   * 而动作有多个（run / resume / freeze / gate …）。
+   * 两者的对应**不是**一一的 —— 最典型的就是「退回待重跑」：
+   * 它的分类是 `rerun`，但正确动作是 **`run`**（带着评审意见重跑），
+   * **不是** `resume`（那是「停机续跑」，而退回片从来没停机过）。
+   *
+   * 分类与动作混用时，前端会挑一条**必然失败**的命令 ——
+   * 而且与 CLI 对同一片给出的命令相反（CLI 读的是 `action` 字段，
+   * 那是对的）。
+   *
+   * 与 `draftKind` / `versionAction` 同一条纪律：
+   * **种类只从事实里来** —— 不许从 id 前缀或分类反推（ADR-147）。
+   */
+  actionKind?: PendingActionKind;
   /** 版本所属计划 id（`version` 类别）—— ADR-056：多计划共用 v1/v2 标签。 */
   versionPlanId?: string;
   /** 版本 label（`version` 类别）。 */
@@ -148,6 +192,16 @@ export interface PendingFact {
    * 只有 `draft` 类别有值，其它类别为 undefined。
    */
   draftKind?: 'require' | 'design' | 'plan';
+  /**
+   * 这一条待办的**动作类型** —— 驾驶舱据此选端点。
+   *
+   * 与 `PendingItem.actionKind` 同一个字段、同一条纪律：
+   * **只从事实里来** —— 不许从 id 前缀或 `kind` 反推。
+   *
+   * 没有这个字段时，前端**不许**自己猜一个端点 ——
+   * 猜错的后果是给出一个**必然失败**的按钮（ZD-078）。
+   */
+  actionKind?: PendingActionKind;
   /**
    * 版本所属的**计划 id**（`version` 类别）。
    *

@@ -9,6 +9,8 @@
 //
 // C3: 判定确定性 —— 委托给 Scheduler，本模块不另立判据。
 
+import { join } from 'node:path';
+import { SignManager } from '../gate/sign.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import type { ArchGuardRule, PolicyConfig, PolicyRule } from '../policy/types.js';
 import { Scheduler } from '../sched/engine.js';
@@ -45,6 +47,35 @@ export async function resumeSlice(
 
   const before = await store.read(sliceId);
   const autoResolvedBefore = before.stall.autoResolved;
+
+  // ── 「不处于停机」的分诊（ZD-078）────────────────────────────────────
+  //
+  // 病灶：`resume` 的判据只有一条 ——「这片停过机没有」。
+  // 于是「**从来没停机过**、但被人 `sign --revise` 退回」的片
+  // 撞上去只会得到一句 `Slice "x" is not stalled` ——
+  // 一句**否定**，不给出路。人拿到它只能去翻文档。
+  //
+  // 而这一类片**有明确的下一步**（重跑），只是不是 `resume`：
+  //
+  // | 状态 | 停过机？ | 正确动作 |
+  // |---|---|---|
+  // | 被退回重跑（`sign --revise`） | **否** | `zelto run <id>` |
+  // | 被退回上游（`sign --return`） | **否** | 改规格后重新冻结 |
+  // | 真停机 | 是 | `zelto resume <id>` |
+  //
+  // 所以这里**先分诊**：认出「不是停机、是被退回重跑」，
+  // 把错误信息换成**能走的那条命令**。
+  //
+  // **为什么在编排层而不是 Scheduler 里**：
+  // Scheduler 只管状态机，它不认识签字请求（那是 `core/gate/sign.js` 的领域）；
+  // 而「被退回」这个事实住在签字请求里 —— 要读它就得引 SignManager。
+  // 编排层本来就是「把多个领域的判定编排起来」的地方。
+  if (before.stall.class === null && !options.resetRetry) {
+    const rerunHint = await diagnoseNotStalled(ctx, sliceId);
+    if (rerunHint) {
+      return fail(`续跑失败：${rerunHint}`);
+    }
+  }
 
   try {
     // `via` 传进去 —— `Scheduler` 写的 `run.resumed` 事件里就带着它。
@@ -114,6 +145,56 @@ export async function resumeSlice(
     const message = err instanceof Error ? err.message : String(err);
     return fail(`续跑失败：${message}`);
   }
+}
+
+/**
+ * 「这片没停机」的分诊 —— 认出「被退回重跑」，并给出**能走的那条命令**。
+ *
+ * 认不出来就返回 `null`（= 不是「被退回」这一类，按原样报错）。
+ *
+ * **判据**：这条片**最新一条**签字请求的状态是 `revised`（退回重跑）
+ * 或 `returned`（退回上游）。
+ *
+ * **为什么要看「最新一条」而不是「有没有一条」**：
+ * 一片可能有多条签字请求（重签、撤销后再签）——
+ * 判据只看最新那条，否则撤销过的片会一直被判成「被退回」，
+ * 而它其实早就签完了。
+ *
+ * **为什么不给「已停机」也分诊**：
+ * `stall.class !== null` 的片 `resume` 本来就能走 ——
+ * 那是 `resume` 的**正当用途**，不需要分诊。
+ *
+ * @returns 给人看的诊断（含出路），或 `null`（不是「被退回」这一类）
+ */
+async function diagnoseNotStalled(
+  ctx: LifecycleContext,
+  sliceId: string,
+): Promise<string | null> {
+  let latest: { status: string } | undefined;
+  try {
+    const signs = new SignManager(join(ctx.repoRoot, '.zelto'), ctx.events, ctx.store);
+    const requests = await signs.list();
+    // `list()` 按 requestedAt 倒序 —— 首个命中的就是最新的。
+    latest = requests.find((r) => r.sliceId === sliceId);
+  } catch {
+    // 读不到签字请求 —— **不猜**（猜错 = 给一条走不通的命令）。
+    return null;
+  }
+  if (!latest) return null;
+
+  if (latest.status === 'revised') {
+    return (
+      `Slice "${sliceId}" 没有停机，但被退回重跑（签字请求 revised）—— ` +
+      `该走的是重跑，不是续跑：zelto run ${sliceId}`
+    );
+  }
+  if (latest.status === 'returned') {
+    return (
+      `Slice "${sliceId}" 没有停机，但被退回上游（签字请求 returned）—— ` +
+      `该走的是改规格后重新冻结：zelto check ${sliceId} && zelto freeze ${sliceId}`
+    );
+  }
+  return null;
 }
 
 /**

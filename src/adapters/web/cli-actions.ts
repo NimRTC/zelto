@@ -141,25 +141,35 @@ export async function runCli(
 
     // 超时上限 —— 超时**不等于回滚**（决策十一）：
     // 一个可能已部分执行的合并，回滚比不回滚更危险。
-    // 所以这里只掐进程，并如实告诉人「可能已经执行了一部分」。
+    //
+    // ── ZD-079：掐**整棵进程树**，不是只掐 CLI 那一个进程 ─────────────
+    //
+    // 病灶（实测 NimRTC `version/v9` 交付，2026-12-08）：
+    // 驾驶舱报「执行超时 —— 操作**可能已经执行了一部分**」，
+    // 而 git 里的**事实**是：**tag 打了、合并完成了** —— 交付其实是**成功**的。
+    //
+    // 为什么会这样：`zelto version ship` 内部用 `execFileSync` 跑 git 子进程 ——
+    // 那些 git **不是** CLI 进程的子进程，`child.kill()` **杀不到它们**
+    // （Windows 上更杀不掉）。
+    //
+    // 于是「超时」的真实形态是：**CLI 死了，但 git 还在跑**，
+    // 它**可以继续把这次交付做完** —— 而驾驶舱这边已经在报失败了。
+    // 这就是「同一个操作，两个出口结论相反」的来源。
+    //
+    // ADR-055 早就为 agent 修过这个问题（`adapters/process-tree.ts`），
+    // **驾驶舱这条路径一直没接上**。
+    //
+    // 修法：用 `killProcessTree` 杀干净（Windows `taskkill /T`、
+    // POSIX 杀进程组），并给宽限后强杀。
+    //
+    // **但「杀干净」不等于「知道它做到哪一步了」** ——
+    // 掐掉的瞬间可能已经打好了 tag。所以超时之后要**去查**
+    // （见 `core/operation/diagnosis.ts`），给出「已完成 / 做了一半 / 没动过」
+    // 三态，而不是笼统一句「可能部分执行」。
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      // 杀干净：先温和终止整棵树，宽限后再强杀（ZD-079）。
-      //
-      // 为什么不能只用 `child.kill()`：`zelto version ship` 内部用
-      // `execFileSync` 跑 git 子进程 —— 那些 git **不是** CLI 的子进程，
-      // `child.kill()` 杀不到它们（Windows 上更杀不掉）。
-      // ADR-055 早就为 agent 修过这个问题（`adapters/process-tree.ts`），
-      // **驾驶舱这条路径一直没接上**。
-      //
-      // 于是「超时」的真实形态是：CLI 死了，但 git 还在跑，
-      // 它可能**继续把这次交付做完** —— 而驾驶舱这边已经在报失败了。
-      // 这就是「同一个操作，两个出口结论相反」的来源。
-      //
-      // 实测（nimrtc `version/v9` 交付，2026-12-08 19:07）：
-      // 驾驶舱报「执行超时 —— 可能已经执行了一部分」，而 git 里
-      // **tag 打了、合并完成了** —— 交付其实是成功的。
+      // 杀干净：先温和终止整棵树，宽限后再强杀。
       void killProcessTree(child.pid, { force: false });
       setTimeout(() => {
         void killProcessTree(child.pid, { force: true });
@@ -169,8 +179,7 @@ export async function runCli(
         timedOut: true,
         reason:
           `执行超时（${Math.round(timeoutMs / 1000)} 秒）—— ` +
-          '操作**可能已经执行了一部分**。' +
-          '不要重试（重试可能合两次）；先用 zelto events 或 git log 查清楚现状。',
+          '正在查它到底做到哪一步了（请稍候）。',
         stdout,
         stderr,
       });

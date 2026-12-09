@@ -764,7 +764,9 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
         // 前端要按「谁该动手」分色、给一键修按钮（决策八）。
         // 不透传的话前端只能解析 `error` 人话 —— 那正是本 ADR 要断的链。
         ...(result.refusals ? { refusals: result.refusals } : {}),
-        // ZD-079：超时之后的**取证诊断** —— 三态 + 证据 + 修法。
+        // ZD-079：超时的**取证结论**也透传 ——
+        // 三态（已完成 / 做了一半 / 没动过）+ 证据 + 下一步。
+        // 不透传的话前端只能显示那句笼统的「超时」。
         ...(result.diagnosis ? { diagnosis: result.diagnosis } : {}),
       });
       return;
@@ -880,8 +882,10 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
         error: result.reason,
         reason: result.reason,
         ...(result.conflicts ? { conflicts: result.conflicts } : {}),
-        // ZD-079：超时之后的**取证诊断** —— 三态 + 证据 + 修法。
-        // 前端按它渲染，不解析人话。
+        // ZD-079：超时的**取证结论**也透传 ——
+        // 三态（已完成 / 做了一半 / 没动过）+ 证据 + 下一步。
+        // v9 实测：交付其实**成功**了（tag 打了、合并完成了），
+        // 而笼统的「超时」会让人不敢收尾、不敢重试 —— 最坏是这一版白跑。
         ...(result.diagnosis ? { diagnosis: result.diagnosis } : {}),
       });
       return;
