@@ -24,6 +24,7 @@
 
 import { execFile } from 'node:child_process';
 import { platform } from 'node:os';
+import { isProcessAlive } from '../core/sched/reservation.js';
 
 /**
  * 终止一个子进程及其所有后代进程。
@@ -86,4 +87,57 @@ export function killProcessTreeGracefully(pid: number | undefined, graceMs = 300
   setTimeout(() => {
     void killProcessTree(pid, { force: true });
   }, graceMs);
+}
+
+/** 一次进程树终止的**结果** —— 供 `zelto halt` 记录（v1-halt / ADR 风险 1）。 */
+export interface ProcessTerminationResult {
+  /** 目标 pid */
+  pid: number;
+  /** 终止前该进程是否还活着（false = 早已死了，没动手） */
+  wasAlive: boolean;
+  /** 是否真的发起了终止 */
+  terminated: boolean;
+  /** 终止后确认不再存活 */
+  killed: boolean;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 终止一个进程树，并**返回终止结果**。
+ *
+ * 与 `killProcessTreeGracefully` 的区别：
+ * - 它是**可等待**的两段式（先温和终止，宽限期后强杀），调用方拿得到结果；
+ * - 它对已死的进程是幂等的（先查 `isProcessAlive`，没活就不动手）——
+ *   「重复拉闸不产生重复终止副作用」（v1-halt / ADR 风险 2）。
+ *
+ * @param pid — 子进程 pid
+ * @param options.force — true 时跳过温和段，直接强杀
+ * @param options.graceMs — 温和终止后的等待时间（0 = 不等）
+ * @param options.settleMs — 强杀后的确认等待时间（0 = 不等）
+ */
+export async function terminateProcessTree(
+  pid: number | undefined,
+  options: { force?: boolean; graceMs?: number; settleMs?: number } = {},
+): Promise<ProcessTerminationResult> {
+  const graceMs = options.graceMs ?? 3000;
+  const settleMs = options.settleMs ?? 200;
+  if (!pid || pid <= 0) {
+    return { pid: 0, wasAlive: false, terminated: false, killed: false };
+  }
+  if (!isProcessAlive(pid)) {
+    return { pid, wasAlive: false, terminated: false, killed: false };
+  }
+
+  await killProcessTree(pid, { force: options.force });
+  if (graceMs > 0) await delay(graceMs);
+  if (!isProcessAlive(pid)) {
+    return { pid, wasAlive: true, terminated: true, killed: true };
+  }
+
+  await killProcessTree(pid, { force: true });
+  if (settleMs > 0) await delay(settleMs);
+  return { pid, wasAlive: true, terminated: true, killed: !isProcessAlive(pid) };
 }
