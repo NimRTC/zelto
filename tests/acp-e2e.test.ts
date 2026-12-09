@@ -172,7 +172,9 @@ describe('ACP 端到端 —— permission 回调上的写集判定（ADR-133 核
 
   it('未知工具类别且判不出写入目标 → 拒绝（fail closed）', async () => {
     const { outcome } = await runMock({
-      path: '/tmp/whatever',
+      // 用 worktree 内、写集外的路径：`/tmp` 现在是运行期产物
+      // （ADR-167），拿它测「未知类别」会把两个判据搅在一起。
+      path: join(workDir, 'other', 'unknown-kind.ts'),
       kind: 'some_future_kind',
     });
     assert.match(outcome, /reject-once|cancelled/, `未知类别必须拒绝，实际：${outcome}`);
