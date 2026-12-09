@@ -58,5 +58,11 @@ run*.txt
 unmapped.txt
 arch-dump.json
 
+# 本地检查命令的落盘输出（`npm run lint > build/lint.txt` 之类）。
+# 这是人手工重定向出来的**记录**，不是构建产物 —— 入库只会污染 diff。
+# 注意：`dist/`、`dist-test/` 才是真正的构建产物（文件顶部已忽略）；
+# 这个目录名只是习惯用法，仓库里没有任何构建会写它。
+/build/
+
 # 会话交接文档（仅本地，不公开）
 GIT-STATE-NOTICE.md
