@@ -177,6 +177,12 @@ export function buildAcceptanceSkeleton(sliceId: string, criteria: string[]): st
   }
 
   lines.push('');
+  lines.push('// ─── 验收编号（ZD-053 / ADR-166）──────────────────────────────────────────');
+  lines.push('// 规格的验收标准条目若带编号（`AC-01 …`），保留它作为用例名的前缀：');
+  lines.push("//   test('AC-01 …', () => { … })");
+  lines.push('// 门禁会核对「规格里的每个编号都在断言名里出现」，缺一个就判失败。');
+  lines.push('// 非测试可表达的条目在规格里写 `验证方：gate` / `checker` / `human`。');
+  lines.push('');
   lines.push(WRITE_SET_ASSERTION_GUIDE);
   return lines.join('\n');
 }

@@ -11,12 +11,13 @@
  */
 
 import { resolve } from 'node:path';
-import { evaluatePolicy, isProtectedPath } from '../../core/policy/engine.js';
+import { evaluatePolicy, isProtectedPath, matchPath } from '../../core/policy/engine.js';
+import { findShadowedRules, type ShadowedRule } from '../../core/policy/shadowed-rules.js';
 import { isZeltoManagedSpecPath } from '../../core/project/managed-paths.js';
 import { pathInWriteSet, ReservationStore } from '../../core/sched/index.js';
 import { colors } from '../color.js';
 import { writeOutput } from '../output.js';
-import { loadPolicyConfig, register, store } from './shared.js';
+import { type LoadedPolicy, loadPolicyConfig, register, store } from './shared.js';
 
 export interface WhyExplanation {
   target: string;
@@ -30,6 +31,20 @@ export interface WhyExplanation {
   managedSpec: boolean;
   owners: Array<{ sliceId: string; writes: string[]; active: boolean }>;
   suggestion: string;
+  /**
+   * 被保护域遮蔽、且**本来会匹配这个目标**的 `allow` 规则（ZD-069 修法 D）。
+   *
+   * 为什么放在 why 里：「结论 deny」本身只说了「不行」，而这一条说的是
+   * 「你的规则写着允许，只是它永远不生效」—— 那是完全不同的下一步
+   * （改规则的写法 vs 换路径）。`zelto check` 早就这么报了，`why` 不能是一条
+   * 只说否定的单路径判定。
+   */
+  shadowed: Array<{
+    ruleId: string;
+    path: string;
+    protectedPattern: string;
+    reason: string;
+  }>;
 }
 
 function locksDir(): string {
@@ -140,7 +155,48 @@ export async function explainWhy(
       managedSpec,
       owners,
     ),
+    shadowed: shadowedRulesForTarget(config, target, operation),
   };
+}
+
+/**
+ * 找出**本来会命中这个目标**、却被保护域遮蔽的 allow 规则（ZD-069 修法 D）。
+ *
+ * 为什么必须**按目标过滤**而不是把所有被遮蔽的规则都列出来：
+ * `zelto why <path>` 问的是「这个路径为什么是这个结论」。与它无关的
+ * 遮蔽规则列在这里只是噪音 —— 一条 `scripts/**` 的遮蔽规则
+ * 不该出现在 `zelto why src/foo.ts` 的输出里。
+ *
+ * 判据复用 `findShadowedRules`（core 里唯一那份），再按「规则是否匹配目标」
+ * 过滤 —— 不另起一套遮蔽判定。
+ *
+ * 只在**写操作**上给：保护域只拦 `write`，读目标谈「被遮蔽」没有意义。
+ * 只在项目策略上给：兜底策略不是项目作者写的，提示「你的规则死了」等于诬告。
+ *
+ * 导出给测试用 —— 这是纯函数，不碰文件系统。
+ */
+export function shadowedRulesForTarget(
+  config: LoadedPolicy,
+  target: string,
+  operation: string,
+): WhyExplanation['shadowed'] {
+  if (operation !== 'write') return [];
+  if (config.source !== 'project') return [];
+  let shadowed: ShadowedRule[];
+  try {
+    shadowed = findShadowedRules(config);
+  } catch {
+    // 策略结构异常时**不猜**：遮蔽提示是附加信息，不得让 why 本身失败。
+    return [];
+  }
+  return shadowed
+    .filter((s) => matchPath(s.path, target))
+    .map((s) => ({
+      ruleId: s.ruleId,
+      path: s.path,
+      protectedPattern: s.protectedPattern,
+      reason: s.reason,
+    }));
 }
 
 async function explainSlice(
@@ -288,6 +344,20 @@ function printWhyText(exp: WhyExplanation): void {
   console.log(
     `  保护域: ${exp.protected ? '是（agent 不得修改）' : '否'}  托管规格: ${exp.managedSpec ? '是' : '否'}`,
   );
+  if (exp.shadowed.length > 0) {
+    // ZD-069 修法 D：结论之外再给一条**规则为什么没生效**。
+    // 这是「还说否定的单路径判定」的补面 —— `zelto check` 会报，`why` 也要报。
+    console.log(`  被遮蔽的规则: ${exp.shadowed.length} 条（allow 规则被保护域覆盖，永不生效）`);
+    for (const s of exp.shadowed.slice(0, 5)) {
+      console.log(`    · ${s.ruleId}  path=${s.path}  被 ${s.protectedPattern} 遮蔽`);
+    }
+    if (exp.shadowed.length > 5) {
+      console.log(`      …还有 ${exp.shadowed.length - 5} 条`);
+    }
+    console.log(
+      '     → 保护域是硬约束（C5/C8）。要让 agent 写这个路径，必须改写集路径，而不是改规则。',
+    );
+  }
   if (exp.owners.length === 0) {
     console.log('  归属: 无切片写集覆盖该路径（无生效预约命中）');
   } else {

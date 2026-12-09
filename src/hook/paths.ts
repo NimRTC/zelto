@@ -232,3 +232,17 @@ export function canonicalizeForContainment(
 function toPosix(p: string): string {
   return p.replace(/\\/g, '/');
 }
+
+/**
+ * 目标的 canonical **绝对**路径（不相对 worktree）。
+ *
+ * 给「这个目标落在哪」的判定用（例如运行期产物要在系统临时目录里，
+ * ZD-052 / ADR-167）。解析失败返回 null（fail closed，ADR-134 决策三）。
+ */
+export function canonicalAbsolute(
+  target: string,
+  worktreeRoot: string,
+  cache: AncestorRealpathCache = createAncestorRealpathCache(),
+): string | null {
+  return realpathCanonicalize(toAbsolutePreservingDotDot(target, worktreeRoot), cache);
+}

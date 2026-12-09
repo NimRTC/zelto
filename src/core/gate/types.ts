@@ -1,6 +1,8 @@
 // Gate — gate② executor
 // See docs/zelto-技术架构.md §6.1
 
+import type { CriteriaCoverageReport } from './criteria-coverage.js';
+
 /**
  * 门禁命令的**阶段**。
  *
@@ -240,6 +242,13 @@ export interface AcceptanceOutcome {
   reason?: string;
   /** The concrete test files that were executed (relative to the gate root). */
   files?: string[];
+  /**
+   * 验收标准的编号覆盖核对结论（ZD-053 / ADR-166）。
+   *
+   * 规格的验收标准条目带编号（`AC-NN`）时才有；缺覆盖会让 `status` 变成 failed。
+   * 挂在既有 `gate.result` 事件的 payload 上 —— 不新增事件类型（C4）。
+   */
+  criteriaCoverage?: CriteriaCoverageReport;
   exitCode?: number | null;
   durationMs?: number;
 }

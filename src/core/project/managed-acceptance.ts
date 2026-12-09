@@ -124,20 +124,40 @@ function directoryIsAllSkeletons(dirAbs: string): boolean {
  * 判据：
  * - 至少有一条 `test.todo(` —— 否则压根不是骨架
  * - 没有任何**真断言**（`test(` / `it(` / `test.only(` / `test.skip(` 等）
+ *
+ * **注释里出现的 `test(` 不算断言**：骨架正文的说明文字会举
+ * `test('AC-01 …', …)` 这样的写法当例子（ZD-053 / ADR-166），
+ * 那是文档不是断言。判之前先去掉注释，否则「骨架是否可无损失覆盖」
+ * 会把解释性注释读成真代码。
  */
 export function isPureTodoSkeleton(content: string): boolean {
+  const code = stripComments(content);
   // 有真断言 → 不是骨架
   // （`test.todo(` 不会被 `test(` 匹配到 —— 中间有 `.todo`）
-  if (
-    /(^|[^.\w])(test|it|describe)\s*(\.\s*(only|skip|todo|each|concurrent)\s*)?\(/.test(content)
-  ) {
+  if (/(^|[^.\w])(test|it|describe)\s*(\.\s*(only|skip|todo|each|concurrent)\s*)?\(/.test(code)) {
     // 逐个用例判定更准：把 `.todo` 变体排除掉
     const hasRealAssertion =
-      /(^|[^.\w])(test|it|describe)\s*\(\s*['"`]/.test(content) ||
-      /(^|[^.\w])(test|it)\s*\.\s*(only|skip|concurrent)\s*\(/.test(content);
+      /(^|[^.\w])(test|it|describe)\s*\(\s*['"`]/.test(code) ||
+      /(^|[^.\w])(test|it)\s*\.\s*(only|skip|concurrent)\s*\(/.test(code);
     if (hasRealAssertion) return false;
   }
 
   // 至少要有一条 todo
-  return /(test|it)\s*\.\s*todo\s*\(/.test(content);
+  return /(test|it)\s*\.\s*todo\s*\(/.test(code);
+}
+
+/**
+ * 去掉 // 行注释与 /* 块注释 *\/（够用的最小实现，用于骨架判据）。
+ *
+ * 只服务 isPureTodoSkeleton：它要回答的是「有没有真断言」，
+ * 注释里的代码不是断言。字符串里的 `//` 理论上会被误删，
+ * 但判据只看 test/it/todo 的调用形态，误删只会让结论更保守
+ * （少认出一个断言 = 更不愿意覆盖），不会把真代码当成骨架。
+ */
+function stripComments(content: string): string {
+  return content
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map((line) => line.replace(/(^|[^:'"`\\])\/\/.*$/, '$1'))
+    .join('\n');
 }
