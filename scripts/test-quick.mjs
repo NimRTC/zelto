@@ -385,12 +385,7 @@ try {
       if (shared.length > 0) {
         result = spawnSync(
           process.execPath,
-          [
-            '--test',
-            '--test-reporter=tap',
-            '--test-timeout=600000',
-            ...shared.map(toRelative),
-          ],
+          ['--test', '--test-reporter=tap', '--test-timeout=600000', ...shared.map(toRelative)],
           {
             stdio: ['inherit', out, 'inherit'],
             cwd: root,

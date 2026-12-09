@@ -147,11 +147,7 @@ describe('合并验证在隔离环境里做', () => {
       /res\.signal/,
       'verify 没区分「被信号杀掉」和「测试失败」—— 假红会被报成真失败',
     );
-    assert.match(
-      src,
-      /res\.error/,
-      'verify 没区分「命令跑不起来」和「测试失败」',
-    );
+    assert.match(src, /res\.error/, 'verify 没区分「命令跑不起来」和「测试失败」');
   });
 
   it('verify 验完把目录收拾掉', () => {
