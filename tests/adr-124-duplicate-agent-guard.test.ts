@@ -118,7 +118,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
     await writeTask('dead-pid', {
       sliceId: 'dead-pid',
       status: 'running',
-      pid: 4242, // 几乎不可能还活着
+      pid: 2147483647, // Windows 上也不会与 runner 的真实 PID 冲突
       lastActivityAt: new Date(Date.now() - TWO_HOURS).toISOString(),
     });
 
