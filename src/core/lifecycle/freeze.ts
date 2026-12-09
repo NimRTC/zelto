@@ -505,6 +505,12 @@ function collectAcceptanceEntries(dir: string | null | undefined, repoRoot: stri
   if (!existsSync(base)) return [];
 
   const found: string[] = [];
+  const baseStats = lstatSync(base);
+  if (baseStats.isSymbolicLink()) return [];
+  if (baseStats.isFile()) {
+    const rel = relative(repoRoot, base).replace(/\\/g, '/');
+    return [`${rel}\u0000${hashFileContent(base)}`];
+  }
   const walk = (current: string): void => {
     let entries: string[];
     try {
@@ -900,7 +906,7 @@ export async function reanchorSlice(
       '本片没有 `acceptance.dir` —— 验收标准不在文件里，重锚无意义。',
     ]);
   }
-  if (!directoryHasFiles(acceptDir, ctx.repoRoot)) {
+  if (!acceptanceTargetHasFiles(acceptDir, ctx.repoRoot)) {
     return fail(`切片 "${sliceId}" 的验收目录 "${acceptDir}" 不存在或没有文件，不能重锚`, [
       '验收目录必须**存在且有文件**才能重锚 —— 锚一个空摘要等于抹掉验收标准。',
       '如果验收套件还没写出来，先写它；写完再重锚。',
@@ -1022,9 +1028,17 @@ export async function reanchorSlice(
  *
  * 符号链接不跟随（与 ADR-134 同口径）。
  */
-function directoryHasFiles(dir: string, repoRoot: string): boolean {
+function acceptanceTargetHasFiles(dir: string, repoRoot: string): boolean {
   const base = isAbsolute(dir) ? dir : join(repoRoot, dir);
   if (!existsSync(base)) return false;
+  try {
+    const stats = lstatSync(base);
+    if (stats.isSymbolicLink()) return false;
+    if (stats.isFile()) return true;
+    if (!stats.isDirectory()) return false;
+  } catch {
+    return false;
+  }
   let found = false;
   const walk = (current: string): void => {
     if (found) return;

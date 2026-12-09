@@ -128,6 +128,40 @@ describe('ADR-159 · 验收摘要与边界摘要分开物化', () => {
     await rm(emptyDir, { recursive: true, force: true });
   });
 
+  it('single-file acceptance hashes its content and reanchors completed slices', async () => {
+    const file = join(DIR, 'single.test.cjs');
+    await writeFile(file, 'first assertion\n');
+    const target = { acceptance: { dir: file } };
+    const first = computeAcceptanceDigest(target, DIR);
+    const empty = computeAcceptanceDigest({ acceptance: { dir: 'empty-single' } }, DIR);
+    await mkdir(join(DIR, 'empty-single'), { recursive: true });
+    assert.notEqual(first, computeAcceptanceDigest({ acceptance: { dir: 'empty-single' } }, DIR));
+    assert.notEqual(first, empty);
+    assert.equal(first, computeAcceptanceDigest({ acceptance: { dir: 'single.test.cjs' } }, DIR));
+    await writeFile(file, 'changed assertion\n');
+    const changed = computeAcceptanceDigest(target, DIR);
+    assert.notEqual(first, changed);
+
+    const store = new SliceStore(join(DIR, '.zelto', 'slices'));
+    const events = new EventStream(join(DIR, '.zelto', 'events'));
+    const slice = store.create('single-file', 'single-file');
+    slice.state = 'completed';
+    slice.acceptance.dir = file;
+    slice.spec.acceptanceDigest = first;
+    await store.write(slice);
+    const outcome = await reanchorSlice(
+      { repoRoot: DIR, store, events, actor: 'test', via: 'cli' },
+      slice.id,
+      { reason: 'Verify single-file acceptance content' },
+    );
+    assert.equal(outcome.ok, true);
+    const anchored = await store.read(slice.id);
+    assert.equal(anchored.state, 'completed');
+    assert.equal(anchored.spec.acceptanceDigest, changed);
+    await writeFile(file, 'weakened assertion\n');
+    assert.notEqual(computeAcceptanceDigest(anchored, DIR), anchored.spec.acceptanceDigest);
+  });
+
   it('冻结时物化两个摘要；验收内容随后落地 → 只有验收摘要变，边界摘要不变', async () => {
     // 模拟真实生命周期：冻结时验收目录还是空的。
     //
