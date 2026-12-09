@@ -2889,15 +2889,14 @@ parallel / detach 主进程）在**开跑前**算好，写进 `run.started` 与�
 **后果**：这一片最危险的一次改写（`handle_rtcp` 从约 243 行被压成 10 行的一次中间态）
 **全程合法**；而真正被拦下的是「写日志」。**守卫拦住的不是有害动作。**
 
-**修复状态（2026-12-09 核对）**：报告可见度部分已由 ADR-165（提交 `752d2cd`）实现；policy 口径部分仍待决策。
+**修复状态（2026-12-09 核对）**：两半都已实现。报告可见度部分由 ADR-165（提交 `752d2cd`）实现；policy 口径部分由 ADR-167 实现。
 
-1. 写集判定区分「工作区文件」与「运行期一次性产物」：`build/`、`/tmp/`、
-   agent 的临时输出**显式 allow**，并让 `policy.decision` 带上**被判定的是同一个目标**；
+1. 写集判定区分「工作区文件」与「运行期一次性产物」（ADR-167）：被项目 `.gitignore` 忽略的路径、以及系统临时目录里的写入**显式 allow**，写集外不再拦；保护域（C5）在豁免之前判，显式 deny 规则仍然优先；判不出（不是 git 仓库 / 查询失败）就不豁免。实现在 `src/hook/runtime-artifact.ts` 与 `src/hook/pretool.ts`（`judgeWriteTargets` / `isSystemTempArtifact`）。`policy.decision` 事件照常记录 `path` 与 `targets`，被判定的是同一个目标。
 2. **已实现**：进度/收尾报告接入 `git diff --numstat`，列出文件增删行数，并提示可疑的大幅削除。实现见 `src/core/progress/line-delta.ts`、`collect.ts`、`report.ts` 与 `src/cli/commands/progress-collect.ts`。行数只作报告，不参与 policy 判定。
 
-**回归测试**：`tests/zd052-zd061-zd068-zd069-closings.test.ts` 覆盖 numstat 解析、二进制文件和大幅削除提示。运行期日志放行部分尚未实现；未来修改 policy 口径时仍须验证 `tee /tmp/x.log`、`build/` 日志与写集外真实仓库文件的边界。
+**回归测试**：`tests/zd052-zd061-zd068-zd069-closings.test.ts` 覆盖 numstat 解析、二进制文件和大幅削除提示；`tests/adr167-runtime-artifacts.test.ts` 覆盖运行期产物口径（gitignore 放行、普通文件仍拒、保护域优先、显式 deny 优先、临时目录与 `..` 逃逸、非 git 仓库 fail closed）。
 
-**剩余问题**：写集判定区分「工作区文件」与「运行期一次性产物」动的是 **policy 判定口径**（C5 保护域不动），要先写 ADR 并过 policy 锁；「收尾报告列出增删行数」可以独立先做。
+**剩余问题**：无。口径已由人裁决并落地（ADR-167）；若将来要给产物判据加配置项，需要另写 ADR。
 
 ---
 

@@ -29,6 +29,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 
 // ADR-149 决策二：`src/hook/` 对 `src/core/events` 有一条**显式许可的窄依赖**
@@ -114,8 +115,15 @@ import {
   renderDecision,
 } from './harness.js';
 import { isZeltoManagedSpecPath } from './managed-spec.js';
-import { canonicalContainment, createAncestorRealpathCache, isCheckablePath } from './paths.js';
+import {
+  type AncestorRealpathCache,
+  canonicalAbsolute,
+  canonicalContainment,
+  createAncestorRealpathCache,
+  isCheckablePath,
+} from './paths.js';
 import { isProtectedPath, matchPath, toPosix } from './protected.js';
+import { isGitIgnored } from './runtime-artifact.js';
 
 export { isProtectedPath, matchPath, matchPathCaseInsensitive } from './protected.js';
 
@@ -530,8 +538,14 @@ export function judgeWriteTargets(
   }
 
   const relativeTargets: string[] = [];
+  // 运行期一次性产物（ZD-052 / ADR-167）：被 git 忽略的工作区内路径，
+  // 或落在系统临时目录里的路径。它们不参与写集判定，策略里也只有
+  // **显式 deny** 能拦住它们（保护域照旧，C5 一条不动）。
+  const runtimeArtifacts = new Set<string>();
   // 单次判定批次内共享的祖先 realpath 缓存（ADR-134 决策四）。
   const canonicalCache = createAncestorRealpathCache();
+  // git-ignore 查询缓存（同一次判定里同一路径只查一次）。
+  const ignoreCache = new Map<string, boolean>();
 
   for (const target of targets) {
     // 1. 路径逃逸（符号链接感知，ADR-134）
@@ -552,6 +566,26 @@ export function judgeWriteTargets(
           targets: [...relativeTargets, target],
         };
       }
+      // ADR-167 决策二：系统临时目录里的写入是**运行期一次性产物**
+      // （构建日志、临时输出），不是「动了别人的文件」。
+      //
+      // 但保护域先判（决策四，C5）：目标若落在项目根内的保护域
+      // （`policy/**`、`.zelto/**`…），即使是临时目录下的路径也拒绝。
+      if (isSystemTempArtifact(target, ctx.worktreeRoot, canonicalCache)) {
+        const protectedRel = protectedPathUnderRoot(target, ctx, canonicalCache);
+        if (protectedRel !== null) {
+          return {
+            decision: 'deny',
+            reason: `写入目标 "${protectedRel}" 位于保护域，不允许修改。`,
+            basis: 'AGENTS.md#禁区',
+            ruleId: 'protected:0b',
+            path: protectedRel,
+            targets: [...relativeTargets, protectedRel],
+          };
+        }
+        runtimeArtifacts.add(target);
+        continue;
+      }
       return {
         decision: 'deny',
         reason: `写入目标 "${target}" 在隔离目录之外，越界。`,
@@ -565,6 +599,9 @@ export function judgeWriteTargets(
     relativeTargets.push(rel);
 
     // 2. 保护域
+    //
+    // 保护域在产物豁免**之前**判：C5 是硬约束，`.zelto/**`、`policy/**`
+    // 即使被 gitignore（`.zelto/` 正是被忽略的）也不放行。
     if (isProtectedPath(rel)) {
       return {
         decision: 'deny',
@@ -576,8 +613,14 @@ export function judgeWriteTargets(
       };
     }
 
-    // 3. 写集预约
-    if (ctx.sliceId !== null) {
+    // 运行期产物判据（ADR-167 决策一）：被项目 .gitignore 忽略的路径。
+    // 跟随项目自己的忽略规则，不另立清单。
+    if (isGitIgnored(ctx.worktreeRoot, rel, ignoreCache)) {
+      runtimeArtifacts.add(rel);
+    }
+
+    // 3. 写集预约（运行期产物不判：它们不是交付物，见 ADR-167）
+    if (ctx.sliceId !== null && !runtimeArtifacts.has(rel)) {
       if (ctx.writes === null) {
         return {
           decision: 'deny',
@@ -605,12 +648,22 @@ export function judgeWriteTargets(
   }
 
   // 4. policy.yaml 规则
+  //
+  // 运行期产物（ADR-167 决策三）：只有**显式 deny 规则**能拦住它们。
+  // 「写集外」和「兜底 default deny」都不再拦 —— 那正是本缺陷要修的两刀。
+  // ask 仍然拒绝（非交互运行拿不到确认，与其它路径同一口径）。
+  // 保护域已在第 2 步判过，C5 一点没松。
   if (ctx.rules === null) {
-    // 没有策略文件：有写集预约就以写集为准；否则无从判定，fail closed
-    if (ctx.sliceId !== null) {
+    // 没有策略文件：有写集预约就以写集为准；否则无从判定，fail closed。
+    // 例外：全部目标都是运行期产物时不必判策略（它们不是交付物）。
+    const allRuntimeArtifacts = relativeTargets.every((p) => runtimeArtifacts.has(p));
+    if (ctx.sliceId !== null || allRuntimeArtifacts) {
       return {
         decision: 'allow',
-        reason: '没有 policy/policy.yaml，以写集预约为准。',
+        reason:
+          ctx.sliceId !== null
+            ? '没有 policy/policy.yaml，以写集预约为准。'
+            : '没有 policy/policy.yaml，且写入目标都是运行期产物。',
         basis: 'reservation:only',
         ruleId: null,
         path: relativeTargets[0] ?? null,
@@ -629,7 +682,12 @@ export function judgeWriteTargets(
 
   for (const rel of relativeTargets) {
     const result = evaluateRules(ctx.rules, rel, 'write');
+    const isRuntimeArtifact = runtimeArtifacts.has(rel);
     if (result.action === 'deny') {
+      // 运行期产物只服从显式 deny 规则（`default` 是兜底拒绝，不是策略意图）。
+      if (isRuntimeArtifact && result.ruleId === 'default') {
+        continue;
+      }
       // ADR-046 豁免：本片验收文件在写集里时，`deny-acceptance-direct`
       // 不拦 —— 写集是人批准的边界（freeze 钉住），「写集里有本片验收文件」
       // 正是「对应规格一起改」的已批准形态（AGENTS.md 禁区-5 的例外分支）。
@@ -676,6 +734,74 @@ export function judgeWriteTargets(
     path: relativeTargets[0] ?? null,
     targets: relativeTargets,
   };
+}
+
+// ── 运行期产物 ──────────────────────────────────────────────────────────────
+
+/**
+ * 目标是否落在**系统临时目录**里（ZD-052 / ADR-167 决策二）。
+ *
+ * 三条都要满足：
+ *   1. **请求的路径**（词法解析后）在临时目录下；
+ *   2. **请求的路径**不在 worktree 内 —— 在 worktree 内的路径归写集 /
+ *      ADR-134 containment 管，一个指向外部的 junction 不能靠「落点在
+ *      临时目录」被豁免成产物（那正是逃逸）；
+ *   3. **canonical 落点**也在临时目录下（`os.tmpdir()` 自己也可能经过
+ *      符号链接，所以两侧都做 canonical 解析再比较）。
+ *
+ * 解析失败 → false（不豁免，fail closed，ADR-134 决策三）。
+ */
+export function isSystemTempArtifact(
+  target: string,
+  worktreeRoot: string,
+  cache: AncestorRealpathCache = createAncestorRealpathCache(),
+): boolean {
+  const temp = resolve(tmpdir());
+  const lexical = resolve(worktreeRoot, target);
+
+  // 1. 词法上在临时目录下
+  const lexicalRelTemp = relative(temp, lexical);
+  if (lexicalRelTemp === '' || lexicalRelTemp.startsWith('..') || isAbsolute(lexicalRelTemp)) {
+    return false;
+  }
+
+  // 2. 词法上不在 worktree 内（worktree 内的路径不是「临时产物」）
+  const lexicalRelWt = relative(resolve(worktreeRoot), lexical);
+  if (!lexicalRelWt.startsWith('..') && !isAbsolute(lexicalRelWt)) return false;
+
+  // 3. canonical 落点也在临时目录下
+  const canonicalTarget = canonicalAbsolute(target, worktreeRoot, cache);
+  if (canonicalTarget === null) return false;
+  const canonicalTemp = canonicalAbsolute(temp, worktreeRoot, cache);
+  if (canonicalTemp === null) return false;
+
+  const rel = relative(canonicalTemp, canonicalTarget);
+  // rel 为空 = 就是临时目录本身（不豁免：它不是产物文件）。
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+/**
+ * 临时目录里的目标若落在**项目根**内的保护域，返回相对项目根的路径；否则 null。
+ *
+ * 为什么要单独判：`os.tmpdir()` 常常就是测试/CI 的项目根所在
+ * （`mkdtempSync(join(tmpdir(), …))`），于是「在临时目录里」与
+ * 「在项目根里」可以同时成立。保护域是硬约束（C5），
+ * 不能因为路径恰好在临时目录下就被产物豁免绕过。
+ */
+function protectedPathUnderRoot(
+  target: string,
+  ctx: PreToolContext,
+  cache: AncestorRealpathCache,
+): string | null {
+  const canonicalTarget = canonicalAbsolute(target, ctx.worktreeRoot, cache);
+  if (canonicalTarget === null) return null;
+  const canonicalProject = canonicalAbsolute(ctx.projectRoot, ctx.worktreeRoot, cache);
+  if (canonicalProject === null) return null;
+
+  const rel = relative(canonicalProject, canonicalTarget);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
+  const relPosix = toPosix(rel);
+  return isProtectedPath(relPosix) ? relPosix : null;
 }
 
 // ── 写集匹配 ────────────────────────────────────────────────────────────────
