@@ -11,6 +11,12 @@ const TEST_DIR = join(
   `zelto-budget-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 );
 const EVENTS_DIR = join(TEST_DIR, 'events');
+// 隔离的 zelto 目录 —— 里面**没有** config.yaml。
+//
+// 为什么不能省略这个参数：BudgetCollector 的默认值是相对 cwd 的 '.zelto'，
+// 于是测试会去读**工作目录**的真实配置（本仓库 budgetLimitUsd: 20），
+// 断言「默认上限是 1.0」就会红 —— 而功能本身没坏，是测试被环境带偏了。
+const ISOLATED_ZELTO_DIR = join(TEST_DIR, 'isolated-zelto');
 
 describe('BudgetCollector', { concurrency: false }, () => {
   let events: EventStream;
@@ -19,7 +25,7 @@ describe('BudgetCollector', { concurrency: false }, () => {
   before(async () => {
     await mkdir(EVENTS_DIR, { recursive: true });
     events = new EventStream(EVENTS_DIR);
-    budget = new BudgetCollector(events);
+    budget = new BudgetCollector(events, ISOLATED_ZELTO_DIR);
   });
 
   after(async () => {
@@ -139,7 +145,8 @@ describe('BudgetCollector · 成本的三态', { concurrency: false }, () => {
   before(async () => {
     await mkdir(EVENTS_DIR, { recursive: true });
     events = new EventStream(EVENTS_DIR);
-    budget = new BudgetCollector(events);
+    // 同样隔离 zelto 目录：三态判定不该被工作目录的 config.yaml 影响。
+    budget = new BudgetCollector(events, ISOLATED_ZELTO_DIR);
   });
 
   after(async () => {
