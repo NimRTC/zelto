@@ -191,6 +191,21 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Contract baseline updated by human — ${String(
       Array.isArray(e.payload?.contracts) ? (e.payload.contracts as string[]).join(', ') : '',
     )}`,
+  // v2-contract-evolution：破坏性契约变化的留痕 —— 摘要里要点名「几处破坏、
+  // 涉及哪些路径」，否则事后翻审计只看到「有破坏」，看不到破坏在哪。
+  'contract.breaking': (e) => {
+    const changes = Array.isArray(e.payload?.changes) ? (e.payload.changes as unknown[]) : [];
+    const paths = changes
+      .map((c) =>
+        c && typeof c === 'object' ? String((c as { path?: unknown }).path ?? '?') : '?',
+      )
+      .slice(0, 5)
+      .join(', ');
+    return (
+      `Contract breaking changes detected — ${String(e.payload?.count ?? changes.length)} breaking` +
+      (paths ? ` (${paths}${changes.length > 5 ? ', …' : ''})` : '')
+    );
+  },
   'version.regression_recorded': (e) =>
     `Regression baseline recorded for version ${String(e.payload?.version ?? '?')} — ${String(e.payload?.tests ?? 0)} test(s)`,
   'version.regression_detected': (e) =>
