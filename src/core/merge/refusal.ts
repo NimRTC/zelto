@@ -47,6 +47,8 @@ export type RefusalCode =
   | 'ownership-unresolved'
   /** 同批切片归属不同的合并目标 */
   | 'target-divergent'
+  /** 合并目标目录不是它自己的 git 工作区（空壳目录 / 无 .git / 向上找到父仓） */
+  | 'target-not-worktree'
   /** 既无分支、产物也不在目标分支 */
   | 'artifacts-missing'
   // ── 合并「动了但没成」—— git 事实挡住了 ─────────────────────
@@ -135,6 +137,7 @@ const CODE_ACTOR: Record<RefusalCode, RefusalActor> = {
   'ownership-ambiguous': 'human',
   'ownership-unresolved': 'human',
   'target-divergent': 'human',
+  'target-not-worktree': 'human',
   'artifacts-missing': 'system',
   // 动了但没成
   'worktree-dirty': 'human',
@@ -166,6 +169,8 @@ const CODE_MESSAGE: Record<RefusalCode, string> = {
   'ownership-ambiguous': '归属歧义：命中多个版本计划',
   'ownership-unresolved': '解析不出归属',
   'target-divergent': '这批切片归属不同的合并目标，不能一次合',
+  'target-not-worktree':
+    '合并目标目录不是有效的 git 工作区（可能只是空壳目录，无 .git），合并已中止',
   'artifacts-missing': '既没有对应分支，产物也不在目标分支',
   'worktree-dirty': '目标工作区有未提交改动，合并已中止',
   'merge-conflict': '合并冲突',
@@ -185,6 +190,8 @@ const CODE_REMEDY: Partial<Record<RefusalCode, string>> = {
   'not-signed': 'zelto sign {sliceId} --approve',
   'ownership-ambiguous': 'zelto merge {sliceId} --plan <plan-id>',
   'ownership-unresolved': 'zelto merge {sliceId} --target version/<label>',
+  'target-not-worktree':
+    'zelto version start <label>（先删掉空壳目录 {targetDir}，再重跑建出真正的版本工作区）',
   'worktree-dirty': 'git -C {targetDir} stash',
   'invalid-strategy': 'zelto merge {sliceId} --strategy merge_commit',
 };

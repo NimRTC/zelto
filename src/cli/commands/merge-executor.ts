@@ -7,6 +7,7 @@
 // 见 docs/adr-012-parallel-coordination.md §3.4
 
 import { execFileSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EventStream } from '../../core/events/stream.js';
 import { type MergeTreePreview, mergeTreePreview } from '../../core/git/facts.js';
@@ -104,6 +105,16 @@ export interface MergeExecutionResult {
    * 前者要解冲突，后者要先提交或暂存。
    */
   abortReason?: string;
+  /**
+   * 中止的拒绝码（`aborted` 为 true 时有值，与 `core/merge/refusal.ts` 同源）。
+   *
+   * 区分「目标目录根本不是工作区」（`target-not-worktree`：空壳目录、
+   * 无 `.git`、git 向上找到父仓）与「工作区脏」（`worktree-dirty`）：
+   * 前者要先建真正的版本工作区，后者只要提交/暂存。以前只有自由文本
+   * `abortReason`，上层只能靠「`abortReason` 非空」猜成 `worktree-dirty`，
+   * 于是空壳目录被判成「目标工作区脏」、修法还指向错的目录。
+   */
+  abortCode?: 'worktree-dirty' | 'target-not-worktree';
 }
 
 interface GitResult {
@@ -135,6 +146,38 @@ function git(args: string[], cwd: string): GitResult {
       stderr: e.stderr ? String(e.stderr) : (e.message ?? ''),
     };
   }
+}
+
+function normalizeForCompare(path: string): string {
+  const slashed = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  try {
+    return realpathSync.native(path).replace(/\\/g, '/').replace(/\/+$/, '');
+  } catch {
+    return slashed;
+  }
+}
+
+/**
+ * targetDir 是不是它自己的 git 工作区根。
+ *
+ * 守卫要在跑 `git status` **之前**问这件事：空壳目录（无 `.git`）里跑
+ * git 会向上找到父仓，父仓的脏就被误判成「目标工作区脏」——拒绝信息
+ * 还指向根本不存在的工作区。实测 2026-12-10 `zelto merge v1-halt`：
+ * `.zelto/version-worktrees/v1` 是空壳，`git -C` 在里面把主仓未跟踪的
+ * `docs/adr/*.md` 报成目标工作区改动。
+ *
+ * 判据两层（与 `WorktreeManager.versionExists` 同口径的 git 事实）：
+ * 1. 目录存在且有 `.git`（文件=worktree指针，目录=主仓）
+ * 2. `git rev-parse --show-toplevel` 等于目录本身（解析真实路径后比，
+ *    挡 8.3 短名/长名差异）
+ * 问不到（不在仓库）→ false，明确中止而不是借父仓作答。
+ */
+export function isOwnWorktreeRoot(dir: string): boolean {
+  if (!existsSync(dir)) return false;
+  if (!existsSync(join(dir, '.git'))) return false;
+  const top = git(['rev-parse', '--show-toplevel'], dir);
+  if (!top.ok || !top.stdout.trim()) return false;
+  return normalizeForCompare(top.stdout.trim()) === normalizeForCompare(dir);
 }
 
 /** commit 是否存在于仓库中 */
@@ -439,6 +482,32 @@ export async function executeMergePlan(
   //
   // 但**只豁免还全是 todo 的骨架** —— agent 把 todo 改成真断言之后，
   // 那份文件就是代码了（进了写集、参与门禁②），必须挡住。
+  //
+  // ── 先验目标目录本身是不是工作区 ──────────────────────────────
+  // 空壳目录（无 `.git`）里跑 git 会向上找到父仓：父仓的脏会被误判成
+  // 「目标工作区脏」，拒绝修法还指向不存在的工作区（2026-12-10 实测
+  // `zelto merge v1-halt`）。判不出来就明确以 target-not-worktree 中止，
+  // 不借父仓作答。
+  if (!isOwnWorktreeRoot(targetDir)) {
+    log('  ⚠️  合并目标目录不是有效的 git 工作区，已跳过自动合并。');
+    log(`     目标目录：${targetDir}`);
+    log(
+      '     该目录不存在、无 .git，或 git 从它向上找到的是另一个仓库 —— 它不是本次合并要写入的工作区。',
+    );
+    log(
+      '     若是版本工作目录已损坏：先删掉这个空壳目录，再跑 zelto version start <label> 重建，然后重新跑 zelto merge。',
+    );
+    log('     签字已经过了，不用重新签。');
+    return {
+      merged,
+      conflicts,
+      staleBase,
+      aborted: true,
+      abortReason: `合并目标目录不是有效的 git 工作区（${targetDir}），已跳过合并`,
+      abortCode: 'target-not-worktree',
+    };
+  }
+
   const status = git(['status', '--porcelain'], targetDir);
   if (status.ok && status.stdout.trim().length > 0) {
     // ⚠️ 路径解析必须用 parsePorcelainStatus —— 它先切掉状态码再 trim。
@@ -560,6 +629,7 @@ export async function executeMergePlan(
         staleBase,
         aborted: true,
         abortReason: `目标工作区有未提交改动（${dirty.length} 项），已跳过合并`,
+        abortCode: 'worktree-dirty',
       };
     }
   }
