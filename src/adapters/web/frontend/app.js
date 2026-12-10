@@ -2908,19 +2908,28 @@ async function viewMetrics(target) {
     byName[x.name].push(x);
   }
   for (const name of Object.keys(byName)) {
-    target.appendChild(el('h2', null, name));
+    // 按切片排序：与切片列表同一个顺序，长列表才扫得动。
+    const rows = byName[name]
+      .slice()
+      .sort((a, b) => (a.sliceId < b.sliceId ? -1 : a.sliceId > b.sliceId ? 1 : 0));
+    target.appendChild(el('h2', null, `${name}（${rows.length}）`));
+    const summary = metricSummary(name, rows);
+    if (summary) target.appendChild(el('p', 'muted', summary));
+    // 不再有单独的「单位」列：值列已经带了单位（`50.0%` / `12 分 30 秒`），
+    // 两列并排只会互相矛盾（ADR-169）。
     target.appendChild(
       table(
-        ['切片', '值', '单位', '时间'],
-        byName[name].map((x) => ({
+        ['切片', '值', '时间'],
+        rows.map((x) => ({
           onClick: () => {
             showSliceDetail(x.sliceId);
           },
           cells: [
             x.sliceId,
             formatMetricValue(x.value, x.unit),
-            x.unit || '—',
-            new Date(x.timestamp).toLocaleString(),
+            // 时间列是**指标自身**的时间（如 cycle_time 的结束时刻），
+            // 读不出来就留空 —— 不拿报告生成时刻冒充（ADR-169）。
+            x.timestamp ? new Date(x.timestamp).toLocaleString() : '—',
           ],
         })),
       ),
@@ -2928,11 +2937,32 @@ async function viewMetrics(target) {
   }
 }
 
+/** 每组指标的一行汇总 —— 长列表不必一行行心算。 */
+function metricSummary(name, rows) {
+  const vals = rows.map((x) => x.value).filter((v) => typeof v === 'number');
+  if (vals.length === 0) return '';
+  if (name === 'cycle_time') {
+    const total = vals.reduce((a, b) => a + b, 0);
+    const max = Math.max.apply(null, vals);
+    return `合计 ${formatDuration(total)} · 平均 ${formatDuration(total / vals.length)} · 最长 ${formatDuration(max)}`;
+  }
+  if (name === 'rework_rate') {
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    return `平均返工率 ${(avg * 100).toFixed(1)}%`;
+  }
+  if (name === 'stall_counts') {
+    const total = vals.reduce((a, b) => a + b, 0);
+    return `停机合计 ${total} 次`;
+  }
+  return '';
+}
+
 /** 度量值的显示 —— 比率转百分比，时间转可读时长。 */
 function formatMetricValue(value, unit) {
   if (typeof value !== 'number') return String(value);
   if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`;
   if (unit === 'seconds') return formatDuration(value);
+  if (unit === 'count') return `${value} 次`;
   return String(value);
 }
 
