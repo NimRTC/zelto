@@ -382,6 +382,41 @@ export class WebApi {
   /** agent 提问（ADR-084） */
   private readonly questions: QuestionStore;
 
+  /**
+   * 慢只读聚合的「在飞去重 + 短 TTL」缓存。
+   *
+   * 病灶（实测本仓，165 片）：`/api/plan-coverage` 与 `/api/pending-actions`
+   * 单次要 4–42 秒（逐版本问 git、逐根收全部切片事实），却没有任何复用 ——
+   * 总览、切片列表、详情页在同一次切换里各要一份 plan-coverage，
+   * 轮询每 5 秒又整轮重算，于是请求互相抢 git 子进程，越堵越慢。
+   *
+   * 修法与前端 summary 的在飞共享同理，只是落到服务端（多标签页/多视图受益）：
+   * - **在飞去重**：同一 key 同时只算一份，后来者等同一份结果；
+   * - **短 TTL**：TTL 内复用已算好的结果。TTL 必须短（2 秒）—— 长了会把
+   *   「刚签字/刚拉闸」的状态说成旧的（与前端 summary 只给 1 秒同一理由）。
+   *   5 秒一轮的轮询之间不会吃到缓存，只有同一次切换里的并发请求受益；
+   * - **失败不缓存**：算失败直接抛给等待者，下一次重新算，不把一次抖动钉成结果。
+   */
+  private readonly ephemeralCache = new Map<string, { at: number; value: unknown }>();
+  private readonly ephemeralInflight = new Map<string, Promise<unknown>>();
+
+  private async cached<T>(key: string, ttlMs: number, compute: () => Promise<T>): Promise<T> {
+    const hit = this.ephemeralCache.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+    const inflight = this.ephemeralInflight.get(key);
+    if (inflight) return inflight as Promise<T>;
+    const run = compute()
+      .then((value) => {
+        this.ephemeralCache.set(key, { at: Date.now(), value });
+        return value;
+      })
+      .finally(() => {
+        if (this.ephemeralInflight.get(key) === run) this.ephemeralInflight.delete(key);
+      });
+    this.ephemeralInflight.set(key, run);
+    return run;
+  }
+
   constructor(repoRoot: string) {
     this.repoRoot = repoRoot;
     const zeltoDir = join(repoRoot, '.zelto');
@@ -1152,6 +1187,24 @@ export class WebApi {
       items: PendingItem[];
     }>;
   }> {
+    return this.cached('pending-actions', 2000, () => this.computePendingActions());
+  }
+
+  private async computePendingActions(): Promise<{
+    top: PendingItem | null;
+    items: PendingItem[];
+    groups: Array<{
+      kind: PendingKind;
+      label: string;
+      priority: number;
+      items: PendingItem[];
+    }>;
+    byRoot: Array<{
+      scope: CockpitScope;
+      label: string | null;
+      items: PendingItem[];
+    }>;
+  }> {
     // 每个根各收一份事实 —— 合并时按「根」打标，不混在一起。
     //
     // 为什么不直接合成一份再排：版本目录里的片与根上的片是不同的活，
@@ -1395,6 +1448,10 @@ export class WebApi {
    * 只**呈现差异**，不给结论（「计划过期」「某片没做完」都是人要判的）。
    */
   async planCoverage(): Promise<unknown> {
+    return this.cached('plan-coverage', 2000, () => this.computePlanCoverage());
+  }
+
+  private async computePlanCoverage(): Promise<unknown> {
     const slices = await this.listSlices();
     const byId = new Map(slices.map((s) => [s.id, s]));
 
@@ -1490,43 +1547,47 @@ export class WebApi {
           other: Map<string, { hash: string; subject: string; fromBranch: string }> | null;
         }
       >();
-      for (const v of plan.versions) {
-        const branch = branchOfVersion(v);
-        const ids = v.slices.map((s) => s.id);
-        const own = await defaultArtifactProbe.findSliceCommits(this.repoRoot, branch, ids, memo);
-        let anc: Map<string, { hash: string; subject: string }> | null = new Map();
-        if (own !== null) {
-          const missing = ids.filter((id) => !own.has(id));
-          if (missing.length > 0) {
-            anc = await defaultArtifactProbe.findSliceCommitsOnAncestors(
-              this.repoRoot,
-              branch,
-              missing,
-              memo,
-            );
+      // 各版本彼此独立 —— 并发问 git（memo 只缓存同 (cwd,args)，并发复用同一进程结果），
+      // 原来逐版本串行是耗时叠加：版本越多越慢，与版本数无关的数据不该串行等。
+      await Promise.all(
+        plan.versions.map(async (v) => {
+          const branch = branchOfVersion(v);
+          const ids = v.slices.map((s) => s.id);
+          const [own, branchPresent] = await Promise.all([
+            defaultArtifactProbe.findSliceCommits(this.repoRoot, branch, ids, memo),
+            defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo) ??
+              Promise.resolve(null),
+          ]);
+          let anc: Map<string, { hash: string; subject: string }> | null = new Map();
+          if (own !== null) {
+            const missing = ids.filter((id) => !own.has(id));
+            if (missing.length > 0) {
+              anc = await defaultArtifactProbe.findSliceCommitsOnAncestors(
+                this.repoRoot,
+                branch,
+                missing,
+                memo,
+              );
+            }
+          } else {
+            anc = null;
           }
-        } else {
-          anc = null;
-        }
-        // Fix 2：所属版本分支存不存在 —— 用来区分「分支不存在」
-        // 与「分支在、这一片还没合并」。每个版本问一次（不是每片一次）。
-        const branchPresent =
-          (await defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo)) ?? null;
-        // `misplaced`（归属错位）：产物在**别的分支**上吗？
-        // 只问「本版查不到」的那些片（正常推进的片不需要这项判定）。
-        let other: Map<string, { hash: string; subject: string; fromBranch: string }> | null = null;
-        const stillMissing = own === null ? [] : ids.filter((id) => !own.has(id) && !anc?.has(id));
-        if (stillMissing.length > 0) {
-          other =
-            (await defaultArtifactProbe.findSliceCommitsOnOtherBranches?.(
-              this.repoRoot,
-              branch,
-              stillMissing,
-              memo,
-            )) ?? null;
-        }
-        artifactByVersion.set(v.version, { own, anc, branchPresent, other });
-      }
+          let other: Map<string, { hash: string; subject: string; fromBranch: string }> | null =
+            null;
+          const stillMissing =
+            own === null ? [] : ids.filter((id) => !own.has(id) && !anc?.has(id));
+          if (stillMissing.length > 0) {
+            other =
+              (await defaultArtifactProbe.findSliceCommitsOnOtherBranches?.(
+                this.repoRoot,
+                branch,
+                stillMissing,
+                memo,
+              )) ?? null;
+          }
+          artifactByVersion.set(v.version, { own, anc, branchPresent, other });
+        }),
+      );
 
       plans.push({
         id: plan.id,

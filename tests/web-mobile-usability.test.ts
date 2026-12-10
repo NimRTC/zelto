@@ -253,16 +253,18 @@ describe('驾驶舱 · 移动端可用性', () => {
   });
 
   describe('视图数据并发取', () => {
-    it('viewSlices 三个接口并发 —— 原来串行约 840ms', () => {
-      // 从 viewSlices 的定义开始，找到它自己的那个 Promise.all
-      // （页面里还有 viewOverview 的那个 —— 不能混）
+    it('viewSlices 慢接口并发发出后补位 —— 原来串行约 840ms', () => {
       const start = APP_JS.indexOf('async function viewSlices');
       assert.ok(start > -1, '必须有 viewSlices');
-      const body = APP_JS.slice(start, start + 1200);
-      assert.match(body, /Promise\.all\(/, 'viewSlices 必须用 Promise.all');
-      for (const p of ['/api/slices', '/api/plan-coverage', '/api/worktrees']) {
-        assert.ok(body.includes(p), `Promise.all 里必须含 ${p}`);
+      const body = APP_JS.slice(start, start + 1600);
+      // 慢接口必须在 await slices 之前就发出（并发），到位后以 planReady 重画补列
+      const awaitIdx = body.indexOf("await apiGet('/api/slices')");
+      assert.ok(awaitIdx > -1, 'viewSlices 必须取 slices');
+      for (const p of ['/api/plan-coverage', '/api/worktrees']) {
+        const idx = body.indexOf(p);
+        assert.ok(idx > -1 && idx < awaitIdx, `${p} 必须在 await slices 之前发出`);
       }
+      assert.ok(/planReady/.test(body), '补位重画必须有 planReady 标记，避免重复补位');
     });
 
     it('切片详情与计划索引并发 —— 两者互不依赖', () => {

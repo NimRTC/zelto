@@ -2110,11 +2110,14 @@ async function viewOverview(target) {
   //
   // 注意：`plan-coverage` 与 `pending-actions` 各自 catch ——
   // 拿不到就整节不显示（不编一份计划出来），不影响其它两块。
-  const [s, coverage, pending] = await Promise.all([
-    getSummary(false),
-    apiGet('/api/plan-coverage').catch(() => null),
-    apiGet('/api/pending-actions').catch(() => null),
-  ]);
+  // 渐进渲染：只先等 summary（快路径）。pending-actions / plan-coverage /
+  // worktrees 是最慢的三个聚合（实测 4–42s），改成先画占位、到了再补位，
+  // 不再让整页等最慢接口。占位用空 div，补位时整块替换，不重排、不闪烁。
+  const myToken = renderToken;
+  const pendingP = apiGet('/api/pending-actions').catch(() => null);
+  const coverageP = apiGet('/api/plan-coverage').catch(() => null);
+  const worktreesP = apiGet('/api/worktrees').catch(() => null);
+  const s = await getSummary(false);
   clear(target);
 
   // ══ 总览的排版原则（2026-11-30）══════════════════════════════════
@@ -2220,7 +2223,13 @@ async function viewOverview(target) {
   //
   // 排序是服务端给的（core/pending/rank.ts）—— 与终端里 `zelto next`
   // 看到的完全一致。这里只渲染，不重排（重排 = 两处结论可能不同）。
-  renderNextActions(target, pending);
+  const pendingSlot = el('div');
+  target.appendChild(pendingSlot);
+  pendingP.then((p) => {
+    if (myToken !== renderToken) return;
+    clear(pendingSlot);
+    renderNextActions(pendingSlot, p);
+  });
 
   // 状态卡片紧跟其后（第二块）——
   // 「该干什么」是**动作**，状态是**背景**；但状态不能被 47 条待办埋掉，
@@ -2390,13 +2399,13 @@ async function viewOverview(target) {
   // 之前列表里只有「仓库根 / 版本目录」，人在 D:/_wt_v14_code 这种
   // 手工并行工作区里签过的字，驾驶舱一个字也不会提。
   // 拿不到就整节不显示（不编）。
-  var worktreeMap = null;
-  try {
-    worktreeMap = await apiGet('/api/worktrees');
-  } catch (_err) {
-    worktreeMap = null;
-  }
-  renderWorktreeMap(target, worktreeMap);
+  const worktreeSlot = el('div');
+  target.appendChild(worktreeSlot);
+  worktreesP.then((m) => {
+    if (myToken !== renderToken) return;
+    clear(worktreeSlot);
+    renderWorktreeMap(worktreeSlot, m);
+  });
 
   // ── 扫了哪些根（ADR-112）─────────────────────────────────────────
   //
@@ -2435,7 +2444,13 @@ async function viewOverview(target) {
   // 实测（nimrtc-v14，2026-11-25）三者的差是：计划 16 项全 draft、
   // 盘上 15 片全 completed、版本分支只跟踪 3 片 —— 只看其中一个都会误判。
   // 这里只呈现计数，不给「完成度」这种合成结论（合成会抹掉差别）。
-  renderPlanCoverage(target, coverage);
+  const coverageSlot = el('div');
+  target.appendChild(coverageSlot);
+  coverageP.then((c) => {
+    if (myToken !== renderToken) return;
+    clear(coverageSlot);
+    renderPlanCoverage(coverageSlot, c);
+  });
 
   // ── 基线切片的清单 ──
   //
@@ -2622,7 +2637,7 @@ function sliceMatches(s) {
   return hay.includes(sliceFilter.text);
 }
 
-async function viewSlices(target) {
+async function viewSlices(target, planReady) {
   // ── 三个接口并发取（2026-11-28）────────────────────────────────────
   //
   // 原来这里是**串行**的：`slices` → `plan-coverage` → `worktrees`，
@@ -2636,16 +2651,25 @@ async function viewSlices(target) {
   //
   // 注意「失败就当没有」的语义保持不变 —— 计划索引拿不到就不出「计划」列，
   // 工作区脉络拿不到就整节不显示（不编）。
-  const [slices, planCoverage, worktrees] = await Promise.all([
-    apiGet('/api/slices'),
-    // ADR-114：计划索引（id → {version, plannedState, ...}）—— 拿不到就不出「计划」列
-    apiGet('/api/plan-coverage').catch(() => null),
-    apiGet('/api/worktrees').catch(() => null),
-  ]);
-  var planIndex = planCoverage ? buildPlanIndex(planCoverage) : null;
+  // 渐进渲染：先画列表（slices 快），plan-coverage 到了再补「计划」列与产物证据。
+  // 先以无计划索引画出表格（产物证据格暂为「—」），补位时重建表格节点——
+  // 表格不大，重建比逐格找节点简单且不会错位。
+  const myToken = renderToken;
+  const planCoverageP = apiGet('/api/plan-coverage').catch(() => null);
+  const worktreesP = apiGet('/api/worktrees').catch(() => null);
+  const slices = await apiGet('/api/slices');
+  let planIndex = null;
+  if (planReady) {
+    const pc = await planCoverageP;
+    planIndex = pc ? buildPlanIndex(pc) : null;
+  } else {
+    planCoverageP.then((pc) => {
+      if (pc && myToken === renderToken) void viewSlices(target, true);
+    });
+  }
   clear(target);
   target.appendChild(el('h2', null, `全部切片（${slices.length}）`));
-  const filter = sliceFilterBar(slices.length, () => viewSlices(target));
+  const filter = sliceFilterBar(slices.length, () => viewSlices(target, planReady));
   target.appendChild(filter.bar);
 
   // ── 过滤只影响「显示哪些行」—— 分组口径仍与服务端一致 ──────────
@@ -2658,8 +2682,13 @@ async function viewSlices(target) {
   // （zelto run 建的执行目录、git 额外工作区）。先把「几条战线」摆出来，
   // 每条战线附上它名下的切片与分支/HEAD —— 再往下才是逐片明细。
   // 拿不到就整节不显示（不编）。
-  var worktreeMap = worktrees;
-  renderWorktreeMap(target, worktreeMap);
+  const worktreeSlot = el('div');
+  target.appendChild(worktreeSlot);
+  worktreesP.then((m) => {
+    if (myToken !== renderToken) return;
+    clear(worktreeSlot);
+    renderWorktreeMap(worktreeSlot, m);
+  });
 
   // ── ADR-112：按「根」分组 ────────────────────────────────────────
   //
@@ -3225,17 +3254,13 @@ async function showSliceDetail(id, forSign, loc) {
 
   let d;
   let planIndexForDetail = null;
-  // 切片详情与计划索引**互不依赖** —— 并发取（实测各约 200ms / 539ms）。
-  // 口径与 viewSlices / viewOverview 一致：能并发就并发。
-  //
-  // 计划索引拿不到就**不显示那一行**（不编）—— 与原来的 try/catch 同语义。
-  const [detailResult, planCoverage, specResult] = await Promise.all([
+  // 渐进渲染：详情与规格先画，plan-coverage（最慢）到位后补产物证据行。
+  // 计划索引拿不到就不显示那一行（不编）—— 与原来的 try/catch 同语义。
+  const planCoverageP = apiGet('/api/plan-coverage').catch(() => null);
+  const [detailResult, specResult] = await Promise.all([
     apiGet(`/api/slices/${encodeURIComponent(id)}${locQuery(currentLocation)}`)
       .then((v) => ({ ok: true, v: v }))
       .catch((err) => ({ ok: false, err: err })),
-    apiGet('/api/plan-coverage')
-      .then((v) => v)
-      .catch(() => null),
     apiGet(`/api/slices/${encodeURIComponent(id)}/spec${locQuery(currentLocation)}`)
       .then((v) => v)
       .catch(() => null),
@@ -3253,10 +3278,44 @@ async function showSliceDetail(id, forSign, loc) {
   main.appendChild(el('h2', null, `${id} — ${slice.title}`));
 
   // ADR-126：产物证据需要计划索引（所属版本分支从计划来）——
-  // 拿不到就不显示这一行（不编）。
-  if (planCoverage) {
-    planIndexForDetail = buildPlanIndex(planCoverage);
-  }
+  // 渐进补位：先留空槽，plan-coverage 到位后填；拿不到就不显示（不编）。
+  const artifactSlot = el('div');
+  main.appendChild(artifactSlot);
+  planCoverageP.then((pc) => {
+    if (!isCurrent() || !pc) return;
+    planIndexForDetail = buildPlanIndex(pc);
+    if (!planIndexForDetail[id]) return;
+    const pa2 = planIndexForDetail[id];
+    const aLine = el('p', 'small');
+    aLine.appendChild(el('span', null, '产物证据：'));
+    aLine.appendChild(artifactCell(planIndexForDetail, id));
+    if (pa2.artifactOnBranch === false) {
+      aLine.appendChild(
+        el(
+          'span',
+          'muted small',
+          pa2.artifactOnAncestor === true
+            ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
+                (pa2.artifactAncestorCommit ? `（提交 ${pa2.artifactAncestorCommit}）` : '') +
+                ' —— 已随栈进入本版。'
+            : ' 所属版本分支（' +
+                (pa2.versionBranch || '?') +
+                '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
+                ' —— 可能合到了别的分支（归属错位），也可能还没合。',
+        ),
+      );
+    } else if (pa2.artifactOnBranch === true && pa2.artifactCommit) {
+      aLine.appendChild(
+        el(
+          'span',
+          'muted small',
+          ` ${pa2.artifactCommit}${pa2.artifactSubject ? ` ${pa2.artifactSubject}` : ''}`,
+        ),
+      );
+    }
+    clear(artifactSlot);
+    artifactSlot.appendChild(aLine);
+  });
   // ADR-112：说清这片看的是哪个根 —— 同一个 id 可能在好几个根里都有副本
   if (d.summary?.scope) {
     const roots = (d.summary.roots || [])

@@ -147,29 +147,23 @@ describe('驾驶舱性能守卫', () => {
     });
   });
 
-  describe('③ 首屏三个请求并发', () => {
-    it('viewOverview 用 Promise.all 并发取三份数据', () => {
+  describe('③ 首屏渐进渲染（慢接口不阻塞首画）', () => {
+    it('viewOverview 先等 summary，慢接口并行发出后异步补位', () => {
       const app = stripComments(APP_JS);
       const start = app.indexOf('async function viewOverview');
       assert.ok(start > 0, '找不到 viewOverview');
       const body = app.slice(start, app.indexOf('\nasync function ', start + 10));
 
-      assert.ok(
-        /Promise\.all\(\s*\[/.test(body),
-        'viewOverview 必须用 Promise.all —— 串行 await 会让首屏耗时变成三段之和',
-      );
-      // 三份数据都得在同一个 Promise.all 里
-      const all = body.match(/Promise\.all\(\s*\[([\s\S]*?)\]\s*\)/);
-      assert.ok(all, '找不到 Promise.all 的数组');
-      // 概况走共享的 getSummary（它内部才是真正发请求的那一处），
-      // 另两个直接打各自的端点。
-      assert.ok(
-        all[1].includes('getSummary('),
-        '概况必须在同一个 Promise.all 里（走共享的 getSummary）—— 否则还是串行',
-      );
-      for (const ep of ['/api/plan-coverage', '/api/pending-actions']) {
-        assert.ok(all[1].includes(ep), `${ep} 必须在同一个 Promise.all 里 —— 否则还是串行`);
+      // 三个慢请求必须在 await summary 之前就发出去（并发），到齐后补位
+      const sumIdx = body.indexOf('await getSummary(false)');
+      assert.ok(sumIdx > 0, 'viewOverview 必须先等 summary');
+      for (const ep of ['/api/plan-coverage', '/api/pending-actions', '/api/worktrees']) {
+        const idx = body.indexOf(ep);
+        assert.ok(idx > 0 && idx < sumIdx, `${ep} 必须在 await summary 之前发出（并发，不串行等）`);
       }
+      // 补位必须有过期校验（renderToken），迟到的数据不许覆盖新视图
+      assert.ok(/\.then\(\(p\) => \{\s*if \(myToken !== renderToken\) return;/.test(body), 'pending 补位必须校验 renderToken');
+      assert.ok(/coverageP\.then/.test(body) && /worktreesP\.then/.test(body), 'plan-coverage / worktrees 必须异步补位');
     });
   });
 
@@ -196,8 +190,8 @@ describe('驾驶舱性能守卫', () => {
       );
       // 两处渲染都要走共享的那一个
       assert.ok(
-        /const \[s, coverage, pending\] = await Promise\.all\(\s*\[[\s\S]*?getSummary\(/.test(app),
-        '总览的三个请求里，概况必须走 getSummary（共享）',
+        /const s = await getSummary\(false\)/.test(app),
+        '总览首画必须走 getSummary（共享取数）',
       );
       assert.ok(/const s = await getSummary\(/.test(app), '顶栏那行字也必须走 getSummary（共享）');
     });

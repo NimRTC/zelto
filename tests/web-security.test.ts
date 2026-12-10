@@ -893,7 +893,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     for (const fn of ['viewOverview', 'viewSlices', 'viewSigns', 'viewEvents']) {
       assert.match(
         html,
-        new RegExp(`async function ${fn}\\(target\\)`),
+        new RegExp(`async function ${fn}\\(target[,)]`),
         `${fn} 必须接收 target 参数 —— 否则轮询刷新无法先离屏构建`,
       );
     }
