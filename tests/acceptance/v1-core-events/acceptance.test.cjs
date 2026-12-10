@@ -1,76 +1,92 @@
-// 验收测试骨架 —— 由 `zelto spec draft` 生成（ADR-034）
+// 验收测试 —— 切片 v1-core-events：核心事件流与归档（需求补齐前的占位验收）
 //
-// 这份文件是**骨架**：每条验收标准对应一条 `todo` 用例，等着被实现成真正的断言。
-// 门禁②会识别「没有一条用例真正跑起来」的验收文件并判 failed ——
-// 所以 todo 必须被替换成实际断言，不能留着当「已验证」。
-// 切片：v1-core-events
+// 对应 specs/slices/v1-core-events.md。规格明确：在「关联需求正文补齐并由人确认前」，
+// 本切片**不进入** `src/core/events/**` 的实现，也不做出功能行为承诺 ——
+// 需求为空、验收标准只有一条占位项。因此本片不写任何实现代码，
+// 验收也只验「占位状态是否保持」，不验任何功能行为。
 //
-// 改这块文件不会影响规格 —— 规格在 specs/slices/ 下，两者各自独立。
+// 验证方式（规格原文）：核查「关联需求」列表仍为空且本验收标准尚未填入任何功能条目；
+// 待需求补齐后，必须按该需求正文中的验收口径与测试形态**逐条替换**本清单。
+//
+// 本文件是 CommonJS（.cjs），直接由 node --test 执行：
+//   node --test tests/acceptance/v1-core-events/acceptance.test.cjs
 const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
-test.todo(
-  '在关联需求正文补齐并由人确认前，本切片不进入 `src/core/events/**` 的实现，也不做出功能行为承诺；验证方式：核查“关联需求”列表仍为空且本验收标准尚未填入任何功能条目；待需求补齐后，必须按该需求正文中的验收口径与测试形态逐条替换本清单。',
-);
+const ROOT = path.resolve(__dirname, '..', '..', '..');
+const SPEC_PATH = path.join(ROOT, 'specs', 'slices', 'v1-core-events.md');
 
-// ─── 验收编号（ZD-053 / ADR-166）──────────────────────────────────────────
-// 规格的验收标准条目若带编号（`AC-01 …`），保留它作为用例名的前缀：
-//   test('AC-01 …', () => { … })
-// 门禁会核对「规格里的每个编号都在断言名里出现」，缺一个就判失败。
-// 非测试可表达的条目在规格里写 `验证方：gate` / `checker` / `human`。
+/** 取规格某章节正文：从 `## 标题` 到下一个 `##` 标题之间的行。 */
+function sectionAfter(text, heading) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === heading);
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^#{1,6}\s+\S/.test(lines[i].trim())) {
+      end = i;
+      break;
+    }
+  }
+  return lines
+    .slice(start + 1, end)
+    .join('\n')
+    .trim();
+}
 
-// ─── 写集边界断言（ADR-075）────────────────────────────────────────────────
-//
-// 写集边界在问**两个**问题。它们性质不同，**读法也必须不同**：
-//
-//   ① 本片改了哪些文件？有没有跑到写集外？  → **历史事件** → 读**改动清单**
-//   ② 本片该有的产物在不在？                  → **状态**     → 读**状态**
-//
-// 旧写法把 ① 和 ② 都塞进「`git diff --name-only` 非空」这一条里 ——
-// 于是 ② 也被绑上了历史：**合并策略一变，② 的判定就翻转**。
-// 实测：切片被 squash 合并进主干后，工作区差异为空 → 干净已提交树上必红。
-//
-// ── ② 产物检查：用状态读 ────────────────────────────────────────────────
-//
-//   错（绑在历史上）：
-//     const changed = gitDiff('--name-only');
-//     assert.ok(changed.length >= 1, '写集内必须存在已追踪文件的改动');
-//     assert.ok(changed.includes('xxx'), '本片必须改 xxx');
-//   → 门禁在 worktree 里跑时绿；切片合并、worktree 清理后，主干复跑变红。
-//
-//   对（任何状态都成立）：
-//     const tracked = new Set(gitLsFiles());
-//     assert.ok(tracked.has('xxx'), 'xxx 必须在树上');
-//
-// squash 合并不影响它。rebase 不影响它。merge commit 不影响它。
-// 顺带：产物检查**不依赖基点** —— 基点算错也就不会误报。
-//
-// ── ① 越界检查：用历史读 ────────────────────────────────────────────────
-//
-// 改动清单有三个来源，并起来判：
-//
-//   1. 工作区未提交差异：  git diff HEAD --name-only
-//   2. 本片自己产出的提交： 逐个算 git diff --name-only <commit>^..<commit>
-//   3. 未跟踪文件：        git ls-files --others --exclude-standard
-//
-// 「本片自己产出的提交」怎么找 —— **两个判据，任一命中即算**：
-//   · `Refs-Slice: <id>` trailer（精确声明，但**会丢** —— Windows 上
-//     cmd.exe 吞掉提交信息里的换行，trailer 被静默吞掉）
-//   · `feat(<id>): slice approved` 标题（zelto 自己的提交约定，
-//     标题就是第一行，**不会被 cmd 吃掉**）
-//
-// 只用一条 = 越界 fail open（trailer 一丢 → 认不出本片 → 越界被放行）。
-//
-// ── 不要用「基点之后的提交动了什么」 ────────────────────────────────────
-//
-//   const changed = gitOut(['diff', '--name-only', BASE, 'HEAD']);
-//
-// 这条**必然误报**：多片共享基点时，基点之后 HEAD 上有几百个文件的改动，
-// 其中只有几个属于本片 —— 其余是别的切片与主干推进留下的。
-// 根因：验收测试**判不出「哪些改动是本片的」**。
-//
-// 附：几个可直接用的辅助函数
-//   function gitLsFiles() { return gitOut(['ls-files']); }        // 树上所有已追踪文件
-//   function gitOut(args) {
-//     const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-//     return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-//   }
+function readSpec() {
+  assert.ok(fs.existsSync(SPEC_PATH), `规格文件必须存在：${SPEC_PATH}`);
+  return fs.readFileSync(SPEC_PATH, 'utf8');
+}
+
+// ─── 验收标准（唯一一条，占位）──────────────────────────────────────────
+// 在关联需求正文补齐并由人确认前，本切片不进入 src/core/events/** 的实现，
+// 也不做出功能行为承诺。
+
+test('关联需求列表仍为空 —— 规格「需求」章节仍为「无。」', () => {
+  const req = sectionAfter(readSpec(), '## 需求');
+  assert.ok(req !== null, '规格必须存在「需求」章节');
+  assert.ok(
+    req.length === 0 || /^无[。.]?$/.test(req),
+    `「需求」章节必须仍为空占位（「无。」），实际：${JSON.stringify(req)}`,
+  );
+});
+
+test('验收标准尚未填入任何功能条目 —— 仍只有一条占位验收项', () => {
+  const ac = sectionAfter(readSpec(), '## 验收标准');
+  assert.ok(ac !== null, '规格必须存在「验收标准」章节');
+
+  const items = ac.split(/\r?\n/).filter((l) => /^\s*\d+\.\s+\S/.test(l));
+  assert.equal(
+    items.length,
+    1,
+    `验收标准只能有 1 条占位项（尚未填入功能条目），实际 ${items.length} 条`,
+  );
+
+  const stray = ac
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*\d+\.\s+\S/.test(l))
+    .filter((l) => l.trim().length > 0);
+  assert.deepEqual(stray, [], '验收标准章节不得出现编号项之外的任何内容（未填入功能条目）');
+
+  const only = items[0];
+  assert.ok(/不进入/.test(only), '占位验收项必须声明「不进入 src/core/events/** 实现」');
+  assert.ok(/验证方式/.test(only), '占位验收项必须保留「验证方式」说明');
+  assert.ok(/逐条替换本清单/.test(only), '占位验收项必须声明「需求补齐后逐条替换本清单」');
+});
+
+test('本切片未向 src/core/events/** 新增任何实现文件', () => {
+  const eventsDir = path.join(ROOT, 'src', 'core', 'events');
+  assert.ok(fs.existsSync(eventsDir), 'src/core/events/ 必须存在（既有事件模块所在）');
+  const entries = fs
+    .readdirSync(eventsDir)
+    .filter((e) => !e.startsWith('.'))
+    .sort();
+  assert.deepEqual(
+    entries,
+    ['chain.ts', 'index.ts', 'lock.ts', 'stream.ts'],
+    '本切片不得向 src/core/events/** 新增实现文件（需求补齐前的占位状态）',
+  );
+});
