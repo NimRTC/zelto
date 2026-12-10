@@ -61,6 +61,14 @@ export interface LivenessInfo {
   pid: number | null;
   /** 真正的 agent 进程 pid；没有则 null（与 pid 区分开，避免误判） */
   agentPid?: number | null;
+  /**
+   * 判定所查的进程（`agentPid`/`pid`/进程树）此刻是否存活。
+   *
+   * `true` = 确认活着（`stale` 只是「可疑」，不是「已死」）；
+   * `false` = 确认不在了；`undefined` = 没查（无 pid / 无判据注入）。
+   * 消费端（如 `stall --reap`）据此区分 dead 与 stale：活进程默认不动。
+   */
+  processAlive?: boolean;
   /** 人能直接看懂的一句话说明 */
   reason: string;
 }
@@ -183,10 +191,14 @@ export function classifyLiveness(
   // worktree 上再起一个 agent 与活着的那个抢文件。
   const candidatePids = [agentPid, pid].filter((p): p is number => p !== null);
   const aliveFn = options.isProcessAlive;
+  // 同步判据查到的存活事实（供 reap 等消费端区分 dead/stale）：
+  // undefined = 没查（无 pid 或未注入判据）；true/false = 进程表结论。
+  let checkedAlive: boolean | undefined;
   if (candidatePids.length > 0 && aliveFn) {
     const anyAlive = candidatePids.some((p) => aliveFn(p));
     const treeFn = options.isProcessTreeAlive;
     const treeAlive = !anyAlive && treeFn ? candidatePids.some((p) => treeFn(p)) : false;
+    checkedAlive = anyAlive || treeAlive;
     if (!anyAlive && !treeAlive) {
       return {
         state: 'dead',
@@ -194,6 +206,7 @@ export function classifyLiveness(
         idleMs,
         pid: pidToCheck,
         agentPid,
+        processAlive: false,
         reason: `进程 ${pidToCheck} 已经不在了`,
       };
     }
@@ -223,6 +236,7 @@ export function classifyLiveness(
       idleMs: null,
       pid: pidToCheck,
       agentPid,
+      processAlive: checkedAlive,
       reason: '刚起跑，还没有心跳记录',
     };
   }
@@ -239,6 +253,7 @@ export function classifyLiveness(
       idleMs,
       pid: pidToCheck,
       agentPid,
+      processAlive: checkedAlive,
       reason:
         pidToCheck === null
           ? `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}，且没有 pid 可查）`
@@ -252,6 +267,7 @@ export function classifyLiveness(
     idleMs,
     pid: pidToCheck,
     agentPid,
+    processAlive: checkedAlive,
     reason: `${formatIdle(idleMs)} 前还有动静`,
   };
 }

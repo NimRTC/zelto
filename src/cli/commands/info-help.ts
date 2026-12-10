@@ -947,6 +947,7 @@ async function reapDeadSlicesCommand(options: {
   isJson: boolean;
   dryRun: boolean;
   only?: string;
+  force?: boolean;
 }): Promise<number> {
   const allIds = options.only ? [options.only] : await store.list();
   const slices: SliceData[] = [];
@@ -956,16 +957,21 @@ async function reapDeadSlicesCommand(options: {
   }
 
   const dead = findDeadSlices(slices);
-  const orphans = findOrphanShells(slices, process.cwd(), isProcessAlive, isProcessTreeAliveSync);
+  const orphans = findOrphanShells(slices, process.cwd(), isProcessAlive, isProcessTreeAliveSync, {
+    includeLive: options.force ?? false,
+  });
   const allIdsToReap = [...dead.map((d) => d.sliceId), ...orphans.map((o) => o.sliceId)];
   const reapOptions = {
     actor: 'human',
-    reason: '清理死切片：agent 已停机，切片卡在 running',
+    reason: options.force
+      ? '清理死切片/空壳（含 --force 强收仍存活 agent，标记 orphaned）：切片卡在 running'
+      : '清理死切片：agent 已停机，切片卡在 running',
     includeOrphans: {
       projectRoot: process.cwd(),
       isProcessAlive,
       isProcessTreeAlive: isProcessTreeAliveSync,
     },
+    force: options.force ?? false,
   };
 
   if (options.isJson) {
@@ -1011,7 +1017,13 @@ async function reapDeadSlicesCommand(options: {
         : o.recoveries > 0
           ? `（自愈过 ${o.recoveries} 次）`
           : '';
-      console.log(`  ${o.sliceId.padEnd(20)} ${badge.padEnd(10)} ${o.liveness.reason}${wd}`);
+      const aliveNote =
+        o.liveness.processAlive === true
+          ? ' ⚠️ agent 进程仍存活：默认不收，需 --force（标记 orphaned）'
+          : '';
+      console.log(
+        `  ${o.sliceId.padEnd(20)} ${badge.padEnd(10)} ${o.liveness.reason}${wd}${aliveNote}`,
+      );
     }
   }
 
@@ -1032,8 +1044,9 @@ async function reapDeadSlicesCommand(options: {
   console.log(`↩️  已清理 ${reaped.length} 个死切片（running → frozen）`);
   for (const r of reaped) {
     if (r.reverted) {
-      const note =
-        r.stallClass === 'orphan_shell'
+      const note = r.orphaned
+        ? `（orphaned：强收时 agent 仍存活 pid=${r.agentPid ?? '?'}，非 failed）`
+        : r.stallClass === 'orphan_shell'
           ? '（原为空壳，无停机分类）'
           : `（stall: ${r.stallClass} 保留）`;
       console.log(`  ${r.sliceId}: ${r.from} → ${r.to}${note}`);
@@ -1082,11 +1095,15 @@ register('stall', async (args) => {
   const doReap = args.includes('--reap');
   const isJson = args.includes('--json');
   const dryRun = args.includes('--dry-run');
+  const force = args.includes('--force');
 
   if (args.includes('--help') || args.includes('-h')) {
     console.log('Usage: zelto stall [id] [--auto-resolved] [--json]');
-    console.log('       zelto stall --reap [--dry-run] [--json]   批量清理死切片（ADR-053）');
-    console.log('       zelto stall --reap <id>                    只清理这一片（ADR-124）');
+    console.log(
+      '       zelto stall --reap [--dry-run] [--json] [--force]   批量清理死切片（ADR-053）',
+    );
+    console.log('       zelto stall --reap <id> [--force]          只清理这一片（ADR-124）');
+    console.log('       --force 强收 agent 进程仍存活的 stale 空壳（标记 orphaned，非 failed）。');
     console.log('');
     console.log('死切片 = 状态卡在 running 且带停机分类（提问回路 agent_question 除外）。');
     console.log('空壳   = 状态卡在 running、无停机分类，但进程已死或心跳早过阈值（D-30）。');
@@ -1112,7 +1129,7 @@ register('stall', async (args) => {
   // 名下的 running 任务文件），不另立分支。
   if (doReap) {
     const only = id && !id.startsWith('--') ? id : undefined;
-    return reapDeadSlicesCommand({ isJson, dryRun, ...(only ? { only } : {}) });
+    return reapDeadSlicesCommand({ isJson, dryRun, force, ...(only ? { only } : {}) });
   }
 
   if (id && !id.startsWith('--')) {

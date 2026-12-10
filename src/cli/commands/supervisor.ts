@@ -430,6 +430,10 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
         sessionId,
       );
       heartbeatAgentPid = rec?.agentPid ?? rec?.pid ?? null;
+      // Issue 2：回填真 agentPid 到预约，回收判据认 agent 本人而非主管/包装 pid。
+      if (typeof heartbeatAgentPid === 'number') {
+        await guard?.attachAgentPid(heartbeatAgentPid).catch(() => false);
+      }
       log(`supervisor pid=${supervisorPid}`);
       log(`agent pid=${heartbeatAgentPid ?? 'null'}（会话 ${sessionId}）`);
       // P0：把真 agent pid 回填到预约 —— 回收判定时两个 pid 都要看，

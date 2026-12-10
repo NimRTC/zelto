@@ -16,6 +16,7 @@
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { readSessionLiveness } from '../../core/activity/liveness.js';
 import {
   BASELINE_SNAPSHOT_VERSION,
   writeBaselineSnapshot,
@@ -215,6 +216,16 @@ export interface RuntimeGuard {
   setAgentPid(agentPid: number): Promise<boolean>;
   /** 释放预约并撤掉 zelto 装的那条钩子 */
   release(): Promise<void>;
+  /**
+   * agent 起跑后回填真 agent pid 到预约文件（Issue 2）。
+   *
+   * 预约在起跑前取得，此时只有 zelto 进程 pid（Windows 上是外层包装）；
+   * 适配器起来后才知道孙进程的 pid。回收判据认 `agentPid ?? pid`，
+   * 不回填就会把活 agent 的预约误判僵尸释放掉。
+   */
+  attachAgentPid(agentPid: number): Promise<boolean>;
+  /** 按 sessionId 从会话记录读 `agentPid ?? pid` 回填预约（Issue 2 的接线口）。 */
+  attachAgentForSession(sessionId: string): Promise<boolean>;
 }
 
 /** 预约文件所在的目录（绝对路径）。 */
@@ -449,7 +460,23 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
       const managedNow = released
         ? managed.filter((m) => m.path !== managedHookEntry.replace(/\\/g, '/'))
         : managed;
-      return auditWorktreeWrites(hookRoot, options.writes, {
+      // 运行中 `zelto set --field writes` 会同步预约文件的 writes（Issue 3）；
+      // 审计须认当前预约而非起跑时闭包快照，否则扩完写集仍按旧集判越界。
+      // 预约已释放/读不到 → 退回起跑 writes（不猜）。
+      let auditWrites = options.writes;
+      try {
+        const raw = readFileSync(join(projectRoot, LOCKS_DIR, `${options.sliceId}.json`), 'utf-8');
+        const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as {
+          writes?: unknown;
+          releasedAt?: string | null;
+        };
+        if (!parsed.releasedAt && Array.isArray(parsed.writes)) {
+          auditWrites = parsed.writes.filter((w): w is string => typeof w === 'string');
+        }
+      } catch {
+        /* 预约文件读不到 → 用起跑 writes */
+      }
+      return auditWorktreeWrites(hookRoot, auditWrites, {
         baseCommit: options.baseCommit ?? null,
         managed: managedNow,
         baselineChanged,
@@ -460,6 +487,18 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
         // 不是本片 agent 写的，不该算成「本片的越界写入」。
         sliceId: options.sliceId,
       });
+    },
+
+    async attachAgentPid(agentPid: number): Promise<boolean> {
+      // 回填真 agent pid 到预约文件（Issue 2）：回收判据认 agent 本人，
+      // 不再拿外层包装 pid 误判活 agent 的预约已死。
+      return store.attachAgentPid(options.sliceId, agentPid);
+    },
+
+    async attachAgentForSession(sessionId: string): Promise<boolean> {
+      const rec = readSessionLiveness(projectRoot, sessionId);
+      const pid = rec?.agentPid ?? rec?.pid;
+      return typeof pid === 'number' ? store.attachAgentPid(options.sliceId, pid) : false;
     },
 
     async release(): Promise<void> {

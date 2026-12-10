@@ -766,6 +766,11 @@ export async function executeSlicesParallel(
       });
       st.sessionId = sessionId;
       st.status = 'running';
+      // Issue 2：回填真 agentPid 到预约，回收判据认 agent 本人。
+      await guards
+        .get(st.id)
+        ?.attachAgentForSession(sessionId)
+        .catch(() => false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`  ❌ ${st.id}: failed to start agent: ${msg}`);

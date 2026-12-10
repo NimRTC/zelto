@@ -427,10 +427,16 @@ register('set', async (args) => {
       boundaryChanged = true;
     }
 
-    // P0-3：写集变了必须同步到正在跑的 agent 的判据 —— bundle（主仓+worktree
-    // 镜像）与生效中的预约。只改切片文件的话，钩子还会按旧写集拒绝同一路径。
+    // P0-3 + Issue 3：写集变了必须同步到正在跑的 agent 的判据 —— bundle
+    //（主仓+worktree 镜像，原子重建）与生效中的预约（syncWriteSet 一并做）。
+    // 只改切片文件的话，钩子还会按旧写集拒绝同一路径。同步成功后
+    // bundleSynced 与 writesSynced 同为 true（同一动作完成两件事），
+    // 无生效预约时 syncWriteSet 仍刷新 bundle、预约同步返回 false。
+    let writesSynced = false;
+    let bundleSynced = false;
     if (field === 'writes') {
-      await syncWriteSet(id, slice).catch(() => false);
+      writesSynced = await syncWriteSet(id, slice).catch(() => false);
+      bundleSynced = true;
     }
 
     await events.append(id, 'spec.drafted', 'cli', {
@@ -438,6 +444,7 @@ register('set', async (args) => {
       field,
       fromValue: prevState,
       action: 'slice.set',
+      ...(field === 'writes' ? { writesSynced, bundleSynced } : {}),
     });
 
     if (boundaryChanged) {
