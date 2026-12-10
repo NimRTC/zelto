@@ -184,6 +184,8 @@ export interface RuntimeGuardOptions {
    * 那是 ADR-083 里「假想工具名」那个坑的另一种形状。
    */
   writeGuard?: WriteGuardKind;
+  /** 真 agent pid（起跑时已知才填；通常启动后经 setAgentPid 回填） */
+  agentPid?: number | null;
 }
 
 export interface RuntimeGuard {
@@ -209,6 +211,8 @@ export interface RuntimeGuard {
   baselineChanged: string[];
   /** 运行后的写集审计；没有 worktree 时返回 null（无从审计） */
   audit(): WriteAuditResult | null;
+  /** 回填真 agent pid 到预约（agent 启动后才拿得到；回收判定靠它） */
+  setAgentPid(agentPid: number): Promise<boolean>;
   /** 释放预约并撤掉 zelto 装的那条钩子 */
   release(): Promise<void>;
 }
@@ -297,6 +301,7 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
     worktree: options.worktree,
     projectRoot,
     replace: true,
+    ...(options.agentPid ? { agentPid: options.agentPid } : {}),
   });
 
   // 装钩子之前先留一份原始设置 —— 运行结束时要还原回去
@@ -417,6 +422,12 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
     exec,
     managedPaths: managed.map((m) => m.path),
     baselineChanged,
+
+    async setAgentPid(agentPid: number): Promise<boolean> {
+      const ok = await store.setAgentPid(options.sliceId, agentPid);
+      if (ok) reservation.agentPid = agentPid;
+      return ok;
+    },
 
     audit(): WriteAuditResult | null {
       // 没有 worktree 就没有隔离，也就没有「这次运行改了什么」可查 ——

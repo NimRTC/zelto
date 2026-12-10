@@ -35,6 +35,7 @@ import {
   store,
   ZELTO_DIR,
 } from './shared.js';
+import { syncWriteSet } from './write-set-sync.js';
 
 const QUESTIONS_DIR = join(ZELTO_DIR, 'questions');
 
@@ -376,6 +377,11 @@ register('answer', async (args) => {
   //
   // 实测证据（探针切片 `probe-claude-smoke`，2026-11-28）：
   // `reservation.released`（00:33:18）**早于** `run.resumed`（00:33:30）。
+  // P0-3：续跑前先把当前写集同步到 bundle 与既有预约 —— 人若在提问挂起期间
+  // 用 `zelto set --field writes` 扩了写集，续跑段读的判据必须是新写集，
+  // 否则 agent 第二次写同一路径又被钩子拒绝。
+  await syncWriteSet(sliceId).catch(() => false);
+
   let guard: RuntimeGuard | null = null;
   try {
     guard = await installResumeGuard({

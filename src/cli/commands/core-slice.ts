@@ -77,6 +77,7 @@ import { Scheduler } from '../../core/sched/engine.js';
 import {
   decideRunWatchdog,
   isProcessAlive,
+  isProcessTreeAliveSync,
   makeRunId,
   type RunWatchdogAction,
 } from '../../core/sched/index.js';
@@ -343,7 +344,7 @@ function agentProcessAlive(sessionId: string): boolean {
   const pids = [rec.agentPid, rec.pid].filter((p): p is number => typeof p === 'number' && p > 0);
   if (pids.length === 0) return false;
   for (const pid of pids) {
-    if (isProcessAlive(pid)) return true;
+    if (isProcessAlive(pid) || isProcessTreeAliveSync(pid)) return true;
   }
   return false;
 }
@@ -1963,7 +1964,15 @@ register('run', async (args) => {
   }
 
   const isHotfix = args.includes('--hotfix');
-  const isDetach = args.includes('--detach');
+  // P0-2：--detach 成为交互终端的默认起跑方式 —— 主进程退出不带走监视器，
+  // agent 不会变孤儿。非 TTY（测试/脚本/管道）保持前台同步语义，否则等待
+  // 命令返回的自动化会拿到「还没跑完」的假象；--foreground 可显式关掉。
+  const isDetach =
+    args.includes('--detach') ||
+    (!args.includes('--foreground') &&
+      !args.includes('--json') &&
+      !args.includes('--dry-run') &&
+      Boolean(process.stdout.isTTY));
 
   const isJson = args.includes('--json');
 

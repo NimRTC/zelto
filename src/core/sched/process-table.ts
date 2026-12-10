@@ -25,7 +25,7 @@
 // C2: core/ 零第三方运行时依赖（只用 Node 内置）；
 // C3: 纯本地进程查询，不调模型、不触网。
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { platform } from 'node:os';
 
 /** 进程表里的一行。 */
@@ -234,5 +234,62 @@ export async function isProcessTreeAlive(pid: number): Promise<boolean> {
 export async function findPidsByCmdline(needle: string): Promise<number[]> {
   if (!needle) return [];
   const rows = await readProcessTable();
+  return rows.filter((r) => r.cmdline.includes(needle)).map((r) => r.pid);
+}
+
+/**
+ * 同步版进程表（P0 统一判活）：给仍以同步签名存在的调用点
+ * （runtime-guard 的 admission 判定、adapters 抛错路径、status CLI）复用同一
+ * 口径，避免它们绕开 `classifyLiveness` 自己 `process.kill(pid,0)`。
+ * 拿不到就返回空数组 —— 调用方据此 fail safe（不判死）。
+ */
+export function readProcessTableSyncDirect(): ProcessRow[] {
+  try {
+    if (platform() === 'win32') {
+      const stdout = execFileSync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress',
+        ],
+        { windowsHide: true, maxBuffer: 32 * 1024 * 1024, timeout: 15_000, encoding: 'utf8' },
+      ) as unknown as string;
+      if (!stdout.trim()) return [];
+      return parseJsonProcessTable(stdout);
+    }
+    const stdout = execFileSync('ps', ['-eo', 'pid=,ppid=,comm=,args='], {
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: 15_000,
+      encoding: 'utf8',
+    }) as unknown as string;
+    const rows: ProcessRow[] = [];
+    for (const line of stdout.split('\n')) {
+      const t = line.trim();
+      if (!t) continue;
+      const m = /^(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(t);
+      if (!m) continue;
+      rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: m[3] ?? '', cmdline: m[4] ?? '' });
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+/** 同步版：pid 本身或任一后代活着。进程表不可得时返回 true（fail safe）。 */
+export function isProcessTreeAliveSync(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  const rows = readProcessTableSyncDirect();
+  if (rows.length === 0) return true;
+  if (rows.some((r) => r.pid === pid)) return true;
+  return findDescendants(rows, pid).length > 0;
+}
+
+/** 同步版按命令行特征查 pid（给同步判活复用的 reattach 反查）。 */
+export function findPidsByCmdlineSync(needle: string): number[] {
+  if (!needle) return [];
+  const rows = readProcessTableSyncDirect();
   return rows.filter((r) => r.cmdline.includes(needle)).map((r) => r.pid);
 }

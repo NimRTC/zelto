@@ -59,6 +59,8 @@ export interface LivenessInfo {
   idleMs: number | null;
   /** 跑这条任务的进程 pid；没有则 null */
   pid: number | null;
+  /** 真正的 agent 进程 pid；没有则 null（与 pid 区分开，避免误判） */
+  agentPid?: number | null;
   /** 人能直接看懂的一句话说明 */
   reason: string;
 }
@@ -174,16 +176,24 @@ export function classifyLiveness(
   //   1. 有 `agentPid` → 看它（它才是 agent 本人）
   //   2. 没有 → 看包装 pid；**只要整棵树里还有活着的后代，就不算死**
   const pidToCheck = agentPid ?? pid;
-  if (pidToCheck !== null && options.isProcessAlive && !options.isProcessAlive(pidToCheck)) {
-    // 包装进程不在了，但整棵树里可能还有活着的后代（agent 本人）。
-    // 只有在**确认整棵树都死了**时才算死。
-    const treeAlive = options.isProcessTreeAlive ? options.isProcessTreeAlive(pidToCheck) : false;
-    if (!treeAlive) {
+  // P0-1 统一判据：**两个 pid 都要看**（agentPid 与包装 pid 任一活着都不算死），
+  // 再看整棵进程树。旧写法只看 `agentPid ?? pid` 一个：
+  // agentPid 已死但包装进程还活着（或反之）时会被误判成 dead ——
+  // 而 dead 是「自动回收 / 重跑」的触发条件，误判一次就等于在同一
+  // worktree 上再起一个 agent 与活着的那个抢文件。
+  const candidatePids = [agentPid, pid].filter((p): p is number => p !== null);
+  const aliveFn = options.isProcessAlive;
+  if (candidatePids.length > 0 && aliveFn) {
+    const anyAlive = candidatePids.some((p) => aliveFn(p));
+    const treeFn = options.isProcessTreeAlive;
+    const treeAlive = !anyAlive && treeFn ? candidatePids.some((p) => treeFn(p)) : false;
+    if (!anyAlive && !treeAlive) {
       return {
         state: 'dead',
         lastActivityAt: lastActivity === null ? null : new Date(lastActivity).toISOString(),
         idleMs,
         pid: pidToCheck,
+        agentPid,
         reason: `进程 ${pidToCheck} 已经不在了`,
       };
     }
@@ -197,12 +207,13 @@ export function classifyLiveness(
     // 文件永远停在 status=running。按「刚起跑」处理，它就会永远 active ——
     // 界面上一个死了 19 小时的空壳看起来像刚开始干活。
     // 没有 pid 就无法确认它还活着，所以如实说「可疑」，交给显式清理。
-    if (pid === null) {
+    if (pidToCheck === null) {
       return {
         state: 'stale',
         lastActivityAt: null,
         idleMs: null,
         pid,
+        agentPid,
         reason: '没有任何心跳记录，也没有 pid 可查（老会话文件）—— 无法确认它还活着',
       };
     }
@@ -210,7 +221,8 @@ export function classifyLiveness(
       state: 'active',
       lastActivityAt: null,
       idleMs: null,
-      pid,
+      pid: pidToCheck,
+      agentPid,
       reason: '刚起跑，还没有心跳记录',
     };
   }
@@ -225,9 +237,10 @@ export function classifyLiveness(
       state: 'stale',
       lastActivityAt,
       idleMs,
-      pid,
+      pid: pidToCheck,
+      agentPid,
       reason:
-        pid === null
+        pidToCheck === null
           ? `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}，且没有 pid 可查）`
           : `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}）`,
     };
@@ -237,7 +250,8 @@ export function classifyLiveness(
     state: 'active',
     lastActivityAt,
     idleMs,
-    pid,
+    pid: pidToCheck,
+    agentPid,
     reason: `${formatIdle(idleMs)} 前还有动静`,
   };
 }
@@ -278,15 +292,19 @@ export async function classifyLivenessAsync(
   const agentPid = typeof record.agentPid === 'number' ? record.agentPid : null;
   const pid = typeof record.pid === 'number' ? record.pid : null;
   const pidToCheck = agentPid ?? pid;
+  // P0-1：两个 pid 都要看 —— 任一活着就走同步判定，绝不因另一个已退判死。
+  const candidates = [agentPid, pid].filter((p): p is number => p !== null);
 
   // 进程本身还活着 → 直接走同步判定（快路径）。
-  if (pidToCheck === null || !options.isProcessAlive || options.isProcessAlive(pidToCheck)) {
-    return classifyLiveness(record, syncOptions);
+  const aliveFn = options.isProcessAlive;
+  const treeFn = options.isProcessTreeAlive;
+  if (candidates.length === 0 || !aliveFn || candidates.some((p) => aliveFn(p))) {
+    return classifyLiveness(record, { ...syncOptions, isProcessTreeAlive: undefined });
   }
 
-  // 进程本身没了 → 看整棵树。
-  const treeAlive = options.isProcessTreeAlive
-    ? await options.isProcessTreeAlive(pidToCheck)
+  // 进程本身没了 → 看整棵树（任一候选 pid 的后代还活着都不算死）。
+  const treeAlive = treeFn
+    ? (await Promise.all(candidates.map((p) => treeFn(p)))).some(Boolean)
     : false;
   if (treeAlive) {
     // 树还活着 → 不能判死。走同步判定，但跳过「pid 不在」那一步：

@@ -18,7 +18,13 @@ import { MetricsCollector } from '../../core/metrics/collector.js';
 import { PENDING_SECTION_TITLE } from '../../core/pending/index.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
-import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
+import {
+  findPidsByCmdlineSync,
+  isProcessAlive,
+  isProcessTreeAlive,
+  isProcessTreeAliveSync,
+  makeRunId,
+} from '../../core/sched/index.js';
 import type { SliceData } from '../../core/slice/store.js';
 import {
   findDeadSlices,
@@ -58,12 +64,15 @@ import { collectPlanningDrafts } from './planning-drafts.js';
 import {
   EVENTS_DIR,
   events,
+  existingWorktreePath,
   loadConfig,
   loadPolicyConfig,
   register,
   store,
   ZELTO_DIR,
 } from './shared.js';
+import { spawnSupervisor } from './supervisor.js';
+import { patchTask, saveTask } from './task-store.js';
 
 // ─── next ────────────────────────────────────────────────────────────────────
 
@@ -947,12 +956,16 @@ async function reapDeadSlicesCommand(options: {
   }
 
   const dead = findDeadSlices(slices);
-  const orphans = findOrphanShells(slices, process.cwd(), isProcessAlive);
+  const orphans = findOrphanShells(slices, process.cwd(), isProcessAlive, isProcessTreeAliveSync);
   const allIdsToReap = [...dead.map((d) => d.sliceId), ...orphans.map((o) => o.sliceId)];
   const reapOptions = {
     actor: 'human',
     reason: '清理死切片：agent 已停机，切片卡在 running',
-    includeOrphans: { projectRoot: process.cwd(), isProcessAlive },
+    includeOrphans: {
+      projectRoot: process.cwd(),
+      isProcessAlive,
+      isProcessTreeAlive: isProcessTreeAliveSync,
+    },
   };
 
   if (options.isJson) {
@@ -1248,7 +1261,7 @@ register('stall', async (args) => {
     await Promise.all((await store.list()).map((sid) => store.read(sid).catch(() => null)))
   ).filter((s): s is SliceData => s !== null);
   const dead = findDeadSlices(loaded);
-  const orphans = findOrphanShells(loaded, process.cwd(), isProcessAlive);
+  const orphans = findOrphanShells(loaded, process.cwd(), isProcessAlive, isProcessTreeAliveSync);
 
   if (dead.length > 0) {
     console.log('');
@@ -1299,6 +1312,122 @@ register('resume', async (args) => {
   // 重置自动重试预算前，先把当前用量说清楚 —— 人得知道自己在重置什么。
   const before = await store.read(id);
   const _autoResolvedBefore = before.stall.autoResolved;
+
+  // P0-2 孤儿再接管：监督进程被杀时 agent 可能仍活着。resume 先按
+  // agentSessionId 反查进程表，找到活着的 agent 就重新挂上监督，
+  // 而不是判死重跑（那会在同一 worktree 起第二个 agent）。
+  if (!skip && !abandon && !resetRetry && before.state === 'running') {
+    try {
+      const sessionsDir = join(ZELTO_DIR, 'sessions');
+      let orphan: {
+        sessionId: string;
+        agentSessionId: string;
+        agentCommand: string;
+        cwd: string;
+        runId?: string | null;
+      } | null = null;
+      if (existsSync(sessionsDir)) {
+        for (const f of readdirSync(sessionsDir).filter((x) => x.endsWith('.json'))) {
+          try {
+            const rec = JSON.parse(readFileSync(join(sessionsDir, f), 'utf-8')) as Record<
+              string,
+              unknown
+            >;
+            if (rec.sliceId !== id || rec.status !== 'running') continue;
+            if (typeof rec.agentSessionId !== 'string' || !rec.agentSessionId) continue;
+            orphan = {
+              sessionId: typeof rec.sessionId === 'string' ? rec.sessionId : f.slice(0, -5),
+              agentSessionId: rec.agentSessionId,
+              agentCommand: typeof rec.agentCommand === 'string' ? rec.agentCommand : '',
+              cwd: typeof rec.cwd === 'string' ? rec.cwd : process.cwd(),
+              runId: typeof rec.runId === 'string' ? rec.runId : null,
+            };
+            break;
+          } catch {
+            /* 单份损坏跳过 */
+          }
+        }
+      }
+      if (orphan) {
+        const pids = [
+          ...findPidsByCmdlineSync(`--session-id ${orphan.agentSessionId}`),
+          ...findPidsByCmdlineSync(`--resume ${orphan.agentSessionId}`),
+        ];
+        if (pids.length > 0) {
+          // 若旧监督还活着，不重复接管
+          const tasksDir = join(ZELTO_DIR, 'tasks');
+          let alreadySupervised = false;
+          if (existsSync(tasksDir)) {
+            for (const f of readdirSync(tasksDir).filter((x) => x.endsWith('.json'))) {
+              try {
+                const t = JSON.parse(readFileSync(join(tasksDir, f), 'utf-8')) as Record<
+                  string,
+                  unknown
+                >;
+                if (
+                  t.sliceId === id &&
+                  t.status === 'running' &&
+                  typeof t.supervisorPid === 'number' &&
+                  isProcessAlive(t.supervisorPid)
+                ) {
+                  alreadySupervised = true;
+                  break;
+                }
+              } catch {
+                /* 跳过 */
+              }
+            }
+          }
+          if (!alreadySupervised) {
+            const taskId = `task-${id}-reattach-${Date.now()}`;
+            const startedAtIso = new Date().toISOString();
+            const runId = orphan.runId ?? makeRunId(id, startedAtIso, 0);
+            const workDir = existingWorktreePath(id) ?? (orphan.cwd || process.cwd());
+            const cfg = loadConfig();
+            saveTask({
+              taskId,
+              sliceId: id,
+              sessionId: orphan.sessionId,
+              agentName: orphan.agentCommand || cfg.agent.command,
+              startedAt: startedAtIso,
+              status: 'running',
+              runId,
+              lastActivityAt: startedAtIso,
+            });
+            const launch = await spawnSupervisor({
+              projectRoot: process.cwd(),
+              taskId,
+              sliceId: id,
+              sessionId: orphan.sessionId,
+              agentCommand: orphan.agentCommand || cfg.agent.command,
+              workDir,
+              timeoutMs: ((before.agentTimeout ?? cfg.agent.timeout ?? 1800) as number) * 1000,
+              isHotfix: false,
+              adapterType: cfg.agent.adapter,
+              runId,
+              reattach: true,
+            });
+            if (!launch.ok) {
+              console.error(`zelto resume ${id} — ❌ 无法再接管孤儿会话：${launch.reason}`);
+              return 1;
+            }
+            patchTask(taskId, { supervisorPid: launch.pid });
+            console.log(
+              `zelto resume ${id} — ✅ 已再接管孤儿 agent（session ${orphan.sessionId}, pid ${pids[0]}）`,
+            );
+            console.log(
+              `  新监督进程: pid ${launch.pid}（不另起 agent，继续等待既有会话结束并收尾）`,
+            );
+            return 0;
+          }
+          console.log(`zelto resume ${id} — agent 仍在旧监督进程下运行，无需再接管`);
+          return 0;
+        }
+      }
+    } catch {
+      // 反查失败不阻断原有 resume 路径
+    }
+  }
 
   try {
     // ADR-086：续跑编排下沉到 core/lifecycle/resume.ts ——

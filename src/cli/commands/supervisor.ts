@@ -103,6 +103,12 @@ export interface SupervisorArgs {
    * 只有旧调用方 / 测试才会走这条路。
    */
   runId?: string;
+  /**
+   * 再接管模式（P0-2）：上一任监督进程已死、agent 仍活着时，新监督进程
+   * **不另起** agent，而是接管既有 sessionId 的等待与收尾。
+   * 判据在起跑方（`zelto resume` 先按 agentSessionId 反查进程表确认活着）。
+   */
+  reattach?: boolean;
 }
 
 /**
@@ -176,6 +182,7 @@ export async function spawnSupervisor(args: SupervisorArgs): Promise<SupervisorL
     runId,
   ];
   if (args.isHotfix) argv.push('--hotfix');
+  if (args.reattach) argv.push('--reattach');
   if (args.adapterType) argv.push('--adapter-type', args.adapterType);
 
   let childPid: number | null = null;
@@ -283,6 +290,7 @@ export function parseSupervisorArgs(argv: string[]): SupervisorArgs | null {
     workDir: resolve(workDir),
     timeoutMs: Number.isFinite(Number(timeoutMs)) ? Number(timeoutMs) : 1_800_000,
     isHotfix: argv.includes('--hotfix'),
+    reattach: argv.includes('--reattach'),
     logFile: get('--log-file'),
     adapterType: get('--adapter-type'),
     runId: get('--run-id'),
@@ -397,15 +405,22 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
     });
     log(`写集预约已取得：${(slice?.writes ?? []).join(', ') || '(空)'}`);
 
-    // 起 agent
-    const started = await adapter.start({
-      sliceId: args.sliceId,
-      prompt: bundlePath,
-      // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
-      ...(runId ? { runId } : {}),
-    });
-    sessionId = started.sessionId;
-    log(`agent 已启动 session=${sessionId}`);
+    // 再接管（P0-2）：上一任监督已死但 agent 还活着 —— 不另起 agent，
+    // 直接接管既有 session 的等待与收尾。判死重跑等于在同一 worktree
+    // 起第二个 agent 与活着的那个抢文件。
+    if (args.reattach && sessionId) {
+      log(`再接管既有 agent session=${sessionId}（不另起新 agent）`);
+    } else {
+      // 起 agent
+      const started = await adapter.start({
+        sliceId: args.sliceId,
+        prompt: bundlePath,
+        // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
+        ...(runId ? { runId } : {}),
+      });
+      sessionId = started.sessionId;
+      log(`agent 已启动 session=${sessionId}`);
+    }
     heartbeatSessionId = sessionId;
     {
       // ADR-129 三：agent 的 pid 也写进心跳 —— 日志里两行都打，
@@ -417,6 +432,13 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       heartbeatAgentPid = rec?.agentPid ?? rec?.pid ?? null;
       log(`supervisor pid=${supervisorPid}`);
       log(`agent pid=${heartbeatAgentPid ?? 'null'}（会话 ${sessionId}）`);
+      // P0：把真 agent pid 回填到预约 —— 回收判定时两个 pid 都要看，
+      // 只记包装 pid 会在包装先退时误释放活着 agent 的预约。
+      if (guard && heartbeatAgentPid) {
+        await guard.setAgentPid(heartbeatAgentPid).catch(() => false);
+        const { patchTask: pt } = await import('./task-store.js');
+        pt(args.taskId, { agentPid: heartbeatAgentPid, pid: rec?.pid });
+      }
     }
 
     // 把会话 id 写回任务文件 —— 界面上的「Session」这一栏要能看到真的那一个，
@@ -433,7 +455,7 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       /* 写不回去不影响运行 */
     }
 
-    await events.append(args.sliceId, 'run.started', 'zelto', {
+    await events.append(args.sliceId, args.reattach ? 'run.resumed' : 'run.started', 'zelto', {
       sliceId: args.sliceId,
       // ADR-129 一：与主进程写的 task.runId 是同一个值
       runId,
@@ -445,6 +467,7 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       writes: slice?.writes ?? [],
       worktree: args.workDir,
       supervisor: true,
+      ...(args.reattach ? { resolution: 'reattach_orphan', previousSupervisorDead: true } : {}),
     });
 
     // ── 2. 等 agent 退出（带重试/续跑回路，D-54）─────────────────────────

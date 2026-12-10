@@ -268,23 +268,25 @@ function classifyRecord(
   now: number,
   input: RunWatchdogInput,
 ): LivenessInfo {
-  const pid =
-    typeof record.agentPid === 'number'
-      ? record.agentPid
-      : typeof record.pid === 'number'
-        ? record.pid
-        : null;
+  const agentPid = typeof record.agentPid === 'number' ? record.agentPid : null;
+  const wrapPid = typeof record.pid === 'number' ? record.pid : null;
+  const pid = agentPid ?? wrapPid;
   const lastRaw = record.lastActivityAt ?? record.lastOutputAt ?? record.startedAt;
   const lastMs = tsOf(lastRaw);
   const idleMs = lastMs === null ? null : Math.max(0, now - lastMs);
   const lastActivityAt = lastMs === null ? null : new Date(lastMs).toISOString();
 
-  if (pid !== null && input.isProcessAlive && !input.isProcessAlive(pid)) {
+  // P0-1：两个 pid 任一活着都不算死（与 classifyLiveness 同一判据）。
+  // 旧写法只看 agentPid ?? pid：agentPid 已退但包装进程还在时会误判 dead。
+  const candidates = [agentPid, wrapPid].filter((p): p is number => p !== null);
+  const aliveFn = input.isProcessAlive;
+  if (candidates.length > 0 && aliveFn && !candidates.some((p) => aliveFn(p))) {
     return {
       state: 'dead',
       lastActivityAt,
       idleMs,
       pid,
+      agentPid,
       reason: `进程 ${pid} 已经不在了`,
     };
   }

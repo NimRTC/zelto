@@ -9,6 +9,7 @@
 
 export type { GradedWriteSetConflict } from '../pathspec/index.js';
 export {
+  findPathWitness,
   isAppendOnlyDocPath,
   pathInWriteSet,
   pathMatches,

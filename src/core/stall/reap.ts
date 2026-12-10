@@ -130,6 +130,7 @@ export function findOrphanShells(
   slices: SliceData[],
   projectRoot: string,
   isProcessAlive?: (pid: number) => boolean,
+  isProcessTreeAlive?: (pid: number) => boolean,
 ): OrphanShell[] {
   const shells: OrphanShell[] = [];
   for (const slice of slices) {
@@ -137,7 +138,7 @@ export function findOrphanShells(
     // 有停机分类的归 findDeadSlices 管，不在这里重复报
     if (slice.stall.class !== null) continue;
 
-    const liveness = classifyOrphanShell(projectRoot, slice.id, isProcessAlive);
+    const liveness = classifyOrphanShell(projectRoot, slice.id, isProcessAlive, isProcessTreeAlive);
     if (liveness === null) continue;
     if (liveness.state !== 'stale' && liveness.state !== 'dead') continue;
 
@@ -169,6 +170,7 @@ export function classifyOrphanShell(
   projectRoot: string,
   sliceId: string,
   isProcessAlive?: (pid: number) => boolean,
+  isProcessTreeAlive?: (pid: number) => boolean,
 ): LivenessInfo | null {
   try {
     // ADR-124：**两个目录合并判定**，而不是「会话优先、读到一条就收工」。
@@ -188,9 +190,25 @@ export function classifyOrphanShell(
     const running = anyRecord.filter((r) => r.status === undefined || r.status === 'running');
 
     if (running.length > 0) {
-      const judged = running.map((r) => classifyLiveness(r, { isProcessAlive }));
+      const judged = running.map((r) =>
+        classifyLiveness(r, { isProcessAlive, isProcessTreeAlive }),
+      );
       const alive = judged.find((l) => l.state === 'active');
       if (alive) return null; // 有人管这一轮 —— 不算空壳
+
+      // P0-1：**stale ≠ dead**。进程还活着只是静默（长构建）时绝不算空壳 ——
+      // 自动回收它等于把正在工作的 agent 判死、再在同一 worktree 起第二个。
+      // 旧判据把 stale 一并收进空壳，`stall --reap` 会误杀活进程。
+      // 只有「确认进程已死（dead）」或「没有任何 pid 可查的 stale」才算空壳。
+      const hasLivePid = running.some((r) => {
+        if (!isProcessAlive) return false;
+        const pids = [r.agentPid, r.pid].filter((p): p is number => typeof p === 'number' && p > 0);
+        return (
+          pids.some((p) => isProcessAlive(p)) ||
+          (isProcessTreeAlive ? pids.some((p) => isProcessTreeAlive(p)) : false)
+        );
+      });
+      if (hasLivePid) return null;
 
       // 全部 stale/dead → 空壳。reason 写清每条记录的判据，
       // 人不用再翻一遍盘就知道为什么清它。
@@ -276,7 +294,11 @@ export async function reapDeadSlices(
     actor?: string;
     reason?: string;
     /** 额外清理无停机分类的 running 空壳（需要 projectRoot 才能查活性） */
-    includeOrphans?: { projectRoot: string; isProcessAlive?: (pid: number) => boolean };
+    includeOrphans?: {
+      projectRoot: string;
+      isProcessAlive?: (pid: number) => boolean;
+      isProcessTreeAlive?: (pid: number) => boolean;
+    };
   },
 ): Promise<ReapResult[]> {
   const actor = options?.actor ?? 'human';
@@ -305,7 +327,12 @@ export async function reapDeadSlices(
       if (!orphanOpt) continue;
       // 判据用**同一份**（`classifyOrphanShell`）—— 见那里的说明：
       // 判据分叉的后果是「列表里看得见、清理时却不认」。
-      const live = classifyOrphanShell(orphanOpt.projectRoot, sliceId, orphanOpt.isProcessAlive);
+      const live = classifyOrphanShell(
+        orphanOpt.projectRoot,
+        sliceId,
+        orphanOpt.isProcessAlive,
+        orphanOpt.isProcessTreeAlive,
+      );
       if (live === null) continue;
       if (live.state !== 'stale' && live.state !== 'dead') continue;
       // 清理事件里要写清「为什么认为是空壳」—— 没有分类可写，就把活性判定写上
