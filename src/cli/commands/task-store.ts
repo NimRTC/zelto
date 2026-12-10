@@ -26,6 +26,8 @@ export interface TaskInfo {
   elapsedSec?: number;
   /** 心跳 —— D-30：detach 任务也要能回答「多久没动了」。spawn 后从会话文件回填 pid。 */
   pid?: number;
+  /** 真 agent pid（P0：活性判定以它为准，supervisor 启动 agent 后回填） */
+  agentPid?: number;
   lastActivityAt?: string;
   lastOutputAt?: string;
   /**
@@ -138,6 +140,7 @@ export function mergeSessionLiveness(
     lastActivityAt: task.lastActivityAt,
     lastOutputAt: task.lastOutputAt,
     pid: task.pid,
+    ...(typeof task.agentPid === 'number' ? { agentPid: task.agentPid } : {}),
   };
   if (!session) return merged;
 

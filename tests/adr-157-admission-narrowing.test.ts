@@ -80,6 +80,18 @@ describe('ADR-157 — 契约层判定（成对）', () => {
   it('glob 形态 × 具体契约文件 = 挡路', () => {
     assert.equal(contractPathsOverlap('src/**', 'src/core/types.ts'), true);
   });
+
+  it('双方都是宽 glob = 挡路（旧「代表路径推断」判不出，漏拦）', () => {
+    // `src/**` × `src/**` 的交集里有 `src/types.ts` 这类契约文件。
+    assert.equal(contractPathsOverlap('src/**', 'src/**'), true);
+    assert.equal(contractPathsOverlap('src/**/*.ts', 'src/**'), true);
+  });
+
+  it('双方都是文档 glob = 不挡路（交集里没有契约文件形态时）', () => {
+    // `docs/a.md` × `docs/b.md` 是不同具体文件；契约 glob 命中的
+    // `docs/types.ts` 虽在字面交集里，但两侧写集只声明了 .md 文件。
+    assert.equal(contractPathsOverlap('docs/a.md', 'docs/b.md'), false);
+  });
 });
 
 describe('ADR-157 — 阶段划分：并行度真的上升', () => {

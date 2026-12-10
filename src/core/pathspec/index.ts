@@ -38,25 +38,138 @@ export function pathMatches(filePath: string, pattern: string): boolean {
  * - 双方都是 glob → 比较 `*` 之前的目录前缀
  */
 export function pathsOverlap(a: string, b: string): boolean {
-  if (a === b) return true;
+  return findPathWitness(a, b) !== null;
+}
 
-  if (a.endsWith('/') && b.startsWith(a)) return true;
-  if (b.endsWith('/') && a.startsWith(b)) return true;
+// ─── 交集见证搜索：两个/多个路径模式的交集里存不存在具体路径 ───────────────
+//
+// 为什么要这个：旧 `pathsOverlap` 对 glob×glob 只比 `*` 之前的目录前缀，
+// `src/**/*.ts` × `src/**`、`**/*.ts` × `docs/**` 这类交集判不出来
+//（前者应重叠、后者不应）。而契约判定要问的是三方交集
+//「写集 A ∩ 写集 B ∩ 契约 glob 里有没有文件」—— 同一个问题。
+//
+// 做法：逐段对齐的回溯搜索（模式都很短，指数最坏情形实际不发生）：
+// - 任一模式的 `**` 段可以先试「匹配零段」跳过，不行再逐段消费；
+// - 消费一段时，该段必须同时满足所有模式的当前段（`commonSegment`）；
+// - 模式耗尽：一律失败，除非它是**目录形态**的裸字面模式（尾斜杠、或
+//   末段无扩展名如 `src/core`）—— 那种写法按 `pathInWriteSet` 的口径
+//   就是前缀覆盖，可以忽略它继续对齐其余模式，见证后补上它的前缀；
+//   带扩展名的具体文件（`docs/readme.md`）不许这样延伸，否则
+//   「`docs/` × `docs/readme.md` × `**/api/**`」会被误判成有交集。
+//
+// 返回见证路径（逐段拼成）；无交集返回 null。空数组 = 交集存在但见证
+// 不需要任何具体段（双方都是能匹配零段的 `**` 形态）—— 对调用方来说
+// 「非 null = 有交集」，用 `!== null` 判，不要判真值。
 
-  const hasGlobA = a.includes('*');
-  const hasGlobB = b.includes('*');
+function patternSegments(raw: string): string[] {
+  const p = raw.replace(/\\/g, '/').trim().replace(/\/+$/, '');
+  return p === '' ? [] : p.split('/').filter((s) => s !== '');
+}
 
-  if (hasGlobA && !hasGlobB) return pathMatches(b, a);
-  if (!hasGlobA && hasGlobB) return pathMatches(a, b);
-  if (hasGlobA && hasGlobB) {
-    const dirA = a.includes('/') ? a.slice(0, a.indexOf('*')) : '';
-    const dirB = b.includes('/') ? b.slice(0, b.indexOf('*')) : '';
-    if (dirA && dirB) {
-      return dirA === dirB || dirA.startsWith(dirB) || dirB.startsWith(dirA);
+/** 目录形态（裸字面、无 glob、尾斜杠或末段无扩展名）才允许耗尽后当作前缀覆盖。 */
+function isDirectoryFormPattern(raw: string): boolean {
+  const p = raw.replace(/\\/g, '/').trim();
+  if (!p || p.includes('*')) return false;
+  if (p.endsWith('/')) return true;
+  const last = p.replace(/\/+$/, '').split('/').pop() ?? '';
+  return !last.includes('.');
+}
+
+function concretizeSegment(seg: string): string {
+  return seg === '**' ? 'x' : seg.replace(/\*/g, 'x');
+}
+
+/** 一段同时满足所有段模式的见证段；找不到返回 null（`pathsOverlap` 的段级判据）。 */
+function commonSegment(segs: string[]): string | null {
+  const literal = segs.find((s) => !s.includes('*'));
+  if (literal !== undefined) {
+    return segs.every((s) => s === '**' || pathMatches(literal, s)) ? literal : null;
+  }
+  const candidates = new Set<string>(segs.map(concretizeSegment));
+  // 交叉组合：一段的通配位置由另一段的字面部分填充（`*.ts` × `types.*` → `types.ts`）
+  for (const p of segs) {
+    for (const q of segs) {
+      const pPre = p.split('*')[0] ?? '';
+      const pSuf = p.split('*').pop() ?? '';
+      const qPre = q.split('*')[0] ?? '';
+      const qSuf = q.split('*').pop() ?? '';
+      candidates.add(`${pPre}${qSuf}`);
+      candidates.add(`${qPre}${pSuf}`);
+      candidates.add(`${pPre}${qPre}${pSuf}`);
+      candidates.add(p.replace(/\*/g, qPre));
+      candidates.add(p.replace(/\*/g, qSuf));
     }
   }
+  for (const cand of candidates) {
+    if (!cand || cand.includes('*')) continue;
+    if (segs.every((s) => s === '**' || pathMatches(cand, s))) return cand;
+  }
+  return null;
+}
 
-  return false;
+/**
+ * 多个路径模式交集中的一个具体见证路径；无交集返回 null。
+ *
+ * @param patterns 路径模式（glob / 目录形态 / 具体文件都可以）
+ */
+export function findPathWitness(...patterns: string[]): string[] | null {
+  const segsList = patterns.map(patternSegments);
+  const dirForm = patterns.map(isDirectoryFormPattern);
+  const hasGlob = patterns.map((p) => p.includes('*'));
+  const failed = new Set<string>();
+
+  const rec = (pos: number[]): string[] | null => {
+    const key = pos.join(',');
+    if (failed.has(key)) return null;
+
+    // 全部耗尽（`**` 零段跳过也在这里汇合）→ 交集存在。
+    if (pos.every((p, k) => p >= segsList[k].length)) return [];
+
+    // 先试：任一 `**` 匹配零段。
+    for (let k = 0; k < segsList.length; k++) {
+      if (segsList[k][pos[k]] === '**') {
+        const next = [...pos];
+        next[k] += 1;
+        const skipped = rec(next);
+        if (skipped !== null) return skipped;
+      }
+    }
+
+    // 某模式已耗尽：目录形态字面模式可以当作前缀被忽略，其余必须还有段。
+    const active: number[] = [];
+    let exhaustedBlocked = false;
+    for (let k = 0; k < segsList.length; k++) {
+      if (pos[k] >= segsList[k].length) {
+        if (!dirForm[k] || hasGlob[k]) exhaustedBlocked = true;
+      } else {
+        active.push(k);
+      }
+    }
+    if (exhaustedBlocked || active.length === 0) {
+      failed.add(key);
+      return null;
+    }
+
+    // 消费一段：必须同时满足所有活跃模式的当前段。
+    // `**` 段不推进（它还要继续吞后面的段）；其余段推进一位。
+    const seg = commonSegment(active.map((k) => segsList[k][pos[k]]));
+    if (seg === null) {
+      failed.add(key);
+      return null;
+    }
+    const next = [...pos];
+    for (const k of active) {
+      if (segsList[k][pos[k]] !== '**') next[k] += 1;
+    }
+    const rest = rec(next);
+    if (rest === null) {
+      failed.add(key);
+      return null;
+    }
+    return [seg, ...rest];
+  };
+
+  return rec(segsList.map(() => 0));
 }
 
 /**

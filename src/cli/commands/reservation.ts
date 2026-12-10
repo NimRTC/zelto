@@ -8,7 +8,12 @@
 // `zelto reservation reap` 按 pid 判定僵尸预约并清理。
 
 import { resolve } from 'node:path';
-import { isProcessAlive, ReservationStore, reapStaleReservations } from '../../core/sched/index.js';
+import {
+  isProcessAlive,
+  isProcessTreeAliveSync,
+  ReservationStore,
+  reapStaleReservations,
+} from '../../core/sched/index.js';
 import { events } from './shared.js';
 
 function store(): ReservationStore {
@@ -96,7 +101,9 @@ export async function reservationCommand(args: string[]): Promise<number> {
     }
 
     case 'reap': {
-      const reaped = await reapStaleReservations(reservations);
+      const reaped = await reapStaleReservations(reservations, {
+        isProcessTreeAlive: isProcessTreeAliveSync,
+      });
       if (reaped.length === 0) {
         console.log('No stale reservations.');
         return 0;

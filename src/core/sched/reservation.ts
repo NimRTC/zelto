@@ -30,12 +30,22 @@ export interface WriteReservation {
   releasedAt: string | null;
   /** 持有预约的进程 pid —— 用于识别上次崩溃遗留的僵尸预约 */
   pid: number;
+  /**
+   * 真正的 agent 进程 pid（P0：预约回收必须看它，不能只看包装 pid）。
+   *
+   * Windows 上 `pid` 是外层 `cmd.exe`，包装进程先退但 agent 还活着时，
+   * 只看 `pid` 会把活着 agent 的预约误释放 —— 下一个 agent 就能抢同一
+   * worktree。agent 启动后由 supervisor 回填（`setAgentPid`）。
+   */
+  agentPid?: number;
 }
 
 export interface AcquireOptions {
   writes: string[];
   worktree?: string | null;
   projectRoot?: string;
+  /** 真 agent pid（起跑时已经知道才填；通常由 supervisor 启动后回填） */
+  agentPid?: number | null;
   /** 覆盖已存在的预约（重新运行同一切片时） */
   replace?: boolean;
 }
@@ -72,6 +82,9 @@ export class ReservationStore {
       acquiredAt: new Date().toISOString(),
       releasedAt: null,
       pid: process.pid,
+      ...(typeof options.agentPid === 'number' && options.agentPid > 0
+        ? { agentPid: options.agentPid }
+        : {}),
     };
 
     await mkdir(this.baseDir, { recursive: true });
@@ -84,6 +97,38 @@ export class ReservationStore {
     const existing = await this.read(sliceId);
     if (!existing) return false;
     existing.releasedAt = new Date().toISOString();
+    await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
+    return true;
+  }
+
+  /**
+   * 回填真 agent pid（agent 启动后才拿得到）。
+   *
+   * 预约在 agent 起跑**前**就已落盘（装守卫时），那时只有包装 pid。
+   * agent 起来后 supervisor 把真 pid 写回来 —— 之后回收判定以
+   * 「agentPid 或 pid 任一活着」为准（见文件头病灶说明）。
+   * 写失败不抛给运行主路径（回填是增强，不是判据本身）。
+   */
+  async setAgentPid(sliceId: string, agentPid: number): Promise<boolean> {
+    if (!Number.isInteger(agentPid) || agentPid <= 0) return false;
+    const existing = await this.read(sliceId);
+    if (!existing || existing.releasedAt) return false;
+    existing.agentPid = agentPid;
+    await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
+    return true;
+  }
+
+  /**
+   * 同步写集到既有预约（P0：人批准扩写集后，正在跑的 agent 的钩子
+   * 读的就是这份文件 —— 不同步它，agent 会反复撞同一道墙）。
+   *
+   * 只改 `writes`，不动 pid/acquiredAt —— 预约身份不变。
+   * 返回 false 表示没有生效中的预约（无可同步，不是错误）。
+   */
+  async updateWrites(sliceId: string, writes: string[]): Promise<boolean> {
+    const existing = await this.read(sliceId);
+    if (!existing || existing.releasedAt) return false;
+    existing.writes = [...writes];
     await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
     return true;
   }
@@ -148,11 +193,26 @@ export function isProcessAlive(pid: number): boolean {
  * 清理僵尸预约：预约的持有进程已经不在了，就把释放时间补上。
  * 返回被清理的切片 id 列表。
  */
-export async function reapStaleReservations(store: ReservationStore): Promise<string[]> {
+export async function reapStaleReservations(
+  store: ReservationStore,
+  options: {
+    /** 整棵进程树判定（同步版；异步进程表版本在 CLI 层传入前先解析好） */
+    isProcessTreeAlive?: (pid: number) => boolean;
+  } = {},
+): Promise<string[]> {
   const reaped: string[] = [];
   for (const reservation of await store.active()) {
-    if (reservation.pid === process.pid) continue;
-    if (isProcessAlive(reservation.pid)) continue;
+    // P0：**两个 pid 都要看** —— agentPid 活着就绝不释放，哪怕包装 pid 已退；
+    // pid 活着（supervisor 还在管）也绝不释放，哪怕 agentPid 已退。
+    // 只看包装 pid 是误释放的根源：agent 还在 worktree 里干活，
+    // 预约被收走 → 准入放行第二个 agent → 两个 agent 抢同一 worktree。
+    const pids = [reservation.agentPid, reservation.pid].filter(
+      (p): p is number => typeof p === 'number' && p > 0,
+    );
+    if (pids.includes(process.pid)) continue;
+    if (pids.some((p) => isProcessAlive(p))) continue;
+    const treeAlive = options.isProcessTreeAlive;
+    if (treeAlive && pids.some((p) => treeAlive(p))) continue;
     await store.release(reservation.sliceId);
     reaped.push(reservation.sliceId);
   }

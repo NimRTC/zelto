@@ -9,6 +9,7 @@ import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, resolveSpecDir, store } from './shared.js';
+import { syncWriteSet } from './write-set-sync.js';
 
 // ─── slice (detail) ────────────────────────────────────────────────────────
 
@@ -424,6 +425,12 @@ register('set', async (args) => {
       slice.spec.boundaryHash = computeBoundaryHash(slice, resolveRepoRoot());
       await store.write(slice);
       boundaryChanged = true;
+    }
+
+    // P0-3：写集变了必须同步到正在跑的 agent 的判据 —— bundle（主仓+worktree
+    // 镜像）与生效中的预约。只改切片文件的话，钩子还会按旧写集拒绝同一路径。
+    if (field === 'writes') {
+      await syncWriteSet(id, slice).catch(() => false);
     }
 
     await events.append(id, 'spec.drafted', 'cli', {

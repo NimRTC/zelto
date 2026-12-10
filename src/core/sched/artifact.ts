@@ -5,7 +5,7 @@
 //
 // See docs/adr-012-parallel-coordination.md §3.3
 
-import { pathMatches } from './paths.js';
+import { findPathWitness, pathInWriteSet, pathMatches } from './paths.js';
 
 /**
  * Categories of artifacts.
@@ -249,16 +249,18 @@ export function isContractPath(filePath: string): boolean {
  * 这是**成对**判定 —— 比「两个路径各自是不是契约类」更准：
  *
  * - `src/core/` × `src/core/types.ts` → **挡路**
- *   （目录形态的写集确实覆盖了那份契约文件）
  * - `docs/` × `docs/readme.md` → 不挡路
- *   （`docs/` 里没有契约文件 —— 契约 glob 的文件名是 types.ts / *.d.ts …）
  * - `src/**` × `src/core/types.ts` → **挡路**
  * - `src/core/types.ts` × `src/core/engine.hpp` → 不挡路
- *   （一个碰契约、一个不碰 —— 合出来的契约没被改坏）
+ * - `src/**` × `src/**` → **挡路**（两片都声称整个 src，交集里可能有契约文件）
+ * - `docs/**` × `docs/**` → 不挡路（交集是文档面，无契约文件）
  *
- * 判据 = **交集里存在一个既是契约文件、又落在两边的路径**。
- * 具体做法：对每条契约 glob，取一个代表性文件名，
- * 拼出「同时落在 a 与 b 里」的那个路径，看它是否命中契约 glob。
+ * 判据 = **三方交集存在**：写集 A ∩ 写集 B ∩ 任一契约 glob 里有具体路径。
+ * 由 `findPathWitness` 做段级回溯搜索（取代旧的「mostSpecificOverlap 取
+ * 一个代表路径」—— 旧法在双方都是 glob 时判不出交集，如 `src/**`×`src/**`）。
+ * 找到见证后还要经 `pathInWriteSet` 复核：见证是逐段拼的构造路径
+ * （`*` 被具体段填充），可能只满足契约 glob 而不落在某侧写集的目录形态里；
+ * 复核不过就换下一条契约 glob 继续找，全不过才判不挡路。
  *
  * ⚠️ **这是「可能」不是「必然」** —— 方向是**多拦**：
  * 宁可多拦（并行度少一点），不可漏拦（契约被改坏）。
@@ -270,73 +272,41 @@ export function contractPathsOverlap(a: string, b: string): boolean {
     (m) => m.category === 'type_definition' || m.category === 'api_contract',
   );
 
-  // 交集里**最具体**的那个路径 ——
-  // 两边都是目录形态时取更长的那个（更具体的那个必然落在短的那个里）。
-  //
-  // 为什么只取一个候选而不是枚举所有可能文件：
-  // 交集里的文件**具体路径**就是它 —— 目录 `src/core/` 与文件 `src/core/types.ts`
-  // 的交集就是 `src/core/types.ts` 本身。
-  // 编造别的候选（`src/core/types.ts` 之外的）会凭空扩大交集 ——
-  // 那正是「`src/cli/` × `src/cli/main.ts` 也算撞契约」这种误判的来源。
-  const candidate = mostSpecificOverlap(a, b);
-  if (!candidate) return false;
-
-  return contractMappings.some((m) => pathMatches(candidate, m.pattern));
-}
-
-/**
- * 两个写集路径的交集里**最具体**的那个具体路径。
- *
- * 例子：
- * - `src/core/` × `src/core/types.ts` → `src/core/types.ts`
- * - `src/core/types.ts` × `src/core/types.ts` → `src/core/types.ts`
- * - `src/core/` × `src/core/engine.hpp` → `src/core/engine.hpp`
- * - `src/**` × `src/core/types.ts` → `src/core/types.ts`
- * - `src/a/**` × `src/b/**` → null（交集为空）
- *
- * 判据：先看一方是不是另一方的前缀。
- * - 一方是另一方的前缀 → 取**更具体**的那个；
- * - 都不是 → 交集是两个 glob 的公共前缀（若有），否则 null。
- *
- * C3: 纯字符串判定，确定性。
- */
-function mostSpecificOverlap(a: string, b: string): string | null {
-  const pa = a.replace(/\\/g, '/').trim();
-  const pb = b.replace(/\\/g, '/').trim();
-  if (!pa || !pb) return null;
-
-  // 一方覆盖另一方 → 取更具体的那个
-  if (pathCoveredBy(pa, pb)) return pa;
-  if (pathCoveredBy(pb, pa)) return pb;
-
-  // 两边都是 glob → 取公共前缀（若有）
-  if (pa.includes('*') && pb.includes('*')) {
-    const headA = pa.slice(0, pa.indexOf('*'));
-    const headB = pb.slice(0, pb.indexOf('*'));
-    const common = headA.startsWith(headB) ? headB : headB.startsWith(headA) ? headA : null;
-    if (!common) return null;
-    // 公共前缀本身不是文件 —— 除非它本身不含 glob 且是完整路径
-    return common.includes('*') ? null : common;
+  for (const m of contractMappings) {
+    const witness = findPathWitness(a, b, m.pattern);
+    if (witness === null) continue;
+    // 见证为空数组 = 三方交集存在但不需要任何具体段（都是 `**` 零段形态），
+    // 此时交集里能放任意符合契约 glob 的路径 → 挡路。
+    if (witness.length === 0) return true;
+    const candidate = witness.join('/');
+    // 复核构造见证确实落在两侧写集里（目录形态前缀在回溯中被当作可耗尽项），
+    // 再确认它命中契约 glob。
+    if (
+      pathInWriteSet(candidate, [a]) &&
+      pathInWriteSet(candidate, [b]) &&
+      pathMatches(candidate, m.pattern)
+    ) {
+      return true;
+    }
+    // 见证段里含目录形态前缀被补的情形（findPathWitness 耗尽目录形态后
+    // 见证只剩后续段）：把两侧前缀拼回去再复核一遍。
+    const withPrefix = (p: string): string => {
+      const t = p.replace(/\\/g, '/').replace(/\/+$/, '');
+      if (!t || t.includes('*')) return candidate;
+      return t.endsWith('/') || !t.split('/').pop()?.includes('.')
+        ? `${t}/${candidate}`
+        : candidate;
+    };
+    const prefixed = [withPrefix(a), withPrefix(b)];
+    // 只在两边确实需要补前缀时尝试，避免凭空扩大交集。
+    if (
+      prefixed[0] !== candidate &&
+      prefixed[1] !== candidate &&
+      pathInWriteSet(prefixed[0], [a]) &&
+      pathInWriteSet(prefixed[0], [b])
+    ) {
+      return true;
+    }
   }
-
-  return null;
-}
-
-/**
- * 某个具体路径是否被写集条目覆盖。
- *
- * 与 {@link pathMatches} 的区别：这里还认**目录形态** ——
- * `src/core/` 覆盖 `src/core/types.ts`。
- */
-function pathCoveredBy(filePath: string, writePath: string): boolean {
-  const target = filePath.replace(/\\/g, '/').trim();
-  const pattern = writePath.replace(/\\/g, '/').trim();
-  if (!target || !pattern) return false;
-
-  if (pattern.includes('*')) return pathMatches(target, pattern);
-
-  if (pattern.endsWith('/')) return target.startsWith(pattern);
-
-  // 裸目录（前缀形态）：`src/core` 覆盖 `src/core/x.ts`
-  return target === pattern || target.startsWith(`${pattern}/`);
+  return false;
 }
