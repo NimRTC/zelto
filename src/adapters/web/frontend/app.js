@@ -451,7 +451,8 @@ function stateBadge(state, slice) {
     const s = el('span', 'badge live-stale', '⚠ 停机');
     s.title =
       '上次运行被停机（' +
-      (slice.stallClass || '原因未分类') +
+      (slice.stallLabel || slice.stallClass || '原因未分类') +
+      (slice.stallSummary ? `：${slice.stallSummary}` : '') +
       '）—— 可重跑 / 续跑，不是「还没跑」';
     wrap.appendChild(document.createTextNode(' '));
     wrap.appendChild(s);
@@ -2541,12 +2542,12 @@ async function viewOverview(target) {
     stallFold.open = true;
     stallFold.foldBody.appendChild(
       table(
-        ['切片', '分类'],
+        ['切片', '分类', '原因'],
         s.stalledSlices.map((x) => ({
           onClick: () => {
             showSliceDetail(x.id);
           },
-          cells: [x.id, x.stallClass],
+          cells: [x.id, x.stallLabel || x.stallClass || '未分类', x.stallSummary || '—'],
         })),
       ),
     );
@@ -2795,7 +2796,10 @@ function livenessCell(s) {
     // 只显示「—」会让人误以为这片还没跑过（实测 2026-11-26）。
     if (s.stalled) {
       const warn = el('span', 'badge live-stale', '停机');
-      warn.title = `${s.stallClass || '原因未分类'} —— 可重跑 / 续跑`;
+      warn.title =
+        (s.stallLabel || s.stallClass || '原因未分类') +
+        (s.stallSummary ? `：${s.stallSummary}` : '') +
+        ' —— 可重跑 / 续跑';
       box.appendChild(warn);
       if (s.lastRunOk === false && typeof s.runCount === 'number') {
         box.appendChild(el('div', 'muted small', `上次运行失败（共 ${s.runCount} 次）`));
@@ -2951,23 +2955,30 @@ async function viewStalls(target) {
     target.appendChild(el('p', 'muted', '没有停机的切片。'));
     return;
   }
-  target.appendChild(
-    table(
-      ['切片', '标题', '分类', '状态', '更新'],
-      stalls.map((x) => ({
-        onClick: () => {
-          showSliceDetail(x.id);
-        },
-        cells: [
-          x.id,
-          x.title,
-          x.stallClass || '—',
-          stateBadge(x.state),
-          new Date(x.updatedAt).toLocaleString(),
-        ],
-      })),
-    ),
-  );
+  // 每片一张卡片：分类（中文）+ 原因 + 细节 + 下一步。
+  // 之前只有一行原始英文串，人看不出「为什么停」。
+  for (const x of stalls) {
+    const box = el('div', 'stall-card');
+    const head = el('div', 'stall-head');
+    const link = el('button', 'linklike', x.id);
+    link.addEventListener('click', () => showSliceDetail(x.id));
+    head.appendChild(link);
+    head.appendChild(el('span', 'badge live-stale', x.stallLabel || x.stallClass || '未分类'));
+    if (x.state) head.appendChild(stateBadge(x.state));
+    box.appendChild(head);
+    box.appendChild(el('p', 'stall-reason', x.stallSummary || '原因未分类'));
+    if (Array.isArray(x.stallDetails) && x.stallDetails.length > 0) {
+      const dl = el('dl', 'stall-details');
+      for (const d of x.stallDetails) {
+        dl.appendChild(el('dt', null, d.key));
+        dl.appendChild(el('dd', null, d.value));
+      }
+      box.appendChild(dl);
+    }
+    if (x.nextStep) box.appendChild(el('p', 'stall-next', `下一步：${x.nextStep}`));
+    box.appendChild(el('p', 'muted small', `更新：${new Date(x.updatedAt).toLocaleString()}`));
+    target.appendChild(box);
+  }
 }
 
 async function viewPolicy(target) {

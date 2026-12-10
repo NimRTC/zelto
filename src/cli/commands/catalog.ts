@@ -71,7 +71,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '执行切片',
-    detail: '--dry-run, --agent, --adapter, --hotfix --yes, --json',
+    detail: '--dry-run, --agent, --adapter, --hotfix --yes, --json, --no-web',
   },
   {
     name: 'start',

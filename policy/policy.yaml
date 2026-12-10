@@ -7,6 +7,13 @@ rules:
     match: { path: "src/**/*.ts", operation: "write" }
     action: allow
     basis: "policy.yaml#allow-src-ts"
+  # 驾驶舱前端的非 TS 产物（app.js / styles.css 是手写的前端源码，
+  # 由 frontend.ts 内嵌进页面）。没有这条规则时，v2-cockpit 的写集
+  # 落在 default deny 上 —— agent 第一次写文件就会被拒。
+  - id: allow-web-frontend
+    match: { path: "src/adapters/web/frontend/**", operation: "write" }
+    action: allow
+    basis: "specs/slices/v2-cockpit.md"
   - id: allow-root-package
     match: { path: "package.json" }
     action: allow
@@ -91,3 +98,8 @@ rules:
 # 要放开某一类时，在这里显式写一条 kind + action + basis + guidance；
 # 写清楚「为什么开、什么时候收」，否则护栏就退化成「不配所以不拦」。
 # （ADR-031 §3.4）
+
+  - id: contract-evolution-readme
+    match: { path: "README.zh-CN.md", operation: "write" }
+    action: allow
+    basis: "v2-contract-evolution：新增事件类型后 parity 测试要求 README 的事件计数同步"

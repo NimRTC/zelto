@@ -25,6 +25,7 @@ import {
   findOrphanShells,
   isSliceStalled,
   reapDeadSlices,
+  stallFacts,
   stallNextStep,
 } from '../../core/stall/index.js';
 import { colors, formatSection, formatWarning } from '../color.js';
@@ -1140,7 +1141,16 @@ register('stall', async (args) => {
         /* 不阻断展示 */
       }
       if (slice.stall.class) {
-        console.log(`Stall class:    ${slice.stall.class}`);
+        // 分类的中文名 + 原因摘要来自 core/stall/facts.ts（与 Web 同一份实源）。
+        const facts = stallFacts(slice.stall.class, await events.read(id).catch(() => []), {
+          autoResolved: slice.stall.autoResolved,
+          gateRetries: slice.stall.gateRetries,
+        });
+        console.log(`Stall class:    ${slice.stall.class}（${facts.label ?? '未分类'}）`);
+        console.log(`Reason:         ${facts.summary}`);
+        for (const d of facts.details) {
+          console.log(`  ${`${d.key}:`.padEnd(14)}${d.value}`);
+        }
         console.log(`Auto-resolved:  ${slice.stall.autoResolved}`);
         console.log(`Gate retries:   ${slice.stall.gateRetries}`);
         // 预算耗尽要在这里就说清 —— 否则人 resume 完才发现「第一次失败就停机」

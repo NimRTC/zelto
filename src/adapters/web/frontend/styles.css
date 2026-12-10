@@ -470,6 +470,51 @@ tr.clickable:hover td {
 .live-finished {
   background: #6e7681;
 }
+/* 停机卡片（停机视图）：分类 + 原因 + 细节 + 下一步 */
+.stall-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid #d29922;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.stall-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.stall-reason {
+  margin: 4px 0 6px;
+}
+.stall-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.stall-details dt {
+  color: var(--muted);
+}
+.stall-details dd {
+  margin: 0;
+}
+.stall-next {
+  margin: 4px 0;
+  color: #d29922;
+}
+/* 看起来像链接的按钮（id 可点） */
+.linklike {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
 .check {
   display: flex;
   gap: 8px;
