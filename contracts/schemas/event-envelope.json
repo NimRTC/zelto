@@ -52,6 +52,7 @@
         "draft.discarded",
         "contract.evolution_checked",
         "contract.baseline_updated",
+        "contract.breaking",
         "version.regression_recorded",
         "version.regression_detected",
         "spec.conformance_checked",

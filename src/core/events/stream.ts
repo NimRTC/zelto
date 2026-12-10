@@ -89,6 +89,9 @@ export const EVENT_TYPES = [
   'draft.discarded',
   'contract.evolution_checked',
   'contract.baseline_updated',
+  // ADR-036 补充（v2-contract-evolution）：检出破坏性契约变化时追加，
+  // 载荷带变更清单 —— 与 evolution_checked 分开，是「有破坏」这个事实的留痕。
+  'contract.breaking',
   'version.regression_recorded',
   'version.regression_detected',
   // ADR-057：规格符合性检查（Spec 轴）与词汇表检查
