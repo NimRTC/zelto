@@ -89,6 +89,7 @@ import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js
 import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
 import { SliceStore } from '../../core/slice/store.js';
 import { isSliceStalled } from '../../core/stall/classifier.js';
+import { stallClassLabel, stallFacts } from '../../core/stall/facts.js';
 import {
   branchOfVersion,
   planVersionTagName,
@@ -160,6 +161,10 @@ export interface SliceSummary {
   stalled: boolean;
   /** 停机分类 */
   stallClass: string | null;
+  /** 停机分类的中文名（人读的） */
+  stallLabel: string | null;
+  /** 停机原因的一句话摘要（来自事件流） */
+  stallSummary: string | null;
   /** agent 运行次数 */
   runCount: number;
   /** 最近一次 agent 运行是否成功 */
@@ -789,11 +794,21 @@ export class WebApi {
           // 不然类型对不上（而且 ADR-041 的终态自愈也在读时归一化了）
           const stall = slice.stall ?? { class: null, autoResolved: 0, gateRetries: 0 };
           if (!isSliceStalled({ stall: { ...stall, class: stall.class ?? null } })) continue;
+          // 原因 / 数字 / 下一步的**唯一实源**在 core/stall/facts.ts（C3）：
+          // Web 只负责把事件流读好传进去，不在这里另立分类表。
+          const facts = stallFacts(stall.class ?? null, await ws.events.read(id).catch(() => []), {
+            autoResolved: stall.autoResolved,
+            gateRetries: stall.gateRetries,
+          });
           out.push({
             id: slice.id,
             title: slice.title,
             state: slice.state,
             stallClass: stall.class ?? null,
+            stallLabel: facts.label,
+            stallSummary: facts.summary,
+            stallDetails: facts.details,
+            nextStep: facts.nextStep,
             updatedAt: slice.updatedAt,
             scope: ws.root.scope,
             label: ws.root.label,
@@ -1296,7 +1311,14 @@ export class WebApi {
       /** 分根的切片分布 —— 合并总数之外，说清「哪片在哪个目录里」 */
       roots: byRoot,
       stalledCount: stalled.length,
-      stalledSlices: stalled.map((s) => ({ id: s.id, stallClass: s.stallClass })),
+      stalledSlices: stalled.map((s) => ({
+        id: s.id,
+        stallClass: s.stallClass,
+        // 中文分类名 + 一句话原因：概览页只列 id + 分类时，人读不懂英文串。
+        // 细节和下一步在 /api/stalls（点进停机视图看全）。
+        stallLabel: stallClassLabel(s.stallClass),
+        stallSummary: s.stallSummary ?? null,
+      })),
       // ── 被动活性（D-30）：running 里到底几个活着、几个可疑、几个死了 ──
       live: {
         active: slices.filter((s) => s.liveness === 'active').map((s) => s.id),
@@ -2968,7 +2990,22 @@ async function toSummary(
     createdAt: string;
     trace?: { requirements?: unknown[]; contracts?: unknown[]; tests?: unknown[] };
     writes?: string[];
-    stall?: { class: string | null };
+    stall?: {
+      class:
+        | 'permission_prompt'
+        | 'environment_failure'
+        | 'context_exhaustion'
+        | 'cognitive_stuck'
+        | 'plan_gate'
+        | 'budget_exhausted'
+        | 'gate_retry'
+        | 'agent_question'
+        | 'human_halt'
+        | 'usage_limit'
+        | null;
+      autoResolved?: number;
+      gateRetries?: number;
+    };
     runs?: Array<{ ok: boolean }>;
     baseline?: boolean;
   },
@@ -3089,6 +3126,14 @@ async function toSummary(
     writeCount: slice.writes?.length ?? 0,
     stalled: slice.stall?.class != null,
     stallClass: slice.stall?.class ?? null,
+    // 事件流已读好（上面），这里顺带算原因摘要 —— 不额外 IO。
+    stallLabel: stallClassLabel(slice.stall?.class ?? null),
+    stallSummary: slice.stall?.class
+      ? stallFacts(slice.stall.class, events, {
+          autoResolved: slice.stall.autoResolved ?? 0,
+          gateRetries: slice.stall.gateRetries ?? 0,
+        }).summary
+      : null,
     runCount: runs.length,
     lastRunOk: lastRun ? lastRun.ok : null,
     spentUsd,

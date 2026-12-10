@@ -106,6 +106,7 @@ import {
 import { collectSliceProgress } from './progress-collect.js';
 import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
+import { type RunCockpit, startRunCockpit } from './run-cockpit.js';
 import { finishRun } from './run-finish.js';
 import { agentFailedMessage, budgetExhaustedMessage, printOutcome } from './run-messages.js';
 import {
@@ -1936,7 +1937,9 @@ register('reanchor', async (args) => {
 register('run', async (args) => {
   // `--help` 只读说明，不能进执行 —— 不拦住的话 `--help` 会被当成切片 id 去跑
   if (args.includes('--help') || args.includes('-h')) {
-    console.error('Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run]');
+    console.error(
+      'Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run] [--no-web]',
+    );
     console.error('       --adapter: claude-agent (默认) | claude-agent-sdk | cursor-agent | acp');
     console.error('       zelto run --parallel <id1> [id2 ...] [--agent <name>]');
     console.error('       zelto run --hotfix <slice-id> [--agent <name>]');
@@ -1950,7 +1953,9 @@ register('run', async (args) => {
 
   const [id] = args;
   if (!id) {
-    console.error('Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run]');
+    console.error(
+      'Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run] [--no-web]',
+    );
     console.error('       --adapter: claude-agent (默认) | claude-agent-sdk | cursor-agent | acp');
     console.error('       zelto run --parallel <id1> [id2 ...] [--agent <name>]');
     console.error('       zelto run --hotfix <slice-id> [--agent <name>]');
@@ -1985,6 +1990,11 @@ register('run', async (args) => {
   // 除非是 detach 模式，那时由后台监视器接管。
   let guard: RuntimeGuard | null = null;
   const guardTransferred = false;
+
+  // 驾驶舱（v2-cockpit 前置能力）：默认在交互终端里随 run 启动，
+  // 生命周期与本命令相同 —— finally 里关掉，不留后台进程。
+  // 不满足条件（--no-web / --json / --dry-run / --detach / 非 TTY）时是 null。
+  const cockpit: RunCockpit | null = await startRunCockpit(args);
 
   try {
     const scheduler = new Scheduler(store, events, loadPolicyConfig());
@@ -2952,6 +2962,8 @@ register('run', async (args) => {
     if (guard && !guardTransferred) {
       await guard.release();
     }
+    // 驾驶舱随本命令一起关（与 run 同生命周期，不留后台进程）。
+    if (cockpit) await cockpit.stop();
   }
   return 0;
 });
@@ -3005,17 +3017,24 @@ async function runParallel(args: string[]): Promise<number> {
 
   printExecutionPlan(plan);
 
-  const result = await executeSlicesByPhase({
-    ids,
-    phases: plan.phases,
-    agentName,
-    adapterType,
-    title: 'zelto run --parallel',
-    eventKey: 'batch',
-    affinity: plan.affinity,
-    affinityPrevious: plan.affinityPrevious,
-    dryRun: args.includes('--dry-run'),
-  });
+  // 驾驶舱：与单片路径同一口径（默认交互终端里启动，--no-web / --json 等可关）。
+  const cockpit: RunCockpit | null = await startRunCockpit(args);
+  let result: Awaited<ReturnType<typeof executeSlicesByPhase>>;
+  try {
+    result = await executeSlicesByPhase({
+      ids,
+      phases: plan.phases,
+      agentName,
+      adapterType,
+      title: 'zelto run --parallel',
+      eventKey: 'batch',
+      affinity: plan.affinity,
+      affinityPrevious: plan.affinityPrevious,
+      dryRun: args.includes('--dry-run'),
+    });
+  } finally {
+    if (cockpit) await cockpit.stop();
+  }
 
   if (result.aborted) {
     console.error(`\n❌ 并行执行未开始：${result.abortReason}`);

@@ -19,7 +19,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   stall: ['--auto-resolved'],
   status: ['--watch', '--json'],
   snapshot: ['list', 'show'],
-  run: ['--dry-run', '--agent', '--adapter', '--hotfix', '--yes'],
+  run: ['--dry-run', '--agent', '--adapter', '--hotfix', '--yes', '--no-web'],
   start: ['--title', '--writes', '--agent', '--yes', '--adapter'],
   create: ['--title', '--writes'],
   slice: ['--json'],

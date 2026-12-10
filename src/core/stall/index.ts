@@ -3,6 +3,12 @@ export {
   isAutoResolvable,
   isSliceStalled,
 } from './classifier.js';
+export {
+  type StallDetail,
+  type StallFacts,
+  stallClassLabel,
+  stallFacts,
+} from './facts.js';
 export { stallNextStep } from './next-step.js';
 export type { DeadSlice, OrphanShell, ReapResult } from './reap.js';
 export {
