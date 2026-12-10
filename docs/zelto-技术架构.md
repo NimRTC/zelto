@@ -312,7 +312,7 @@ class Scheduler {
 | 指标 | 公式 | 单位 |
 |---|---|---|
 | rework_rate | gate.retry / gate.executed | ratio |
-| cycle_time | 末事件时间 - 首事件时间 | seconds |
+| cycle_time | 门禁执行时长之和（`gate.executed` → 最近 `gate.result`，ADR-169） | seconds |
 | stall_counts | stall.classified 事件数 | count |
 
 ### 3.9 Audit Trail — `src/core/audit/`

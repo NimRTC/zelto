@@ -51,7 +51,8 @@ export class MetricsCollector {
   }
 
   /**
-   * Calculate cycle time: time from first event to gate.result for a slice.
+   * 门禁执行时长之和（ADR-169）—— 不是「首末事件跨度」。
+   * 口径见 `cycleTimeFrom`。
    */
   async cycleTime(sliceId: string): Promise<MetricSnapshot | null> {
     return cycleTimeFrom(sliceId, await this.events.read(sliceId));
@@ -140,22 +141,66 @@ function reworkRateFrom(sliceId: string, evts: EventEnvelope[]): MetricSnapshot 
   };
 }
 
-/** cycle_time 的纯计算 —— 从已读好的事件算。 */
+/**
+ * cycle_time 的纯计算 —— 门禁执行时长之和（ADR-169）。
+ *
+ * **为什么不再是「首末事件跨度」**：事件流覆盖切片的整个生命周期，
+ * 签字之后还会写 `budget.spent` / `slice.drift_detected` / `merge.*`。
+ * 实测一片门禁只跑了几秒，`cycle_time` 却是 52 天 —— 它回答不了
+ * 「这片跑了多久」，而度量页被赋予的期望正是后者。
+ *
+ * **口径**：按 ts 排序后（文件行序不保证时间单调，实测 240 片中 11 片非单调），
+ * 把每个 `gate.executed` 与它之后最近的 `gate.result` 配对并累加时长。
+ * 一次门禁重跑会产生多对 —— 按对累加是诚实的：返工花的时间也是执行时间，
+ * 返工本身另由 `rework_rate` 表达。
+ *
+ * **时长取哪个**：优先取 `gate.result` payload 里的 `totalDurationMs`
+ * （executor 用 `performance.now()` 量的墙钟时长，不把事件写入间隙算进去）；
+ * 取不到再退回两条事件的 ts 之差。
+ *
+ * **没有完整配对时返回 null**（与 `rework_rate` 一致）—— 不返回 0：
+ * 「没跑过门禁」与「门禁跑了 0 秒」是不同的事实。
+ */
 function cycleTimeFrom(sliceId: string, evts: EventEnvelope[]): MetricSnapshot | null {
-  if (evts.length < 2) return null;
+  // 按 ts 稳定排序；缺 ts 的事件不参与配对（它们无法确定时间位置）。
+  const timed = evts
+    .filter((e) => typeof e.ts === 'string' && e.ts)
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.ts < b.e.ts ? -1 : a.e.ts > b.e.ts ? 1 : a.i - b.i))
+    .map((x) => x.e);
 
-  const first = evts[0];
-  const last = evts[evts.length - 1];
+  let totalMs = 0;
+  let pairs = 0;
+  let pending: EventEnvelope | null = null;
+  let lastEndTs: string | null = null;
 
-  const startMs = new Date(first.ts).getTime();
-  const endMs = new Date(last.ts).getTime();
+  for (const e of timed) {
+    if (e.type === 'gate.executed') {
+      // 连续两次 executed（上一次没等到 result）→ 以后一次为准。
+      pending = e;
+    } else if (e.type === 'gate.result' && pending) {
+      const reported = e.payload?.totalDurationMs;
+      const spanMs = new Date(e.ts).getTime() - new Date(pending.ts).getTime();
+      const ms =
+        typeof reported === 'number' && Number.isFinite(reported) && reported >= 0
+          ? reported
+          : Math.max(0, spanMs);
+      totalMs += ms;
+      pairs += 1;
+      lastEndTs = e.ts;
+      pending = null;
+    }
+  }
+
+  if (pairs === 0) return null;
 
   return {
     name: 'cycle_time',
     sliceId,
-    value: Math.max(0, endMs - startMs) / 1000,
+    value: totalMs / 1000,
     unit: 'seconds',
-    timestamp: new Date().toISOString(),
+    timestamp: lastEndTs ?? new Date().toISOString(),
+    dimensions: { gateRuns: String(pairs) },
   };
 }
 
