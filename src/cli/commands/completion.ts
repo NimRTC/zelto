@@ -16,7 +16,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   sign: ['--approve', '--reject'],
   policy: ['list', 'show', 'check', 'validate', 'add', 'remove', 'edit'],
   hook: ['--install', '--uninstall', '--status'],
-  stall: ['--auto-resolved'],
+  stall: ['--auto-resolved', '--reap', '--dry-run', '--json', '--force'],
   status: ['--watch', '--json'],
   snapshot: ['list', 'show'],
   run: ['--dry-run', '--agent', '--adapter', '--hotfix', '--yes', '--no-web'],

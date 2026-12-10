@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
+import { ReservationStore } from '../../core/sched/index.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { getDefaultFormatter } from '../output-formatter.js';
-import { events, hashSpecFile, register, resolveSpecDir, store } from './shared.js';
+import { events, hashSpecFile, register, resolveSpecDir, store, ZELTO_DIR } from './shared.js';
 
 // ─── slice (detail) ────────────────────────────────────────────────────────
 
@@ -426,11 +427,49 @@ register('set', async (args) => {
       boundaryChanged = true;
     }
 
+    // Issue 3：运行中改 writes 须同步进生效预约（钩子每次重读它）与镜像 bundle，
+    // 否则人批准扩写集后钩子仍按起跑快照拦截。无生效预约则不假装同步。
+    let writesSynced = false;
+    let bundleSynced = false;
+    if (field === 'writes') {
+      try {
+        const root = resolveRepoRoot();
+        const reservations = new ReservationStore(join(root, ZELTO_DIR, 'locks'));
+        const reservation = await reservations.read(id);
+        if (reservation && reservation.releasedAt === null) {
+          writesSynced = await reservations.updateWrites(id, slice.writes);
+          if (writesSynced) {
+            const bundlePaths = [join(root, ZELTO_DIR, `${id}-bundle.json`)];
+            if (reservation.worktree) {
+              bundlePaths.push(join(reservation.worktree, ZELTO_DIR, `${id}-bundle.json`));
+            }
+            for (const p of bundlePaths) {
+              try {
+                if (!existsSync(p)) continue;
+                const bundle = JSON.parse(
+                  readFileSync(p, 'utf-8').replace(/^\uFEFF/, ''),
+                ) as Record<string, unknown>;
+                if (!Array.isArray(bundle.writes)) continue;
+                bundle.writes = [...slice.writes];
+                atomicWriteText(p, `${JSON.stringify(bundle, null, 2)}\n`);
+                bundleSynced = true;
+              } catch {
+                /* 单份 bundle 坏掉不阻断预约同步 */
+              }
+            }
+          }
+        }
+      } catch {
+        /* 同步失败不回滚已落盘的切片记录；事件里如实记 synced=false */
+      }
+    }
+
     await events.append(id, 'spec.drafted', 'cli', {
       sliceId: id,
       field,
       fromValue: prevState,
       action: 'slice.set',
+      ...(field === 'writes' ? { writesSynced, bundleSynced } : {}),
     });
 
     if (boundaryChanged) {

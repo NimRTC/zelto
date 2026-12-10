@@ -2548,6 +2548,8 @@ register('run', async (args) => {
     const runId = makeRunId(id, runStartedAt, 0);
 
     let { sessionId } = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
+    // Issue 2：agent 起来后把真 agentPid 回填预约——回收认 agent 本人而非包装 pid。
+    await activeGuard.attachAgentForSession(sessionId).catch(() => false);
 
     await events.append(id, 'run.started', 'zelto', {
       sliceId: id,

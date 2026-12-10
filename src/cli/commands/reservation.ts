@@ -8,27 +8,31 @@
 // `zelto reservation reap` 按 pid 判定僵尸预约并清理。
 
 import { resolve } from 'node:path';
-import { isProcessAlive, ReservationStore, reapStaleReservations } from '../../core/sched/index.js';
+import {
+  agentProcessAliveFor,
+  ReservationStore,
+  reapStaleReservations,
+  type WriteReservation,
+} from '../../core/sched/index.js';
 import { events } from './shared.js';
 
 function store(): ReservationStore {
   return new ReservationStore(resolve(process.cwd(), '.zelto', 'locks'));
 }
 
-function printReservation(r: {
-  sliceId: string;
-  writes: string[];
-  worktree: string | null;
-  projectRoot: string;
-  acquiredAt: string;
-  releasedAt: string | null;
-  pid: number;
-}): void {
+function printReservation(r: WriteReservation): void {
+  // 与 reap 同一判据（agentProcessAliveFor）：认 agent 本人（agentPid），
+  // 老预约再反查会话/任务记录——不再拿可能已退的外层包装 pid 报 STALE。
+  const alive = r.releasedAt ? undefined : agentProcessAliveFor(r);
+  const holder =
+    typeof r.agentPid === 'number' ? `agentPid ${r.agentPid} (pid ${r.pid})` : `pid ${r.pid}`;
   const status = r.releasedAt
     ? `released ${r.releasedAt}`
-    : isProcessAlive(r.pid)
-      ? `active (pid ${r.pid})`
-      : `STALE (pid ${r.pid} is gone)`;
+    : alive === false
+      ? `STALE (${holder} is gone)`
+      : alive === true
+        ? `active (${holder})`
+        : `unknown (${holder})`;
   console.log(`  ${r.sliceId}`);
   console.log(`    status:   ${status}`);
   console.log(`    writes:   ${r.writes.join(', ') || '(empty)'}`);

@@ -51,6 +51,7 @@ export {
 } from './process-table.js';
 export {
   type AcquireOptions,
+  agentProcessAliveFor,
   isProcessAlive,
   LOCKS_DIR,
   ReservationStore,

@@ -74,6 +74,13 @@ export interface ReapResult {
   reverted: boolean;
   /** 回退前的停机分类 */
   stallClass: string;
+  /**
+   * agent 进程仍存活时被 --force 收走：标记 orphaned 而非 failed——
+   * 它不是「跑失败了」，是「没人管了」。无此情形时为 undefined。
+   */
+  orphaned?: boolean;
+  /** 收走时查到的 agent pid（orphaned 时有值） */
+  agentPid?: number | null;
 }
 
 /**
@@ -203,6 +210,13 @@ export function classifyOrphanShell(
         lastActivityAt: judged[0]?.lastActivityAt ?? null,
         idleMs: judged[0]?.idleMs ?? null,
         pid: judged.find((l) => l.pid !== null)?.pid ?? null,
+        // 任一条记录确认进程存活 → 整体视为存活（stale 只是可疑）。
+        // 全部确认已死 → false；没注入判据/无 pid → undefined（不猜）。
+        processAlive: judged.some((l) => l.processAlive === true)
+          ? true
+          : judged.every((l) => l.processAlive === false)
+            ? false
+            : undefined,
         reason:
           `${running.length} 条运行记录都没有人在管（${details}）` +
           (anyHasPid ? '' : '；这些记录都没有 pid 可查'),
@@ -239,6 +253,7 @@ export function classifyOrphanShell(
       lastActivityAt: null,
       idleMs: null,
       pid: null,
+      processAlive: undefined,
       reason:
         anyRecord.length === 0
           ? '没有任何运行记录（agent 从未开跑）'
@@ -277,6 +292,12 @@ export async function reapDeadSlices(
     reason?: string;
     /** 额外清理无停机分类的 running 空壳（需要 projectRoot 才能查活性） */
     includeOrphans?: { projectRoot: string; isProcessAlive?: (pid: number) => boolean };
+    /**
+     * 强收：agent 进程确认存活时也允许收走（标记 orphaned）。
+     * 默认 false —— stale 只是「可疑」（长时间构建/ctest 静默是正常的），
+     * 不是「确定已死」。只有 dead、或无从确认活着（无 pid）的才默认可收。
+     */
+    force?: boolean;
   },
 ): Promise<ReapResult[]> {
   const actor = options?.actor ?? 'human';
@@ -296,6 +317,8 @@ export async function reapDeadSlices(
     if (from !== 'running') continue;
 
     let stallClass = slice.stall.class;
+    let orphaned = false;
+    let orphanedAgentPid: number | null = null;
     if (stallClass !== null) {
       // 有分类的：提问回路的 agent 还活着 —— 不算死
       if (stallClass === 'agent_question') continue;
@@ -308,6 +331,14 @@ export async function reapDeadSlices(
       const live = classifyOrphanShell(orphanOpt.projectRoot, sliceId, orphanOpt.isProcessAlive);
       if (live === null) continue;
       if (live.state !== 'stale' && live.state !== 'dead') continue;
+      // stale ≠ dead：进程确认存活时默认不动（agent 在做长时间构建/ctest
+      // 时不会向 zelto 发事件，3 分钟静默是正常的）。须显式 force，
+      // 且收走时标记 orphaned（没人管 ≠ 跑失败了）。
+      if (live.processAlive === true) {
+        if (!options?.force) continue;
+        orphaned = true;
+        orphanedAgentPid = live.pid;
+      }
       // 清理事件里要写清「为什么认为是空壳」—— 没有分类可写，就把活性判定写上
       stallClass = null;
     }
@@ -332,6 +363,7 @@ export async function reapDeadSlices(
       reaped: true,
       previousStallClass: stallClass,
       orphanShell: stallClass === null,
+      ...(orphaned ? { orphaned: true, orphanedAgentPid } : {}),
     });
 
     results.push({
@@ -341,6 +373,7 @@ export async function reapDeadSlices(
       to,
       reverted,
       stallClass: stallClass ?? 'orphan_shell',
+      ...(orphaned ? { orphaned: true, agentPid: orphanedAgentPid } : {}),
     });
   }
 
