@@ -431,7 +431,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     summary: '校验切片规格文件结构 / 执行规格 checklist',
   },
   { name: 'patch-content', group: '其他', args: '', summary: '交互式按切片拆分补丁内容' },
-  { name: 'completion', group: '其他', args: '[bash|zsh|fish]', summary: '生成 shell 补全脚本' },
+  {
+    name: 'completion',
+    group: '其他',
+    args: '[--shell <bash|zsh|fish|powershell>]',
+    summary: '生成 shell 补全脚本（--install 装进 shell 配置）',
+    detail: '--shell, --install',
+  },
   { name: 'help', group: '其他', args: '[<cmd>]', summary: '显示帮助 / 查看某个命令的用法' },
 ];
 
