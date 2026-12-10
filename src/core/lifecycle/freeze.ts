@@ -27,13 +27,23 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { hashContent, hashFileContent } from '../io/atomic-write.js';
 import { loadPolicy } from '../policy/data-access.js';
-import { PROTECTED_PATTERNS } from '../policy/engine.js';
+import { matchPath, PROTECTED_PATTERNS } from '../policy/engine.js';
 import { resolveRepoRoot } from '../project/repo-root.js';
 import type { SliceData } from '../slice/store.js';
 import { parseReferencedPaths } from '../spec/reference.js';
-import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '../spec/scope.js';
+import {
+  type FixtureDependency,
+  parseFixtureDependencies,
+  parseMentionedPaths,
+  parseScopePaths,
+  parseScopePathsWithDrops,
+} from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
-import { evaluateWriteSetCoverage } from '../spec/write-set.js';
+import {
+  evaluateWriteSetCoverage,
+  isInWriteSet,
+  writeSetHitsProtectedDomain,
+} from '../spec/write-set.js';
 import { evaluateWriteSetAgainstPolicy } from '../spec/write-set-policy.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
@@ -195,6 +205,9 @@ export async function freezeSlice(
     //
     // 所以每条未覆盖路径都带上**两条出路**（ADR-098 决策五：
     // 工具**不**自动改写集 —— 写集是人批准的边界，C9）。
+    //
+    // ADR-171：提示里补一句目录分级 —— 支持目录是可写层、产品目录严格；
+    // 但分级**不给写集自动授权**，两条出路对两类目录都成立。
     const details = coverage.uncovered.map((p) => {
       const exists = existsSync(resolve(ctx.repoRoot, p));
       return (
@@ -211,6 +224,8 @@ export async function freezeSlice(
         `把该路径前面加上「只读」两个字（如「- 只读 \`${coverage.uncovered[0]}\` —— 参考它的实现」），` +
         `再冻结`,
       `两种改法方向相反，选错会被门禁打回 —— 判据：「这行代码本片会不会改？」会改 → ①；不会 → ②`,
+      `支持目录（interop/** tests/** examples/** tools/** docs/**）默认可写，` +
+        `产品 src/** 严格；但分级**不会**替你填写集 —— 每条路径仍要显式声明（ADR-171）`,
     ];
     await events.append(sliceId, 'spec.checked', actor, {
       sliceId,
@@ -222,6 +237,33 @@ export async function freezeSlice(
       via,
     });
     return fail('规格与写集不一致，拒绝冻结', details, advisories);
+  }
+
+  // ── 4b. 夹具依赖清单 × 写集一致性（ADR-171 决策二 / 决策四）────────
+  //
+  // 病灶：规格点名 examples/demo-p2p/** 的二进制为视频源，但夹具不在写集内、
+  // 起跑前无预检 —— agent 跑了约 90 分钟才撞墙。
+  //
+  // 三条判据（缺一条都会让病灶复发）：
+  //   - 可写夹具必须在写集内（否则 agent 改它时被守卫拒绝）；
+  //   - 只读夹具必须**显式**标只读（不表态 = 人没想清楚它会不会被改）；
+  //   - 任何夹具落保护域 → 拒绝冻结（C5：保护域不可授权）。
+  const fixtures = parseFixtureDependencies(specContent);
+  const fixtureVerdict = evaluateFixtureConsistency(fixtures, effectiveWrites, ctx.repoRoot);
+  if (!fixtureVerdict.ok) {
+    await events.append(sliceId, 'spec.checked', actor, {
+      sliceId,
+      issues: fixtureVerdict.issues.length,
+      passed: false,
+      details: fixtureVerdict.issues,
+      phase: 'freeze',
+      via,
+    });
+    return fail(
+      '夹具依赖清单与写集不一致，拒绝冻结',
+      fixtureVerdict.issues,
+      fixtureVerdict.advisories,
+    );
   }
 
   // ── 5. 追溯合格判定 ───────────────────────────────────────────────
@@ -337,6 +379,90 @@ export async function freezeSlice(
     materializedRequirements: traceGate.requirements.length,
     traceSource: materialized ? 'spec' : 'declared',
   });
+}
+
+// ═══ 夹具依赖清单 × 写集一致性（ADR-171）═══════════════════════════════
+
+/** 夹具一致性判定的结果。 */
+export interface FixtureConsistencyResult {
+  ok: boolean;
+  issues: string[];
+  advisories: string[];
+}
+
+/**
+ * 校验规格的夹具依赖清单与有效写集一致（ADR-171 决策二 / 决策四）。
+ *
+ * 纯函数（C3）：只做路径判定与集合比较，不读写文件、不调模型。
+ *
+ * 三条判据（缺一条病灶就会复发）：
+ *   1. **可写夹具必须在写集内** —— 否则 agent 改它时被写集守卫拒绝，
+ *      跑到一半才撞墙（正是 ADR-171 §1 的病灶）。
+ *   2. **只读夹具必须显式标只读** —— 不表态 ≠ 只读。人没想清楚
+ *      「它会不会被改」时，冻结就该停下来问。
+ *   3. **夹具落保护域 → 拒绝冻结**（C5：保护域不可授权，
+ *      与写集是否包含它无关 —— 即便规格把 policy/** 写进写集也一样拒）。
+ *
+ * 另：标了可写却没被写集覆盖的夹具，写出两条出路（加写集 / 改标只读）。
+ */
+export function evaluateFixtureConsistency(
+  fixtures: FixtureDependency[],
+  writes: string[],
+  projectRoot: string = resolveRepoRoot(),
+): FixtureConsistencyResult {
+  const issues: string[] = [];
+  const advisories: string[] = [];
+
+  for (const fixture of fixtures) {
+    // 3. 保护域：与写集无关，无条件拒绝（C5）。
+    if (writeSetHitsProtectedDomain(fixture.path)) {
+      issues.push(
+        `夹具「${fixture.name}」落在保护域内：${fixture.path} —— 保护域不可授权，拒绝冻结` +
+          `（第 ${fixture.lineNumber} 行：${fixture.line}）`,
+      );
+      continue;
+    }
+
+    if (fixture.writable) {
+      // 1. 可写夹具必须在写集内。
+      //
+      // 夹具路径可以是 glob（`examples/demo-p2p/**`），而写集常是具体文件
+      // （`examples/demo-p2p/demo-p2p.cpp`）—— `isInWriteSet` 判的是
+      // 「文件被写集覆盖」，方向反了就必然误报。所以两个方向都判一次：
+      // 任一方向命中即算覆盖（写集是更细的那个，或夹具是更细的那个）。
+      const covered =
+        isInWriteSet(fixture.path, writes, projectRoot) ||
+        writes.some(
+          (w) => matchPath(fixture.path, w.replace(/\\/g, '/')) || matchPath(w, fixture.path),
+        );
+      if (!covered) {
+        issues.push(
+          `夹具「${fixture.name}」标了可写，但不在写集内：${fixture.path} —— ` +
+            `agent 改它时会被写集守卫拒绝（第 ${fixture.lineNumber} 行：${fixture.line}）`,
+        );
+      }
+      continue;
+    }
+
+    // 2. 只读夹具必须**显式**标只读（不表态 ≠ 只读）。
+    if (!fixture.readonlyExplicit) {
+      issues.push(
+        `夹具「${fixture.name}」没有标注可写性：${fixture.path} —— ` +
+          `写「可写」（并加进写集）或「只读」，不表态就冻结会被拦` +
+          `（第 ${fixture.lineNumber} 行：${fixture.line}）`,
+      );
+    }
+  }
+
+  if (issues.length > 0) {
+    advisories.push(
+      '可写夹具的两条出路：① 把它加进写集：`zelto set <id> --field writes --value \'[…, "<路径>"]\'`；' +
+        '② 本片只读它 → 在夹具清单里改标「只读」。',
+      '保护域夹具没有出路 —— 保护域永远不可授权（C5）。',
+    );
+  }
+
+  return { ok: issues.length === 0, issues, advisories };
 }
 
 /**

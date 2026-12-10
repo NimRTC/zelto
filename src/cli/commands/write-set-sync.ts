@@ -10,6 +10,7 @@
 // 这里只做「同步」这一件事：重建 bundle → 原子写主仓与 worktree 镜像 →
 // 同步进既有预约。判定仍归 Scheduler / ReservationStore，本模块不另立判据（C3）。
 
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { atomicWriteJson } from '../../core/io/atomic-write.js';
 import { Scheduler } from '../../core/sched/engine.js';
@@ -41,4 +42,88 @@ export async function syncWriteSet(sliceId: string, slice?: SliceData): Promise<
   // 钩子判据的真源是预约 —— 同步进去，正在跑的 agent 立刻能写新放行的路径。
   const reservations = new ReservationStore(resolve(process.cwd(), LOCKS_DIR));
   return reservations.updateWrites(sliceId, current.writes);
+}
+
+/** 一次写集同步核对的结果（ADR-171 决策四）。 */
+export interface WriteSetSyncCheck {
+  /** 三处（切片记录 / bundle / 预约）是否一致 */
+  ok: boolean;
+  /** 切片记录里的写集 */
+  sliceWrites: string[];
+  /** bundle 里的写集（bundle 不存在时为 null） */
+  bundleWrites: string[] | null;
+  /** 生效中预约里的写集（没有预约时为 null） */
+  reservationWrites: string[] | null;
+  /** 不一致的说明（给人与 agent 看） */
+  issues: string[];
+}
+
+/** 写集规范化口径：正斜杠 + 去重 + 排序（顺序无意义）。 */
+function normalizeWrites(writes: string[]): string[] {
+  return Array.from(
+    new Set(writes.map((w) => w.replace(/\\/g, '/').trim()).filter(Boolean)),
+  ).sort();
+}
+
+/**
+ * 核对切片记录、bundle、生效中预约三处的写集是否一致（ADR-171 决策四）。
+ *
+ * 为什么需要核对：预检漏检后，agent 提问 → 人 `zelto set --field writes`
+ * 扩写集 → `answer`/resume 续跑。续跑前 `syncWriteSet` 会把新写集同步到
+ * bundle 与预约；但如果哪一步没同步上，agent 会在续跑段反复撞同一道墙
+ * —— 同一个问题卡两次。
+ *
+ * 只读核对（C1）：不改任何文件；同步由 `syncWriteSet` 做。
+ * 缺预约**不算不一致**（那是 fail closed 的另一条路，不是写集漂移）——
+ * 但会在 issues 里提示「没有生效预约，续跑前必须重新装守卫」。
+ */
+export async function checkWriteSetSync(sliceId: string): Promise<WriteSetSyncCheck> {
+  const slice = await store.read(sliceId);
+  const sliceWrites = normalizeWrites(slice.writes);
+
+  const issues: string[] = [];
+
+  const rootBundlePath = resolve(process.cwd(), ZELTO_DIR, `${sliceId}-bundle.json`);
+  let bundleWrites: string[] | null = null;
+  try {
+    const parsed = JSON.parse(readFileSync(rootBundlePath, 'utf-8')) as { writes?: unknown };
+    if (Array.isArray(parsed.writes)) {
+      bundleWrites = normalizeWrites(
+        parsed.writes.filter((w): w is string => typeof w === 'string'),
+      );
+    }
+  } catch {
+    bundleWrites = null;
+  }
+
+  const reservations = new ReservationStore(resolve(process.cwd(), LOCKS_DIR));
+  const reservation = await reservations.read(sliceId);
+  const reservationWrites =
+    reservation && reservation.releasedAt === null ? normalizeWrites(reservation.writes) : null;
+
+  if (bundleWrites === null) {
+    issues.push(`约束包不存在或读不出：${rootBundlePath} —— 续跑前先 syncWriteSet`);
+  } else if (JSON.stringify(bundleWrites) !== JSON.stringify(sliceWrites)) {
+    issues.push(
+      `约束包的写集与切片记录不一致：bundle=${bundleWrites.join(', ') || '(空)'}；` +
+        `slice=${sliceWrites.join(', ') || '(空)'}`,
+    );
+  }
+
+  if (reservationWrites === null) {
+    issues.push('没有生效中的写集预约 —— C9 要求续跑前重新装守卫（缺预约 fail closed）');
+  } else if (JSON.stringify(reservationWrites) !== JSON.stringify(sliceWrites)) {
+    issues.push(
+      `写集预约与切片记录不一致：reservation=${reservationWrites.join(', ') || '(空)'}；` +
+        `slice=${sliceWrites.join(', ') || '(空)'}`,
+    );
+  }
+
+  return {
+    ok: issues.length === 0,
+    sliceWrites,
+    bundleWrites,
+    reservationWrites,
+    issues,
+  };
 }

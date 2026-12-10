@@ -150,13 +150,111 @@ export const WRITE_SET_ASSERTION_GUIDE = `// ─── 写集边界断言（ADR-
 `;
 
 /**
+ * 目录分级的默认授权表（ADR-171 决策一）。
+ *
+ * 这是**模板文字层**的声明，不是写集自动填充 —— 写集仍逐文件声明，
+ * freeze 时代码校验一致性（`evaluateFixtureConsistency`）。
+ *
+ * 为什么分类：支持目录（driver / 夹具层）与产品目录同等严格时，
+ * 每片都要事后人工谈判扩写集（NimRTC B1 实测）。支持目录默认可写、
+ * 产品目录严格，授权就能精确到文件而不必每次谈判。
+ *
+ * 保护域那三行**不是「默认可写」的反面**，而是「永远不可授权」：
+ * 即便规格误写，freeze / check 也必须拒绝（C5）。
+ */
+export interface DirGrading {
+  /** 目录模式 */
+  pattern: string;
+  /** 等级 */
+  level: 'writable' | 'readonly' | 'protected';
+  /** 说明（模板里照抄） */
+  note: string;
+}
+
+export const DIRECTORY_GRADING: readonly DirGrading[] = [
+  { pattern: 'interop/**', level: 'writable', note: 'driver/夹具层' },
+  { pattern: 'tests/**', level: 'writable', note: '测试与夹具' },
+  { pattern: 'examples/**', level: 'writable', note: '示例与夹具' },
+  { pattern: 'tools/**', level: 'writable', note: '工具脚本' },
+  { pattern: 'docs/**', level: 'writable', note: '文档' },
+  { pattern: 'src/modules/<本片模块>/**', level: 'writable', note: '只限本片所属模块' },
+  { pattern: 'src/**（其他产品模块）', level: 'readonly', note: '产品代码严格' },
+  { pattern: 'policy/**', level: 'protected', note: '硬保护域（C5）' },
+  { pattern: '.zelto/**', level: 'protected', note: '硬保护域（C5）' },
+  { pattern: '.github/workflows/**', level: 'protected', note: '硬保护域（C5）' },
+];
+
+/** 渲染目录分级表（Markdown）。 */
+export function renderDirectoryGrading(): string[] {
+  const lines = ['| 目录 | 默认 | 说明 |', '|---|---|---|'];
+  for (const g of DIRECTORY_GRADING) {
+    const level =
+      g.level === 'writable' ? '可写' : g.level === 'readonly' ? '只读' : '硬保护域（不可授权）';
+    lines.push(`| \`${g.pattern}\` | ${level} | ${g.note} |`);
+  }
+  return lines;
+}
+
+/**
+ * 目录分级指南（ADR-171 决策一）—— 进规格模板。
+ *
+ * 为什么是模板而不是代码里自动填充：大口子写集会让并行切片的预约互相冲突，
+ * 且等于 zelto 代码替人扩权（ADR-171 §3 决策四）。分级只给**默认语义**，
+ * 写集仍逐文件声明。
+ */
+export const DIRECTORY_GRADING_GUIDE: string = [
+  '## 目录分级（ADR-171）',
+  '',
+  '支持目录默认授权，产品目录严格；**写集仍逐文件声明**（不自动填充大口子）。',
+  '',
+  ...renderDirectoryGrading(),
+  '',
+  '保护域永远不可授权：即便写进写集，freeze / check 也会拒绝（C5）。',
+].join('\n');
+
+/**
+ * 夹具依赖清单指南（ADR-171 决策二）—— 固定段，进规格模板。
+ *
+ * 每个外部进程/文件逐个声明，**地址到文件级**，并标注可写性。
+ * freeze 会校验：可写夹具必须在写集内、只读夹具必须显式标只读、
+ * 夹具落保护域直接拒绝冻结。
+ */
+export const FIXTURE_DEPENDENCY_GUIDE: string = [
+  '## 夹具依赖清单',
+  '',
+  '逐个声明本片依赖的外部进程/文件，**文件级地址**，并标注可写性：',
+  '',
+  '- 夹具：demo-p2p 二进制 (examples/demo-p2p/**) —— 可写（本片视频发送路径依赖它）',
+  '- 夹具：参考音频 (tests/fixtures/audio.wav) —— 只读',
+  '',
+  '标注规则：可写 = 本片会改它，必须同时在写集里；只读 = 本片只读它，必须显式写「只读」。',
+].join('\n');
+
+/**
+ * 起跑前预检指南（ADR-171 决策三）—— 固定段，进规格模板。
+ *
+ * 规格声明最小烟雾命令，`zelto run` 起跑前由 zelto 确定性执行；
+ * 失败则拒绝起跑并写事件。zelto 不理解烟雾语义 —— 那是夹具作者的事。
+ */
+export const PREFLIGHT_GUIDE: string = [
+  '## 起跑前预检',
+  '',
+  '本片依赖外部夹具时，在这里声明最小烟雾命令（起跑前 zelto 会强制执行；失败拒绝起跑）：',
+  '',
+  '- `node examples/demo-p2p/smoke.mjs --assert-frames`',
+  '',
+  '没有外部夹具时写「无」—— 未声明预检时不强制。',
+].join('\n');
+
+/**
  * 生成验收测试骨架的正文。
  *
  * 每条验收标准一条 `todo` 用例，用例名就是验收标准原文 —— 人和 agent
  * 都能一眼看出「这条验收标准对应哪个用例、还没写」。
  *
- * 末尾附「写集边界断言的正确写法」（ADR-075）—— 骨架是 agent 抄的东西，
- * 缺的说明它就自己发明，于是发明出只在一种状态下成立的断言。
+ * 末尾附「写集边界断言的正确写法」（ADR-075）与 ADR-171 的三段指南
+ * （目录分级 / 夹具依赖清单 / 起跑前预检）—— 骨架是 agent 抄的东西，
+ * 缺的说明它就自己发明。
  */
 export function buildAcceptanceSkeleton(sliceId: string, criteria: string[]): string {
   const lines: string[] = [
@@ -184,6 +282,12 @@ export function buildAcceptanceSkeleton(sliceId: string, criteria: string[]): st
   lines.push('// 非测试可表达的条目在规格里写 `验证方：gate` / `checker` / `human`。');
   lines.push('');
   lines.push(WRITE_SET_ASSERTION_GUIDE);
+  lines.push('');
+  lines.push(DIRECTORY_GRADING_GUIDE);
+  lines.push('');
+  lines.push(FIXTURE_DEPENDENCY_GUIDE);
+  lines.push('');
+  lines.push(PREFLIGHT_GUIDE);
   return lines.join('\n');
 }
 

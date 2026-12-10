@@ -1,5 +1,6 @@
 ﻿// Core slice lifecycle commands: slices, create, check, clarify, abandon, freeze, run, admit
 
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -83,7 +84,11 @@ import {
 } from '../../core/sched/index.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { validateDeterministic } from '../../core/spec/deterministic/validator.js';
-import { parseAcceptanceCriteria, parseScopePaths } from '../../core/spec/scope.js';
+import {
+  parseAcceptanceCriteria,
+  parsePreflightCommands,
+  parseScopePaths,
+} from '../../core/spec/scope.js';
 import { analyzeSemantic } from '../../core/spec/semantic/analyzer.js';
 import { evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
 import { evaluateWriteSet } from '../../core/spec/write-set.js';
@@ -134,6 +139,7 @@ import {
   createLlmFromConfig,
   ensureWorktree,
   events,
+  existingWorktreePath,
   harnessForAdapter,
   hashSpecFile,
   loadConfig,
@@ -167,6 +173,88 @@ export { autoGateAfterRun, handleAgentFailure } from './run-support.js';
 
 // `ensureWorktree` / `worktreeManager` / `removeWorktree` live in ./shared.ts so that
 // gate, diff and sign commands can reuse the same worktree convention.
+
+// ─── 起跑前预检（ADR-171 决策三）──────────────────────────────────────────────
+//
+// 规格声明烟雾命令 → zelto 起跑前**确定性执行**它 → 失败拒绝起跑。
+//
+// 为什么不能只靠文字约定：NimRTC B1 实测，agent 跑了约 90 分钟才撞到
+// 夹具 bug。撞墙必须前移到第 0–2 分钟，而「agent 自觉」不是判据。
+//
+// zelto 不理解烟雾语义（那是夹具作者的事）：
+// 这里只保证「声明了就一定在起跑前跑」，退出码就是判据（C3）。
+
+/** 单条预检命令的结果 */
+export interface PreflightCommandResult {
+  command: string;
+  /** 退出码；null = 没能启动 / 超时被杀 */
+  exitCode: number | null;
+  ok: boolean;
+  /** 输出尾部（给人看，已截断） */
+  output: string;
+}
+
+/** 预检整体结果 */
+export interface PreflightResult {
+  ok: boolean;
+  results: PreflightCommandResult[];
+  failed: PreflightCommandResult | null;
+}
+
+/** 预检命令默认超时（毫秒） */
+export const DEFAULT_PREFLIGHT_TIMEOUT_MS = 120_000;
+
+/** 输出保留的尾部行数 —— 失败证据通常在最后 */
+const PREFLIGHT_OUTPUT_TAIL_LINES = 30;
+
+/** 截断命令输出到尾部若干行。 */
+export function tailOutput(raw: string, maxLines: number = PREFLIGHT_OUTPUT_TAIL_LINES): string {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  if (lines.length <= maxLines) return lines.join('\n').trim();
+  return [`…（前 ${lines.length - maxLines} 行略）`, ...lines.slice(-maxLines)].join('\n').trim();
+}
+
+/**
+ * 按顺序确定性执行预检命令。
+ *
+ * - **顺序是语义**：前一条失败就停下（后续命令依赖前面的现场）。
+ * - 空列表 → `ok: true`（未声明预检不强制）。
+ * - 超时 → 杀掉并判失败（`exitCode: null` 不算成功）。
+ */
+export function runPreflightCommands(
+  commands: string[],
+  cwd: string,
+  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv } = {},
+): PreflightResult {
+  const timeout = options.timeoutMs ?? DEFAULT_PREFLIGHT_TIMEOUT_MS;
+  const results: PreflightCommandResult[] = [];
+
+  for (const command of commands) {
+    const proc = spawnSync(command, {
+      cwd,
+      shell: true,
+      encoding: 'utf-8',
+      timeout,
+      env: options.env ?? process.env,
+      windowsHide: true,
+    });
+    const output = tailOutput(`${proc.stdout ?? ''}${proc.stderr ?? ''}`);
+    const ok = proc.status === 0;
+    const result: PreflightCommandResult = { command, exitCode: proc.status, ok, output };
+    results.push(result);
+    if (!ok) return { ok: false, results, failed: result };
+  }
+
+  return { ok: true, results, failed: null };
+}
+
+/** 预检失败时给人看的原因（中文，可读；带命令、退出码与输出尾部）。 */
+export function describePreflightFailure(failed: PreflightCommandResult): string {
+  const code = failed.exitCode === null ? '没能启动 / 超时被杀' : `退出码 ${failed.exitCode}`;
+  const lines = [`预检烟雾命令失败（${code}）：${failed.command}`];
+  if (failed.output) lines.push('输出尾部：', failed.output);
+  return lines.join('\n');
+}
 
 /**
  * 重试时**接着上一次跑**，而不是从头再来（ADR-055）。
@@ -2179,6 +2267,72 @@ register('run', async (args) => {
     }
 
     await scheduler.startRun(id);
+
+    // ── 起跑前预检（ADR-171 决策三）──────────────────────────────────────
+    //
+    // 规格声明了烟雾命令 → 起跑前**确定性执行**它，失败就拒绝起跑。
+    //
+    // 为什么必须在这里、必须由 zelto 执行：
+    //   NimRTC B1 实测，夹具 bug 让 agent 跑了约 90 分钟才撞墙；
+    //   纯文字约定（「请先跑一下预检」）靠 agent 自觉，必然复发。
+    //   zelto 不理解烟雾语义，但保证「声明了就一定在起跑前跑」。
+    //
+    // 失败时退回 frozen（D-64 同款）：agent 一个都没起，切片不能停在 running。
+    // 事件沿用 `spec.checked`（事件类型清单是契约，ADR-171 边界：
+    // 需要新事件就另走契约 ADR）—— `phase: 'preflight'` 让它可区分。
+    {
+      let specContentForPreflight = '';
+      try {
+        specContentForPreflight = await readFile(slice.spec.path, 'utf-8');
+      } catch {
+        specContentForPreflight = '';
+      }
+      const preflightCommands = parsePreflightCommands(specContentForPreflight);
+      if (preflightCommands.length > 0) {
+        console.log(`  Preflight:     ${preflightCommands.length} command(s) declared in spec`);
+        // 在切片 worktree 里跑（夹具在那边）；没有 worktree 才退回项目根。
+        const preflightDir = existingWorktreePath(id) ?? process.cwd();
+        const preflight = runPreflightCommands(preflightCommands, preflightDir);
+        await events.append(id, 'spec.checked', 'zelto', {
+          sliceId: id,
+          phase: 'preflight',
+          passed: preflight.ok,
+          commands: preflightCommands,
+          results: preflight.results.map((r) => ({
+            command: r.command,
+            exitCode: r.exitCode,
+            ok: r.ok,
+          })),
+        });
+        if (!preflight.ok && preflight.failed) {
+          const reason = describePreflightFailure(preflight.failed);
+          if (isJson) {
+            console.log(
+              JSON.stringify({
+                sliceId: id,
+                decision: 'blocked',
+                reason: '预检失败',
+                preflight: {
+                  command: preflight.failed.command,
+                  exitCode: preflight.failed.exitCode,
+                },
+              }),
+            );
+          } else {
+            console.error(`zelto run ${id} — ❌ ${reason}`);
+            console.error('');
+            console.error('  预检在起跑前就失败了 —— 这正是它存在的意义：');
+            console.error('  夹具问题在第 0–2 分钟暴露，而不是跑了 90 分钟才撞墙。');
+            console.error('  修好夹具（或用提问通道走 amendment）之后再重跑。');
+          }
+          await revertRunAbortedBeforeStart(id, {
+            reason: `起跑前预检失败：${preflight.failed.command}`,
+          });
+          return 1;
+        }
+        console.log('  Preflight:     ✅ passed');
+      }
+    }
 
     // ── 重复 agent 守卫 ──────────────────────────────────────────────────
     // 这片之前已经有 agent 在跑 → 拒绝再起一个。

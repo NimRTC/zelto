@@ -669,6 +669,197 @@ function normalizeMentionedPath(raw: string): string | null {
   return p;
 }
 
+// ═══ ADR-171：夹具依赖清单与起跑前预检 ══════════════════════════════════
+//
+// 规格用**固定段**声明两件起跑前必须知道的事：
+//
+//   ## 夹具依赖清单
+//   夹具：demo-p2p 二进制 (examples/demo-p2p/**) —— 可写（本片视频发送路径依赖它）
+//
+//   ## 起跑前预检
+//   - `node examples/demo-p2p/smoke.mjs --assert-frames`
+//
+// 两段都是**结构性声明**（不是散文）：freeze 要逐条校验夹具与写集一致，
+// `zelto run` 要逐条执行预检命令。解析必须是确定性的（C3）。
+
+/** 一条夹具依赖声明（ADR-171 决策二）。 */
+export interface FixtureDependency {
+  /** 夹具名字（人读） */
+  name: string;
+  /** 夹具路径（文件级 / glob，相对仓库根） */
+  path: string;
+  /** 是否明确标注「可写」 */
+  writable: boolean;
+  /**
+   * 是否**显式**标注了只读（「只读」/ readonly / read-only）。
+   *
+   * 与 `writable === false` 不是一回事：没标注 ≠ 只读。
+   * freeze 要求每个夹具**显式**表态（可写或只读），不表态就拒绝冻结。
+   */
+  readonlyExplicit: boolean;
+  /** 原始行（报错时原样引用） */
+  line: string;
+  /** 行号（1-based） */
+  lineNumber: number;
+}
+
+/** 夹具清单章节的标题识别。 */
+const FIXTURE_SECTION = /夹具|fixture|依赖/i;
+
+/** 预检章节的标题识别。 */
+const PREFLIGHT_SECTION = /预检|preflight|烟雾|smoke/i;
+
+/**
+ * 夹具路径的判定 —— 比 `looksLikePath` 宽。
+ *
+ * 夹具常常是**二进制 / 无常见扩展名**的东西（`.wav`、`.bin`、`.so`、
+ * 编译出来的 `demo-p2p` 二进制）—— 用代码扩展名白名单会把它们丢掉，
+ * 而夹具清单丢一条 = 一致性校验少查一条（漏检）。
+ *
+ * 判据：已知路径形态，或「含目录分隔符且末段带点」（`tests/fixtures/a.wav`），
+ * 或含通配符且带目录（`examples/demo-p2p/**`）。
+ */
+function looksLikeFixturePath(text: string): boolean {
+  const t = text.replace(/\\/g, '/');
+  if (!t) return false;
+  if (looksLikePath(t)) return true;
+  if ((t.includes('*') || t.includes('?')) && t.includes('/')) return true;
+  const last =
+    t
+      .split('/')
+      .filter((s) => s.length > 0)
+      .pop() ?? '';
+  return t.includes('/') && last.includes('.');
+}
+
+/**
+ * 从一行里取夹具路径。
+ *
+ * 优先级：反引号里的 > 圆括号里的 > 第一个像路径的 token。
+ * 括号里的可能带说明（「demo-p2p 二进制 (examples/demo-p2p/**)」），
+ * 所以先尝试括号内再按空白截断。
+ */
+function extractFixturePath(line: string): string | null {
+  const backticked = line.match(/`([^`\n]+)`/);
+  if (backticked) {
+    const cand = backticked[1].trim();
+    if (cand && !/\s/.test(cand)) return cand.replace(/\\/g, '/');
+  }
+  const parenthesized = line.match(/[（(]([^）)]+)[）)]/);
+  if (parenthesized) {
+    const cand = parenthesized[1].trim().split(/[\s,，]/)[0] ?? '';
+    if (cand && looksLikeFixturePath(cand)) return cand.replace(/\\/g, '/');
+  }
+  for (const token of line.split(/[\s,，、]+/)) {
+    const cleaned = token.replace(/[`（）()【】[\]]/g, '').trim();
+    if (cleaned && looksLikeFixturePath(cleaned)) return cleaned.replace(/\\/g, '/');
+  }
+  return null;
+}
+
+/**
+ * 解析规格的「夹具依赖清单」章节（ADR-171 决策二）。
+ *
+ * 识别的行形态（人写的规格，宽容）：
+ *   - `夹具：demo-p2p 二进制 (examples/demo-p2p/**) —— 可写`
+ *   - `- 夹具：src/test/fixture.bin (tests/fixtures/f.bin) —— 只读`
+ *   - 章节内普通 bullet：`- examples/demo-p2p/**  可写`
+ *
+ * 可写性判据：行内出现「可写 / writable / write」→ 可写；
+ * 出现「只读 / readonly / read-only」→ 显式只读；两者都没有 → 未表态。
+ */
+export function parseFixtureDependencies(content: string): FixtureDependency[] {
+  const fixtures: FixtureDependency[] = [];
+  const lines = content.split('\n');
+  let inSection = false;
+  let bulletIndent: number | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith('## ')) {
+      inSection = FIXTURE_SECTION.test(line);
+      bulletIndent = null;
+      continue;
+    }
+    if (!inSection) continue;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    // 支持表格行的第一列？这里只认 bullet / 夹具：开头的行。
+    const bullet = line.match(/^(\s*)[-*]\s+(.+)$/);
+    if (bullet) {
+      const indent = bullet[1].length;
+      if (bulletIndent === null) bulletIndent = indent;
+      else if (indent !== bulletIndent) continue;
+    } else if (!/^\s*(夹具|fixture)\s*[:：]/i.test(line)) {
+      continue;
+    }
+
+    const body = bullet ? bullet[2] : trimmed;
+    const path = extractFixturePath(body);
+    if (!path) continue;
+
+    const nameMatch = body.match(/(?:夹具|fixture)\s*[:：]\s*([^（(—-]+)/i);
+    // 名字缺省时用路径；说明里的破折号（`—— 可写`）不是名字的一部分。
+    const name = (nameMatch?.[1] ?? path).trim();
+    const lower = body.toLowerCase();
+    const readonlyExplicit = /只读|read-?only/.test(lower) && !/可写|writable/.test(lower);
+    const writable = /可写|writable/.test(lower) && !readonlyExplicit;
+
+    fixtures.push({
+      name,
+      path,
+      writable,
+      readonlyExplicit,
+      line: trimmed,
+      lineNumber: i + 1,
+    });
+  }
+
+  return fixtures;
+}
+
+/**
+ * 解析规格的「起跑前预检」章节（ADR-171 决策三）。
+ *
+ * 每条 bullet 是一条** shell 命令**，按出现顺序返回（顺序是语义：
+ * 前一条失败就停下）。反引号包裹时取反引号里的内容（命令常含空格，
+ * 不能像路径那样按空白截断）；否则取 bullet 正文，截到中文括注/破折号。
+ *
+ * 命令由 zelto 在起跑前**确定性执行**，zelto 不理解它的语义。
+ */
+export function parsePreflightCommands(content: string): string[] {
+  const commands: string[] = [];
+  const lines = content.split('\n');
+  let inSection = false;
+
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      inSection = PREFLIGHT_SECTION.test(line);
+      continue;
+    }
+    if (!inSection) continue;
+    const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+    if (!bullet) continue;
+    const body = bullet[1].trim();
+    if (!body) continue;
+    // 占位说明不是命令（模板里的「无」/「TBD」）。
+    if (/^(无|none|tbd|待定|n\/a)/i.test(body)) continue;
+
+    const backticked = body.match(/`([^`\n]+)`/);
+    let command: string;
+    if (backticked) {
+      command = backticked[1].trim();
+    } else {
+      command = (body.split(/\s+[（(]|\s+[—–]\s+/)[0] ?? '').trim();
+    }
+    // 纯说明文字（没有可执行形态）不入列：模板里可能写「（无外部夹具时不强制）」。
+    if (!command) continue;
+    commands.push(command);
+  }
+
+  return commands;
+}
+
 /**
  * 从规格 Markdown 中解析「前置切片 / Prerequisites」章节下的切片 id 列表。
  *
