@@ -162,8 +162,14 @@ describe('驾驶舱性能守卫', () => {
         assert.ok(idx > 0 && idx < sumIdx, `${ep} 必须在 await summary 之前发出（并发，不串行等）`);
       }
       // 补位必须有过期校验（renderToken），迟到的数据不许覆盖新视图
-      assert.ok(/\.then\(\(p\) => \{\s*if \(myToken !== renderToken\) return;/.test(body), 'pending 补位必须校验 renderToken');
-      assert.ok(/coverageP\.then/.test(body) && /worktreesP\.then/.test(body), 'plan-coverage / worktrees 必须异步补位');
+      assert.ok(
+        /\.then\(\(p\) => \{\s*if \(myToken !== renderToken\) return;/.test(body),
+        'pending 补位必须校验 renderToken',
+      );
+      assert.ok(
+        /coverageP\.then/.test(body) && /worktreesP\.then/.test(body),
+        'plan-coverage / worktrees 必须异步补位',
+      );
     });
   });
 
