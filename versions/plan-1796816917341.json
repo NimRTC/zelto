@@ -1,0 +1,173 @@
+{
+  "id": "plan-1796816917341",
+  "designId": "dsg-1796815823384",
+  "title": "Zelto 0.8.0 多工作区驾驶舱与自动化治理版本计划",
+  "versions": [
+    {
+      "version": "v1",
+      "dependsOn": [],
+      "description": "第一个版本：核心事件流、切片状态机与高可用拉闸，建立可运行的核心底座",
+      "slices": [
+        {
+          "id": "v1-core-events",
+          "module": "核心事件流与归档",
+          "title": "核心事件流与归档",
+          "writes": [
+            "src/core/events/**"
+          ],
+          "specPath": "specs/slices/v1-core-events.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-slice-state",
+          "module": "切片状态机与规格快照",
+          "title": "切片状态机与规格快照",
+          "writes": [
+            "src/core/slice/**",
+            "src/core/spec-snapshot/**"
+          ],
+          "specPath": "specs/slices/v1-slice-state.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-halt",
+          "module": "高可用拉闸",
+          "title": "高可用拉闸",
+          "writes": [
+            "src/core/halt/**",
+            "src/cli/commands/halt.ts",
+            "src/adapters/process-tree.ts"
+          ],
+          "specPath": "specs/slices/v1-halt.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-cockpit",
+          "module": "多工作区驾驶舱",
+          "title": "多工作区驾驶舱",
+          "writes": [
+            "src/core/workspaces/**",
+            "src/adapters/web/api.ts",
+            "src/adapters/web/frontend/app.js",
+            "src/adapters/web/frontend/styles.css",
+            "src/adapters/web/index.ts",
+            "src/adapters/web/frontend.ts"
+          ],
+          "specPath": "specs/slices/v2-cockpit.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-spec-decompose",
+          "module": "规格自动分解草稿",
+          "title": "规格自动分解草稿",
+          "writes": [
+            "src/core/decompose/**",
+            "src/cli/commands/spec-decompose.ts",
+            "src/llm/**"
+          ],
+          "specPath": "specs/slices/v2-spec-decompose.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-contract-evolution",
+          "module": "契约演进检查强化",
+          "title": "契约演进检查强化",
+          "writes": [
+            "src/core/contract/**",
+            "src/cli/commands/contract.ts",
+            "contracts/schemas/**"
+          ],
+          "specPath": "specs/slices/v2-contract-evolution.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-completion-help",
+          "module": "命令补全与 help 优化",
+          "title": "命令补全与 help 优化",
+          "writes": [
+            "src/cli/commands/completion.ts",
+            "src/cli/commands/catalog.ts",
+            "src/cli/index.ts",
+            "scripts/completion.mjs"
+          ],
+          "specPath": "specs/slices/v2-completion-help.md",
+          "state": "draft"
+        },
+        {
+          "id": "v3-arch-guard",
+          "module": "架构 guard 自动化",
+          "title": "架构 guard 自动化",
+          "writes": [
+            "src/cli/commands/architecture.ts",
+            "src/cli/commands/catalog.ts",
+            "scripts/arch-guard.mjs",
+            "scripts/test.mjs"
+          ],
+          "specPath": "specs/slices/v3-arch-guard.md",
+          "state": "draft"
+        },
+        {
+          "id": "v3-hook-cache",
+          "module": "本地 hook 预检加速",
+          "title": "本地 hook 预检加速",
+          "writes": [
+            "src/hook/**"
+          ],
+          "specPath": "specs/slices/v3-hook-cache.md",
+          "state": "draft"
+        },
+        {
+          "id": "v3-promotion-strategy",
+          "module": "「仅在盘上」完成片进版本分支策略",
+          "title": "「仅在盘上」完成片进版本分支策略",
+          "writes": [
+            "src/core/promotion/**",
+            "src/cli/commands/promote-slice.ts"
+          ],
+          "specPath": "specs/slices/v3-promotion-strategy.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-sign-review-evidence",
+          "module": "签字评审范围证据",
+          "title": "签字评审范围证据",
+          "writes": [
+            "src/cli/sign-review/collect-facts.ts",
+            "src/cli/sign-review/render.ts"
+          ],
+          "specPath": "specs/slices/v4-sign-review-evidence.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-version-slices",
+          "module": "版本分支切片归属展示",
+          "title": "版本分支切片归属展示",
+          "writes": [
+            "src/cli/commands/version-slices.ts",
+            "src/core/promotion/**"
+          ],
+          "specPath": "specs/slices/v4-version-slices.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-cold-start-adr",
+          "module": "冷启动提速 ADR 提案",
+          "title": "冷启动提速 ADR 提案",
+          "writes": [
+            "docs/adr/adr-169-cold-start-acceleration.md"
+          ],
+          "specPath": "specs/slices/v4-cold-start-adr.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v1/",
+      "status": "in_progress",
+      "baseCommit": "092fa0f80ad573e41ee392050502c3c784aec3f0"
+    }
+  ],
+  "status": "confirmed",
+  "createdAt": "2026-12-09T11:48:37.341Z",
+  "confirmedAt": "2026-12-09T12:22:25.221Z",
+  "discardReason": null,
+  "discardedAt": null
+}

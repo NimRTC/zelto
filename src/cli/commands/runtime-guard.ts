@@ -415,6 +415,18 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
 
   let released = false;
 
+  // 钩子文件是 zelto 自己装、自己撤的托管文件。
+  //
+  // `release()` 会把钩子撤掉（或把文件还原/删除），之后审计若还拿
+  // 「安装时的哈希」去比，必然对不上 → 判成 agent 篡改。
+  // 实测（v2-contract-evolution 续跑，2026-12-10）：`release()` 先跑、
+  // 审计后跑，三次续跑都以 `managed-file-tampered: .claude/settings.local.json`
+  // 中止，而 agent 根本没碰过那个文件。
+  //
+  // 所以撤钩子成功之后，把钩子文件从托管清单里摘掉 —— 审计比的是
+  // 「agent 有没有改 zelto 的文件」，不是「zelto 有没有清理干净自己的文件」。
+  const managedHookEntry = managedHookPath(harness);
+
   return {
     sliceId: options.sliceId,
     reservation,
@@ -433,9 +445,13 @@ export async function installRuntimeGuard(options: RuntimeGuardOptions): Promise
       // 没有 worktree 就没有隔离，也就没有「这次运行改了什么」可查 ——
       // 此时拿主仓库的 git status 去比对写集只会得到一堆假阳性。
       if (!options.worktree) return null;
+      // 钩子已撤（release 跑过）→ 它不再是托管文件，别把 zelto 自己的清理算成篡改。
+      const managedNow = released
+        ? managed.filter((m) => m.path !== managedHookEntry.replace(/\\/g, '/'))
+        : managed;
       return auditWorktreeWrites(hookRoot, options.writes, {
         baseCommit: options.baseCommit ?? null,
-        managed,
+        managed: managedNow,
         baselineChanged,
         // ADR-106 §2：规格在写集里 → 不托管，但「冻结需求仍在」是硬约束。
         specIntegrity: options.specIntegrity ?? null,

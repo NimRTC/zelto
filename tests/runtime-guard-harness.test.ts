@@ -22,6 +22,7 @@
 //   4. 释放时撤掉对应的那一条。
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,5 +126,42 @@ describe('运行时守卫按 harness 装对应的钩子', () => {
     assert.ok(guard.managedPaths.includes('.claude/settings.local.json'));
 
     await guard.release();
+  });
+
+  // 回归（实测 v2-contract-evolution 续跑，2026-12-10）：
+  // 续跑路径先 release() 再审计。release() 撤掉钩子（原本不存在 → 删文件），
+  // 审计若仍拿安装时的哈希去比 → 永远对不上 → 判成 agent 篡改。
+  // agent 根本没碰过那个文件，三次续跑全因此中止。
+  it('释放后审计不再把钩子文件判成篡改', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'zelto-guard-audit-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      writeFileSync(join(repo, 'README.md'), '# t\n', 'utf-8');
+
+      const guard = await installRuntimeGuard({
+        sliceId: 'guard-audit-1',
+        writes: ['src/**'],
+        worktree: repo,
+        projectRoot: ROOT,
+      });
+
+      // 释放前：钩子文件在，且没被改动 → 审计不报篡改。
+      const beforeRelease = guard.audit();
+      assert.ok(beforeRelease);
+      assert.deepEqual(beforeRelease.tampered, []);
+
+      await guard.release();
+
+      // 释放后：钩子被 zelto 自己撤掉了 —— 不能算成 agent 篡改。
+      const afterRelease = guard.audit();
+      assert.ok(afterRelease);
+      assert.deepEqual(
+        afterRelease.tampered,
+        [],
+        `release() 之后的审计不该报篡改（实际：${afterRelease.tampered.join(', ')}）`,
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

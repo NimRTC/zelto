@@ -169,6 +169,20 @@ describe('question protocol — 容错：标记外壳的变体（ZD-065）', () 
   it('普通正文里提到 ZELTO_QUESTION 但没有字段时，不误认', () => {
     assert.equal(parseQuestion('我在实现 ZELTO_QUESTION 这个协议。'), null);
   });
+
+  it('字段用字面 \\n 分隔（单行标记）也能解析', () => {
+    // 实测病灶（v2-contract-evolution / v3-hook-cache，2026-12-09）：
+    // agent 把整块标记写成一行，用「反斜杠 + n」而不是真换行分隔字段。
+    // 未还原时整段是一行，key 变成 `ZELTO_QUESTION\ntype`，
+    // `question` 字段丢失 → 问题静默消失 → 切片卡在 running 的壳子里。
+    const output =
+      'ZELTO_QUESTION\\ntype: blocker\\nquestion: 写集与规格冲突\\noptions: 放宽写集 | 严格按写集';
+    const parsed = parseQuestion(output);
+    assert.ok(parsed);
+    assert.equal(parsed.type, 'blocker');
+    assert.equal(parsed.question, '写集与规格冲突');
+    assert.deepEqual(parsed.options, ['放宽写集', '严格按写集']);
+  });
 });
 
 describe('question protocol — instructions handed to the agent', () => {
