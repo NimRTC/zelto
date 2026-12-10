@@ -21,6 +21,7 @@ import {
   type LivenessRecord,
   SESSIONS_DIR_REL,
   TASKS_DIR_REL,
+  withExternalActivity,
 } from '../../core/activity/index.js';
 import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
 
@@ -126,10 +127,14 @@ export async function judgeDuplicateAgent(
   let staleNoPid: RunningRecordFile | null = null;
 
   for (const r of records) {
-    const live = await classifyLivenessAsync(r.record, {
-      isProcessAlive,
-      isProcessTreeAlive,
-    });
+    // 监督进程死了之后心跳冻结 —— 事件流/Claude 会话日志的外部活动是第二路证据。
+    const live = await classifyLivenessAsync(
+      withExternalActivity(r.record, { projectRoot }) ?? r.record,
+      {
+        isProcessAlive,
+        isProcessTreeAlive,
+      },
+    );
     if (live.state === 'active' || (live.state === 'stale' && r.hasPid)) {
       return {
         decision: 'blocked',

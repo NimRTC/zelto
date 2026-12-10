@@ -23,6 +23,8 @@ import { Scheduler } from '../../core/sched/engine.js';
 import { makeRunId } from '../../core/sched/run-id.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 import type { WorktreeInfo } from '../../core/worktree/index.js';
+import { judgeDuplicateAgent } from './orphan-records.js';
+import { recoverOrphanRuns } from './orphan-recover.js';
 import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
 import {
@@ -509,6 +511,11 @@ export async function executeSlicesParallel(
   // ── Phase 1: 准入 / 写集 / 冲突 / 预算 ─────────────────────────────
   console.log(`${title} — admitting ${ids.length} slices...`);
 
+  // 孤儿收尾补写：已退出孤儿先补齐收尾，再进准入。
+  if (!options.dryRun) {
+    await recoverOrphanRuns({ sliceIds: ids }).catch(() => null);
+  }
+
   for (const st of states) {
     const result = await scheduler.admit(st.id);
     if (result.decision !== 'admitted') {
@@ -550,6 +557,15 @@ export async function executeSlicesParallel(
     const ok = await checkBudget(id);
     if (!ok) {
       return { ...empty(), abortReason: `${id}: 预算耗尽`, aborted: true };
+    }
+  }
+
+  // 重复 agent 守卫前移（Phase 1）：startRun 之前拒绝整批，不污染已 startRun 切片状态。
+  for (const id of ids) {
+    const verdict = await judgeDuplicateAgent(process.cwd(), id);
+    if (verdict.decision === 'blocked') {
+      console.error(`  ❌ ${id}: ${verdict.reason}`);
+      return { ...empty(), abortReason: `${id}: ${verdict.reason}`, aborted: true };
     }
   }
 

@@ -22,7 +22,8 @@
 // C1: 状态只落在文件里（会话文件 / 任务文件 / 事件流）
 // C4: 判停、恢复、上报都写 append-only 事件
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** 心跳的默认间隔（毫秒）。 */
@@ -90,6 +91,16 @@ export interface LivenessRecord {
   lastActivityAt?: string;
   /** 最后一条 agent 输出的时间 —— 没有输出时靠心跳兜底 */
   lastOutputAt?: string;
+  /**
+   * 外部活动时间（监督进程死亡后才有意义）。
+   * 监督进程死后心跳冻结，外部信号来自事件流与 Claude 会话日志，
+   * 由 `withExternalActivity` 判定前填入；`lastActivityOf` 取最大值。
+   */
+  externalActivityAt?: string;
+  /** agent 侧会话 id（Claude session uuid）—— 外部活动信号定位键 */
+  agentSessionId?: string | null;
+  /** agent 工作目录 —— Claude 会话日志按 cwd 编码分目录 */
+  cwd?: string;
   /** 跑这条任务的进程 pid */
   pid?: number;
   /**
@@ -384,13 +395,74 @@ export function hasPidOf(record: LivenessRecord | null | undefined): boolean {
  */
 export function lastActivityOf(record: LivenessRecord | null | undefined): number | null {
   if (!record) return null;
-  const candidates = [record.lastActivityAt, record.lastOutputAt, record.startedAt];
+  let best: number | null = null;
+  const candidates = [
+    record.lastActivityAt,
+    record.lastOutputAt,
+    record.externalActivityAt,
+    record.startedAt,
+  ];
   for (const raw of candidates) {
     if (!raw) continue;
     const t = Date.parse(raw);
-    if (Number.isFinite(t)) return t;
+    if (Number.isFinite(t) && (best === null || t > best)) best = t;
   }
-  return null;
+  return best;
+}
+
+/** Claude 会话日志路径：`~/.claude/projects/<cwd 编码>/<sessionId>.jsonl`。 */
+export function claudeSessionLogPath(
+  cwd: string | undefined,
+  agentSessionId: string | null | undefined,
+  homeDir: string = homedir(),
+): string | null {
+  if (!cwd || !agentSessionId) return null;
+  const encoded = cwd.replace(/[^A-Za-z0-9]/g, '-');
+  return join(homeDir, '.claude', 'projects', encoded, `${agentSessionId}.jsonl`);
+}
+
+function fileMtimeIso(path: string | null): string | null {
+  if (!path) return null;
+  try {
+    return statSync(path).mtime.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 把外部活动信号填进记录副本（不改原对象）：事件流最新进展 + Claude 会话日志 mtime。
+ * 这是进程级之外的第二路证据：监督进程死了、pid 查不到时，会话日志/事件流的
+ * 新鲜写入仍能证明孤儿 agent 在推进，不会被误判 stale/dead 而遭重跑覆盖。
+ */
+export function withExternalActivity(
+  record: LivenessRecord | null | undefined,
+  options: { projectRoot?: string; homeDir?: string; eventsDir?: string } = {},
+): LivenessRecord | null {
+  if (!record) return record ?? null;
+  const candidates: Array<string | null> = [];
+  const sliceId = record.sliceId;
+  if (sliceId && options.projectRoot) {
+    const progress = readEventProgress(
+      join(options.projectRoot, '.zelto', 'events'),
+      sliceId,
+      record.startedAt ?? null,
+    );
+    if (progress) candidates.push(progress.at);
+  } else if (sliceId && options.eventsDir) {
+    const progress = readEventProgress(options.eventsDir, sliceId, record.startedAt ?? null);
+    if (progress) candidates.push(progress.at);
+  }
+  candidates.push(
+    fileMtimeIso(claudeSessionLogPath(record.cwd, record.agentSessionId, options.homeDir)),
+  );
+  const fresh = candidates
+    .filter((c): c is string => typeof c === 'string')
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  if (!fresh) return record;
+  const existing = record.externalActivityAt ? Date.parse(record.externalActivityAt) : Number.NaN;
+  if (Number.isFinite(existing) && existing >= Date.parse(fresh)) return record;
+  return { ...record, externalActivityAt: fresh };
 }
 
 /** 把毫秒说成人能一眼看懂的时长。 */

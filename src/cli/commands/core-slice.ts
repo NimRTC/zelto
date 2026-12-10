@@ -105,6 +105,7 @@ import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
 // ADR-124 修法二：重复 agent 守卫要读**两个目录**的全部 running 记录，
 // 并在放行前把「没有 pid 可查」的残留记录收尾。
 import { judgeDuplicateAgent } from './orphan-records.js';
+import { recoverOrphanRuns } from './orphan-recover.js';
 import {
   executeSlicesByPhase,
   printParallelSummary,
@@ -2064,6 +2065,11 @@ register('run', async (args) => {
       }
     }
 
+    // 孤儿收尾补写：上一轮 agent 已退出但收尾缺失时先补齐，否则 admit 会因 running 拒绝。
+    if (!args.includes('--dry-run')) {
+      await recoverOrphanRuns({ sliceIds: [id] }).catch(() => null);
+    }
+
     const result = await scheduler.admit(id);
     if (result.decision !== 'admitted') {
       if (isJson) {
@@ -2227,6 +2233,13 @@ register('run', async (args) => {
         }
         return 1;
       }
+    }
+
+    // 重复 agent 守卫前移：startRun 之前拒绝，拒绝不污染切片状态（不把 frozen 推成 running 再回滚）。
+    const preVerdict = await judgeDuplicateAgent(process.cwd(), id);
+    if (preVerdict.decision === 'blocked') {
+      console.error(`❌ ${preVerdict.reason}`);
+      return 1;
     }
 
     await scheduler.startRun(id);
@@ -3341,6 +3354,13 @@ register('start', async (args) => {
         for (const issue of issues) console.error(`  - ${issue}`);
         return 1;
       }
+    }
+
+    // 重复 agent 守卫前移：startRun 之前拒绝，拒绝不污染切片状态（不把 frozen 推成 running 再回滚）。
+    const preVerdict = await judgeDuplicateAgent(process.cwd(), id);
+    if (preVerdict.decision === 'blocked') {
+      console.error(`❌ ${preVerdict.reason}`);
+      return 1;
     }
 
     await scheduler.startRun(id);

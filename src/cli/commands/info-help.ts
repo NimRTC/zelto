@@ -9,6 +9,7 @@ import {
   readRecoveries,
   readSessionLiveness,
   readSliceLivenessRecord,
+  withExternalActivity,
 } from '../../core/activity/index.js';
 import { AuditTrail } from '../../core/audit/trail.js';
 import { readGateFeedback } from '../../core/gate/feedback.js';
@@ -953,6 +954,17 @@ async function reapDeadSlicesCommand(options: {
   // ADR-170: recovery scan before reap — recovered slices are agent_question and excluded.
   if (options.only) await scanAndRecoverSliceQuestions(options.only).catch(() => []);
   else await scanAndRecoverAllQuestions().catch(() => []);
+
+  // 孤儿收尾补写：agent 已自然退出、仅缺收尾记录的切片先补齐
+  // （run.finished / gate / 释放预约），补完便不再是「死切片」，不走 reap 退 frozen。
+  // --dry-run 只报告不补写。失败不阻断 reap。
+  const { recoverOrphanRuns } = await import('./orphan-recover.js');
+  const orphanRecovery = options.dryRun
+    ? null
+    : await recoverOrphanRuns({
+        ...(options.only ? { sliceIds: [options.only] } : {}),
+        write: options.isJson ? () => undefined : undefined,
+      }).catch(() => null);
   const allIds = options.only ? [options.only] : await store.list();
   const slices: SliceData[] = [];
   for (const sid of allIds) {
@@ -985,7 +997,7 @@ async function reapDeadSlicesCommand(options: {
     }
     const reaped = await reapDeadSlices(store, events, allIdsToReap, reapOptions);
     const tasksClosed = closeOrphanTasks(allIdsToReap);
-    console.log(JSON.stringify({ dead, orphans, reaped, tasksClosed }, null, 2));
+    console.log(JSON.stringify({ dead, orphans, reaped, tasksClosed, orphanRecovery }, null, 2));
     return 0;
   }
 
@@ -1330,6 +1342,11 @@ register('resume', async (args) => {
 
   // ADR-170: recover any unregistered question before resuming.
   await scanAndRecoverSliceQuestions(id).catch(() => []);
+  // agent 已退出但收尾缺失时先补写（进程仍活着则 recoverOne 自行跳过）。
+  if (!skip && !abandon && !resetRetry) {
+    const { recoverOrphanRuns } = await import('./orphan-recover.js');
+    await recoverOrphanRuns({ sliceIds: [id] }).catch(() => null);
+  }
 
   const _scheduler = new Scheduler(store, events, loadPolicyConfig());
 
@@ -1510,6 +1527,11 @@ register('status', async (args) => {
   const f = getDefaultFormatter();
 
   async function showStatus(): Promise<number> {
+    // 孤儿收尾补写：agent 已退出但收尾缺失的切片先补齐再展示状态。
+    const { recoverOrphanRuns } = await import('./orphan-recover.js');
+    await recoverOrphanRuns({
+      write: isJson ? () => undefined : undefined,
+    }).catch(() => null);
     const allIds = await store.list();
     const activeSlices: Array<{
       id: string;
@@ -1588,7 +1610,12 @@ register('status', async (args) => {
         const sid = (record as { sessionId?: string }).sessionId;
         if (sid) a.sessionId = sid;
       }
-      const live = await classifyLivenessAsync(record, { isProcessAlive, isProcessTreeAlive });
+      const live = await classifyLivenessAsync(
+        withExternalActivity(record ? { ...record, sliceId: a.id } : record, {
+          projectRoot,
+        }) ?? record,
+        { isProcessAlive, isProcessTreeAlive },
+      );
       a.liveness = live.state;
       a.liveReason = live.reason;
       // 活进程看门狗（ADR-074）：进程已死 / 状态已收尾的运行记录，

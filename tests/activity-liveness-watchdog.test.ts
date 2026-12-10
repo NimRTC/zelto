@@ -5,17 +5,19 @@
 // 以及「同一切片最多自愈 3 次，超了就上报」的预算。
 
 import assert from 'node:assert/strict';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
   classifyLiveness,
+  claudeSessionLogPath,
   DEFAULT_STALE_THRESHOLD_MS,
   formatIdle,
   lastActivityOf,
   lastOutputLine,
+  withExternalActivity,
 } from '../src/core/activity/liveness.js';
 import {
   decideRecovery,
@@ -102,6 +104,47 @@ describe('D-30 · classifyLiveness', () => {
       startedAt: new Date(NOW - 900_000).toISOString(),
     });
     assert.equal(t, NOW - 5_000);
+  });
+
+  it('外部活动时间晚于心跳 — lastActivityOf 取较大者（监督进程死后心跳冻结）', () => {
+    const t = lastActivityOf({
+      lastActivityAt: new Date(NOW - 600_000).toISOString(),
+      externalActivityAt: new Date(NOW - 5_000).toISOString(),
+      startedAt: new Date(NOW - 900_000).toISOString(),
+    });
+    assert.equal(t, NOW - 5_000);
+  });
+
+  it('withExternalActivity — Claude 会话日志新鲜时注入 externalActivityAt，判定不误判 stale', async () => {
+    const home = join(tmpdir(), `zelto-ext-act-${Date.now()}`);
+    const cwd = join(home, 'proj');
+    const sessionId = 'sess-ext-1';
+    const logPath = claudeSessionLogPath(cwd, sessionId, home);
+    assert.ok(logPath);
+    await mkdir(dirname(logPath), { recursive: true });
+    await writeFile(logPath, '{}\n', 'utf-8');
+    try {
+      const record = {
+        status: 'running',
+        sliceId: 'orphan-slice',
+        startedAt: new Date(NOW - 900_000).toISOString(),
+        lastActivityAt: new Date(NOW - 600_000).toISOString(),
+        cwd,
+        agentSessionId: sessionId,
+      };
+      const enriched = withExternalActivity(record, { homeDir: home });
+      assert.ok(enriched?.externalActivityAt, '应从会话日志 mtime 注入外部活动时间');
+      const live = classifyLiveness(enriched, { now: NOW });
+      assert.equal(
+        live.state,
+        'active',
+        `外部活动新鲜应判 active，实际 ${live.state}: ${live.reason}`,
+      );
+      const plain = withExternalActivity(record, { homeDir: join(home, 'nonexistent') });
+      assert.equal(plain?.externalActivityAt, undefined);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('formatIdle 说人话', () => {
