@@ -30,6 +30,7 @@ import { loadPolicy } from '../policy/data-access.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import { resolveRepoRoot } from '../project/repo-root.js';
 import type { SliceData } from '../slice/store.js';
+import { evaluateFixtureConsistency, parseFixtureDeclarations } from '../spec/fixtures.js';
 import { parseReferencedPaths } from '../spec/reference.js';
 import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
@@ -168,6 +169,30 @@ export async function freezeSlice(
     return fail('写集与策略互相矛盾，拒绝冻结', policyVerdict.details, policyVerdict.advisories);
   }
 
+  // ── 3b. ADR-171：夹具声明 × 写集一致性 ────────────────────────────
+  // 可写夹具必须在写集内，落保护域拒绝冻结（C5）。放在 D-4 之前：
+  // D-4 只看「提到的路径」，这里看结构化声明的「可写」意图，两者互补。
+  const fixtureDeclarations = parseFixtureDeclarations(specContent);
+  const fixtureGate = evaluateFixtureConsistency(
+    fixtureDeclarations,
+    effectiveWrites,
+    ctx.repoRoot,
+  );
+  if (!fixtureGate.ok) {
+    await events.append(sliceId, 'spec.checked', actor, {
+      sliceId,
+      issues: fixtureGate.issues.length,
+      passed: false,
+      details: fixtureGate.issues,
+      phase: 'freeze',
+      via,
+    });
+    return fail('夹具声明与写集不一致，拒绝冻结', fixtureGate.issues, [
+      '可写夹具加进写集，或改标只读（两种改法方向相反，先想清楚本片会不会改它）',
+      '落保护域的夹具不可授权（C5）—— 请去掉该声明',
+    ]);
+  }
+
   // ── 4. D-4：规格提到的文件必须在写集里 ────────────────────────────
   //
   // 「规格说要改 + 写集不允许改」这个矛盾，在冻结时就能看出来 ——
@@ -179,6 +204,11 @@ export async function freezeSlice(
   // （它是人批准的出处）。把指路当成要求修改 → 冻结被误报。
   const mentionedPaths = parseMentionedPaths(specContent);
   const referencedPaths = new Set(parseReferencedPaths(specContent));
+  // ADR-171：结构化声明为只读的夹具不算「规格要求修改」——与可写夹具的
+  // 一致性校验互补，避免只读夹具路径被 D-4 当成未授权修改误报。
+  for (const f of fixtureDeclarations) {
+    if (!f.writable) referencedPaths.add(f.path);
+  }
   const requiredPaths = mentionedPaths.filter((p) => !referencedPaths.has(p));
   const coverage = evaluateWriteSetCoverage(requiredPaths, effectiveWrites, ctx.repoRoot);
   if (coverage.uncovered.length > 0) {

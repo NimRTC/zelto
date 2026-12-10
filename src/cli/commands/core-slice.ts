@@ -83,6 +83,12 @@ import {
 } from '../../core/sched/index.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { validateDeterministic } from '../../core/spec/deterministic/validator.js';
+import {
+  findMissingFixtures,
+  parseFixtureDeclarations,
+  parsePreflightCommands,
+  runPreflightCommands,
+} from '../../core/spec/fixtures.js';
 import { parseAcceptanceCriteria, parseScopePaths } from '../../core/spec/scope.js';
 import { analyzeSemantic } from '../../core/spec/semantic/analyzer.js';
 import { evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
@@ -2178,6 +2184,51 @@ register('run', async (args) => {
       }
     }
 
+    // ADR-171：起跑前预检（必须在 startRun 之前——失败时切片仍 frozen，
+    // 不需要回滚 running 状态）。读规格声明的夹具与烟雾命令，确定性执行。
+    {
+      const preflightSlice = await store.read(id).catch(() => null);
+      const specContent = preflightSlice
+        ? await readFile(preflightSlice.spec.path, 'utf-8').catch(() => '')
+        : '';
+      const missing = findMissingFixtures(parseFixtureDeclarations(specContent), resolveRepoRoot());
+      const commands = parsePreflightCommands(specContent);
+      const preflight =
+        commands.length > 0
+          ? runPreflightCommands(commands, resolveRepoRoot())
+          : {
+              ok: true,
+              issues: [] as string[],
+              results: [] as Array<{ command: string; status: number | null; outputTail: string }>,
+            };
+      const issues = [...missing, ...preflight.issues];
+      if (issues.length > 0) {
+        await events
+          .append(id, 'sched.blocked', 'zelto', {
+            sliceId: id,
+            reason: issues.join('；'),
+            phase: 'preflight',
+            blockedBy: ['fixture-preflight'],
+            commands: preflight.results,
+          })
+          .catch(() => undefined);
+        if (isJson) {
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              decision: 'blocked',
+              reason: issues.join('；'),
+              blockedBy: ['fixture-preflight'],
+            }),
+          );
+        } else {
+          console.error(`zelto run ${id} — ❌ 起跑前预检失败，拒绝起跑`);
+          for (const issue of issues) console.error(`  - ${issue}`);
+        }
+        return 1;
+      }
+    }
+
     await scheduler.startRun(id);
 
     // ── 重复 agent 守卫 ──────────────────────────────────────────────────
@@ -3257,6 +3308,39 @@ register('start', async (args) => {
     const budgetOk = await checkBudget(id);
     if (!budgetOk) {
       return 1;
+    }
+
+    // ADR-171：`zelto start` 与 `zelto run` 同一预检口径（startRun 之前）。
+    {
+      const preflightSlice = await store.read(id).catch(() => null);
+      const specContent = preflightSlice
+        ? await readFile(preflightSlice.spec.path, 'utf-8').catch(() => '')
+        : '';
+      const missing = findMissingFixtures(parseFixtureDeclarations(specContent), resolveRepoRoot());
+      const commands = parsePreflightCommands(specContent);
+      const preflight =
+        commands.length > 0
+          ? runPreflightCommands(commands, resolveRepoRoot())
+          : {
+              ok: true,
+              issues: [] as string[],
+              results: [] as Array<{ command: string; status: number | null; outputTail: string }>,
+            };
+      const issues = [...missing, ...preflight.issues];
+      if (issues.length > 0) {
+        await events
+          .append(id, 'sched.blocked', 'zelto', {
+            sliceId: id,
+            reason: issues.join('；'),
+            phase: 'preflight',
+            blockedBy: ['fixture-preflight'],
+            commands: preflight.results,
+          })
+          .catch(() => undefined);
+        console.error(`zelto start ${id} — ❌ 起跑前预检失败，拒绝起跑`);
+        for (const issue of issues) console.error(`  - ${issue}`);
+        return 1;
+      }
     }
 
     await scheduler.startRun(id);

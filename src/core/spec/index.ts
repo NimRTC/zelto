@@ -5,6 +5,21 @@ export {
   EXPECTED_SECTIONS,
   validateDeterministic,
 } from './deterministic/validator.js';
+export type {
+  FixtureConsistencyResult,
+  FixtureDeclaration,
+  PreflightRunResult,
+} from './fixtures.js';
+export {
+  DIR_GRADING_TEXT,
+  evaluateFixtureConsistency,
+  FIXTURE_SECTION_TEXT,
+  findMissingFixtures,
+  PREFLIGHT_SECTION_TEXT,
+  parseFixtureDeclarations,
+  parsePreflightCommands,
+  runPreflightCommands,
+} from './fixtures.js';
 export type { SectionSpec } from './format.js';
 export {
   extractSection,
