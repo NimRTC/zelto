@@ -1228,6 +1228,8 @@ export function createExecutorAdapter(
     const pricePerKToken = resolvePricePerKToken(cfg.llm?.model, cfg.llm?.pricing);
     return new ClaudeAgentSdkAdapter({
       cwd: workDir,
+      // ADR-170：会话文件落在项目根，与其他适配器同口径，恢复扫描才读得到。
+      projectRoot: root,
       // agent 的模型走 `agent.model`，**不**用 `llm.model` ——
       // `llm.model` 是规格起草用的模型（实测 nimrtc-v14：配的是
       // `deepseek-ai/DeepSeek-V3`，走自建网关）。拿它当 agent 的模型，

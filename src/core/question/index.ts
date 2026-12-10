@@ -8,6 +8,14 @@ export {
   severityForType,
 } from './protocol.js';
 export {
+  isAlreadyRegistered,
+  type RecoverableSessionData,
+  type RecoverQuestionResult,
+  recoverableQuestionFromOutput,
+  recoverQuestionFromSession,
+  recoverQuestionsFromSessions,
+} from './recovery.js';
+export {
   QuestionStore,
   type QuestionStoreOptions,
 } from './store.js';

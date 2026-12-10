@@ -22,6 +22,7 @@ import { type Options, startup } from '@anthropic-ai/claude-agent-sdk';
 import { buildChainedEnvelope, type ChainEnvelope } from '../../core/events/chain.js';
 import type { EventEnvelope, EventType } from '../../core/events/index.js';
 import type { AdapterMeta, AdapterUsage, ExecutorAdapter } from '../../core/ports/executor.js';
+import { type PersistentSessionData, SessionStore } from '../session-store.js';
 import { parseClaudeUsage } from '../usage-parse.js';
 
 /**
@@ -57,6 +58,8 @@ function firstFiniteNumber(...values: unknown[]): number | null {
 export interface ClaudeAgentSdkAdapterOptions {
   /** Working directory for the agent session (default: process.cwd()) */
   cwd?: string;
+  /** 项目根（ADR-170）— 会话文件落在 `<projectRoot>/.zelto/sessions/`，缺省 cwd。 */
+  projectRoot?: string;
   /** Maximum budget in USD (default: no limit) */
   maxBudgetUsd?: number;
   /**
@@ -147,6 +150,11 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
   readonly metadata: AdapterMeta = ADAPTER_META;
 
   private readonly cwd: string;
+  private readonly sessionStore: SessionStore;
+  private readonly sessionMeta = new Map<
+    string,
+    { sliceId: string; prompt: string; startedAt: string; runId?: string | null }
+  >();
   private readonly maxBudgetUsd: number | undefined;
   private readonly maxTurns: number | undefined;
   private readonly model: string | undefined;
@@ -198,6 +206,7 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
 
   constructor(options: ClaudeAgentSdkAdapterOptions = {}) {
     this.cwd = options.cwd ?? process.cwd();
+    this.sessionStore = new SessionStore(options.projectRoot ?? this.cwd);
     this.maxBudgetUsd = options.maxBudgetUsd;
     this.pricePerKToken = options.pricePerKToken;
     this.maxTurns = options.maxTurns;
@@ -269,6 +278,13 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
       exited: false,
       exitCode: null,
     });
+    this.sessionMeta.set(sessionId, {
+      sliceId: spec.sliceId,
+      prompt: spec.prompt,
+      startedAt,
+      runId: spec.runId ?? null,
+    });
+    this.persistSession(sessionId, 'running', null);
 
     // Start the agent session via SDK
     // The abortController MUST be handed to the SDK — it is the only thing that
@@ -421,6 +437,7 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
         const text = (msg.text as string) ?? (msg.content as string) ?? '';
         if (msgType === 'text' && text) {
           this.sessionText.set(sessionId, (this.sessionText.get(sessionId) ?? '') + text);
+          this.persistSession(sessionId, 'running', null);
           if (this.onOutput) {
             this.onOutput(sessionId, text);
           }
@@ -504,11 +521,52 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
       session.exitCode = exitCode;
     }
 
+    this.persistSession(
+      sessionId,
+      exitCode === 0 ? 'completed' : exitCode === null ? 'killed' : 'failed',
+      exitCode,
+    );
+
     // Resolve the exit promise
     const resolve = this.exitResolvers.get(sessionId);
     if (resolve) {
       resolve(exitCode);
       this.exitResolvers.delete(sessionId);
+    }
+  }
+
+  private persistSession(
+    sessionId: string,
+    status: PersistentSessionData['status'],
+    exitCode: number | null,
+  ): void {
+    try {
+      const meta = this.sessionMeta.get(sessionId);
+      const sliceId = meta?.sliceId ?? this.sessionStore.load(sessionId)?.sliceId ?? sessionId;
+      const text = this.sessionText.get(sessionId) ?? '';
+      const now = new Date().toISOString();
+      this.sessionStore.save({
+        sessionId,
+        sliceId,
+        agentCommand: '',
+        startedAt: meta?.startedAt ?? this.sessionStore.load(sessionId)?.startedAt ?? now,
+        status,
+        exitCode,
+        timeoutMs: this.timeoutMs,
+        retryCount: 0,
+        maxRetries: this.maxRetries,
+        prompt: meta?.prompt ?? '',
+        output: text ? [text] : [],
+        lastActivityAt: now,
+        lastOutputAt: text ? now : undefined,
+        agentSessionId: this.getAgentSessionId(sessionId),
+        cwd: this.cwd,
+        resumedFrom: null,
+        runId: meta?.runId ?? null,
+        adapterName: this.name,
+      });
+    } catch {
+      /* 落盘失败不阻断运行 —— 内存路径仍可用 */
     }
   }
 
@@ -552,6 +610,16 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
       exited: false,
       exitCode: null,
     });
+    this.sessionMeta.set(newSessionId, {
+      sliceId:
+        this.sessionMeta.get(_sessionId)?.sliceId ??
+        this.sessionStore.load(_sessionId)?.sliceId ??
+        _sessionId,
+      prompt: combinedPrompt,
+      startedAt: new Date().toISOString(),
+      runId: _opts?.runId ?? null,
+    });
+    this.persistSession(newSessionId, 'running', null);
 
     const done = this.consumeGenerator(
       newSessionId,
@@ -610,6 +678,16 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
       exited: false,
       exitCode: null,
     });
+    this.sessionMeta.set(newSessionId, {
+      sliceId:
+        this.sessionMeta.get(sessionId)?.sliceId ??
+        this.sessionStore.load(sessionId)?.sliceId ??
+        sessionId,
+      prompt: combinedPrompt,
+      startedAt: new Date().toISOString(),
+      runId: _opts?.runId ?? null,
+    });
+    this.persistSession(newSessionId, 'running', null);
 
     const done = this.consumeGenerator(
       newSessionId,
@@ -631,6 +709,8 @@ export class ClaudeAgentSdkAdapter implements ExecutorAdapter {
   getOutput(sessionId: string): string {
     const text = this.sessionText.get(sessionId);
     if (text) return text;
+    const persisted = this.sessionStore.load(sessionId);
+    if (persisted?.output?.length) return persisted.output.join('');
     const events = this.sessionEvents.get(sessionId) ?? [];
     const parts: string[] = [];
     for (const e of events) {

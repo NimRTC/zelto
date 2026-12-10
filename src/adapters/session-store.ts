@@ -87,6 +87,8 @@ export interface PersistentSessionData {
    * 谎报 0 会让预算闸门变成一道**假闸门**（ADR-035 口径）。
    */
   costUsd?: number;
+  /** 适配器名（问题恢复登记用，ADR-170）—— 老会话文件没有此字段是正常的。 */
+  adapterName?: string | null;
 }
 
 /**

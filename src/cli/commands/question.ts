@@ -7,10 +7,16 @@
 // C1: 问题状态只落在文件里；C4: 每个动作写一条 append-only 事件。
 
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { SessionStore } from '../../adapters/session-store.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
-import { parseQuestion, type QuestionRecord, QuestionStore } from '../../core/question/index.js';
+import {
+  parseQuestion,
+  type QuestionRecord,
+  QuestionStore,
+  recoverQuestionsFromSessions,
+} from '../../core/question/index.js';
 import { findRunConclusion } from '../../core/sched/index.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 // ADR-142：配额识别（纯函数，在 core/stall/ 下 —— C3 判定层）
@@ -225,6 +231,69 @@ export async function suspendSliceForQuestion(
   });
 }
 
+/**
+ * ADR-170 decision two — recovery scan over persisted session files.
+ *
+ * Idempotent and deterministic (C3): reads only `.zelto/sessions/*.json`,
+ * delegates parsing/raising to `core/question/recovery.ts`, and suspends any
+ * slice whose question was newly registered. Never throws — callers treat
+ * recovery as a supplement, not a gate.
+ */
+export async function scanAndRecoverSliceQuestions(
+  sliceFilter?: string,
+): Promise<Array<{ sliceId: string; record: QuestionRecord; newlyRaised: boolean }>> {
+  try {
+    const projectRoot = dirname(ZELTO_DIR);
+    const sessions = new SessionStore(projectRoot);
+    const targets: Array<{
+      sessionId: string;
+      sliceId: string;
+      output: string[];
+      agentSessionId: string | null;
+      adapterName: string | null;
+    }> = [];
+    for (const sessionId of sessions.list()) {
+      const data = sessions.load(sessionId);
+      if (!data?.sliceId) continue;
+      if (sliceFilter && data.sliceId !== sliceFilter) continue;
+      targets.push({
+        sessionId: data.sessionId,
+        sliceId: data.sliceId,
+        output: data.output ?? [],
+        agentSessionId: data.agentSessionId ?? null,
+        adapterName: data.adapterName ?? null,
+      });
+    }
+    targets.sort((a, b) => a.sessionId.localeCompare(b.sessionId));
+    const found = await recoverQuestionsFromSessions(questionStore(), targets);
+    const out: Array<{ sliceId: string; record: QuestionRecord; newlyRaised: boolean }> = [];
+    for (const r of found) {
+      if (r.newlyRaised) {
+        await events.append(r.sliceId, 'question.raised', 'agent', {
+          sliceId: r.sliceId,
+          questionId: r.record.id,
+          type: r.record.type,
+          severity: r.record.severity,
+          question: r.record.question,
+          options: r.record.options,
+          recovered: true,
+        });
+        await suspendSliceForQuestion(r.sliceId, r.record).catch(() => undefined);
+      }
+      out.push({ sliceId: r.sliceId, record: r.record, newlyRaised: r.newlyRaised });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function scanAndRecoverAllQuestions(): Promise<
+  Array<{ sliceId: string; record: QuestionRecord; newlyRaised: boolean }>
+> {
+  return scanAndRecoverSliceQuestions();
+}
+
 // ─── 列表渲染（ask 与 answer --list 共用） ──────────────────────────────────
 
 function renderPendingQuestions(pending: QuestionRecord[]): void {
@@ -261,6 +330,8 @@ register('ask', async (args) => {
     return 0;
   }
 
+  // ADR-170: recover any question a dead supervisor left unregistered first.
+  await scanAndRecoverSliceQuestions(sliceFilter);
   const qs = questionStore();
   const pending = await qs.listPending(sliceFilter);
 

@@ -61,6 +61,7 @@ import {
   type PendingItem,
 } from './pending-actions.js';
 import { collectPlanningDrafts } from './planning-drafts.js';
+import { scanAndRecoverAllQuestions, scanAndRecoverSliceQuestions } from './question.js';
 import {
   EVENTS_DIR,
   events,
@@ -949,6 +950,9 @@ async function reapDeadSlicesCommand(options: {
   only?: string;
   force?: boolean;
 }): Promise<number> {
+  // ADR-170: recovery scan before reap — recovered slices are agent_question and excluded.
+  if (options.only) await scanAndRecoverSliceQuestions(options.only).catch(() => []);
+  else await scanAndRecoverAllQuestions().catch(() => []);
   const allIds = options.only ? [options.only] : await store.list();
   const slices: SliceData[] = [];
   for (const sid of allIds) {
@@ -1323,6 +1327,9 @@ register('resume', async (args) => {
     console.error(`Slice "${id}" not found.`);
     return 1;
   }
+
+  // ADR-170: recover any unregistered question before resuming.
+  await scanAndRecoverSliceQuestions(id).catch(() => []);
 
   const _scheduler = new Scheduler(store, events, loadPolicyConfig());
 

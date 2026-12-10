@@ -747,6 +747,13 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log(`监督进程异常：${message}`);
+    // ADR-170：异常路径先补一次提问恢复登记（永不抛）。
+    try {
+      const { scanAndRecoverSliceQuestions } = await import('./question.js');
+      await scanAndRecoverSliceQuestions(args.sliceId);
+    } catch {
+      /* 恢复失败不阻断异常留痕 */
+    }
     try {
       await events.append(args.sliceId, 'run.aborted', 'zelto', {
         sliceId: args.sliceId,
