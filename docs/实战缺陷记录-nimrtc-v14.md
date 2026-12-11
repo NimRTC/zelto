@@ -4432,6 +4432,45 @@ tag 在 + 已合入 + 事件没写必须落 `operation-completed-but-unrecorded`
 
 ---
 
+## ZD-080：hook 预检缓存 key 漏掉「git 忽略状态」→ 两个方向都给出过期判定（含 fail-open）
+
+**场景**：v3-hook-cache 的 PreToolUse 预检缓存（`src/hook/precheck.ts`）以判定输入的摘要作 key，
+命中就直接复用上次的 `PreToolUse` 判定。同一切片、同一目标文件、同一写集预约，
+**只改 `.gitignore`**，判定却不变：
+
+- **fail-open（更严重）**：文件先被 gitignore（ADR-167「运行期产物」→ 跳过写集检查 → `allow`），
+  随后把它从 `.gitignore` 移除（变回普通文件、写集是 `docs/**`、目标在 `src/` → **应当 deny**），
+  预检仍返回 `allow`。
+- **stale deny**：文件先是普通文件（写集外 → `deny`），随后加入 `.gitignore`（应当放行），
+  预检仍返回 `deny`。
+
+**怎么复现**（探针工作区，真实 git 仓库）：
+1. 造一个 worktree + `.zelto/locks/<slice>.json`（writes 设为 `docs/**`）+ `policy.yaml`；
+2. 目标 `src/o.ts` 写进 `.gitignore` → 第一次预检 `allow`；
+3. 清空 `.gitignore`（`git check-ignore -q src/o.ts` 退出码 1 = 未被忽略）→ 第二次预检**仍是 `allow`**；
+4. 删掉缓存目录再跑 → 正确返回 `deny`。
+
+**根因**：缓存 key 只含 `policyVersion / sliceId / writes / worktreeRoot / targetRel / relatedContentHash`。
+但 `judgeWriteTargets` 的判定还依赖 key 里没有的输入，至少：
+- `isGitIgnored(...)`（ADR-167：被忽略的路径 = 运行期产物，跳过写集与兜底 deny）；
+- 保护域 / 越界的 realpath 解析结果（符号链接可以改变「在不在 worktree 内」）。
+
+输入没变 → key 不变 → 命中旧结果。
+
+**后果**：缓存让**判定不再等于对当前状态的判定**，直接违反规格 R3（「缓存不改变判定」）。
+fail-open 那一支意味着：agent 把一个文件从忽略清单里拿掉之后，仍能对**写集外**的路径写入并拿到 `allow`。
+写集守卫的整条防线（C9）因此出现一个静默的旁路。
+
+**修复方向**（实现时仍受写集与规格约束）：
+1. 把判定真正依赖的全部输入纳入 key（至少 git 忽略状态 + canonical 路径解析结果）；
+   或在 key 之外加「输入指纹校验」，指纹不符即视为未命中。
+2. 更保守的替代：**只缓存 `allow`**、且只在输入可被完整枚举时缓存；任一输入无法确定 → 不缓存。
+3. 回归测试应覆盖**两个方向**（allow→应该 deny、deny→应该 allow），
+   而不仅是现在的「同输入两次一致」。
+**回归测试**：待补（`src/hook/precheck.test.ts` 目前 11/11 通过，但没有覆盖「输入变化但 key 未变」这一类）。
+
+---
+
 ## 记录格式约定
 
 新增缺陷时按上方的「场景 / 根因 / 后果 / 修复 / 回归测试 / 剩余问题」六段写。不要只记「修了」—— 要说清楚**当时怎么踩到的**、**怎么复现**、**不修的话会在哪一步暴露**。

@@ -162,7 +162,9 @@
       ],
       "integrationTestDir": "tests/acceptance/v1/",
       "status": "in_progress",
-      "baseCommit": "092fa0f80ad573e41ee392050502c3c784aec3f0"
+      "baseCommit": "3dcac84bc257ea811b79adc8ab29751ae89c94b7",
+      "adopted": true,
+      "adoptedAt": "2026-12-11T06:18:41.958Z"
     }
   ],
   "status": "confirmed",
