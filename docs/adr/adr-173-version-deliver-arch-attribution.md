@@ -1,8 +1,11 @@
 # ADR-173：版本交付的架构护栏要问「**这条偏离是谁做的**」，而不是「现在有没有偏离」
 
-**状态**：**提案（Proposed）** —— 未拍板、未实施。本文件只是决策提案，不是实施许可
-**日期**：2026-12-11
-**决策人**：待定
+**状态**：**已采纳（Accepted）**，已实施
+**日期**：2026-12-11（提案）／2026-12-11（拍板）
+**决策人**：项目负责人（2026-12-11 批准 §5 的建议，见 §5 的定稿结论）
+**实施**：`src/core/arch/attribution.ts`、`src/core/git/facts.ts`（`rangeChangedPaths`）、
+`src/core/arch/report.ts`（`Deviation.evidenceFiles`）、`src/cli/commands/ai-pipeline.ts`、
+`src/core/lifecycle/gate.ts`、`src/cli/commands/version-ship.ts`；测试 `tests/adr-173-arch-attribution.test.ts`
 **相关**：ZD-065（版本交付被主干带进来的历史依赖成环拦住）、
 ADR-160（越界判据要问「谁写的」而不是「现在脏不脏」—— **本文是同一判据的第二个落点**）、
 ADR-162（规格漂移要**归因**，冻结钉不住就拒绝 —— 同源判据）、
@@ -215,50 +218,61 @@ ADR-150 已明确否掉这条，本文不重开。而且它没解决本条的问
 
 ---
 
-## 5. 开放问题（需人拍板，本文不预设结论）
+## 5. 开放问题（已拍板）
 
-**1. 「版本改了设计」算不算版本自己做的？**
-如果产生偏离的代码文件版本一个都没碰，但**设计改了**（模块路径 / 层归属 / 依赖声明变了），
-于是同一条边从「已声明」变成「未声明」—— 这算谁的？
-本文倾向：**算版本自己的**（版本改变了判定口径），但要用「设计文件也不在版本改动集里」作为
-inherited 的充分条件。这条需要人确认。
+> 2026-12-11：项目负责人批准了以下各项的**建议选项**。结论即定稿，实施按此执行。
 
-**2. 锚点钉在哪？**
-- (a) 交付判定当场取主干 tip，写进 `version.delivered` 事件的 payload，事后重跑优先用已记的锚点；
-- (b) 钉在版本计划里（版本计划已有 `baseCommit` 字段，语义相近但是「起点」不是「交付时主干」）；
-- (c) 钉在 `version/<label>` 的某个 ref 上。
-**倾向 (a)**：C1（状态只在文件里）+ C4（事件是唯一证据载体）两条都满足，且不需要新契约。
-(c) 会往 git 里塞 zelto 的语义，不倾向。
+**1. 「版本改了设计」算不算版本自己做的？** → **算版本自己的。**
+`inherited` 的充分条件里必须包含「设计文件也不在版本改动集里」。
+实施注记：设计文件住在 `.zelto/design/<id>.json`，实测**被 gitignore**（nimrtc：`.zelto/`），
+版本区间里查不到它 —— 所以「查不到」按 `own` 处理（fail closed），
+只在它确实可查且未被改动时才判 `inherited`（`attributeDeviations` 的 `designFile` 选项）。
 
-**3. `missing_dependency` 这种「没有产生文件」的偏离怎么归因？**
-它说的是「设计声明了、代码里没有」——没有代码可查。三种选项：
-一律算 `own`（保守）／一律算 `inherited`（危险）／按**声明它的设计文件**归因。
-**倾向第一或第三**，绝不选第二。需人定。
+**2. 锚点钉在哪？** → **(a) 交付判定当场取主干 tip，写进事件 payload，事后重跑优先用已记的锚点。**
+实施：`version.accepted` / `version.delivered` 的 payload 里写
+`archAttribution: { versionTip, trunkTip, anchorSource, … }`；
+`resolveAttributionAnchor` 先读已记的 `trunkTip`，没有才现算。
+注意：区间上界必须是**合并前**的目标分支 tip（合并提交包含版本自己的提交，
+拿它当上界会把版本的工作全部排除 —— 实测确认，已在 `version-ship.ts` 里记下原因）。
 
-**4. 已交付的历史版本要不要补记锚点？**
-ADR-159 §7.2.1 / ADR-160 的先例是「**不自动修历史**，只对新建的生效」。
-本文倾向照抄这条纪律：存量已交付版本不补记，当次起生效。
+**3. `missing_dependency` 这种「没有产生文件」的偏离怎么归因？** → **一律算 `own`（保守）。**
+它的 `evidenceFiles` 是空数组，归因遇空数组判 `own`，并给出理由。
+（「按设计文件归因」因问题 1 的实施注记而无法可靠进行，故取更保守的第一选项。）
 
-**5. 拦还是只提示？**
-判为 `inherited` 之后，是**不计入 `blocked`**（真的放行），还是
-**降为 `needsConfirm`**（人确认一次才过）？
-本文倾向「不计入 `blocked`，但强制可见」（§2.4），理由是归因是**判定**不是**豁免**，
-而 miss 掉一次人确认会让「主干遗留」这类问题永远无人处理。
-但这条直接影响交付门的强度，**必须人来定**。
+**4. 已交付的历史版本要不要补记锚点？** → **不补记**，当次起生效
+（照抄 ADR-159 §7.2.1 / ADR-160 的先例：不自动修历史）。
+
+**5. 拦还是只提示？** → **不计入 `blocked`，但强制可见。**
+`inherited` 的偏离从拦截结论里移除，同时在交付输出里单独列出、并写进事件的计数
+（`archAttribution.inherited`）。
+
+### 5.1 实施中核实出的一处事实修正（§3.1 第 3 行）
+
+复核时发现：`git rev-list a672607a ^866a26f5 -- src/core/src/plugin_registry.cpp`
+**返回 1 个提交**（`69865c1a`「Merge branch 'main' into version/v6」），不是 0。
+原表格里的 0 实际来自**排除合并提交**的查询。
+那个合并只是把**主干的 blob** 带进版本分支（合并里这份文件与其第二父完全相同，
+blob 都是 `210652e0`）—— 合并「碰过」文件不等于**版本改过**它。
+所以判据显式使用 `--no-merges`（`rangeChangedPaths`），并在注释里记下这条实测。
+§2.3 的锚点结论不受影响（在真实仓库上复核：`plugin_registry.cpp` → untouched，
+`engine_media.cpp` → changed）。
 
 ---
 
-## 6. 影响面（实施时才会产生，本文不改任何文件）
+## 6. 影响面（实施记录）
 
-| 落点 | 会改什么 |
+| 落点 | 实际改了什么 |
 |---|---|
-| `src/core/arch/report.ts` | `cycles` 需要带上产生环的文件集（当前只存模块名） |
-| `src/core/arch/types.ts` | `Deviation` 可能加 `evidenceFiles: string[]`（或由既有字段推导，视 §5 问题 1 的结论） |
-| `src/core/arch/guard-wiring.ts` | 新增归因层：偏离 → `own` / `inherited` |
-| `src/core/git/facts.ts` | 新增「这个区间里这个路径被改过吗」的判定（复用既有 `git()`） |
-| `src/cli/commands/ai-pipeline.ts` | 交付门把归因结果分开呈现；锚点写进事件 payload |
+| `src/core/arch/types.ts` | `Deviation` 加 `evidenceFiles: string[]`（空数组 = 无产生文件，归因判 own） |
+| `src/core/arch/report.ts` | 每类偏离都填 `evidenceFiles`；`cycle` 经 `cycleEdgeFiles` 取环上每跳的边文件并集 |
+| `src/core/git/facts.ts` | 新增 `rangeChangedPaths`：`--no-merges --name-only -z --no-renames` + `:(literal)` pathspec，三态（changed / untouched / undeterminable） |
+| `src/core/arch/attribution.ts` | 新增归因层：`attributeDeviations` → `own` / `inherited`，锚点缺失 / 无证据 / 脏工作树一律 own |
+| `src/core/arch/guard-wiring.ts` | `designGuard` 返回裁剪后的全部偏离；`SliceGateGuard` 带出 report 与 guardRules |
 | `src/core/arch/index.ts` | 导出归因判据 |
-| 测试 | 归因判据直测：该命中的命中 / 不该命中的不命中 / 拿不到锚点判 `own` |
+| `src/cli/commands/ai-pipeline.ts` | 交付门分开呈现；锚点解析与钉值复用；`archAttribution` 写进 `version.accepted` |
+| `src/core/lifecycle/gate.ts` | 切片门禁同口径归因（锚点 = 切片 tip / `baseCommit`） |
+| `src/cli/commands/version-ship.ts` | `version.delivered` 记录 `{versionTip, trunkTip}`（trunkTip 取**合并前**的 HEAD） |
+| `tests/adr-173-arch-attribution.test.ts` | 归因判据直测：该命中的命中 / 不该命中的不命中 / 锚点错则翻成 own / 拿不到锚点判 own |
 
 **不改的东西**：`HARD_DEVIATION_KINDS`、`actionOf()` 的缺省 `deny`（ADR-027 §3.1 保持）、
 `core/policy/` 的任何默认。本文只改**归因**，不改**定级**。
@@ -266,20 +280,18 @@ ADR-159 §7.2.1 / ADR-160 的先例是「**不自动修历史**，只对新建�
 **约束自查**：
 C1（只读 git + 既有事件，不新增状态文件）✓
 C2（`core/arch` 只用 Node 内置、不 import `adapters/`；`git()` 已在 `core/git/facts.ts`）✓
-C3（`git rev-list` 是本地只读，判定是纯比较，不调模型、不触网）✓
+C3（`git log/rev-list` 是本地只读，判定是纯比较，不调模型、不触网）✓
 C4（锚点写 append-only 事件）✓
 C5（保护域不动）✓
 
 ---
 
-## 7. 待人拍板之后才能做的事
+## 7. 实施之后的边界
 
-本 ADR 是**提案**。在它被拍板之前：
-
-- 不得实施任何一条（包括「先加一个开关试试」—— 那等于 §4.4 被否决的那条）；
-- 不得据此改动 `policy.yaml` 或护栏默认；
-- ZD-065 的处置**已由方案一（项目侧 `cycle: ask`）完成**，本文**不是** v6 的补救，
-  而是「下次别再靠钝刀」的提案。
+- 已实施：交付门与切片门禁的**归因**。定级规则一字未动。
+- 不据此改动 `policy.yaml` 或护栏默认。
+- ZD-065 的处置**已由方案一（项目侧 `cycle: ask`）完成**；本文是「下次别再靠钝刀」的机制，
+  不是 v6 的补救。
 
 ---
 
@@ -287,7 +299,7 @@ C5（保护域不动）✓
 
 | 字段 | 值 |
 | --- | --- |
-| 所属版本号 | 待定（提案，未排版本） |
+| 所属版本号 | 未排版本（架构/判定机制的修正，随主干走） |
 | 关联 ADR 编号 | ADR-173 |
-| 提交哈希 | 待定（提案落盘提交） |
-| 验证方式 | 本文证据全部按 git 事实逐条复核（`git blame` 定位 `05896285`、`git merge-base --is-ancestor` 核祖先关系、`git rev-list <versionTip> ^<trunkTip> -- <path>` 实测两条判据的区分力：`engine_media.cpp` = 1 / `plugin_registry.cpp` = 0、`git rev-list ^main` 与现行 `merge-base` 的失效实测、`git rev-list --count` 核提交规模） |
+| 提交哈希 | `3cc6923`（实施提交，2026-12-11） |
+| 验证方式 | `tests/adr-173-arch-attribution.test.ts`（12 个用例，含反证）；真实仓库复核：nimrtc v6 锚点下 `plugin_registry.cpp` → untouched / `engine_media.cpp` → changed；全量 `npm test` 255/255 通过 |
