@@ -4399,12 +4399,24 @@ async function performHalt(btn, reason) {
 function showBanner(className, text) {
   const banner = document.getElementById('banner');
   banner.appendChild(el('p', className, text));
+  // 固定定位的横幅一直在屏幕上，不清掉就会永远挂着旧结果：
+  // 失败/提醒留 10 秒（要读得完），成功留 6 秒。
+  // 之后再出现新提示会重新计时；切视图（clearBanner）也会立即清掉。
+  clearTimeout(bannerTimer);
+  const ms = /bad|warn/.test(className) ? 10_000 : 6_000;
+  bannerTimer = setTimeout(() => {
+    while (banner.firstChild) banner.removeChild(banner.firstChild);
+  }, ms);
 }
 
 /** 清空横幅 —— 用户主动切换视图时调用（轮询刷新不清，否则提示活不过一轮）。 */
 function clearBanner() {
+  clearTimeout(bannerTimer);
   clear(document.getElementById('banner'));
 }
+
+/** 动作结果横幅自动消失的计时器。 */
+let bannerTimer = null;
 
 // ── 路由与轮询 ──────────────────────────────────────────────────────────
 

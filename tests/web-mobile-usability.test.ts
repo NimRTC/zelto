@@ -397,6 +397,23 @@ describe('驾驶舱 · 移动端可用性', () => {
       assert.ok(m, '必须有 #banner');
       assert.match(m[0], /aria-live="polite"/, '#banner 必须有 aria-live');
     });
+
+    it('底部状态带固定在视口内 —— 长列表页上提示不能出现在屏幕外', () => {
+      // 2026-12-12 实测：切片页文档高 2450、视口 906，
+      // 而 #banner 在文档末尾（top=2403）—— 签字/合并的结果提示在屏幕外。
+      for (const sel of ['#conn', '#banner']) {
+        const r = rule(CSS, sel);
+        assert.notEqual(r, '', `${sel} 必须有样式`);
+        assert.match(r, /position:\s*fixed/, `${sel} 必须固定定位（否则长页面上看不到）`);
+        assert.match(r, /bottom:\s*0/, `${sel} 应固定在视口底部`);
+      }
+    });
+
+    it('动作横幅会自动消失 —— 固定在屏幕上之后不能永远挂着旧结果', () => {
+      const fnStart = APP_JS.indexOf('function showBanner');
+      const body = APP_JS.slice(fnStart, fnStart + 900);
+      assert.match(body, /setTimeout\(/, 'showBanner 必须安排自动清除');
+    });
   });
 
   // ── 渲染竞态（2026-11-28 实测复现）────────────────────────────────────

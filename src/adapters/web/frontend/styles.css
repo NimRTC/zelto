@@ -239,18 +239,45 @@ nav button.active {
   border-color: var(--accent);
   background: #1f2937;
 }
-#banner {
-  padding: 0 20px;
-  max-width: 1520px;
-}
-/* 连接状态条 —— 独占一行，在动作横幅上方 */
+/* 底部两条状态带（#conn / #banner）—— 固定在视口底部。
+ *
+ * 2026-12-12 实测：它们在文档末尾，长列表页上 top=2403、视口只有 906 高
+ * —— 人点了「确认签字 / 合并 / 拉闸」，结果提示出现在**屏幕外**，
+ * 等于没有提示（而提示本来就活不过一轮轮询，必须当场看见）。
+ *
+ * 固定到底部而不是顶部：顶栏已经是 sticky 且较高，再叠一层会把内容压下去；
+ * 底部是空着的。平时为空时不占空间（空容器没有高度）。 */
 #conn {
-  margin: 0 20px 8px;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  margin: 0;
   padding: 8px 12px;
   border-left: 3px solid var(--bad);
   background: #1c2128;
-  border-radius: 0 6px 6px 0;
-  max-width: 1160px;
+  border-radius: 0;
+  max-width: none;
+}
+#banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 0 20px;
+  max-width: none;
+  pointer-events: none;
+}
+/* 横幅里的提示本身要能点（有按钮/链接时） */
+#banner > * {
+  pointer-events: auto;
+  max-width: 1520px;
+}
+/* 连接条在时，横幅往上让一格 */
+#conn:not(:empty) ~ #banner {
+  bottom: 44px;
 }
 h2 {
   font-size: 14px;
