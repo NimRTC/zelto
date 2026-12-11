@@ -115,14 +115,19 @@ export function sliceGuardForWrites(
  * 整图判据（`ctx.guard`）会把设计之外的仓库文件算成「文件无归属」——
  * 设计只声明了 7 个模块、仓库有 696 个其它文件，人看到的是
  * 「文件无归属×696（deny）」这种既没法修、也不该修的结论。
+ *
+ * `deviations` 返回的是**裁剪后的全部偏离**（不只是被判的）：
+ * ADR-173 的归因要把 inherited 的偏离**分出来单独呈现**，
+ * 只给 verdict 就看不到它们了（证据不丢）。
  */
 export function designGuard(ctx: WholeGraphGuard): {
   verdict: GuardVerdict;
   relevant: Deviation[];
+  deviations: Deviation[];
 } {
   const relevant = filterDesignScopedDeviations(ctx.report.deviations, ctx.specs);
   const verdict = judgeArchGuard({ ...ctx.report, deviations: relevant }, ctx.guardRules);
-  return { verdict, relevant };
+  return { verdict, relevant, deviations: relevant };
 }
 
 const GUARD_KIND_LABEL: Record<string, string> = {
@@ -183,6 +188,15 @@ export interface SliceGateGuard {
   designId: string;
   verdict: GuardVerdict;
   relevant: Deviation[];
+  /**
+   * 过滤后的完整报告与定级规则（ADR-173）。
+   *
+   * 归因要把 inherited 的偏离挑出去再重新定级，
+   * 需要原始证据（偏离）与判据（policy 的 arch 段）——
+   * 只给 verdict 就重算不了。
+   */
+  report: ArchitectureReport;
+  guardRules?: GuardRule[];
 }
 
 export async function checkSliceGateGuard(
@@ -192,5 +206,11 @@ export async function checkSliceGateGuard(
   const ctx = await loadWholeGraphGuard(options);
   if (!ctx) return null;
   const { verdict, relevant } = sliceGuardForWrites(ctx, writes);
-  return { designId: ctx.designId, verdict, relevant };
+  return {
+    designId: ctx.designId,
+    verdict,
+    relevant,
+    report: { ...ctx.report, deviations: relevant },
+    guardRules: ctx.guardRules,
+  };
 }

@@ -3,6 +3,13 @@
 // 「设计里画的模块图」 vs 「代码里实际的 import 图」。
 // 差出来的东西是架构腐化的证据，怎么处置由人决定（这一层不拦人）。
 
+export {
+  type AttributedDeviation,
+  type AttributionAnchor,
+  type AttributionResult,
+  attributeDeviations,
+  type DeviationOrigin,
+} from './attribution.js';
 export type { GuardKindResult, GuardRule, GuardVerdict } from './guard.js';
 export {
   buildArchRelaxSnippet,

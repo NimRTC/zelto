@@ -279,6 +279,12 @@ export function listMergedIntoHead(repoRoot: string): Set<string> {
  * 注意不能用「base 是否还是目标 ref 的祖先」来判：分支正常前进时 base 永远是
  * 祖先，那样判据永远为假，`merge.stale_base` 就永远不会触发。
  *
+ * **这是提示，不是失败**：基点漂移是正常的（别的切片先合入了），
+ * 合并会改用 `--no-ff`。事件措辞必须说清这一点 ——
+ * 实测（nimrtc v1.4.x，12-05 ~ 12-10）13 次 stale_base 全部合并成功，
+ * 而旧措辞「fast-forward 不可用」读起来像拦下，人于是反复去查一个不存在的问题。
+ * 假警报会把真警报一起训练成噪声。
+ *
  * @param baseCommit 切片基点
  * @param repoRoot 仓库根
  * @param targetRef 目标 ref（缺省 HEAD —— 主仓当前分支）
@@ -1011,7 +1017,7 @@ async function executePhase(
         sliceId: id,
         branch: info.branch,
         baseCommit: info.baseCommit,
-        reason: '切片基点不再是目标分支的祖先，fast-forward 不可用',
+        reason: '切片基点已不是目标分支的最新提交，fast-forward 不可用（改用合并提交）',
         target: targetLabel,
       });
       log(`  ℹ️  ${id}: 基点已漂移，改用合并提交（--no-ff）。`);

@@ -22,6 +22,7 @@
 import { rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { checkSliceGateGuard, describeGuardKinds } from '../arch/guard-wiring.js';
+import { attributeDeviations, type Deviation, judgeArchGuard } from '../arch/index.js';
 import type { EventEnvelope } from '../events/index.js';
 import {
   GATE_NARROWING_MANIFEST_PREFIX,
@@ -35,6 +36,7 @@ import { resolveScope } from '../gate/scope.js';
 import { SignManager } from '../gate/sign.js';
 import type { GateCommand, GateConfig } from '../gate/types.js';
 import { detectSliceType } from '../gate/types.js';
+import { git } from '../git/facts.js';
 import { pathMatches } from '../pathspec/index.js';
 import { computeAcceptanceDigest, computeBoundaryHash, hashSpecFile } from './freeze.js';
 import { attributeSpecDrift, describeSpecDrift } from './spec-drift-attribution.js';
@@ -123,6 +125,32 @@ function checkFrozenBaseline(
   }
 
   return issues;
+}
+
+/** 偏离的稳定身份：同一条偏离在两次数组里键相同（用于把 inherited 的挑出去） */
+function deviationKey(d: Deviation): string {
+  return `${d.kind}\0${d.from}\0${d.to}\0${[...d.evidenceFiles].sort().join(',')}`;
+}
+
+/**
+ * 工作树里**有未提交改动**的路径（ADR-173 fail-closed 前提）。
+ *
+ * 归因比较的是两个提交。产生偏离的文件若还有未提交改动，
+ * 「这个提交没改过它」不等于「这个版本没改过它」→ 不能判 inherited。
+ */
+function worktreeDirtyPaths(root: string): Set<string> {
+  const res = git(
+    ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all'],
+    root,
+  );
+  const dirty = new Set<string>();
+  if (!res.ok) return dirty;
+  for (const line of res.stdout.split('\n')) {
+    if (line.length < 4) continue;
+    const p = line.slice(3).trim().replace(/\\/g, '/');
+    if (p) dirty.add(p);
+  }
+  return dirty;
 }
 
 /** 门禁的选项。 */
@@ -354,9 +382,30 @@ export async function runGate(
         scanRoot: gateRoot,
       });
       if (sliceGuard) {
-        if (sliceGuard.verdict.blocked) {
+        // ADR-173：先归因再判定 —— 主干继承来的偏离不算本片的账。
+        // 锚点取**切片分支 tip**与切片基点（`slice.baseCommit`，建分支时钉住的主干位置）。
+        // 两者都是提交 id，事后不移动；缺任一个就判 own（fail closed）。
+        let inherited = new Set<string>();
+        if (slice.baseCommit) {
+          const tipRes = git(['rev-parse', '--verify', `slice/${sliceId}^{commit}`], ctx.repoRoot);
+          if (tipRes.ok) {
+            const attribution = attributeDeviations(
+              sliceGuard.relevant,
+              { versionTip: tipRes.stdout.trim(), trunkTip: slice.baseCommit },
+              ctx.repoRoot,
+              { dirtyPaths: worktreeDirtyPaths(gateRoot) },
+            );
+            inherited = new Set(attribution.inherited.map((d) => deviationKey(d)));
+          }
+        }
+        const ownDeviations = sliceGuard.relevant.filter((d) => !inherited.has(deviationKey(d)));
+        const ownVerdict = judgeArchGuard(
+          { ...sliceGuard.report, deviations: ownDeviations },
+          sliceGuard.guardRules,
+        );
+        if (ownVerdict.blocked) {
           return fail(
-            `架构护栏拦截：${describeGuardKinds(sliceGuard.verdict, 'blocked')} —— 修好或改 policy.yaml 的 arch 段后再跑门禁`,
+            `架构护栏拦截：${describeGuardKinds(ownVerdict, 'blocked')} —— 修好或改 policy.yaml 的 arch 段后再跑门禁`,
             [],
             [],
             {
@@ -367,12 +416,19 @@ export async function runGate(
             },
           );
         }
-        if (sliceGuard.verdict.needsConfirm) {
+        if (ownVerdict.needsConfirm) {
           // ask 只提示不拦 —— 但**必须说出来**（人有权知道有偏离）。
           return await runGateCommands(ctx, sliceId, gateConfig, gateRoot, [
-            `架构护栏待确认（不拦）：${describeGuardKinds(sliceGuard.verdict, 'pending')}`,
+            `架构护栏待确认（不拦）：${describeGuardKinds(ownVerdict, 'pending')}`,
+            ...(inherited.size > 0
+              ? [`ℹ️  另有 ${inherited.size} 条偏离来自主干（不算本片的账，已跳过）`]
+              : []),
             ...rerunNotes,
           ]);
+        }
+        if (inherited.size > 0) {
+          // 没有 own 的偏离，但有 inherited 的 —— 必须可见，不能静默吞掉。
+          rerunNotes.push(`ℹ️  ${inherited.size} 条偏离来自主干（不算本片的账，已跳过）`);
         }
       }
     }

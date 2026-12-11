@@ -116,6 +116,7 @@ import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
 import { type RunCockpit, startRunCockpit } from './run-cockpit.js';
 import { finishRun } from './run-finish.js';
+import { runStartedIdentity } from './run-identity.js';
 import { agentFailedMessage, budgetExhaustedMessage, printOutcome } from './run-messages.js';
 import {
   autoGateAfterRun,
@@ -2632,6 +2633,8 @@ register('run', async (args) => {
       worktree: worktree?.relativePath ?? null,
       // ADR-129 一：这一轮的 identity —— 收尾端必须精确写回同一个值
       runId,
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
       // ADR-124 修法二：这一轮是在「上一轮残留记录没有 pid 可查」的情况下
       // 放行起跑的。写进事件流，事后审计能看出「这一轮为什么被放行」。
       ...(staleNoPidRecord
@@ -3462,6 +3465,8 @@ register('start', async (args) => {
       writes: bundle.writes,
       // ADR-129 一：这一轮的 identity（与前台 run 同一口径）
       runId,
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
       // ADR-124 修法二：放行起跑的证据（见 `zelto run` 路径的同名字段）。
       ...(startStaleNoPid
         ? {

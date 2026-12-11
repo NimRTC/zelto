@@ -27,6 +27,7 @@ import { judgeDuplicateAgent } from './orphan-records.js';
 import { recoverOrphanRuns } from './orphan-recover.js';
 import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
+import { runStartedIdentity } from './run-identity.js';
 import {
   agentFailedMessage,
   budgetExhaustedMessage,
@@ -709,6 +710,8 @@ export async function executeSlicesParallel(
       previousSlices: affinityPrev,
       // ADR-129 一：并行路径与单片用同一口径算 runId
       runId: makeRunId(st.id, runStartedAts[i], 0),
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
     });
   }
 

@@ -106,6 +106,16 @@ function shipBranch(
    * —— 没有诚实锚点就不打 tag。
    */
   anchorCommit: string | null;
+  /**
+   * 归因锚点（ADR-173）：交付那一刻的两个**提交 id**。
+   *
+   * - `versionTip`：版本分支的 tip（这一版的产物汇聚点）
+   * - `trunkTip`：合入目标分支当时的 tip（交付前的位置）
+   *
+   * 它们不随 `main` 移动，事后重跑归因用的是同一对值。
+   * 取不到（合并失败 / 版本分支不存在）时为 null。
+   */
+  attributionAnchor: { versionTip: string | null; trunkTip: string | null } | null;
   /** 本次合并是空操作（没产生新提交） */
   noop: boolean;
   /**
@@ -239,6 +249,7 @@ function shipBranch(
         mergeCommit: null,
         mergeCommitProduced: false,
         anchorCommit: null,
+        attributionAnchor: null,
         noop: false,
         conflicts: [],
         error: '主仓工作区不干净',
@@ -423,6 +434,7 @@ function shipBranch(
       mergeCommit: null,
       mergeCommitProduced: false,
       anchorCommit: null,
+      attributionAnchor: null,
       noop: false,
       conflicts: files,
       error: message,
@@ -506,6 +518,14 @@ function shipBranch(
     mergeCommit: producedCommit ? headAfter : null,
     mergeCommitProduced: producedCommit,
     anchorCommit,
+    // ADR-173：交付那一刻的版本 tip 与**合并前**的目标分支 tip。
+    // 必须是合并前的 headBefore：合并提交包含版本自己的提交，
+    // 拿它当区间上界会把版本的工作整个排除掉（全部判成 inherited = 把门拆了）。
+    // 两个值都是提交 id，事后不移动。
+    attributionAnchor: {
+      versionTip,
+      trunkTip: headBefore,
+    },
     noop: !producedCommit,
     conflicts: [],
     error: null,
@@ -916,6 +936,17 @@ export async function handleVersionShip(
     mergeCommit: result.mergeCommit,
     // 锚点：tag 打在哪个提交上（空操作时 = 包含本版本内容的那个提交）
     anchorCommit: result.anchorCommit,
+    // ADR-173：归因锚点（两个提交 id，事后不移动）。
+    // 下一次 `version deliver` 重跑时优先用它，而不是现算的 merge-base。
+    ...(result.attributionAnchor?.versionTip && result.attributionAnchor.trunkTip
+      ? {
+          archAttribution: {
+            versionTip: result.attributionAnchor.versionTip,
+            trunkTip: result.attributionAnchor.trunkTip,
+            anchorSource: 'ship',
+          },
+        }
+      : {}),
     // 本次合并是空操作（没产生新提交）
     noop: result.noop,
     mainAcceptance: mainAcceptance

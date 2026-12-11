@@ -131,7 +131,8 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'sched.admitted': () => 'Scheduled: admitted',
   'sched.blocked': (e) =>
     `Scheduled: blocked by ${String(Array.isArray(e.payload?.blockedBy) ? (e.payload.blockedBy as string[]).join(', ') : '?')}`,
-  'merge.stale_base': () => 'Merge blocked: stale base',
+  'merge.stale_base': (e) =>
+    `Merge: base drifted${e.payload?.target ? ` (target ${String(e.payload.target)})` : ''} — falling back to a merge commit`,
   'worktree.created': (e) =>
     `Worktree created: ${String(e.payload?.path ?? '')} (branch ${String(e.payload?.branch ?? '')})`,
   'worktree.removed': (e) => `Worktree removed: ${String(e.payload?.path ?? '')}`,
