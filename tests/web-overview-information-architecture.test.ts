@@ -157,7 +157,10 @@ describe('总览 · 信息架构：关键信息前置', () => {
     it('待办余项按类别分组折叠 —— 原来 47 条平铺占 1606px', () => {
       const start = APP_JS.indexOf('function renderNextActions');
       assert.notEqual(start, -1, '找不到 renderNextActions');
-      const body = APP_JS.slice(start, start + 4000);
+      // 截到**下一个函数**，不用固定 4000 字符窗口 ——
+      // 函数里多写几行注释就会把断言挤到窗口外，假红而代码没变。
+      const next = APP_JS.indexOf('\nfunction ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 8000);
       assert.match(body, /collapsible\(/, 'renderNextActions 必须把余项折叠（不能平铺）');
       assert.match(
         body,
@@ -166,14 +169,19 @@ describe('总览 · 信息架构：关键信息前置', () => {
       );
     });
 
-    it('余项分组按优先级排序 —— 第一组默认展开，其余折叠', () => {
+    it('余项分组按优先级排序 —— 全部默认收起，展开与否由用户决定', () => {
       const start = APP_JS.indexOf('function renderNextActions');
-      const body = APP_JS.slice(start, start + 4000);
-      assert.match(
+      const next = APP_JS.indexOf('\nfunction ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 8000);
+      // 2026-12-11 改：原来第一组默认展开。现在一律收起 ——
+      // 人收起的段落不该被下一轮渲染重置，展开也应完全由人控制。
+      assert.doesNotMatch(
         body,
         /fold\.open\s*=\s*true/,
-        '第一组必须默认展开 —— 其余折叠（否则人看不到任何余项）',
+        '余项分组不得默认展开（展开/收起由用户控制）',
       );
+      // 但「最该人管的那一件」不能被藏起来 —— 大号提示本来就摆在分组之上。
+      assert.match(body, /pending\.top/, '必须仍有大号提示（就这一件）');
     });
   });
 

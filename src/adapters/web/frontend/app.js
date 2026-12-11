@@ -919,26 +919,56 @@ function renderNextActions(target, pending) {
   //
   // 但「该人管的」是哪一类，前端**不判断** ——
   // 判据在服务端（`core/pending/rank.ts` 的优先级表）。
-  // 前端只按服务端给的**顺序**（优先级从高到低）呈现，
-  // 第一组展开、其余收起。
+  // 前端只按服务端给的**顺序**（优先级从高到低）呈现，全部默认收起。
   const rest = items.slice(1);
   if (rest.length > 0) {
-    // 服务端的 groups 是权威；拿不到就退回自己按 kind 归并
-    // （只归并，不重排 —— 顺序仍按 items 的原序）。
-    const groups =
-      Array.isArray(pending.groups) && pending.groups.length > 0
-        ? pending.groups
-        : groupRestLocally(rest);
-    // 第一组展开（那是「最该人管的」那一类），其余收起。
+    // ── 分组：顺序与标签取自服务端，成员取自 `rest` ──────────────────
+    //
+    // 2026-12-11 修：原来直接用 `pending.groups`，而它是按**全部** items
+    // 分组的（含大号提示那一条）—— 于是同一条待办被画两遍：
+    // 顶部「待发签 v2-completion-help」，下面分组里又是「待发签 v2-completion-help」。
+    //
+    // 为什么不是「从 groups 里按 id 剔掉 top」：id 不唯一
+    // （同一片可能同时有「待签」和「待合」两类），按 id 剔会误伤。
+    // 也不能按对象身份剔：groups 与 items 过了一趟 JSON，不是同一批对象。
+    //
+    // 改成**按 kind 重新分桶**：服务端仍决定「有哪些组、什么顺序、叫什么」
+    // （那是排序口径的真源），前端只把 rest 按 kind 装进去。
+    // 不重排、不自己分类、也不可能重复。
+    const serverGroups = Array.isArray(pending.groups) ? pending.groups : [];
+    let groups = [];
+    if (serverGroups.length > 0) {
+      const byKind = new Map();
+      for (const it of rest) {
+        if (!byKind.has(it.kind)) byKind.set(it.kind, []);
+        byKind.get(it.kind).push(it);
+      }
+      for (const g of serverGroups) {
+        const gItems = byKind.get(g.kind) || [];
+        if (gItems.length === 0) continue;
+        groups.push({ kind: g.kind, label: g.label, items: gItems });
+      }
+      // 服务端没给到的类别（老服务 / 新类别）别丢掉。
+      const covered = new Set(groups.map((g) => g.kind));
+      for (const g of groupRestLocally(rest)) {
+        if (!covered.has(g.kind)) groups.push(g);
+      }
+    } else {
+      groups = groupRestLocally(rest);
+    }
+    // 第一组原来默认展开（那是「最该人管的」那一类）——
+    // 2026-12-11 改为**全部默认收起**：展开与否完全由用户决定。
+    // 大号提示（就这一件）本来就摆在分组之上，最要紧的那件事没有被藏起来；
+    // 而分组标题自带条数，不展开也知道各组有几条。
+    // 用户点开/收起之后，状态由 preserveOpenWithin 跨轮询保住，不会被重置。
     for (let gi = 0; gi < groups.length; gi++) {
       const g = groups[gi];
       const gItems = g.items || [];
       if (gItems.length === 0) continue;
       const fold = collapsible(
         `${g.label || pendingKindLabel(g.kind)}（${gItems.length}）`,
-        gi === 0 ? '' : '点开看逐条',
+        '点开看逐条',
       );
-      if (gi === 0) fold.open = true;
       for (const it of gItems) {
         fold.foldBody.appendChild(pendingRow(it));
       }
@@ -2567,9 +2597,11 @@ async function viewOverview(target) {
   // 活性徽标 + 已跑时长 + 最后一条输出，三者都在每轮轮询里更新。
   //
   // 折叠（2026-11-30）：在跑数已经提到**卡片**里（「在跑 N」），
-  // 所以这一节的**逐片明细**是清单 —— 折起来，
-  // 但默认**展开**：有人专门来看「在跑什么」时，多点一次不值当，
-  // 而「没有在跑」时它会显示成一行空提示。
+  // 所以这一节的**逐片明细**是清单。
+  //
+  // 2026-12-11：全部改为**默认收起** —— 展开与否完全由用户决定，
+  // 且用户的展开状态由 preserveOpenWithin 跨轮询保住。
+  // 标题自带条数，不展开也知道有几片在跑。
   try {
     const all = await apiGet('/api/slices');
     const runningRows = all.filter((x) => x.state === 'running');
@@ -2580,7 +2612,6 @@ async function viewOverview(target) {
     if (runningRows.length === 0) {
       runFold.foldBody.appendChild(el('p', 'muted', '没有正在运行的切片。'));
     } else {
-      runFold.open = true;
       runFold.foldBody.appendChild(
         table(
           ['切片', '活性', '进度', '最后活动'],
@@ -2614,7 +2645,6 @@ async function viewOverview(target) {
   if (!s.pendingSigns || s.pendingSigns.length === 0) {
     signFold.foldBody.appendChild(el('p', 'muted', '没有待签字的切片。'));
   } else {
-    signFold.open = true; // 待签字是**要人管的** —— 默认展开
     signFold.foldBody.appendChild(
       table(
         ['切片', '根', '请求时间'],
@@ -2631,12 +2661,10 @@ async function viewOverview(target) {
 
   // ── 停机（清单）──────────────────────────────────────────────────
   //
-  // 停机数已经提到**卡片**里（「停机 N」）—— 同样是清单，折起来。
-  // 但停机是**人已被交还控制权**那刻最该看见的（core/pending 优先级 10），
-  // 所以默认展开。
+  // 停机数已经提到**卡片**里（「停机 N」）—— 同样是清单。
+  // 2026-12-11：默认收起（原为展开）—— 展开与否由用户决定。
   if (s.stalledSlices && s.stalledSlices.length > 0) {
     const stallFold = collapsible(`停机（${s.stalledSlices.length}）`, '点开看逐片');
-    stallFold.open = true;
     stallFold.foldBody.appendChild(
       table(
         ['切片', '分类', '原因'],
