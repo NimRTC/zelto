@@ -51,10 +51,13 @@ describe('驾驶舱能查阅 —— 规格正文 / 过滤 / URL 状态 / 拉闸�
     assert.match(APP, /#view=/);
   });
 
-  it('拉闸理由用 modal + textarea，不再用 window.prompt', () => {
+  it('拉闸理由用带 textarea 的确认界面，不再用 window.prompt', () => {
     assert.match(APP, /async function doHalt\(/);
     assert.match(APP, /el\('textarea', 'modal-reason'\)/);
-    assert.match(APP, /openModal\('拉闸', body, foot\)/);
+    // 2026-12-11：拉闸的确认界面从弹层改为待办栏里的就地详情
+    // （openTodoDetail）—— 断言随之改形状，但守的是同一件事：
+    // 拉闸理由是一个能写长的 textarea，不是 window.prompt。
+    assert.match(APP, /openTodoDetail\('拉闸', body, foot\)/);
     // doHalt 函数体内不再直接调用 window.prompt
     const start = APP.indexOf('async function doHalt(');
     const end = APP.indexOf('async function performHalt(', start);

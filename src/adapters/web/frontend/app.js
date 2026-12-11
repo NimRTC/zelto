@@ -1,5 +1,9 @@
 const TOKEN = window.__ZELTO_TOKEN__;
 const main = document.getElementById('main');
+// 待办固定栏 —— 它**不在** main 里（见 frontend.ts 的注释）：
+// main 每 5 秒轮询重建，待办跟着重建就会「先空后满」地闪。
+const todoBody = document.getElementById('todo-body');
+const todoDetail = document.getElementById('todo-detail');
 const summaryLine = document.getElementById('summary-line');
 const projectName = document.getElementById('project-name');
 const projectRoot = document.getElementById('project-root');
@@ -968,6 +972,59 @@ function renderNextActions(target, pending) {
 }
 
 /**
+ * 待办固定栏的更新入口（2026-12-11）。
+ *
+ * 病灶：待办原来是 main 里一块异步补位的 div，而 main 每 5 秒轮询整块重建
+ * —— 每轮都「先空约 1 秒再填满」，看起来在闪（实测 MutationObserver：
+ * 12 秒里 next-block 出现两次 ABSENT）。
+ *
+ * 修法：待办搬进 main 之外的固定栏（#todo-panel），并在这里做两件事：
+ *   1. **内容没变就不碰 DOM** —— 轮询数据没变时连重建都不发生；
+ *   2. 真要重画时，**保住折叠的展开状态**（人点开的那一折不自己合上）。
+ *
+ * 判据：新内容与上次渲染的文本完全相同 → 跳过。
+ * 用整块文本而不是逐项比较 —— 待办是服务端排好序的清单，
+ * 同样的清单就该是同样的 DOM；逐项比较只会多出一份容易漂的判定。
+ */
+let lastTodoSignature = null;
+function updateTodoPanel(pending) {
+  if (!todoBody) return;
+  if (!pending || !Array.isArray(pending.items)) return; // 拿不到就不编（保持上一份）
+  const holder = document.createElement('div');
+  renderNextActions(holder, pending);
+  const signature = holder.textContent;
+  if (signature === lastTodoSignature) return; // 没变 —— 不闪
+  const restoreOpen = preserveOpenWithin(todoBody);
+  clear(todoBody);
+  while (holder.firstChild) todoBody.appendChild(holder.firstChild);
+  restoreOpen();
+  lastTodoSignature = signature;
+}
+
+/**
+ * 记住一组 `<details>` 的展开状态，返回「重建后还原」的函数。
+ *
+ * 键用 summary 的文本 —— 列表顺序稳定，且同一折的标题在两次渲染间不变。
+ */
+function preserveOpenWithin(root) {
+  const state = new Map();
+  let i = 0;
+  for (const d of root.querySelectorAll('details')) {
+    const key = d.querySelector('summary')?.textContent || String(i);
+    state.set(key, d.open);
+    i++;
+  }
+  return function restore() {
+    let j = 0;
+    for (const d of root.querySelectorAll('details')) {
+      const key = d.querySelector('summary')?.textContent || String(j);
+      if (state.has(key)) d.open = state.get(key);
+      j++;
+    }
+  };
+}
+
+/**
  * 一条待办 —— 一行。
  *
  * 拆出来是因为同一份行在两个地方用（其余待办的分组折叠里、
@@ -1228,24 +1285,36 @@ function draftKindLabel(kind) {
 //     而第三次点错就是真的合进主干了。
 //
 // 弹层是**一次性**的（DOM 里只有一份），用完即销。
+//
+// 2026-12-11：动作确认层改成了待办栏里的**就地详情**（见下方的
+// openTodoDetail）—— 不再盖住页面、不再抢焦点、不会因为点到遮罩就消失。
 
-/** 当前打开的弹层（同一时刻只有一个）。 */
-var activeModal = null;
+// ── 待办栏里的就地详情（2026-12-11）──────────────────────────────────
+//
+// 待办行点开的预览 / 理由输入 / 确认按钮**不再做成弹层**：
+// 弹层会盖住页面、抢焦点，还得靠遮罩/Esc 关掉（手一滑就没了）。
+// 现在它们展开在固定栏里（#todo-detail），和待办本身待在一起：
+// 不遮罩、不抢焦点、不会自己关 —— 想关就点 ✕。
+//
+// 保留 .modal-* 的类名只为复用样式（标题行 / 事实表 / 按钮行），
+// 但不加 .modal-overlay，也不挂 aria-modal。
+
+/** 当前展开在待办栏里的详情（同一时刻只有一个）。 */
+var activeDetail = null;
 
 /**
- * 打开一个弹层。
+ * 在待办栏里就地展开一块详情。
  *
  * @param title 标题
  * @param body  内容节点（由调用方构造）
- * @param foot  底部按钮行（由调用方构造；可为 null）
+ * @param foot  底部按钮行（可为 null）
+ * @returns 详情容器（外部要往里补内容时用）
  */
-function openModal(title, body, foot) {
-  closeModal();
-
-  var overlay = el('div', 'modal-overlay');
-  var box = el('div', 'modal');
-  box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-modal', 'true');
+function openTodoDetail(title, body, foot) {
+  if (!todoDetail) return null;
+  clear(todoDetail);
+  var box = el('div', 'modal todo-detail');
+  box.setAttribute('role', 'region');
   box.setAttribute('aria-label', title);
 
   var head = el('div', 'modal-head');
@@ -1253,7 +1322,7 @@ function openModal(title, body, foot) {
   var x = el('button', 'modal-x', '✕');
   x.type = 'button';
   x.setAttribute('aria-label', '关闭');
-  x.addEventListener('click', closeModal);
+  x.addEventListener('click', closeTodoDetail);
   head.appendChild(x);
   box.appendChild(head);
 
@@ -1267,36 +1336,18 @@ function openModal(title, body, foot) {
     box.appendChild(f);
   }
 
-  overlay.appendChild(box);
-  // 点遮罩外面 = 取消。合并预览这种「看一眼」的场景，
-  // 不该逼人点「取消」才能关掉。
-  overlay.addEventListener('click', (ev) => {
-    if (ev.target === overlay) closeModal();
-  });
-
-  document.body.appendChild(overlay);
-  activeModal = overlay;
-
-  // 焦点进弹层 —— 键盘用户不该还停在后面的页面上。
-  var first = box.querySelector('input, textarea, button.btn');
-  if (first) first.focus();
-
-  // Esc 关闭
-  document.addEventListener('keydown', modalEscHandler);
-  return overlay;
+  todoDetail.appendChild(box);
+  activeDetail = box;
+  // 让人能看到它展开了（栏可能滚在别处）—— 但不抢焦点。
+  if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
+  return box;
 }
 
-/** Esc 关闭弹层。 */
-function modalEscHandler(ev) {
-  if (ev.key === 'Escape') closeModal();
-}
-
-/** 关掉当前弹层。 */
-function closeModal() {
-  if (!activeModal) return;
-  if (activeModal.parentNode) activeModal.parentNode.removeChild(activeModal);
-  activeModal = null;
-  document.removeEventListener('keydown', modalEscHandler);
+/** 收起待办栏里的详情。 */
+function closeTodoDetail() {
+  if (!activeDetail) return;
+  clear(todoDetail);
+  activeDetail = null;
 }
 
 /**
@@ -1342,7 +1393,7 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
-  cancel.addEventListener('click', closeModal);
+  cancel.addEventListener('click', closeTodoDetail);
   var ok = el(
     'button',
     `btn ${isConfirm ? 'ok' : 'bad'}`,
@@ -1368,7 +1419,7 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
       Object.assign({ id: id, reason: reason }, locBody(where)),
     );
     if (res.ok && res.body?.ok) {
-      closeModal();
+      closeTodoDetail();
       showBanner('notice ok', `✅ ${res.body.reason || (isConfirm ? '已确认。' : '已作废。')}`);
       if (btn) {
         btn.disabled = false;
@@ -1382,7 +1433,7 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
     ok.textContent = isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿';
   });
 
-  openModal(isConfirm ? '确认草稿' : '作废草稿', body, foot);
+  openTodoDetail(isConfirm ? '确认草稿' : '作废草稿', body, foot);
 }
 
 /**
@@ -1396,7 +1447,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   var body = el('div');
   body.appendChild(el('p', 'modal-lead', '正在算合并计划…'));
 
-  openModal('合并预览', body, null);
+  openTodoDetail('合并预览', body, null);
 
   var res = await apiPost('/api/merge/preview', Object.assign({ ids: [sliceId] }, locBody(where)));
   if (!res.ok || !res.body?.ok) {
@@ -1467,7 +1518,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
-  cancel.addEventListener('click', closeModal);
+  cancel.addEventListener('click', closeTodoDetail);
   var ok = el('button', 'btn ok', '⚡ 确认合并');
   ok.type = 'button';
   foot.appendChild(cancel);
@@ -1478,7 +1529,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
     ok.textContent = '合并中…（可能要一会儿）';
     var run = await apiPost('/api/merge', Object.assign({ ids: [sliceId] }, locBody(where)));
     if (run.ok && run.body?.ok) {
-      closeModal();
+      closeTodoDetail();
       showBanner('notice ok', `✅ ${run.body.reason || '合并完成。'}`);
       if (run.body.merged && run.body.merged.length > 0) {
         showBanner('notice', `已合入：${run.body.merged.join('、')}`);
@@ -1512,12 +1563,14 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   });
 
   // 预览已经算好了 —— 换成带按钮的底栏。
-  var overlay = activeModal;
-  var oldFoot = overlay.querySelector('.modal-foot');
-  if (oldFoot) overlay.removeChild(oldFoot);
-  var f = el('div', 'modal-foot');
-  f.appendChild(foot);
-  overlay.querySelector('.modal').appendChild(f);
+  // 就地详情没有遮罩层可找，直接挂进当前详情容器。
+  if (activeDetail) {
+    const oldFoot = activeDetail.querySelector('.modal-foot');
+    if (oldFoot) oldFoot.parentNode.removeChild(oldFoot);
+    const f = el('div', 'modal-foot');
+    f.appendChild(foot);
+    activeDetail.appendChild(f);
+  }
 }
 
 /**
@@ -1630,7 +1683,7 @@ function renderOneRefusal(r, where, onFixed) {
           Object.assign({ ids: stashIds }, locBody(where)),
         );
         if (res.ok && res.body?.ok) {
-          closeModal();
+          closeTodoDetail();
           showBanner('notice ok', `✅ ${res.body.reason || '已暂存挡路的改动。'}`);
           await render(currentView);
           // 预览里的一键修：暂存完**直接重算预览**，别让人再点一遍。
@@ -1736,7 +1789,7 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
   var body = el('div');
   body.appendChild(el('p', 'modal-lead', '正在算交付预览…'));
 
-  openModal('交付预览', body, null);
+  openTodoDetail('交付预览', body, null);
 
   var payload = Object.assign({ version: versionLabel }, locBody(where));
   if (planId) payload.plan = planId;
@@ -1769,7 +1822,7 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
-  cancel.addEventListener('click', closeModal);
+  cancel.addEventListener('click', closeTodoDetail);
   var ok = el('button', 'btn ok', '⚡ 确认交付');
   ok.type = 'button';
   foot.appendChild(cancel);
@@ -1780,7 +1833,7 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
     ok.textContent = '交付中…（可能要一会儿）';
     var run = await apiPost('/api/version/ship', payload);
     if (run.ok && run.body?.ok) {
-      closeModal();
+      closeTodoDetail();
       showBanner('notice ok', `✅ ${run.body.reason || '交付完成。'}`);
       if (run.body.tag) showBanner('notice', `tag：${run.body.tag}`);
       await render(currentView);
@@ -1802,12 +1855,15 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
     ok.textContent = '⚡ 确认交付';
   });
 
-  var overlay = activeModal;
-  var oldFoot = overlay.querySelector('.modal-foot');
-  if (oldFoot) overlay.removeChild(oldFoot);
-  var f = el('div', 'modal-foot');
-  f.appendChild(foot);
-  overlay.querySelector('.modal').appendChild(f);
+  // 预览是异步补位的（先开详情、后拿数据）—— 底部按钮要在数据到了之后再挂上。
+  // 就地详情没有遮罩层可找，直接挂进当前详情容器。
+  if (activeDetail) {
+    const oldFoot = activeDetail.querySelector('.modal-foot');
+    if (oldFoot) oldFoot.parentNode.removeChild(oldFoot);
+    const f = el('div', 'modal-foot');
+    f.appendChild(foot);
+    activeDetail.appendChild(f);
+  }
 }
 
 /** 预览弹层里的一行事实。 */
@@ -2238,17 +2294,16 @@ async function viewOverview(target) {
 
   // ── 眼下该做什么（首屏第一块）─────────────────────────────────
   //
-  // 为什么放最上面：驾驶舱首屏要回答的是「**现在该干什么**」，
-  // 不是「工程长什么样」。状态（计数、成本）紧跟其后。
-  //
   // 排序是服务端给的（core/pending/rank.ts）—— 与终端里 `zelto next`
   // 看到的完全一致。这里只渲染，不重排（重排 = 两处结论可能不同）。
-  const pendingSlot = el('div');
-  target.appendChild(pendingSlot);
+  //
+  // 2026-12-11：待办搬去了**固定栏**（#todo-panel，在 main 之外）——
+  // 它原来是 main 里一块异步补位的 div，而 main 每 5 秒整块重建，
+  // 于是每轮都「先空约 1 秒再填满」，看起来在闪（实测 MutationObserver）。
+  // 固定栏只由 updateTodoPanel 更新，且**内容没变就不碰 DOM**。
   pendingP.then((p) => {
     if (myToken !== renderToken) return;
-    clear(pendingSlot);
-    renderNextActions(pendingSlot, p);
+    updateTodoPanel(p);
   });
 
   // 状态卡片紧跟其后（第二块）——
@@ -4204,7 +4259,7 @@ async function doResume(sliceId, btn, loc) {
  */
 async function doHalt(btn) {
   // 拉闸理由要能写长（ADR-147 决策五的同一理由）—— 用现成的
-  // openModal + textarea，不再用只能收一行的 window.prompt。
+  // 就地详情 + textarea，不再用只能收一行的 window.prompt。
   const body = el('div');
   body.appendChild(
     el('p', 'modal-lead', '拉闸会暂停当前批次，把控制权交回给你。理由会记进事件流，事后能查。'),
@@ -4224,26 +4279,14 @@ async function doHalt(btn) {
 
   await new Promise((resolve) => {
     const finish = (value) => {
-      closeModal();
+      closeTodoDetail();
       resolve(value);
     };
-    // 取消按钮、点 X、点遮罩、Esc 都走 closeModal —— 靠一个
-    // 「弹层还在不在」的巡查来兜住所有取消路径。
+    // 取消按钮、点 X 都走 closeTodoDetail。就地详情没有遮罩、也没有 Esc
+    // 关闭 —— 所以取消路径只有两个按钮（X 与「取消」），不用再巡查。
     cancel.addEventListener('click', () => finish(null));
     confirm.addEventListener('click', () => finish(input.value.trim() || '人工拉闸'));
-    openModal('拉闸', body, foot);
-    const wasOpen = () => activeModal !== null;
-    // closeModal 会把 activeModal 清掉；这里只监听一次点击事件即可区分：
-    // 若 confirm 被点，finish 已被调用，后续巡查不会再 resolve（Promise 只 resolve 一次）。
-    // 取消的其它路径（X / 遮罩 / Esc）没有 finish 调用，巡查负责 resolve(null)。
-    const checkCancel = () => {
-      if (!wasOpen()) {
-        resolve(null);
-        return;
-      }
-      setTimeout(checkCancel, 100);
-    };
-    setTimeout(checkCancel, 100);
+    openTodoDetail('拉闸', body, foot);
   }).then((reason) => {
     if (reason === null) return;
     return performHalt(btn, reason);

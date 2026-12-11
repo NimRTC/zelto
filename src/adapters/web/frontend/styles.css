@@ -70,6 +70,44 @@ body {
   font-size: 13px;
   line-height: 1.6;
 }
+/* ── 页面骨架：主区域 + 常驻待办栏（2026-12-11）────────────────────
+ *
+ * 待办原来是 main 里的一块，每 5 秒轮询重建 → 先空后满 → 一直闪。
+ * 现在它常驻一栏：
+ *   宽屏  → 右侧固定列（296px），main 在左边照常滚动；
+ *   窄屏  → 排在 main 之前（见文件末尾的窄屏段）。
+ * 它不遮罩、不弹、不抢焦点，也不需要「打开」或「关掉」。
+ */
+#content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 296px;
+  gap: 16px;
+  align-items: start;
+  padding: 0 20px 40px;
+  max-width: 1520px;
+}
+#todo-panel {
+  position: sticky;
+  top: 84px;
+  max-height: calc(100vh - 100px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 12px 14px;
+  margin-top: 8px;
+}
+.todo-title {
+  font-size: 13px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+/* 待办栏里的就地详情 —— 复用弹层的内部样式，但不做遮罩、不固定定位 */
+.todo-detail {
+  margin-top: 12px;
+  border-color: var(--accent);
+}
 header {
   border-bottom: 1px solid var(--border);
   padding: 14px 20px;
@@ -190,7 +228,10 @@ main {
 }
 #banner {
   padding: 0 20px;
-  max-width: 1200px;
+}
+#banner,
+#conn {
+  max-width: 1520px;
 }
 /* 连接状态条 —— 独占一行，在动作横幅上方 */
 #conn {
@@ -1217,6 +1258,16 @@ pre {
   }
   h1 {
     font-size: 15px;
+  }
+  /* ── 待办栏：窄屏排在主区域之前，不再固定 ─────────────────────── */
+  #content {
+    display: block;
+    padding: 0 12px 32px;
+  }
+  #todo-panel {
+    position: static;
+    max-height: none;
+    margin: 8px 0 14px;
   }
   main {
     padding: 12px;

@@ -85,7 +85,22 @@ ${renderStyles()}
       <button id="halt-btn" class="danger" title="暂停批次并交回控制权">⏸ 拉闸</button>
     </nav>
   </header>
+  <div id="content">
+  <!-- 待办是**固定界面**，不是弹层（ADR-147 的待办在此常驻）。
+       宽屏时它是主区域右侧的固定一栏，窄屏时排在主区域之前，
+       永远不需要「打开」或「关掉」。
+       为什么不在 main 里：main 每 5 秒轮询重建一次，待办跟着重建就会
+       「先空后满」地闪（实测：每轮约 1 秒空白）。放到 main 外面，
+       它只在**数据真的变了**时更新（见 app.js 的 updateTodoPanel）。 -->
+  <aside id="todo-panel" aria-label="待办">
+    <h2 class="todo-title">待办</h2>
+    <div id="todo-body"></div>
+    <!-- 待办行点开的东西也落在这里（就地展开，不是弹层）：
+         预览 / 理由输入 / 确认按钮都在这块里，不需要遮罩，也不会被误关。 -->
+    <div id="todo-detail"></div>
+  </aside>
   <main id="main"><p class="muted">加载中…</p></main>
+  </div>
   <!-- 连接状态条与动作横幅 —— 都是「会自己更新的状态」，
        所以挂 aria-live（2026-11-28 补）。
        读屏软件只在**内容变化时**播报，不会打断用户当前的朗读。
