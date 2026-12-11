@@ -122,7 +122,21 @@ export type DuplicateAgentVerdict =
 export async function judgeDuplicateAgent(
   projectRoot: string,
   sliceId: string,
+  /**
+   * 判活函数（可注入，仅测试用）—— 生产调用不传，用真实进程表。
+   *
+   * 为什么必须可注入：查进程表要起子进程（Windows 上是 PowerShell），
+   * 15 秒超时。CI 并行负载下它真的会超时，而 `isProcessTreeAlive`
+   * 拿不到进程表时按 fail safe 返回「活着」→ 死进程被判成 stale →
+   * 守卫拒绝起跑。测试若依赖真实进程表，就注定偶发（实测 15069ms 卡在超时）。
+   */
+  deps: {
+    isProcessAlive?: (pid: number) => boolean;
+    isProcessTreeAlive?: (pid: number) => Promise<boolean>;
+  } = {},
 ): Promise<DuplicateAgentVerdict> {
+  const aliveFn = deps.isProcessAlive ?? isProcessAlive;
+  const treeFn = deps.isProcessTreeAlive ?? isProcessTreeAlive;
   const records = readRunningRecordFiles(projectRoot, sliceId);
   let staleNoPid: RunningRecordFile | null = null;
 
@@ -131,8 +145,8 @@ export async function judgeDuplicateAgent(
     const live = await classifyLivenessAsync(
       withExternalActivity(r.record, { projectRoot }) ?? r.record,
       {
-        isProcessAlive,
-        isProcessTreeAlive,
+        isProcessAlive: aliveFn,
+        isProcessTreeAlive: treeFn,
       },
     );
     if (live.state === 'active' || (live.state === 'stale' && r.hasPid)) {
