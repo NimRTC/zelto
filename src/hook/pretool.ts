@@ -182,6 +182,29 @@ function tokenize(command: string): string[] {
       quote = ch;
       continue;
     }
+    // 重定向符号是 token 边界：`cat > out.c` 的 `out.c` 是**重定向目标**，
+    // 不是 `cat` 的参数。不切的话 `> out.c` 会变成 `cat` 的第一个非选项参数
+    // （第二个写目标，重复但不致命）；更糟的是 `cmd < in` 的输入文件
+    // 会被当成写入目标。
+    //
+    // 括号也算边界：未加引号的 `(` / `)` 在 shell 里是语法符号
+    // （`(cmd 2>/dev/null)`），不是路径的一部分；真要写带括号的路径
+    // 必须加引号，那时走的是上面的引号分支。
+    if (
+      ch === '>' ||
+      ch === '<' ||
+      ch === '&' ||
+      ch === ';' ||
+      ch === '|' ||
+      ch === '(' ||
+      ch === ')'
+    ) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+      continue;
+    }
     if (/\s/.test(ch)) {
       if (current) {
         tokens.push(current);
@@ -208,6 +231,77 @@ function nonFlagArgs(tokens: string[]): string[] {
 }
 
 /**
+ * 去掉 heredoc 的正文（保留起始行本身）。
+ *
+ * `cat > out <<'EOF'` 之后到 `EOF` 之间的每一行都是**字面文本**，
+ * 不是命令。不剥掉的话，正文里的 `>`、`<`、`|` 都会被当成 shell 语法
+ * 解析出假的写目标（实测：C 源码里的 `#include <float.h>` 让 `unsigned`
+ * 变成「重定向目标」）。
+ *
+ * 一行可以有多个 heredoc（`cat <<A <<B`），它们的正文按顺序依次出现，
+ * 所以用一个队列而不是单个标记。
+ *
+ * 引号内的 `<<` 不算（`echo "a << b"`）。
+ */
+export function stripHeredocBodies(command: string): string {
+  const lines = command.split('\n');
+  const out: string[] = [];
+  // 待消费的正文结束标记（按出现顺序）
+  const pending: { delim: string; stripTabs: boolean }[] = [];
+
+  for (const line of lines) {
+    if (pending.length > 0) {
+      const current = pending[0];
+      const candidate = current.stripTabs ? line.replace(/^\t+/, '') : line;
+      if (candidate.trimEnd() === current.delim) {
+        // 结束标记这一行保留（它是 shell 语法的一部分，本身不含写目标）
+        pending.shift();
+        out.push('');
+      }
+      // 正文行整行丢弃
+      continue;
+    }
+
+    out.push(line);
+    // 从这一行里收集 heredoc 起始标记（引号外的 `<<`，排除 `<<<`）
+    let quote: '"' | "'" | null = null;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch !== '<' || line[i + 1] !== '<') continue;
+      if (line[i + 2] === '<') {
+        i += 2; // `<<<` 是 here-string，不是 heredoc
+        continue;
+      }
+      let j = i + 2;
+      let stripTabs = false;
+      if (line[j] === '-') {
+        stripTabs = true;
+        j++;
+      }
+      while (j < line.length && (line[j] === ' ' || line[j] === '\t')) j++;
+      let delim = '';
+      const dq = line[j] === '"' || line[j] === "'" ? line[j] : null;
+      if (dq) j++;
+      while (j < line.length && (dq ? line[j] !== dq : !/[\s;|&<>()]/.test(line[j]))) {
+        delim += line[j];
+        j++;
+      }
+      if (delim) pending.push({ delim, stripTabs });
+      i = j;
+    }
+  }
+  return out.join('\n');
+}
+
+/**
  * 从一条 shell 命令里抽出**重定向**的写入目标。
  *
  * 为什么要自己扫而不是用正则：正则分不清「引号里的 `>`」与
@@ -222,7 +316,16 @@ function nonFlagArgs(tokens: string[]): string[] {
  * 这里按字符扫，跟踪引号状态：
  *   - 引号外的 `>` / `>>` / `&>` → 真的重定向，取后面的目标；
  *   - 引号内的 `>` → 普通字符，忽略；
- *   - `>&` / `2>&1` → 文件描述符复制，不是写文件，忽略。
+ *   - `>&` / `2>&1` → 文件描述符复制，不是写文件，忽略；
+ *   - heredoc（`<<'EOF'` / `<<EOF` / `<<-EOF`）的**正文整段跳过**：
+ *     正文是任意文本，里面出现 `>` 只是字面字符，不是重定向。
+ *
+ * 最后一条是实测出来的（nimrtc v1.4.x，2026-12-10，s1-vp9-svc-send）：
+ * agent 写 `cat > build/probe/shim.c <<'EOF'` 的 heredoc，正文里有一行
+ * `#include <float.h>`。扫描器不认 heredoc，把 `<float.h>` 结尾的那个 `>`
+ * 当成重定向，于是下一个词 `unsigned` 变成「写入目标」，
+ * 命令被以「写入目标 "unsigned" 不在写集内」拦下 —— 拦的是 C 源码里的
+ * `unsigned`。agent 只能改用别的方式写文件，白烧一轮。
  */
 export function extractRedirectTargets(command: string): string[] {
   const targets: string[] = [];
@@ -274,7 +377,7 @@ export function extractRedirectTargets(command: string): string[] {
         }
         i++; // 跳过结束引号
       } else {
-        while (i < command.length && !/[\s"';&|<>]/.test(command[i])) {
+        while (i < command.length && !/[\s"';&|<>()]/.test(command[i])) {
           target += command[i];
           i++;
         }
@@ -304,11 +407,15 @@ export function extractRedirectTargets(command: string): string[] {
 export function extractBashWriteTargets(command: string): string[] {
   const targets: string[] = [];
 
+  // 先把 heredoc 正文剥掉：正文是字面文本，里面的 `>` / `<` 不是 shell 语法
+  // （见 stripHeredocBodies 的头注释）。
+  const source = stripHeredocBodies(command);
+
   // 1. 重定向
-  targets.push(...extractRedirectTargets(command));
+  targets.push(...extractRedirectTargets(source));
 
   // 2. 写文件命令
-  for (const segment of splitSegments(command)) {
+  for (const segment of splitSegments(source)) {
     const tokens = tokenize(segment);
     if (tokens.length === 0) continue;
     const cmd = basename(tokens[0]).toLowerCase();
@@ -360,7 +467,58 @@ export function extractBashWriteTargets(command: string): string[] {
     }
   }
 
-  return targets.filter((t) => t && t !== '-' && t !== '/dev/null');
+  return targets
+    .map((t) => normalizeShellPath(t, command))
+    .filter((t) => t && t !== '-' && t !== '/dev/null');
+}
+
+/**
+ * 把一个 shell 写目标换成**这台机器上真实的路径**。
+ *
+ * 两件事，都只在 Windows 上真的起作用（POSIX 上原样返回）：
+ *
+ * 1. **MSYS / Git Bash 风格路径**：agent 的 shell 是 Git Bash 时，
+ *    `/tmp/a.log` 与 `/c/Users/x` 是真实存在的路径，而 Node 的
+ *    `path.resolve` 会把它们读成「当前盘符下的 \tmp\a.log」——
+ *    于是一个无害的临时日志变成「在隔离目录之外，越界」。
+ *    实测（nimrtc v1.4.x，12-10）：`/tmp/b4run$i.log`、`/tmp/vpx_libvpx.cfg`、
+ *    `/tmp/build_vp9.log`、`/c/Users/Administrator/AppData/Local/Temp/h265_list.txt`
+ *    全部被拦。只映射两种**无歧义**的形态（`/<盘符>/…` 与 `/tmp/…`），
+ *    其余 POSIX 路径原样保留（判不了就按原样判，不猜）。
+ *
+ * 2. **`$TEMP` / `$TMP` / `$TMPDIR` 前缀**：展开成 `os.tmpdir()`。
+ *    只在命令里**没有给这个变量赋值**时展开（`TEMP=src; > $TEMP/x`
+ *    这种改写不能被展开成临时目录）。
+ *
+ * 不改变保护域判定：映射后的路径照常过 containment / 保护域 / 写集，
+ * 临时目录里的目标也只是走 ADR-167 的「运行期产物」豁免。
+ */
+export function normalizeShellPath(target: string, command: string): string {
+  if (process.platform !== 'win32') return target;
+
+  // ── 1. $TEMP 一类 ──
+  const envMatch = /^\$(?:\{)?(TEMP|TMP|TMPDIR)(?:\})?(?:\/|\\|$)/i.exec(target);
+  if (envMatch) {
+    const name = envMatch[1].toUpperCase();
+    const assigned = new RegExp(`(^|[\\s;&|(])${name}=`, 'i').test(command);
+    if (!assigned) {
+      const rest = target.slice(envMatch[0].length);
+      return rest ? join(tmpdir(), rest) : tmpdir();
+    }
+    return target;
+  }
+
+  // ── 2. MSYS 形态 ──
+  // 只处理单斜杠开头（`//server/share` 是 UNC，不动）
+  if (!target.startsWith('/') || target.startsWith('//')) return target;
+  // `/c/Users/...` → `C:/Users/...`
+  const drive = /^\/([A-Za-z])(?=\/|$)/.exec(target);
+  if (drive) return `${drive[1].toUpperCase()}:${target.slice(2)}`;
+  // `/tmp/...` → 系统临时目录
+  if (target === '/tmp' || target.startsWith('/tmp/')) {
+    return join(tmpdir(), target.slice('/tmp'.length));
+  }
+  return target;
 }
 
 /**

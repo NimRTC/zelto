@@ -49,6 +49,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { makeRunId } from '../../core/sched/run-id.js';
+import { runStartedIdentity } from './run-identity.js';
 import { startSupervisorHeartbeat } from './supervisor-heartbeat.js';
 import { patchTask, type TaskInfo } from './task-store.js';
 
@@ -471,6 +472,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       writes: slice?.writes ?? [],
       worktree: args.workDir,
       supervisor: true,
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
       ...(args.reattach ? { resolution: 'reattach_orphan', previousSupervisorDead: true } : {}),
     });
 
