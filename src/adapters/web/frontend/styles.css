@@ -86,7 +86,15 @@ body {
   padding: 0 20px 40px;
   max-width: 1520px;
 }
+/* 待办在 DOM 里排在 main 之前（窄屏时要先看到它），
+   但宽屏上它该在**右边** —— 所以显式定位，不靠 DOM 顺序。 */
+#content > main {
+  grid-column: 1;
+  grid-row: 1;
+}
 #todo-panel {
+  grid-column: 2;
+  grid-row: 1;
   position: sticky;
   top: 84px;
   max-height: calc(100vh - 100px);
@@ -1268,6 +1276,8 @@ pre {
     position: static;
     max-height: none;
     margin: 8px 0 14px;
+    grid-column: auto;
+    grid-row: auto;
   }
   main {
     padding: 12px;
