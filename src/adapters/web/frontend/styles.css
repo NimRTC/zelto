@@ -395,6 +395,22 @@ table {
   width: 100%;
   margin-bottom: 8px;
 }
+/* ── 中等宽度（721–1100px）：表格自己横向滚动，别撑破页面 ──────────
+ *
+ * 2026-12-11 实测：800px 视口下仍是桌面布局（待办栏 296px + 主栏），
+ * 而 11 列的切片表最小内容宽约 800px —— 于是文档被撑到 841px，
+ * 整页出现横向滚动条，右侧待办栏被推出视口。
+ *
+ * 窄屏（≤720px）已经把表格转成卡片，这里只兜住中间这段：
+ * 表格转 `display: block` 并允许自身 overflow-x —— 滚动条留在表格里，
+ * 页面本体不再溢出。桌面（>1100px）一像素不动。
+ */
+@media (min-width: 721px) and (max-width: 1100px) {
+  table {
+    display: block;
+    overflow-x: auto;
+  }
+}
 th,
 td {
   text-align: left;
@@ -510,36 +526,44 @@ tr.clickable:hover td {
   font-weight: 600;
   color: #fff;
 }
+/* 徽标底色 —— 白字必须 ≥4.5:1（WCAG AA）。
+ *
+ * 2026-12-11 实测：原来用的是亮色（#58a6ff / #d29922 / #3fb950 …），
+ * 白字压上去只有 2.52–3.35:1，而徽标字号只有 10–11px —— 最难读的一档。
+ * 换成同色相的深一档（GitHub 的深色模式提示色），全部 ≥4.5:1：
+ *   draft #4d5560 → 5.0 · clarifying #6639ba → 7.3 · frozen #0969da → 5.2
+ *   running #7d4e00 → 7.1 · completed #1a7f37 → 5.1 · abandoned #a40e26 → 7.9
+ */
 .state-draft {
-  background: #6e7681;
+  background: #4d5560;
 }
 .state-clarifying {
-  background: #a371f7;
+  background: #6639ba;
 }
 .state-frozen {
-  background: #58a6ff;
+  background: #0969da;
 }
 .state-running {
-  background: #d29922;
+  background: #7d4e00;
 }
 .state-completed {
-  background: #3fb950;
+  background: #1a7f37;
 }
 .state-abandoned {
-  background: #f85149;
+  background: #a40e26;
 }
 /* 被动活性徽标（D-30）：running 到底活没活，一眼看出来 */
 .live-active {
-  background: #3fb950;
+  background: #1a7f37;
 }
 .live-stale {
-  background: #d29922;
+  background: #7d4e00;
 }
 .live-dead {
-  background: #f85149;
+  background: #a40e26;
 }
 .live-finished {
-  background: #6e7681;
+  background: #4d5560;
 }
 /* 停机卡片（停机视图）：分类 + 原因 + 细节 + 下一步 */
 .stall-card {
@@ -613,7 +637,9 @@ tr.clickable:hover td {
   color: var(--muted);
 }
 .check .adr {
-  color: #484f58;
+  /* 2026-12-11 实测：原来是 #484f58，在面板上只有 2.09:1，几乎看不见。
+     提到 #768390 → 4.88:1，仍是「次要信息」的灰，但读得清。 */
+  color: #768390;
   font-size: 11px;
   margin-left: auto;
   white-space: nowrap;
@@ -746,16 +772,17 @@ nav button.danger:hover {
   padding: 1px 7px;
   font-weight: 600;
   color: #fff;
-  background: #6e7681;
+  background: #4d5560;
 }
+/* 白字 ≥4.5:1（2026-12-11 实测：原来 blocker #f85149 只有 3.35） */
 .q-type.blocker {
-  background: #f85149;
+  background: #a40e26;
 }
 .q-type.choice {
-  background: #d29922;
+  background: #7d4e00;
 }
 .q-type.spec_gap {
-  background: #58a6ff;
+  background: #0969da;
 }
 .q-sev {
   font-size: 10px;
@@ -935,36 +962,37 @@ pre {
   color: #fff;
   white-space: nowrap;
 }
-/* 类别配色 —— 越靠前（越该人管）越暖 */
+/* 类别配色 —— 越靠前（越该人管）越暖。
+   底色与徽标同一原则：白字必须 ≥4.5:1（2026-12-11 实测原来只有 2.5–3.3）。 */
 .next-kind.stalled {
-  background: #f85149;
+  background: #a40e26;
 }
 .next-kind.draft {
-  background: #a371f7;
+  background: #6639ba;
 }
 .next-kind.rerun {
-  background: #db6d28;
+  background: #953800;
 }
 .next-kind.sign {
-  background: #d29922;
+  background: #7d4e00;
 }
 .next-kind.requestSign {
-  background: #9e6a03;
+  background: #6b3a00;
 }
 .next-kind.merge {
-  background: #3fb950;
+  background: #1a7f37;
 }
 .next-kind.version {
-  background: #58a6ff;
+  background: #0969da;
 }
 .next-kind.autoResolved {
-  background: #6e7681;
+  background: #4d5560;
 }
 .next-kind.sliceState {
-  background: #484f58;
+  background: #3d444d;
 }
 .next-kind.longRunning {
-  background: #484f58;
+  background: #3d444d;
 }
 .next-item .id {
   font-weight: 600;
@@ -1218,23 +1246,24 @@ pre {
   font-weight: 600;
   white-space: nowrap;
   color: #fff;
-  background: #6e7681;
+  background: #4d5560;
 }
+/* 白字 ≥4.5:1（2026-12-11 实测：原来 added #3fb950 只有 2.54） */
 .diff-status.deleted {
-  background: #f85149;
+  background: #a40e26;
 }
 .diff-status.added {
-  background: #3fb950;
+  background: #1a7f37;
 }
 .diff-status.untracked {
-  background: #2ea043;
+  background: #116329;
 }
 .diff-status.modified {
-  background: #d29922;
+  background: #7d4e00;
 }
 .diff-status.renamed,
 .diff-status.copied {
-  background: #58a6ff;
+  background: #0969da;
 }
 .diff-path {
   font-size: 12px;

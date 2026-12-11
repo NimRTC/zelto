@@ -608,6 +608,46 @@ function artifactCell(planIndex, id) {
 }
 
 /**
+ * 「产物证据」整行（徽标 + 一句解释）—— 详情页用。
+ *
+ * 抽出来是因为这行原来在详情页里**写了两遍**（一处渐进补位、一处同步渲染）：
+ * 同步那遍执行时计划索引还没回来，恒为空，是死代码；两处还各自维护同一段
+ * 解释文案，改一处忘另一处就会漂。现在只有一个来源。
+ */
+function artifactEvidenceLine(planIndex, id) {
+  var pa = planIndex?.[id];
+  var aLine = el('p', 'small');
+  aLine.appendChild(el('span', null, '产物证据：'));
+  aLine.appendChild(artifactCell(planIndex, id));
+  if (!pa) return aLine;
+  if (pa.artifactOnBranch === false) {
+    aLine.appendChild(
+      el(
+        'span',
+        'muted small',
+        pa.artifactOnAncestor === true
+          ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
+              (pa.artifactAncestorCommit ? `（提交 ${pa.artifactAncestorCommit}）` : '') +
+              ' —— 已随栈进入本版。'
+          : ' 所属版本分支（' +
+              (pa.versionBranch || '?') +
+              '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
+              ' —— 可能合到了别的分支（归属错位），也可能还没合。',
+      ),
+    );
+  } else if (pa.artifactOnBranch === true && pa.artifactCommit) {
+    aLine.appendChild(
+      el(
+        'span',
+        'muted small',
+        ` ${pa.artifactCommit}${pa.artifactSubject ? ` ${pa.artifactSubject}` : ''}`,
+      ),
+    );
+  }
+  return aLine;
+}
+
+/**
  * 一个切片的「计划对照」单元格（ADR-114）—— 计划里的状态 vs 盘上。
  *
  * 数据来自 `/api/plan-coverage`（按 id 索引后递进来）；不在任何计划里时
@@ -3443,42 +3483,17 @@ async function showSliceDetail(id, forSign, loc) {
 
   // ADR-126：产物证据需要计划索引（所属版本分支从计划来）——
   // 渐进补位：先留空槽，plan-coverage 到位后填；拿不到就不显示（不编）。
+  //
+  // 2026-12-11：这段原来写了两遍（这里一个槽 + 下面又同步画一遍）——
+  // 同步那遍执行时计划索引还没回来，恒为 null，是死代码；
+  // 而且槽排在「所在根 / 分支证据」之前，顺序也不对。
+  // 现在只有这一处，槽挪到分支证据之后。
   const artifactSlot = el('div');
-  main.appendChild(artifactSlot);
   planCoverageP.then((pc) => {
     if (!isCurrent() || !pc) return;
     planIndexForDetail = buildPlanIndex(pc);
     if (!planIndexForDetail[id]) return;
-    const pa2 = planIndexForDetail[id];
-    const aLine = el('p', 'small');
-    aLine.appendChild(el('span', null, '产物证据：'));
-    aLine.appendChild(artifactCell(planIndexForDetail, id));
-    if (pa2.artifactOnBranch === false) {
-      aLine.appendChild(
-        el(
-          'span',
-          'muted small',
-          pa2.artifactOnAncestor === true
-            ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
-                (pa2.artifactAncestorCommit ? `（提交 ${pa2.artifactAncestorCommit}）` : '') +
-                ' —— 已随栈进入本版。'
-            : ' 所属版本分支（' +
-                (pa2.versionBranch || '?') +
-                '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
-                ' —— 可能合到了别的分支（归属错位），也可能还没合。',
-        ),
-      );
-    } else if (pa2.artifactOnBranch === true && pa2.artifactCommit) {
-      aLine.appendChild(
-        el(
-          'span',
-          'muted small',
-          ` ${pa2.artifactCommit}${pa2.artifactSubject ? ` ${pa2.artifactSubject}` : ''}`,
-        ),
-      );
-    }
-    clear(artifactSlot);
-    artifactSlot.appendChild(aLine);
+    artifactSlot.appendChild(artifactEvidenceLine(planIndexForDetail, id));
   });
   // ADR-112：说清这片看的是哪个根 —— 同一个 id 可能在好几个根里都有副本
   if (d.summary?.scope) {
@@ -3515,39 +3530,8 @@ async function showSliceDetail(id, forSign, loc) {
     }
     main.appendChild(bLine);
   }
-
-  // ADR-126：产物证据 —— 这一片的产物在所属版本分支上吗
-  if (planIndexForDetail?.[id]) {
-    const aLine = el('p', 'small');
-    aLine.appendChild(el('span', null, '产物证据：'));
-    aLine.appendChild(artifactCell(planIndexForDetail, id));
-    const pa = planIndexForDetail[id];
-    if (pa.artifactOnBranch === false) {
-      aLine.appendChild(
-        el(
-          'span',
-          'muted small',
-          pa.artifactOnAncestor === true
-            ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
-                (pa.artifactAncestorCommit ? `（提交 ${pa.artifactAncestorCommit}）` : '') +
-                ' —— 已随栈进入本版。'
-            : ' 所属版本分支（' +
-                (pa.versionBranch || '?') +
-                '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
-                ' —— 可能合到了别的分支（归属错位），也可能还没合。',
-        ),
-      );
-    } else if (pa.artifactOnBranch === true && pa.artifactCommit) {
-      aLine.appendChild(
-        el(
-          'span',
-          'muted small',
-          ` ${pa.artifactCommit}${pa.artifactSubject ? ` ${pa.artifactSubject}` : ''}`,
-        ),
-      );
-    }
-    main.appendChild(aLine);
-  }
+  // ADR-126：产物证据的落点（由上面的 planCoverageP 补位）
+  main.appendChild(artifactSlot);
 
   // ── ADR-086：油门 ────────────────────────────────────────────────────
   //
@@ -4368,11 +4352,16 @@ async function doHalt(btn) {
 
   await new Promise((resolve) => {
     const finish = (value) => {
+      document.removeEventListener('keydown', onEsc);
       closeTodoDetail();
       resolve(value);
     };
-    // 取消按钮、点 X 都走 closeTodoDetail。就地详情没有遮罩、也没有 Esc
-    // 关闭 —— 所以取消路径只有两个按钮（X 与「取消」），不用再巡查。
+    // 取消按钮、点 X 都走 closeTodoDetail；Esc 是键盘用户的「取消」
+    // （全局 Esc 处理器会关面板，但这里还要把 promise 收尾，否则一直悬着）。
+    const onEsc = (ev) => {
+      if (ev.key === 'Escape') finish(null);
+    };
+    document.addEventListener('keydown', onEsc);
     cancel.addEventListener('click', () => finish(null));
     confirm.addEventListener('click', () => finish(input.value.trim() || '人工拉闸'));
     openTodoDetail('拉闸', body, foot);
@@ -5014,8 +5003,14 @@ if (navToggle && nav) {
     closeNavMenu();
   });
   // Esc 也收起 —— 键盘用户的惯例。
+  // 同时关掉待办栏里的就地详情（草稿理由 / 合并预览 / 拉闸理由）：
+  // 它没有遮罩、没有弹层语义，Esc 是它唯一的「取消而不确认」的键盘出口。
+  // 先关详情再收菜单：菜单在窄屏时才展开，两者互不影响。
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') closeNavMenu();
+    if (ev.key === 'Escape') {
+      if (activeDetail) closeTodoDetail();
+      closeNavMenu();
+    }
   });
 }
 
