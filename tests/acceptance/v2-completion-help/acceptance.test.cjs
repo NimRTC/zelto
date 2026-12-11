@@ -197,9 +197,16 @@ test('AC-9 含连字符的 slice id 生成的 bash 脚本语法正确', () => {
       return;
     }
     const isWsl = /linux/i.test(probe.stdout || '');
-    const drive = file[0].toLowerCase();
-    const rest = file.slice(2).replace(/\\/g, '/');
-    const bashPath = isWsl ? `/mnt/${drive}${rest}` : `/${drive}${rest}`;
+    let bashPath = file;
+    if (/^[a-zA-Z]:[\\/]/.test(file)) {
+      // Windows 路径（C:\... 或 C:/...）才需要翻译成 bash 认的形态
+      const drive = file[0].toLowerCase();
+      const rest = file.slice(2).replace(/\\/g, '/');
+      bashPath = isWsl ? `/mnt/${drive}${rest}` : `/${drive}${rest}`;
+    } else {
+      // 已是 POSIX 绝对路径（Linux/macOS 上的 /tmp/...），原样使用
+      bashPath = file.replace(/\\/g, '/');
+    }
     const check = spawnSync('bash', ['-n', bashPath], { encoding: 'utf8' });
     assert.equal(check.status, 0, `bash -n 应通过：${check.stderr}`);
   } finally {
