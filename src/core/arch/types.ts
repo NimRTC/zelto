@@ -340,6 +340,19 @@ export interface Deviation {
   from: string;
   to: string;
   detail: string;
+  /**
+   * 产生这条偏离的**文件**（仓库相对路径，posix 分隔）。
+   *
+   * ADR-173：交付门要问「这条偏离是谁做的」，那就必须先知道
+   * 「它是从哪些文件里看出来的」。归因只认这个字段 —— 不从
+   * `detail` 里用正则抠路径（那是不确定的解析，C3 不认）。
+   *
+   * **空数组是一个有意义的值**：它表示「这条偏离不是某个文件的改动造成的」
+   * （最典型的是 `missing_dependency`：设计声明了依赖、代码里没有，
+   * 没有代码文件可查）。归因遇到空数组一律判 `own`（fail closed），
+   * 绝不因为「找不到文件」就判成 `inherited`。
+   */
+  evidenceFiles: string[];
 }
 
 /** 报告 */

@@ -1,5 +1,6 @@
 ﻿// AI pipeline commands: require, design, plan, version
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -8,6 +9,12 @@ import {
   loadWholeGraphGuard,
 } from '../../core/arch/guard-wiring.js';
 import {
+  type AttributedDeviation,
+  attributeDeviations,
+  type Deviation,
+  judgeArchGuard,
+} from '../../core/arch/index.js';
+import {
   ContractBaselineStore,
   ContractRegistry,
   diffSchemas,
@@ -15,6 +22,7 @@ import {
 import { deriveModules } from '../../core/design/derive.js';
 import { DesignStore } from '../../core/design/store.js';
 import type { DesignDoc } from '../../core/design/types.js';
+import { commitExists, git } from '../../core/git/facts.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 // ADR-147 决策一：草稿的确认/作废搬进 core —— CLI 与 Web 驾驶舱调同一份。
 import { confirmDraft, discardDraft } from '../../core/pending/draft-actions.js';
@@ -76,6 +84,142 @@ import {
  */
 function versionEventKey(versionLabel: string): string {
   return `version-${versionLabel}`;
+}
+
+/** 主仓工作树根（版本工作目录的上层仓库），用于读共享的 git 事实 */
+function mainRepoRootForWorktrees(): string {
+  try {
+    const out = execFileSync('git', ['worktree', 'list', '--porcelain'], {
+      encoding: 'utf-8',
+      timeout: 30_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const first = out.split('\n').find((l) => l.startsWith('worktree '));
+    if (first) return first.slice('worktree '.length).trim();
+  } catch {
+    // 不是 git 仓库 / git 不可用 → 退回 cwd
+  }
+  return process.cwd();
+}
+
+interface PinnedAnchor {
+  versionTip: string;
+  trunkTip: string;
+  /** 锚点从哪来（写进事件，事后审计才说得清） */
+  source: 'pinned-event' | 'computed-now';
+  /** 主干分支名（computed-now 时有意义） */
+  trunkRef: string | null;
+}
+
+/**
+ * 取归因锚点：先找**已钉住的**，找不到才现算。
+ *
+ * 为什么必须钉住（ADR-173 §2.3）：`merge-base` 与 `^main` 都随时间移动 ——
+ * 版本一旦并入主干，`merge-base` 就塌到版本 tip 自己，区间变空，
+ * 于是**所有偏离都被判成 inherited**（等于把门拆了）。
+ * 所以上次验收时算出的 `{versionTip, trunkTip}` 写进事件，这次重跑优先用它。
+ *
+ * 现算的情况下，`trunkTip` 必须是一个**提交 id**（不是分支名）：
+ * 分支名是移动的 ref，下次就变了。
+ */
+async function resolveAttributionAnchor(
+  versionLabel: string,
+  versionBranch: string,
+  mainRoot: string,
+): Promise<PinnedAnchor | null> {
+  const versionRes = git(['rev-parse', '--verify', `${versionBranch}^{commit}`], mainRoot);
+  if (!versionRes.ok) return null;
+  const versionTip = versionRes.stdout.trim();
+
+  // 1. 已钉住：version.accepted / version.delivered 里记过 {versionTip, trunkTip}
+  let pinnedTrunkTip: string | null = null;
+  try {
+    const past = await events.read(versionEventKey(versionLabel));
+    // 从后往前看：最近一次的记录最接近本次交付。
+    for (let i = past.length - 1; i >= 0; i--) {
+      const e = past[i];
+      if (e.type !== 'version.accepted' && e.type !== 'version.delivered') continue;
+      const a = e.payload.archAttribution as
+        | { trunkTip?: unknown; versionTip?: unknown }
+        | undefined;
+      if (!a || typeof a.trunkTip !== 'string') continue;
+      // 找到 trunk tip 是有效提交的一条就停
+      if (commitExists(a.trunkTip, mainRoot)) {
+        pinnedTrunkTip = a.trunkTip;
+        break;
+      }
+    }
+  } catch {
+    pinnedTrunkTip = null;
+  }
+  if (pinnedTrunkTip) {
+    return { versionTip, trunkTip: pinnedTrunkTip, source: 'pinned-event', trunkRef: null };
+  }
+
+  // 2. 现算：主干分支名 → 当时的提交 id
+  const headRes = git(['rev-parse', '--abbrev-ref', 'HEAD'], mainRoot);
+  const trunkRef = headRes.ok ? headRes.stdout.trim() : 'main';
+  const tipRes = git(['rev-parse', '--verify', `${trunkRef}^{commit}`], mainRoot);
+  if (!tipRes.ok) return null;
+  return { versionTip, trunkTip: tipRes.stdout.trim(), source: 'computed-now', trunkRef };
+}
+
+/**
+ * 版本工作目录/主仓里有没有未提交的改动（ADR-173 §2.3 的前提）。
+ *
+ * 归因比较的是两个**提交**。若产生偏离的文件在工作树里还有未提交改动，
+ * 「这个提交没改过它」不等于「这个版本没改过它」—— 此时判 inherited 是错的。
+ * 有脏文件就退回 own（fail closed）。
+ */
+function worktreeDirtyPaths(root: string): Set<string> {
+  const res = git(
+    ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=all'],
+    root,
+  );
+  const dirty = new Set<string>();
+  if (!res.ok) return dirty;
+  for (const line of res.stdout.split('\n')) {
+    if (line.length < 4) continue;
+    const p = line.slice(3).trim().replace(/\\/g, '/');
+    if (p) dirty.add(p);
+  }
+  return dirty;
+}
+
+const ATTRIBUTION_KIND_LABEL: Record<string, string> = {
+  missing_dependency: '缺失依赖',
+  undeclared_dependency: '未声明依赖',
+  ambiguous_module: '模块归属歧义',
+  unmapped_file: '文件无归属',
+  unknown_module: '未知模块',
+  cycle: '依赖成环',
+  conditional_dependency: '条件依赖',
+  layer_peer_dependency: '同层互依',
+  unverifiable_dependency: '依赖不可验证',
+  empty_module: '空模块',
+};
+
+/** 偏离的稳定身份：同一条偏离在两次数组里键相同（用于把 inherited 的挑出去） */
+function deviationKey(d: Deviation): string {
+  return `${d.kind}\0${d.from}\0${d.to}\0${[...d.evidenceFiles].sort().join(',')}`;
+}
+
+/** 按 kind 汇总 inherited 的偏离，给人看的一行一条（ADR-173 §2.4） */
+function describeInherited(items: AttributedDeviation[], anchor: PinnedAnchor | null): string[] {
+  const counts = new Map<string, number>();
+  for (const it of items) {
+    if (it.origin !== 'inherited') continue;
+    counts.set(it.deviation.kind, (counts.get(it.deviation.kind) ?? 0) + 1);
+  }
+  const anchorText = anchor
+    ? `锚点 ${anchor.versionTip.slice(0, 8)} ^${anchor.trunkTip.slice(0, 8)}`
+    : '无锚点';
+  return [...counts.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(
+      ([kind, n]) =>
+        `${ATTRIBUTION_KIND_LABEL[kind] ?? kind}×${n}  主干带来的（${anchorText}），本版本未改动相关文件`,
+    );
 }
 
 /**
@@ -1495,18 +1639,66 @@ register('version', async (args) => {
     // 判据是「这个版本的整体架构偏离」，扫**版本工作目录**、读主仓的设计与 policy。
     // ADR-056 §3.4：验收对象从「主干代码」改成「这个版本的代码状态」。
     // 无确认设计时跳过（老项目无感）；ask 只提示不拦，deny 才拦。
+    //
+    // ADR-173：先**归因**再判定。版本分支的树上混着「本版本写的」与
+    // 「追主干合进来的」两种东西；不归因的判定会把主干历史算到版本头上
+    // （实测 ZD-065：nimrtc-v14 v6 被五天前的主干成环拦住）。
+    // inherited 的偏离**不拦**，但**必须可见**（打印 + 写进事件）。
     const archGuard = await loadWholeGraphGuard({
       designRoot: process.cwd(),
       scanRoot: codeRoot,
     });
+    /** 本次交付的归因证据（写进 version.accepted / version.delivered 的 payload） */
+    let archAttributionPayload: Record<string, unknown> | null = null;
     if (archGuard) {
       // 版本级看的是「本设计的模块范围」之外还是之内（ADR-073 §3.2）——
       // 设计之外的仓库文件不属于这份设计的账。
       const designVerdict = designGuard(archGuard);
-      if (designVerdict.verdict.blocked) {
+
+      // ── 归因 ──
+      const mainRoot = mainRepoRootForWorktrees();
+      const anchor = hasVersionBranch
+        ? await resolveAttributionAnchor(versionLabel, versionBranch, mainRoot)
+        : null;
+      const designRelPath = join(ZELTO_DIR, 'design', `${archGuard.designId}.json`).replace(
+        /\\/g,
+        '/',
+      );
+      const designFile = existsSync(join(process.cwd(), designRelPath)) ? designRelPath : null;
+      const attribution = attributeDeviations(
+        designVerdict.deviations,
+        anchor ? { versionTip: anchor.versionTip, trunkTip: anchor.trunkTip } : null,
+        mainRoot,
+        { designFile, dirtyPaths: worktreeDirtyPaths(codeRoot) },
+      );
+      // 锚点/证据本身也要能复盘：这次用的哪两个提交、从哪来的。
+      archAttributionPayload = {
+        versionTip: anchor?.versionTip ?? null,
+        trunkTip: anchor?.trunkTip ?? null,
+        anchorSource: anchor?.source ?? 'none',
+        trunkRef: anchor?.trunkRef ?? null,
+        designFile,
+        inherited: attribution.inherited.length,
+        own: attribution.items.length - attribution.inherited.length,
+        undeterminable: attribution.undeterminable,
+      };
+
+      // ── 判定：own 的走原来的定级；inherited 的移出去（不拦）──
+      // 用「行号集合」而不是对象引用去重：attribution 返回的是同一批对象，
+      // 但按身份比较在类型上也不稳（Deviation 是结构类型）。
+      const inheritedKeys = new Set(attribution.inherited.map((d) => deviationKey(d)));
+      const ownDeviations = designVerdict.deviations.filter(
+        (d) => !inheritedKeys.has(deviationKey(d)),
+      );
+      const ownVerdict = judgeArchGuard(
+        { ...archGuard.report, deviations: ownDeviations },
+        archGuard.guardRules,
+      );
+
+      if (ownVerdict.blocked) {
         f.out('');
         f.out(`❌ 版本 ${versionLabel} 的架构护栏未通过 —— 状态保持 in_progress`);
-        f.out(`   ${describeGuardKinds(designVerdict.verdict, 'blocked')}`);
+        f.out(`   ${describeGuardKinds(ownVerdict, 'blocked')}—— 本版本引入`);
         f.out(`   设计：${archGuard.designId}「${archGuard.designTitle}」`);
         f.out('');
         f.out(
@@ -1515,10 +1707,19 @@ register('version', async (args) => {
         );
         return 1;
       }
-      const pending = designVerdict.verdict.perKind.filter((k) => k.needsConfirm && k.count > 0);
+
+      // inherited 的必须可见（ADR-150 决策三 / ADR-173 §2.4）
+      if (attribution.inherited.length > 0) {
+        f.out('');
+        f.out('ℹ️  以下偏离来自主干（不算这个版本的账）：');
+        for (const line of describeInherited(attribution.items, anchor)) f.out(`   ${line}`);
+        f.out('   它们不进拦截结论，但记在事件里（事后可审计）。');
+      }
+
+      const pending = ownVerdict.perKind.filter((k) => k.needsConfirm && k.count > 0);
       if (pending.length > 0) {
         f.out('');
-        f.out(`⚠️  架构护栏待确认（不拦）：${describeGuardKinds(archGuard.guard, 'pending')}`);
+        f.out(`⚠️  架构护栏待确认（不拦）：${describeGuardKinds(ownVerdict, 'pending')}`);
       }
     }
 
@@ -1652,6 +1853,9 @@ register('version', async (args) => {
       version: versionLabel,
       commands: acceptance.results.map((r) => ({ name: r.name, passed: r.passed })),
       slices: version.slices.map((s) => s.id),
+      // ADR-173：把这次归因用的锚点与结论记下来。
+      // 锚点写进事件是为了**下次重跑用同一个钉值**（主干 ref 会移动）。
+      ...(archAttributionPayload ? { archAttribution: archAttributionPayload } : {}),
     });
 
     // 版本状态 → integrated

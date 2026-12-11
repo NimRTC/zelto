@@ -79,7 +79,7 @@ function emptyCoverage(): LangCoverage {
 }
 
 function dev(kind: Deviation['kind'], from = 'a', to = 'b'): Deviation {
-  return { kind, from, to, detail: `文件 "${to}" 测试` };
+  return { kind, from, to, detail: `文件 "${to}" 测试`, evidenceFiles: [to] };
 }
 
 const MODULES: ModuleSpec[] = [
@@ -129,7 +129,15 @@ describe('judgeArchGuard — 整图结论', () => {
 
   it('未知 kind 永不计入结论', () => {
     const v = judgeArchGuard(
-      makeReport([{ kind: 'no_such_kind' as Deviation['kind'], from: 'a', to: 'b', detail: '' }]),
+      makeReport([
+        {
+          kind: 'no_such_kind' as Deviation['kind'],
+          from: 'a',
+          to: 'b',
+          detail: '',
+          evidenceFiles: [],
+        },
+      ]),
     );
     assert.equal(v.blocked, false);
   });
@@ -157,6 +165,7 @@ describe('judgeSliceArchGuard — 只看与本片写集相关的偏离', () => {
       from: '(none)',
       to: 'src/loose.ts',
       detail: '文件 "src/loose.ts" 无归属',
+      evidenceFiles: ['src/loose.ts'],
     },
   ]);
 
@@ -203,6 +212,7 @@ describe('isDeviationRelevantToSlice — 逐类相关性', () => {
       from: 'a',
       to: 'b',
       detail: '文件 "src/shared/x.ts" 同时落在多个模块的负责范围里',
+      evidenceFiles: ['src/shared/x.ts'],
     };
     assert.equal(isDeviationRelevantToSlice(ambig, new Set(['a']), ['src/shared/**']), true);
     assert.equal(isDeviationRelevantToSlice(ambig, new Set(['a']), ['src/other/**']), false);
