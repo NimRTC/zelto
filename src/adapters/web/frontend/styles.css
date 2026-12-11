@@ -96,8 +96,13 @@ body {
   grid-column: 2;
   grid-row: 1;
   position: sticky;
-  top: 84px;
-  max-height: calc(100vh - 100px);
+  /* 顶栏是 sticky 的，待办栏必须停在**它下面**。
+     2026-12-11 实测：顶栏 119px（桌面），而这里原来是写死的 84px ——
+     滚动 35px 后待办栏就钻到顶栏底下被盖住。
+     --header-h 由 app.js 按顶栏实际高度写入（随视口/换行变化），
+     兜底值只在脚本没跑到时用。 */
+  top: calc(var(--header-h, 84px) + 8px);
+  max-height: calc(100vh - var(--header-h, 84px) - 24px);
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -468,6 +473,26 @@ tr.clickable:hover td {
   padding: 10px 14px;
   min-width: 120px;
   background: var(--panel);
+}
+/* 语义色调（2026-12-11）：只有**要人管 / 在跑**的卡片上色，且数字非零。
+   用左边框而不是整块底色 —— 底色重了会盖过数字本身。 */
+.card-ok {
+  border-left: 3px solid var(--ok);
+}
+.card-warn {
+  border-left: 3px solid var(--warn);
+}
+.card-bad {
+  border-left: 3px solid var(--bad);
+}
+.card-ok .n {
+  color: var(--ok);
+}
+.card-warn .n {
+  color: var(--warn);
+}
+.card-bad .n {
+  color: var(--bad);
 }
 .card .n {
   font-size: 22px;
@@ -1373,6 +1398,21 @@ pre {
   .throttle-row .btn {
     flex: 1 1 auto;
     min-width: 40%;
+  }
+
+  /* ── 待办行的动作按钮 ≥44px（2026-12-11 实测补）──────────────────
+   *
+   * 病灶：`.next-actions .btn { padding: 2px 9px }` 的特异性 (0,2,0)
+   * 高于上面媒体查询里的 `.btn` (0,1,0) —— 所以窄屏下待办行的按钮
+   * 仍是 **24px** 高（实测 390px 视口：「去签字 / 合并… / ▶ 开跑」全部 24px）。
+   * 这些恰恰是手机最常点的动作。
+   *
+   * 修法：用**同等特异性**的选择器在断点内覆盖回来。
+   * 内容高 22.8px（12px 字 × 1.5 行高 + 2px 边框）+ 上下各 11px ≈ 45px ✓
+   */
+  .next-actions .btn {
+    padding: 11px 14px;
+    font-size: 13px;
   }
 
   /* ── 卡片（概况区）──────────────────────────────────────────────── */

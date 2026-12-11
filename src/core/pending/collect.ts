@@ -133,8 +133,8 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       title: slice.title,
       prepare:
         req.status === 'revised'
-          ? 'Sent back for rework — rerun with the reviewer notes'
-          : 'Returned upstream — update the spec, then freeze and run',
+          ? '人要求修改 —— 带着评审意见重跑'
+          : '退回上游 —— 先改规格，再冻结重跑',
       action:
         req.status === 'revised'
           ? `zelto run ${req.sliceId}`
@@ -166,7 +166,7 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
     facts.sign.push({
       id: req.sliceId,
       title: slices.get(req.sliceId)?.title ?? req.sliceId,
-      prepare: 'Review and sign off',
+      prepare: '评审后签字',
       action: `zelto sign ${req.sliceId} --approve`,
       reason: '门禁过了，等人签字',
       at: req.requestedAt,
@@ -186,7 +186,7 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
     facts.merge.push({
       id: cand.id,
       title: slices.get(cand.id)?.title ?? cand.id,
-      prepare: 'Merge into main branch',
+      prepare: '合入主干',
       action: `zelto merge ${cand.id}`,
       reason: '已签字，等着合进目标',
     });
@@ -220,7 +220,7 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
     facts.requestSign.push({
       id,
       title: slice.title,
-      prepare: req ? 'Re-request signature (previous one was revoked)' : 'Request signature',
+      prepare: req ? '重新发起签字（上一份已被撤销）' : '发起签字请求',
       action: `zelto sign ${id} --approve`,
       reason: '门禁过了，却连签字请求都没发起',
       at: slice.updatedAt,
@@ -332,10 +332,10 @@ const SLICE_STATE_ACTION_KIND: Record<string, PendingActionKind | undefined> = {
 
 /** 切片状态 → 这一步在做什么。 */
 const SLICE_STATE_PREPARE: Record<string, string | undefined> = {
-  draft: 'Check and freeze spec',
-  clarifying: 'Answer clarification questions',
-  frozen: 'Execute slice',
-  running: 'Monitor execution',
+  draft: '检查并冻结规格',
+  clarifying: '回答澄清问题',
+  frozen: '执行切片',
+  running: '盯一下执行进度',
 };
 
 /**

@@ -30,7 +30,7 @@ ${renderStyles()}
 <body>
 <div id="app">
   <header>
-    <h1><span id="project-name" class="project-name">…</span> <span class="h1-sep">·</span> <span class="h1-sub">zelto 驾驶舱</span> <small id="summary-line">加载中…</small></h1>
+    <h1><span id="project-name" class="project-name">…</span> <span class="h1-sep">·</span> <span class="h1-sub">驾驶舱</span> <small id="summary-line">加载中…</small></h1>
     <div class="head-meta">
       <span id="refresh-line" class="muted small">正在连接…</span>
       <!-- 崩溃提示的**独立**容器 ——

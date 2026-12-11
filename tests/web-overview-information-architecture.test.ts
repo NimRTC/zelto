@@ -195,14 +195,16 @@ describe('总览 · 信息架构：关键信息前置', () => {
       assert.ok(cardIdx < foldIdx, '状态卡必须排在折叠明细之前 —— 否则「现在怎么样」又被埋了');
     });
 
-    it('异常节（要人管的）默认展开且排在明细之前', () => {
+    it('异常节（要人管的）排在明细之前 —— 展开与否由用户决定', () => {
       const body = viewOverviewBody();
       const abIdx = body.indexOf("'fold abnormal'");
       assert.ok(abIdx > -1, '必须有异常节（.fold.abnormal）');
-      assert.match(
+      // 2026-12-11 改：原来异常节默认展开。现在与其余折叠段落一致，
+      // 一律收起、由用户点开；标题带条数，不展开也知道有几件事。
+      assert.doesNotMatch(
         body,
         /abnormal\.open\s*=\s*true/,
-        '异常节必须默认展开 —— 它就是这趟来驾驶舱的原因',
+        '异常节不得默认展开（展开/收起由用户控制）',
       );
       const foldIdx = body.indexOf('collapsible(');
       assert.ok(abIdx < foldIdx, '异常节必须排在折叠明细之前');

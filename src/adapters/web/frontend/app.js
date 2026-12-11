@@ -448,9 +448,35 @@ function table(headers, rows) {
  * 实测（2026-11-26，v1-rtcp-processor-collaborator）：agent 因未登录
  * exit 1，列表行只显示 `frozen` + 活性「—」，看不出它跑挂过。
  */
+/**
+ * 切片状态 → 中文名。
+ *
+ * 状态值是**契约**（英文枚举，见 contracts/schemas/slice.json）——
+ * 只在**显示**这一层翻译，不改任何数据、不改 class 名（`state-*` 仍用原值）。
+ * 未知状态原样显示（不编一个中文名）。
+ */
+const STATE_LABELS = {
+  draft: '草稿',
+  clarifying: '澄清中',
+  frozen: '已冻结',
+  running: '在跑',
+  completed: '已完成',
+  abandoned: '已作废',
+};
+function stateLabel(state) {
+  return STATE_LABELS[state] || state;
+}
+
+/** 状态 → 卡片色调：完成的绿、在跑的黄、作废的红、其余中性。 */
+function stateTone(state) {
+  if (state === 'completed') return 'ok';
+  if (state === 'running') return 'warn';
+  if (state === 'abandoned') return 'bad';
+  return undefined;
+}
 function stateBadge(state, slice) {
   var wrap = el('span');
-  wrap.appendChild(el('span', `badge state-${state}`, state));
+  wrap.appendChild(el('span', `badge state-${state}`, stateLabel(state)));
   if (slice?.stalled) {
     const s = el('span', 'badge live-stale', '⚠ 停机');
     s.title =
@@ -1375,8 +1401,13 @@ function openTodoDetail(title, body, foot) {
 
   todoDetail.appendChild(box);
   activeDetail = box;
-  // 让人能看到它展开了（栏可能滚在别处）—— 但不抢焦点。
+  // 让人能看到它展开了（栏可能滚在别处）。
   if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
+  // 不加 focus trap，但**展开是有意图的**（人点了「合并…」「拉闸」）：
+  // 里面若有输入框（拉闸理由 / 签字意见），直接聚焦它，省掉一串 Tab。
+  // 只读预览（没有输入框）不聚焦任何东西。
+  var firstInput = box.querySelector('textarea, input, select');
+  if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
   return box;
 }
 
@@ -2272,8 +2303,10 @@ async function viewOverview(target) {
   // 不是来读仪表的。但状态必须**紧跟其后**，不能被 47 条待办埋掉。
   //
   const cards = el('div', 'cards');
-  const card = (n, l, title) => {
-    const c = el('div', 'card');
+  // tone：ok / warn / bad / 空 —— 只给**语义上要紧**的卡片上色
+  // （要人管的用暖/红，在跑用绿）。数字为 0 的卡不上色。
+  const card = (n, l, title, tone) => {
+    const c = el('div', `card${tone ? ` card-${tone}` : ''}`);
     c.appendChild(el('div', 'n', n));
     c.appendChild(el('div', 'l', l));
     if (title) c.title = title;
@@ -2293,11 +2326,48 @@ async function viewOverview(target) {
   const dev = s.development || { total: 0, byState: {}, completed: 0 };
   const base = s.baseline || { total: 0, ids: [] };
 
-  cards.appendChild(card(dev.total, '开发切片'));
-  cards.appendChild(card(s.pendingSignCount, '待签字'));
-  cards.appendChild(card(s.stalledCount, '停机'));
+  // ── 卡片：语义配色 + 中文标签 + 按「该人管」排序（2026-12-11）──
+  //
+  // 病灶（实测）：7 张卡权重完全一样、状态名是英文原词
+  // （completed / frozen / abandoned），与界面其余中文部分不一致；
+  // 而「待签字 / 停机」这种**要人管**的卡片混在统计卡里，毫不显眼。
+  //
+  // 改法：
+  //   · 状态名改成中文（STATE_LABEL，与列表页徽标同一张表）；
+  //   · 要人管的（待签字 / 停机 / 需人收 / 已死）排最前，并用状态色描边；
+  //   · 「0」不该被误读成告警 —— 只有**非零**的告警卡才上色。
+  //
+  // 排序是**呈现**顺序，不改任何数字的来源（数字全由服务端给）。
+  const alertCards = [];
+  const statCards = [];
+  if (s.pendingSignCount > 0) {
+    alertCards.push(card(s.pendingSignCount, '待签字', '门禁已过、等人签字的切片', 'warn'));
+  }
+  if (s.stalledCount > 0) {
+    alertCards.push(card(s.stalledCount, '停机', '上次运行停机的切片（要人看现场）', 'bad'));
+  }
+  const liveForCards = s.live || {};
+  const gaveUpCount = (liveForCards.gaveUp || []).length;
+  const deadCount = (liveForCards.dead || []).length;
+  const staleCount = (liveForCards.stale || []).length;
+  const runningNow = (liveForCards.active || []).length + staleCount - gaveUpCount;
+  if (gaveUpCount > 0) {
+    alertCards.push(
+      card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理', 'bad'),
+    );
+  }
+  if (deadCount > 0) {
+    alertCards.push(card(deadCount, '已死', '进程没了的片', 'bad'));
+  }
+  if (runningNow > 0) {
+    statCards.push(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）', 'ok'));
+  }
+
+  statCards.push(card(dev.total, '开发切片', '这轮开发的切片（不含基线）'));
   const states = Object.keys(dev.byState || {});
-  for (const st of states) cards.appendChild(card(dev.byState[st], st));
+  for (const st of states) {
+    statCards.push(card(dev.byState[st], stateLabel(st), undefined, stateTone(st)));
+  }
 
   // 基线切片单列一张卡 —— 它是**上下文**，不是进度。
   // 数字旁带一句说明，让人知道这数字是什么、为什么单列。
@@ -2305,29 +2375,10 @@ async function viewOverview(target) {
   baseCard.appendChild(el('div', 'n', base.total));
   baseCard.appendChild(el('div', 'l', '基线切片'));
   baseCard.title = '描述现状、不改代码的切片（接管既有项目时登记）—— 不计入开发进度';
-  cards.appendChild(baseCard);
+  statCards.push(baseCard);
 
-  // ── 在跑 / 需人收 —— 也提到卡片里（2026-11-30）──────────────────
-  //
-  // 为什么在跑数要占一张卡：它是「这轮有没有在推进」的直接证据。
-  // 原来它在页面**中部**（「正在运行」那一节），而那一节现在折叠了 ——
-  // 如果不提到卡片里，「在跑 2」这个事实就没人第一眼看到。
-  const liveForCards = s.live || {};
-  const gaveUpCount = (liveForCards.gaveUp || []).length;
-  const deadCount = (liveForCards.dead || []).length;
-  const staleCount = (liveForCards.stale || []).length;
-  const runningNow = (liveForCards.active || []).length + staleCount - gaveUpCount;
-  if (runningNow > 0) {
-    cards.appendChild(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）'));
-  }
-  if (gaveUpCount > 0) {
-    cards.appendChild(
-      card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理'),
-    );
-  }
-  if (deadCount > 0) {
-    cards.appendChild(card(deadCount, '已死', '进程没了的片'));
-  }
+  for (const c of alertCards) cards.appendChild(c);
+  for (const c of statCards) cards.appendChild(c);
 
   // ── 眼下该做什么（首屏第一块）─────────────────────────────────
   //
@@ -2420,7 +2471,10 @@ async function viewOverview(target) {
     abnormal.appendChild(sum);
     const abBody = el('div', 'fold-body');
     abnormal.appendChild(abBody);
-    abnormal.open = true; // 异常默认展开 —— 它就是要人看的
+    // 2026-12-11：改为**默认收起**（原为展开）—— 与其余清单一致，
+    // 展开与否完全由用户决定。标题已带条数（「需要人管（N）」），
+    // 不展开也知道有几件事；暖色边框让它在一列折叠段落里仍然显眼。
+    // 用户的展开状态由 preserveOpenWithin 跨轮询保住。
     target.appendChild(abnormal);
 
     // 看门狗上报（D-30）：超 3 次不再自救的，等人看
@@ -4587,6 +4641,24 @@ async function refreshSilently(view) {
   // 过期就**什么都不做**：main 里已经是新视图的内容了，
   // 这一轮的内容不该再覆盖上去。
   if (myToken !== renderToken) return;
+  // ── 内容没变就不碰 DOM（2026-12-11）────────────────────────────────
+  //
+  // 病灶：每 5 秒整块 clear + 重建，哪怕数据一个字都没变。
+  // 重建会丢文本选择、重置滚动、闪一下 —— 而绝大多数轮询是「没变」的。
+  //
+  // 判据用 textContent（与待办栏 updateTodoPanel 同一手法）：
+  // 同一次轮询里同样的数据就该是同样的文本；比较整块文本而不是逐节点，
+  // 是因为逐节点比较只会多出一份容易漂的判定。
+  //
+  // 注意比较的是**新的离屏内容**与**当前的 main**：
+  // 两者都被 preserveOpenWithin 折叠过也不会影响文本，
+  // 因为 <details> 收起时正文仍在 textContent 里。
+  const nextText = holder.textContent;
+  if (nextText === main.textContent) {
+    noteConnected();
+    await refreshSummary();
+    return;
+  }
   const restoreFocus = preserveFocus();
   // 折叠状态也要保住：轮询重建整块内容，<details> 的展开状态会跟着旧节点丢掉。
   const restoreOpen = preserveOpenWithin(main);
@@ -4732,17 +4804,20 @@ async function refreshSummary() {
     const gaveUp = (live.gaveUp || []).length;
     // 「在跑」只算看门狗没放弃的 —— gaveUp 那批进程都没了，算进在跑就是说谎
     const runningNow = (live.active || []).length + (live.stale || []).length - gaveUp;
-    let line =
-      s.totalSlices +
-      ' 切片 · ' +
-      s.pendingSignCount +
-      ' 待签字 · ' +
-      s.stalledCount +
-      ' 停机' +
-      (runningNow > 0 ? ` · ${runningNow} 在跑` : '');
-    if ((live.dead || []).length > 0) line += ` · ${live.dead.length} 已死`;
-    if (gaveUp > 0) line += ` · ${gaveUp} 需人收（看门狗已停救）`;
-    summaryLine.textContent = line;
+    // 口径与卡片一致：开发切片数（不含基线，s.development.total），
+    // 不是 totalSlices —— 后者混着 27 片基线，会让人以为这轮做了 168 片。
+    // 括号里的数是**全部**切片（含基线、含其它根），用来交代「盘上共多少」。
+    const devTotal = s.development?.total ?? s.totalSlices;
+    const parts = [
+      `${devTotal} 片开发切片`,
+      s.pendingSignCount > 0 ? `${s.pendingSignCount} 待签字` : '无待签字',
+      s.stalledCount > 0 ? `${s.stalledCount} 停机` : '无停机',
+    ];
+    if (runningNow > 0) parts.push(`${runningNow} 在跑`);
+    if ((live.dead || []).length > 0) parts.push(`${live.dead.length} 已死`);
+    if (gaveUp > 0) parts.push(`${gaveUp} 需人收（看门狗已停救）`);
+    if (s.totalSlices > devTotal) parts.push(`共 ${s.totalSlices} 片（含基线）`);
+    summaryLine.textContent = parts.join(' · ');
     noteConnected();
   } catch (err) {
     // 概况拿不到不影响主视图 —— 但要记一笔，连续失败会判定为「断了」
@@ -4892,6 +4967,30 @@ for (const b of viewButtons) {
 const nav = document.getElementById('nav');
 const navToggle = document.getElementById('nav-toggle');
 const navCurrent = document.getElementById('nav-current');
+
+// ── 顶栏高度 → CSS 变量（2026-12-11）──────────────────────────────────
+//
+// #todo-panel 是 sticky 的，必须停在顶栏**下面**。顶栏高度不是常数：
+// 桌面实测 119px，窄屏导航折叠/换行后更高，窗口缩放也会变。
+// 写死一个数字必然在某个视口下错位（原来写死 84px，实测差了 35px）。
+//
+// 所以由 JS 量实际高度写进 --header-h，CSS 只引用变量。
+// ResizeObserver 跟着顶栏的尺寸变化走（不只是 window.resize）——
+// 字体加载、导航换行都会改变它。
+const headerEl = document.querySelector('header');
+function syncHeaderHeight() {
+  if (!headerEl) return;
+  document.documentElement.style.setProperty(
+    '--header-h',
+    `${Math.round(headerEl.getBoundingClientRect().height)}px`,
+  );
+}
+syncHeaderHeight();
+if (headerEl && typeof ResizeObserver === 'function') {
+  new ResizeObserver(syncHeaderHeight).observe(headerEl);
+} else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('resize', syncHeaderHeight);
+}
 
 function closeNavMenu() {
   if (!nav) return;
