@@ -1411,6 +1411,24 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
           '上面的原因就是它拒绝的理由。',
       ),
     );
+    // ADR-158 决策八：预览失败也**按码呈现** —— 服务端在 409 里已经透传了
+    // 结构化 refusals（码 + 归因 + 修法 + 一键修动作），别把它丢掉。
+    // 之前这里只显示一行人话摘要：`worktree-dirty` 的人明明能一键暂存，
+    // 却只能自己去敲 git。
+    if (res.body?.refusals && res.body.refusals.length > 0) {
+      body.appendChild(
+        renderMergeRefusals(res.body.refusals, where, () =>
+          openMergePreviewModal(sliceId, title, null, loc),
+        ),
+      );
+    } else {
+      // 没有结构化拒绝（比如归属解析的纯文本报错）—— 至少给一条能直接敲的
+      // 重试命令，别让人对着「预览失败」四个字猜。
+      const hint = el('div', 'refusal-remedy');
+      hint.appendChild(el('span', 'muted small', '修法：'));
+      hint.appendChild(el('code', null, `zelto merge ${sliceId} --dry-run`));
+      body.appendChild(hint);
+    }
     return;
   }
 
@@ -1516,7 +1534,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
  * **前端不解析人话**：服务端给的是结构化的 `refusals`
  * （码 + 归因 + 修法 + 一键修动作）—— 照着摆出来就行。
  */
-function renderMergeRefusals(refusals, where) {
+function renderMergeRefusals(refusals, where, onFixed) {
   var box = el('div', 'refusal-box');
 
   // 按归因分组 —— 顺序固定：**先人该动的**，再系统的。
@@ -1549,7 +1567,7 @@ function renderMergeRefusals(refusals, where) {
     group.appendChild(head);
 
     for (const r of items) {
-      group.appendChild(renderOneRefusal(r, where));
+      group.appendChild(renderOneRefusal(r, where, onFixed));
     }
     box.appendChild(group);
   }
@@ -1558,7 +1576,7 @@ function renderMergeRefusals(refusals, where) {
 }
 
 /** 一条拒绝 —— 一行事实 + 可选的修法与一键修。 */
-function renderOneRefusal(r, where) {
+function renderOneRefusal(r, where, onFixed) {
   const row = el('div', 'refusal-row');
 
   // 码本身要**看得见** —— 它是契约的一部分，人报障时会说「码是 xxx」。
@@ -1615,6 +1633,8 @@ function renderOneRefusal(r, where) {
           closeModal();
           showBanner('notice ok', `✅ ${res.body.reason || '已暂存挡路的改动。'}`);
           await render(currentView);
+          // 预览里的一键修：暂存完**直接重算预览**，别让人再点一遍。
+          if (typeof onFixed === 'function') onFixed();
           return;
         }
         const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
