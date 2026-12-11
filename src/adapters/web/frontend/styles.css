@@ -219,6 +219,29 @@ nav {
   display: flex;
   gap: 6px;
 }
+/* 「更多 ▾」下拉（低频视图，2026-12-12）── 不改变导航的视觉基线，
+   只是把 5 个查阅类按钮收进一层菜单。 */
+#nav-more {
+  position: relative;
+}
+#nav-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+#nav-more-menu[hidden] {
+  display: none;
+}
 /* 拉闸按钮在 `#nav-list` 之外（见 frontend.ts 的说明）：
    桌面端靠 `margin-left: auto` 顶到最右；窄屏折叠态下它留在原位可见。 */
 nav button {
@@ -229,6 +252,10 @@ nav button {
   padding: 4px 12px;
   cursor: pointer;
   font: inherit;
+}
+#nav-more-menu button {
+  text-align: left;
+  border-color: transparent;
 }
 nav button:hover {
   color: var(--fg);
@@ -405,6 +432,11 @@ details[open] > .fold-sum::before {
 .fold.abnormal .fold-title {
   color: #d29922;
 }
+/* 空节汇总（2026-12-12）—— 没有在跑 / 没有待签字 / 没有停机时的一行说明。
+   替代原来几块空的「（0）」折叠条：它们占首屏却不含信息。 */
+.empty-notes {
+  margin: 4px 0 10px;
+}
 /* 成本行 —— 提到清单之前，但要占满一行 */
 .kv.cost-line {
   display: flex;
@@ -527,6 +559,14 @@ tr.clickable:hover td {
 }
 .card-bad {
   border-left: 3px solid var(--bad);
+}
+/* 告警卡可点（2026-12-12）：悬停/聚焦时给一点反馈，暗示「点它能进去」。 */
+.card[role="link"] {
+  cursor: pointer;
+}
+.card[role="link"]:hover,
+.card[role="link"]:focus-visible {
+  filter: brightness(1.15);
 }
 .card-ok .n {
   color: var(--ok);

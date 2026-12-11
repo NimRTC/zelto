@@ -2378,13 +2378,43 @@ async function viewOverview(target) {
   //   · 「0」不该被误读成告警 —— 只有**非零**的告警卡才上色。
   //
   // 排序是**呈现**顺序，不改任何数字的来源（数字全由服务端给）。
+  //
+  // 2026-12-12：告警卡可点 → 直达对应视图（停机 → 停机视图、
+  // 待签字 → 待签字视图、需人收/已死 → 切片视图）。
+  // 这是「异常汇总入口」：原来停机/已死分散在总览折叠清单与停机视图里，
+  // 没有一处统一的面。只有**非零**的告警卡才可点（0 没有什么可看的）。
   const alertCards = [];
   const statCards = [];
+  const go = (c, view) => {
+    c.tabIndex = 0;
+    c.setAttribute('role', 'link');
+    c.style.cursor = 'pointer';
+    c.addEventListener('click', () => {
+      render(view);
+    });
+    c.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        render(view);
+      }
+    });
+    return c;
+  };
   if (s.pendingSignCount > 0) {
-    alertCards.push(card(s.pendingSignCount, '待签字', '门禁已过、等人签字的切片', 'warn'));
+    alertCards.push(
+      go(
+        card(s.pendingSignCount, '待签字', '门禁已过、等人签字的切片 —— 点开去签字', 'warn'),
+        'signs',
+      ),
+    );
   }
   if (s.stalledCount > 0) {
-    alertCards.push(card(s.stalledCount, '停机', '上次运行停机的切片（要人看现场）', 'bad'));
+    alertCards.push(
+      go(
+        card(s.stalledCount, '停机', '上次运行停机的切片（要人看现场）—— 点开看现场', 'bad'),
+        'stalls',
+      ),
+    );
   }
   const liveForCards = s.live || {};
   const gaveUpCount = (liveForCards.gaveUp || []).length;
@@ -2393,11 +2423,14 @@ async function viewOverview(target) {
   const runningNow = (liveForCards.active || []).length + staleCount - gaveUpCount;
   if (gaveUpCount > 0) {
     alertCards.push(
-      card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理', 'bad'),
+      go(
+        card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理', 'bad'),
+        'slices',
+      ),
     );
   }
   if (deadCount > 0) {
-    alertCards.push(card(deadCount, '已死', '进程没了的片', 'bad'));
+    alertCards.push(go(card(deadCount, '已死', '进程没了的片', 'bad'), 'slices'));
   }
   if (runningNow > 0) {
     statCards.push(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）', 'ok'));
@@ -2685,64 +2718,61 @@ async function viewOverview(target) {
     target.appendChild(baseFold);
   }
 
-  // ── 正在运行（D-30 补）：不只说「活着」，要说「在干什么」 ──
+  // ── 运行 / 待签字 / 停机（清单）──────────────────────────────────
   //
-  // 这一节回答的是人打开驾驶舱的第一问题：「agent 现在在干活吗」。
-  // 活性徽标 + 已跑时长 + 最后一条输出，三者都在每轮轮询里更新。
+  // 三者的条数都已经在**卡片**里（「在跑 N」「待签字 N」「停机 N」）——
+  // 这里只是逐片明细，所以折叠。
   //
-  // 折叠（2026-11-30）：在跑数已经提到**卡片**里（「在跑 N」），
-  // 所以这一节的**逐片明细**是清单。
-  //
-  // 2026-12-11：全部改为**默认收起** —— 展开与否完全由用户决定，
-  // 且用户的展开状态由 preserveOpenWithin 跨轮询保住。
-  // 标题自带条数，不展开也知道有几片在跑。
+  // 2026-12-12：空的节不再各占一整个折叠条，而是收成**一行汇总**。
+  // 病灶（实测）：没有在跑的片、也没有待签字时，两块「（0）」折叠条
+  // 和其余清单一样高（各 46px），占着首屏却不含任何信息。
+  // 有内容的节照旧单独折叠（标题带条数）。
+  const runningRows = [];
   try {
     const all = await apiGet('/api/slices');
-    const runningRows = all.filter((x) => x.state === 'running');
-    const runFold = collapsible(
-      `正在运行（${runningRows.length}）`,
-      runningRows.length === 0 ? '没有正在跑的切片' : '点开看逐片进度',
-    );
-    if (runningRows.length === 0) {
-      runFold.foldBody.appendChild(el('p', 'muted', '没有正在运行的切片。'));
-    } else {
-      runFold.foldBody.appendChild(
-        table(
-          ['切片', '活性', '进度', '最后活动'],
-          runningRows.map((x) => {
-            var last = `${formatIdleMs(x.idleMs)}没动静`;
-            if (x.lastActivityAt)
-              last = `${new Date(x.lastActivityAt).toLocaleTimeString()} · ${last}`;
-            return {
-              onClick: () => {
-                showSliceDetail(x.id, false, { scope: x.scope, label: x.label });
-              },
-              cells: [x.id, liveBadge(x), progressCell(x), last],
-            };
-          }),
-        ),
-      );
-    }
-    target.appendChild(runFold);
+    for (const x of all) if (x.state === 'running') runningRows.push(x);
   } catch (err) {
     // 运行列表拿不到不影响概况本身 —— 但要记一笔连接失败
     if (isConnectionError(err)) noteDisconnected(err);
   }
+  const signRows = s.pendingSigns || [];
+  const stallRows = s.stalledSlices || [];
 
-  // ── 待签字（清单）────────────────────────────────────────────────
-  //
-  // 待签字数已经提到**卡片**里（「待签字 N」），这里只是逐片清单 → 折叠。
-  const signFold = collapsible(
-    `待签字（${s.pendingSigns?.length || 0}）`,
-    s.pendingSigns?.length ? '点开看逐片' : '没有待签字的切片',
-  );
-  if (!s.pendingSigns || s.pendingSigns.length === 0) {
-    signFold.foldBody.appendChild(el('p', 'muted', '没有待签字的切片。'));
-  } else {
+  const emptyNotes = [];
+  if (runningRows.length === 0) emptyNotes.push('没有在跑的切片');
+  if (signRows.length === 0) emptyNotes.push('没有待签字');
+  if (stallRows.length === 0) emptyNotes.push('没有停机');
+  if (emptyNotes.length > 0) {
+    target.appendChild(el('p', 'muted small empty-notes', `${emptyNotes.join(' · ')}。`));
+  }
+
+  if (runningRows.length > 0) {
+    const runFold = collapsible(`正在运行（${runningRows.length}）`, '点开看逐片进度');
+    runFold.foldBody.appendChild(
+      table(
+        ['切片', '活性', '进度', '最后活动'],
+        runningRows.map((x) => {
+          var last = `${formatIdleMs(x.idleMs)}没动静`;
+          if (x.lastActivityAt)
+            last = `${new Date(x.lastActivityAt).toLocaleTimeString()} · ${last}`;
+          return {
+            onClick: () => {
+              showSliceDetail(x.id, false, { scope: x.scope, label: x.label });
+            },
+            cells: [x.id, liveBadge(x), progressCell(x), last],
+          };
+        }),
+      ),
+    );
+    target.appendChild(runFold);
+  }
+
+  if (signRows.length > 0) {
+    const signFold = collapsible(`待签字（${signRows.length}）`, '点开看逐片');
     signFold.foldBody.appendChild(
       table(
         ['切片', '根', '请求时间'],
-        s.pendingSigns.map((p) => ({
+        signRows.map((p) => ({
           onClick: () => {
             showSliceDetail(p.sliceId, true, { scope: p.scope, label: p.label });
           },
@@ -2750,19 +2780,15 @@ async function viewOverview(target) {
         })),
       ),
     );
+    target.appendChild(signFold);
   }
-  target.appendChild(signFold);
 
-  // ── 停机（清单）──────────────────────────────────────────────────
-  //
-  // 停机数已经提到**卡片**里（「停机 N」）—— 同样是清单。
-  // 2026-12-11：默认收起（原为展开）—— 展开与否由用户决定。
-  if (s.stalledSlices && s.stalledSlices.length > 0) {
-    const stallFold = collapsible(`停机（${s.stalledSlices.length}）`, '点开看逐片');
+  if (stallRows.length > 0) {
+    const stallFold = collapsible(`停机（${stallRows.length}）`, '点开看逐片');
     stallFold.foldBody.appendChild(
       table(
         ['切片', '分类', '原因'],
-        s.stalledSlices.map((x) => ({
+        stallRows.map((x) => ({
           onClick: () => {
             showSliceDetail(x.id);
           },
@@ -4477,6 +4503,17 @@ async function render(view) {
   for (const b of document.querySelectorAll('#nav-list button[data-view]')) {
     b.className = b.getAttribute('data-view') === view ? 'active' : '';
   }
+  // 「更多」按钮：当前视图收在菜单里时给它一个标记 ——
+  // 否则人在「度量」视图里，导航上没有任何按钮是亮的，像断线。
+  if (navMoreBtn && navMoreMenu) {
+    const inMenu =
+      typeof navMoreMenu.querySelector === 'function'
+        ? navMoreMenu.querySelector(`button[data-view="${CSS.escape(view)}"]`)
+        : null;
+    navMoreBtn.classList.toggle('active', !!inMenu);
+    navMoreBtn.textContent = inMenu ? `${inMenu.textContent} ▾` : '更多 ▾';
+  }
+  if (navMoreMenu) closeNavMore();
   // 窄屏折叠态的「当前视图名」—— 人得知道自己站在哪个视图，
   // 否则展开菜单之前是盲的。
   //
@@ -5000,6 +5037,42 @@ function closeNavMenu() {
     navToggle.setAttribute('aria-expanded', 'false');
     navToggle.setAttribute('aria-label', '展开视图菜单');
   }
+  closeNavMore();
+}
+
+// ── 「更多 ▾」菜单（低频视图，2026-12-12）────────────────────────────────
+//
+// 为什么不用 <details>：它的 <summary> 会出现在
+// `#nav-list button[data-view]` 之外，却又要参与高亮/绑定约定，
+// 容易混淆。一个按钮 + 一个菜单，状态最少。
+const navMore = document.getElementById('nav-more');
+const navMoreBtn = document.getElementById('nav-more-btn');
+const navMoreMenu = document.getElementById('nav-more-menu');
+
+function closeNavMore() {
+  if (!navMoreMenu || !navMoreBtn) return;
+  navMoreMenu.hidden = true;
+  navMoreBtn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleNavMore() {
+  if (!navMoreMenu || !navMoreBtn) return;
+  const open = navMoreMenu.hidden;
+  navMoreMenu.hidden = !open;
+  navMoreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+if (navMoreBtn && navMoreMenu) {
+  navMoreBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    toggleNavMore();
+  });
+  // 点菜单外面就收起
+  document.addEventListener('click', (ev) => {
+    if (!navMore || navMoreMenu.hidden) return;
+    if (navMore.contains(ev.target)) return;
+    closeNavMore();
+  });
 }
 
 if (navToggle && nav) {
@@ -5021,6 +5094,7 @@ if (navToggle && nav) {
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') {
       if (activeDetail) closeTodoDetail();
+      closeNavMore();
       closeNavMenu();
     }
   });

@@ -65,15 +65,25 @@ ${renderStyles()}
       <span id="nav-current" aria-live="polite">总览</span>
       <button id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-list" aria-label="展开视图菜单">☰ 视图</button>
       <div id="nav-list">
+      <!-- 高频：日常驾驶就是看这四屏（总览 / 切片 / 待签字 / 停机） -->
       <button data-view="overview" class="active">总览</button>
       <button data-view="slices">切片</button>
       <button data-view="signs">待签字</button>
-      <button data-view="events">事件</button>
-      <button data-view="metrics">度量</button>
       <button data-view="stalls">停机</button>
-      <button data-view="pipeline">全链</button>
-      <button data-view="budget">预算</button>
-      <button data-view="policy">策略</button>
+      <!-- 低频：查阅类视图收进「更多 ▾」菜单（2026-12-12）。
+           不进 <details>：它的 <summary> 会破坏「视图按钮 = #nav-list button[data-view]」
+           这条绑定/高亮约定。用普通按钮 + 菜单即可，JS 在 app.js 里。
+           窄屏折叠后仍在 #nav-list 内，行为不变。 -->
+      <div id="nav-more">
+        <button id="nav-more-btn" type="button" aria-expanded="false" aria-haspopup="true">更多 ▾</button>
+        <div id="nav-more-menu" hidden>
+          <button data-view="events">事件</button>
+          <button data-view="metrics">度量</button>
+          <button data-view="pipeline">全链</button>
+          <button data-view="budget">预算</button>
+          <button data-view="policy">策略</button>
+        </div>
+      </div>
       </div>
       <!-- ADR-084：拉闸按钮放在导航末尾 ——
            「交回控制权」是一个**随时可能需要**的动作，
