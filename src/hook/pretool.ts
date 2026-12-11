@@ -122,6 +122,7 @@ import {
   createAncestorRealpathCache,
   isCheckablePath,
 } from './paths.js';
+import { createContentHashReader, precheckTargets, resolvePrecheckCacheDir } from './precheck.js';
 import { isProtectedPath, matchPath, toPosix } from './protected.js';
 import { isGitIgnored } from './runtime-artifact.js';
 
@@ -1184,7 +1185,19 @@ export async function runPreTool(argv: string[]): Promise<HookResponse> {
 
   const ctx = buildContext(args);
   const targets = extractWriteTargets(normalized);
-  const verdict = judgeWriteTargets(targets, ctx);
+  // v3-hook-cache：多目标并行判定 + 判定缓存，只对「完整读出的写目标」启用。
+  // 空目标（只读工具 / 无写目标）走原判定内核（只读放行），不引入缓存路径。
+  const verdict =
+    targets.length === 0
+      ? judgeWriteTargets(targets, ctx)
+      : await precheckTargets(targets, ctx, {
+          cacheDir: resolvePrecheckCacheDir(ctx.projectRoot),
+          // PreToolUse 逐写判定只查本次写入的目标（R5 轻量口径），不做全量扫描；
+          // 显式传档位，不让默认 ci 档把逐写判定拖成全量扫描。
+          tier: 'local',
+          // R1/AC-02：目标文件内容纳入缓存 key —— 内容变了 key 就变，确定性失效。
+          contentHash: createContentHashReader(ctx.worktreeRoot),
+        });
 
   const eventSlice = ctx.sliceId ?? POLICY_ONLY_SLICE;
   // 本轮 runId 的来源（ADR-130）：
