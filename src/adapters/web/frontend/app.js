@@ -1004,22 +1004,29 @@ function updateTodoPanel(pending) {
 /**
  * 记住一组 `<details>` 的展开状态，返回「重建后还原」的函数。
  *
- * 键用 summary 的文本 —— 列表顺序稳定，且同一折的标题在两次渲染间不变。
+ * 键用 summary 的文本（重复的标题再加一个出现序号）——
+ * 列表顺序稳定，且同一折的标题在两次渲染间不变；
+ * 用序号而不是纯下标，是因为条目增减时下标会整体错位，
+ * 而「第 2 个『执行目录脉络』」不会。
  */
 function preserveOpenWithin(root) {
-  const state = new Map();
-  let i = 0;
-  for (const d of root.querySelectorAll('details')) {
-    const key = d.querySelector('summary')?.textContent || String(i);
-    state.set(key, d.open);
-    i++;
-  }
-  return function restore() {
-    let j = 0;
+  const keyOf = () => {
+    const seen = new Map();
+    const keys = new Map();
     for (const d of root.querySelectorAll('details')) {
-      const key = d.querySelector('summary')?.textContent || String(j);
-      if (state.has(key)) d.open = state.get(key);
-      j++;
+      const base = d.querySelector('summary')?.textContent || '';
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      keys.set(d, `${base}#${n}`);
+    }
+    return keys;
+  };
+  const before = keyOf();
+  const state = new Map();
+  for (const [d, k] of before) state.set(k, d.open);
+  return function restore() {
+    for (const [d, k] of keyOf()) {
+      if (state.has(k)) d.open = state.get(k);
     }
   };
 }
@@ -4553,8 +4560,11 @@ async function refreshSilently(view) {
   // 这一轮的内容不该再覆盖上去。
   if (myToken !== renderToken) return;
   const restoreFocus = preserveFocus();
+  // 折叠状态也要保住：轮询重建整块内容，<details> 的展开状态会跟着旧节点丢掉。
+  const restoreOpen = preserveOpenWithin(main);
   clear(main);
   while (holder.firstChild) main.appendChild(holder.firstChild);
+  restoreOpen();
   restoreFocus();
   noteConnected();
   await refreshSummary();

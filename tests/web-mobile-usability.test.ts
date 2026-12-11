@@ -300,9 +300,26 @@ describe('驾驶舱 · 移动端可用性', () => {
       // 读屏用户更糟：焦点一丢，读屏直接停止朗读当前内容。
       const start = APP_JS.indexOf('async function refreshSilently');
       assert.ok(start > -1, '必须有 refreshSilently');
-      const body = APP_JS.slice(start, start + 900);
+      // 取**整个函数体**，不用固定 900 字符的窗口。
+      //
+      // 固定窗口看着简单，但它测的是「恢复焦点那两行碰巧排在函数前 900 字符内」——
+      // 函数头部多写几行注释（比如解释过期校验的来历）就会假红，
+      // 而焦点逻辑本身一个字都没变。按下一个函数截断才是「整段」。
+      const next = APP_JS.indexOf('\nasync function ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 2000);
       assert.match(body, /preserveFocus/, 'refreshSilently 必须保存并恢复焦点');
       assert.match(body, /restoreFocus\(\)/, '替换内容后必须恢复焦点');
+    });
+
+    it('refreshSilently 也要保住折叠的展开状态 —— 否则人收起的段落几秒后自己展开', () => {
+      // 病灶（2026-12-11 实测）：`<details>` 的展开状态活在 DOM 节点上，
+      // 轮询 clear(main) 重建后按默认值重来。人刚收起「执行目录脉络」，
+      // 5 秒后它又展开了。
+      const start = APP_JS.indexOf('async function refreshSilently');
+      const next = APP_JS.indexOf('\nasync function ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 2000);
+      assert.match(body, /preserveOpenWithin\(main\)/, '必须记住重建前的折叠状态');
+      assert.match(body, /restoreOpen\(\)/, '重建后必须还原折叠状态');
     });
 
     it('焦点位置用**路径**记 —— 元素引用在重建后无效', () => {

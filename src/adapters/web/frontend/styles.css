@@ -236,9 +236,6 @@ main {
 }
 #banner {
   padding: 0 20px;
-}
-#banner,
-#conn {
   max-width: 1520px;
 }
 /* 连接状态条 —— 独占一行，在动作横幅上方 */
