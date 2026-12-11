@@ -21,7 +21,11 @@
 
 import { rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { checkSliceGateGuard, describeGuardKinds } from '../arch/guard-wiring.js';
+import {
+  checkSliceGateGuard,
+  describeGuardDeviations,
+  describeGuardKinds,
+} from '../arch/guard-wiring.js';
 import type { EventEnvelope } from '../events/index.js';
 import {
   GATE_NARROWING_MANIFEST_PREFIX,
@@ -53,8 +57,11 @@ import { fail, ok } from './types.js';
  *   - `boundaryHash` 只在有值时比（老切片没有这个字段 → 跳过，向后兼容）。
  *
  * 确定性：只读文件 + 纯计算，不调模型、不触网（C3）。
+ *
+ * **导出（v3-run-preflight-guard）**：起跑前预检（`runPreflight`）与门禁
+ * 直接 import 同一份实现 —— 同一函数、同一措辞来源，不复制判定（R2 / AC-04）。
  */
-function checkFrozenBaseline(
+export function checkFrozenBaseline(
   slice: {
     writes: string[];
     spec: {
@@ -355,15 +362,25 @@ export async function runGate(
       });
       if (sliceGuard) {
         if (sliceGuard.verdict.blocked) {
+          // v3-run-preflight-guard（AC-06）：架构拦截信息要含逐条偏离（from / to / detail），
+          // 而不是只有计数 —— 否则人只能手工翻代码定位是哪条边越界。
+          const devLines = describeGuardDeviations(sliceGuard.relevant, sliceGuard.designId);
+          const summary = `架构护栏拦截：${describeGuardKinds(sliceGuard.verdict, 'blocked')} —— 修好或改 policy.yaml 的 arch 段后再跑门禁`;
           return fail(
-            `架构护栏拦截：${describeGuardKinds(sliceGuard.verdict, 'blocked')} —— 修好或改 policy.yaml 的 arch 段后再跑门禁`,
-            [],
+            devLines.length > 0 ? `${summary}\n${devLines.join('\n')}` : summary,
+            devLines,
             [],
             {
               sliceId,
               passed: false,
               code: 'arch_guard_blocked',
               designId: sliceGuard.designId,
+              deviations: sliceGuard.relevant.map((d) => ({
+                kind: d.kind,
+                from: d.from,
+                to: d.to,
+                detail: d.detail,
+              })),
             },
           );
         }

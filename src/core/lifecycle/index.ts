@@ -31,7 +31,9 @@ export {
   resolveEffectiveWrites,
 } from './freeze.js';
 export type { GateConfigSource, GateOptions } from './gate.js';
-export { runGate } from './gate.js';
+export { checkFrozenBaseline, runGate } from './gate.js';
+export type { RunPreflightContext, RunPreflightResult } from './preflight.js';
+export { runPreflight } from './preflight.js';
 export type { ResumeOptions } from './resume.js';
 export { resumeSlice } from './resume.js';
 export type { LifecycleContext, LifecycleOutcome } from './types.js';

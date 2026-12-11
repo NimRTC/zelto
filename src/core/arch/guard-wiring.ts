@@ -148,6 +148,47 @@ export function describeGuardKinds(
 }
 
 /**
+ * 按偏离 kind 生成**可执行的修复命令提示**（v3-run-preflight-guard，R3）。
+ *
+ * 病灶（v3-hook-cache 实战）：架构拦截只说「未声明依赖×1」，不说是哪条边 ——
+ * 人只能手工翻代码定位。这里把 from / to 直接拼进 `zelto design patch`
+ * 的修复命令，让人拿到就能敲。
+ *
+ * 只对能给出确定命令的 kind 出提示；其余返回空串（调用方不附修复）。
+ */
+export function fixHintForDeviation(designId: string, dev: Deviation): string {
+  switch (dev.kind) {
+    case 'undeclared_dependency':
+    case 'missing_dependency':
+      return `zelto design patch ${designId} --module ${dev.from} --dep ${dev.to}（声明/修正这条依赖）`;
+    case 'unknown_module':
+      return `zelto design patch ${designId} --module ${dev.from} --dep ${dev.to}（目标模块在设计里不存在 —— 加进设计或去掉这条依赖）`;
+    case 'unmapped_file':
+      return `zelto design patch ${designId} --module <归属模块> --path ${dev.to}（把文件归入某个模块）`;
+    case 'ambiguous_module':
+      return `zelto design patch ${designId} --module <正确模块> --path ${dev.to}（消除模块归属歧义）`;
+    case 'cycle':
+      return `zelto design patch ${designId} --module ${dev.from} --dep …（拆掉依赖环；同层互依可给模块标 --layer）`;
+    default:
+      return '';
+  }
+}
+
+/**
+ * 逐条偏离渲染 —— `from → to：detail`，附按 kind 生成的修复命令提示。
+ *
+ * 与 `describeGuardKinds`（一行计数摘要）互补：计数告诉人「有多少」，
+ * 这里告诉人「是哪条边、怎么修」。
+ */
+export function describeGuardDeviations(deviations: Deviation[], designId: string): string[] {
+  return deviations.map((dev) => {
+    const fix = fixHintForDeviation(designId, dev);
+    const base = `${dev.from} → ${dev.to}：${dev.detail}`;
+    return fix ? `${base} —— 修复：${fix}` : base;
+  });
+}
+
+/**
  * 单片护栏结论 → 准入问题（batch 用）。
  *
  * deny → error（阻断开工）；ask → warning（只提示，不阻断）；
