@@ -1,6 +1,6 @@
 # ADR-175：复盘结论回流（debrief）—— 把「这次为什么返工」变成下次能用的草稿
 
-**状态**：提案（Proposed）—— **§9 的 D11 / D12 已用本仓实测数据定案，仅 D13 待人拍板**
+**状态**：已接受（Accepted）—— **§9 的 D11 / D12 用本仓实测数据定案，D13 由人拍板为 B（驾驶舱只读）**
 **日期**：2026-12-12
 **作者**：系统架构
 **关联约束**：C1, C2, C3, C4, C5, C7, C9
@@ -262,6 +262,13 @@ interface EvidenceRef {
 **这条判据的代价**：早期项目样本少时不出建议（≥ 5 次才判）。这是**对的** ——
 「测不到就不判定」与 ADR-163 的「测不到就不记为 0」是同一条纪律。
 
+**2026-12-12 实现时补的一条**：基线必须**不含本次观测**。
+初版把本次也算进历史，于是「单片一片、样本少」时会自证清白 ——
+1000ms × 8 次加一次 40000ms，p90 取最近秩**正好落到 40000**，
+阈值变成 60000，那次异常永远报不出来。`tests/debrief-insights.test.ts`
+第一轮就撞上了它（命中数 0 而非 1）。现在基线先减掉本次那一条再算 p90，
+证据里也写明「样本 N 次，不含本次」—— 人要能复核「这个 p90 是怎么算的」。
+
 ### 4.2 `retry-wasted` 必须比「失败用例名」，不能只比「命令名」
 
 **实测**：只比命令名时，相邻门禁「失败命令集合完全相同」= 1 对 / 99 对（看着像没东西）。
@@ -358,8 +365,10 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | 文件 | 改动 |
 |---|---|
 | `src/core/debrief/types.ts`（**新增**） | `Insight` / `EvidenceRef` / `DebriefReport` / `InsightKind` |
+| `src/core/debrief/facts.ts`（**新增**） | 事实**提取**（只读事件流与规格事实） |
 | `src/core/debrief/insights.ts`（**新增**） | 8 类判据的纯函数实现 |
 | `src/core/debrief/build.ts`（**新增**） | `buildDebrief()` —— 事实 → 报告（纯函数） |
+| `src/core/debrief/render.ts`（**新增**） | 草稿的 Markdown 渲染（与 JSON 同源） |
 | `src/core/debrief/store.ts`（**新增**） | 草稿读写（`.zelto/debriefs/`） |
 | `src/core/debrief/index.ts`（**新增**） | 导出 |
 | `src/core/lifecycle/debrief.ts`（**新增**） | 编排：生成 / 采纳 / 拒绝，含事件写入 |
@@ -370,12 +379,17 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | `src/core/events/stream.ts` | `EVENT_TYPES` 加 3 种 |
 | `contracts/schemas/event-envelope.json` | enum 加 3 种 |
 | `src/core/audit/trail.ts` | 审计摘要加 3 条 |
+| `src/adapters/web/api.ts` / `router.ts`（**新增两路由**） | `GET /api/debriefs`、`GET /api/debriefs/:id`；非 GET 一律 405（D13=B） |
+| `src/adapters/web/frontend/app.js`（复盘视图与详情，只读） | 视图函数 + hash 路由 `#debrief=<id>` |
+| `src/adapters/web/frontend.ts`（导航入口） | 「更多」菜单加「复盘」 |
+| `src/adapters/web/frontend/styles.css`（证据卡片样式） | `.insight-card` / `.insight-evidence` |
 | `docs/zelto-场景功能地图.md` | 命令表加 `debrief`；事件表加 3 行；事件类型数量跟着改 |
 | `docs/zelto-技术架构.md` | 事件类型数量 |
 | `docs/zelto-项目目标.md` | 事件类型数量 |
 | `README.zh-CN.md` | 事件类型数量 |
-| `tests/debrief-insights.test.ts`（**新增**） | 8 类判据各自的命中 / 不命中 |
-| `tests/debrief-accept-reject.test.ts`（**新增**） | 采纳三类写入白名单、拒绝留痕、事件载荷 |
+| `tests/debrief-insights.test.ts`（**新增**） | 8 类判据各自的命中 / 不命中、边界、确定性与稳定 id |
+| `tests/debrief-lifecycle.test.ts`（**新增**） | 采纳三类写入白名单、拒绝留痕与理由必填、事件载荷、append-only |
+| `tests/web-debrief-readonly.test.ts`（**新增**） | 驾驶舱只读接口（D13=B）：`GET` 可用、非 `GET` 一律 405、前端无采纳按钮 |
 
 **不涉及**：`src/hook/`、`policy/`、`src/core/policy/`、`src/core/gate/`、
 `src/core/sched/`、`src/core/trace/`、签字与合并的实现、`src/llm/` 的既有接口
@@ -430,7 +444,7 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 ## 9. 决策结论（2026-12-12 用本仓真实数据定）
 
 下面三条原本是「待人决策」。用本仓 249 片 / 190 次门禁 / 15356 条事件量过之后，
-其中两条**数据已经能定**，一条**留给人拍**。
+其中两条**数据已经能定**，第三条由人拍板。
 
 ### D11：`debrief` 的默认 scope —— **定：必须显式给 scope（原候选 C）**
 
@@ -470,22 +484,34 @@ gate-slow 命中 ⟺
 做成配置项等于把「该定多少」的负担推给人，而人手上没有任何依据。
 先写死，等有第二个项目的数据再谈配置化。
 
-### D13：`debrief` 是否进驾驶舱 —— **留给人拍（建议 B）**
+### D13：`debrief` 是否进驾驶舱 —— **定：B（驾驶舱只读，采纳仍在终端）**
 
-这一条数据定不了（本仓没有驾驶舱使用行为的埋点），需要人的判断。
+这一条数据定不了（本仓没有驾驶舱使用行为的埋点），由人拍板。
 
 | 候选 | 内容 |
 |---|---|
 | A | 不进驾驶舱，全在终端 |
-| **B**（建议） | 驾驶舱只读（看报告、点开证据），采纳仍在终端 |
+| **B**（采纳） | 驾驶舱只读（看报告、点开证据），采纳仍在终端 |
 | C | 驾驶舱里也能采纳（带二次确认） |
 
-**建议 B 的理由**：采纳是「人对流程定义下判断」，与签字同类，但**比签字更少发生**
+**采纳 B 的理由**：采纳是「人对流程定义下判断」，与签字同类，但**比签字更少发生**
 （一次交付一次，不是一片一次）。它的价值在于「人认真读过」——
 变成按钮会让它变成点一下的事。而**看报告**进驾驶舱是净收益：
 驾驶舱已经在展示度量与停机，`debrief` 是它们的下一层。
 
-**若选 C 的额外要求**：采纳按钮必须显示**完整证据**（不是折叠的），
+**B 的落地形态（2026-12-12 实现，`src/adapters/web/`）**：
+
+| 面 | 内容 |
+|---|---|
+| API | `GET /api/debriefs`（每个 scope 取最新一份，只给摘要）、`GET /api/debriefs/:id`（全文 + 同源 Markdown + 中文类别名） |
+| 非 GET | 一律 `405`，响应正文写明「驾驶舱里的复盘是只读的（D13=B），采纳/拒绝请用 `zelto debrief accept\|reject`」 |
+| 视图 | 「更多」菜单里的「复盘」；列表 → 点行展开详情；每条建议的证据**默认展开**（不是折叠），并附可复制的终端命令 |
+
+**为什么不给 POST 一个「先禁用再放开」的开关**：一个空实现的端点会被后来的会话
+当成「已经有了」，然后有人去接它 —— 那正是 C9「预约缺失时 fail closed」的同一条纪律：
+**不给比给了不能用更好**。
+
+**若将来改选 C 的额外要求**：采纳按钮必须显示**完整证据**（不是折叠的），
 否则人会只看到一句「建议改 X」就点 —— 那正是 `accept` 想防的事。
 
 ---
@@ -518,7 +544,7 @@ p50 = 98% —— 一条「每次都命中」的判据产出的不是洞察，是
 
 | 字段 | 值 |
 |---|---|
-| 所属版本号 | 待定（提案，未落地） |
+| 所属版本号 | 0.8.0（实现落地；D13 采纳 B） |
 | 关联 ADR 编号 | ADR-175 |
-| 提交哈希 | 未落地 |
-| 验证方式 | 待落地后填写 |
+| 提交哈希 | 见 `git log --oneline --grep debrief`（落地提交 `feat(debrief): ...`） |
+| 验证方式 | `tests/debrief-insights.test.ts`（33 例）、`tests/debrief-lifecycle.test.ts`（17 例）、`tests/web-debrief-readonly.test.ts`（7 例）、`tests/event-contract-parity.test.ts`；实跑 `zelto debrief <slice-id>` / `--plan <plan-id>` |

@@ -1,0 +1,258 @@
+// 复盘事实的**提取**（ADR-175 D3 / D4）
+//
+// 这一层只做一件事：把事件流里**已经在的事实**（门禁结果、停机分类、
+// 退回、越界、写入放行）摊平成一批扁平的记录。**不做任何判定** ——
+// 判定全部在 `insights.ts`（同样是纯函数）。
+//
+// ── 为什么事实与判定分开 ─────────────────────────────────────────────
+//
+// 判据会被反复调（ADR-175 §4.1 的教训：初稿判据在本仓 44/51 次门禁上恒真，
+// 是在真实数据上跑了一遍才发现的）。事实提取若能单测，
+// 调阈值就只需要重跑纯函数，不必构造一遍事件流。
+//
+// C2: 只用 Node 内置；不 import adapters/
+// C3: 纯函数 —— 入参是已读好的事件，不出网、不读时钟
+
+import type { EventEnvelope } from '../events/stream.js';
+
+/** 一条门禁命令的结果（一行 `gate.result.results[]`）。 */
+export interface GateCommandRun {
+  command: string;
+  passed: boolean;
+  durationMs: number | null;
+  /**
+   * 失败的**用例名**（ZD-027 的结构化失败清单）。
+   *
+   * 空数组有两种含义，调用方必须分开：
+   * - 命令**通过** → 本来就没有失败用例（正常）；
+   * - 命令**失败**但清单为空 → **证据缺失**（老事件早于 ZD-027），
+   *   此时不许拿它去比「失败用例名集合」（ADR-175 §4.2）。
+   */
+  failureNames: string[];
+}
+
+/** 一次门禁执行（一条 `gate.result` 事件）。 */
+export interface GateRun {
+  sliceId: string;
+  ts: string;
+  /**
+   * 运行代 —— `run.started` / `run.resumed` 各推进一次。
+   *
+   * 为什么需要：`gate-flaky` 判的是「**同一次运行里**同一命令既过又败」。
+   * 跨运行的过→败是正常的（改了代码），不是抖动。没有这个代际号，
+   * 判据会把「一次正常的返工」误判成「门禁不稳定」。
+   */
+  runGeneration: number;
+  passed: boolean;
+  commands: GateCommandRun[];
+  /** 切片级验收的结论（`acceptance.status`）；老事件没有这个字段时为 null。 */
+  acceptanceStatus: string | null;
+  /** 门禁命令里是否有一条名字含 `acceptance` 且通过了（ADR-033 的回退口径）。 */
+  acceptanceRanViaCommand: boolean;
+}
+
+/** 一次停机（`stall.classified`）。 */
+export interface StallFact {
+  sliceId: string;
+  ts: string;
+  stallClass: string;
+}
+
+/** 一次退回（`sign.revised` / `sign.returned`）。 */
+export interface SignLoopFact {
+  sliceId: string;
+  ts: string;
+  type: 'sign.revised' | 'sign.returned';
+}
+
+/** 一次越界记录（`policy.violation` 且 `violations` 非空）。 */
+export interface ViolationFact {
+  sliceId: string;
+  ts: string;
+  paths: string[];
+}
+
+/** 一次被放行的写入（`policy.decision` + `decision: 'allow'` + `targets`）。 */
+export interface WriteFact {
+  sliceId: string;
+  ts: string;
+  path: string;
+}
+
+/** 摊平后的全部事实。 */
+export interface DebriefFacts {
+  gateRuns: GateRun[];
+  stalls: StallFact[];
+  signLoops: SignLoopFact[];
+  violations: ViolationFact[];
+  writes: WriteFact[];
+}
+
+/** `gate.result` payload 里用到的字段形态（与 `core/gate/types.ts` 对齐）。 */
+interface GateResultPayloadLike {
+  passed?: boolean;
+  acceptance?: { status?: string } | null;
+  results?: Array<{
+    command?: string;
+    passed?: boolean;
+    durationMs?: number;
+    failures?: Array<{ test?: string }>;
+  }>;
+}
+
+/**
+ * 从一批事件里提取事实。
+ *
+ * @param eventsBySlice 切片 id → 该片的事件（**按文件顺序**，即写入顺序）
+ *
+ * 为什么按文件顺序而不重新按 ts 排序：`run.started` 与 `gate.result`
+ * 的先后关系是**写入顺序**决定的；ts 在跨进程写入时可能相同或回退，
+ * 拿 ts 重排会把「先跑后改」颠倒过来，代际号就错位了。
+ */
+export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): DebriefFacts {
+  const gateRuns: GateRun[] = [];
+  const stalls: StallFact[] = [];
+  const signLoops: SignLoopFact[] = [];
+  const violations: ViolationFact[] = [];
+  const writes: WriteFact[] = [];
+
+  for (const [sliceId, events] of eventsBySlice) {
+    let runGeneration = 0;
+    for (const e of events) {
+      switch (e.type) {
+        case 'run.started':
+        case 'run.resumed':
+          runGeneration += 1;
+          break;
+        case 'gate.result': {
+          const payload = (e.payload ?? {}) as GateResultPayloadLike;
+          const commands: GateCommandRun[] = [];
+          for (const r of payload.results ?? []) {
+            if (typeof r?.command !== 'string') continue;
+            // `durationMs` 只认有限非负数 —— 负数/NaN 是坏数据，
+            // 拿它去比 p90 会得出「这次特别快」的假结论。
+            const duration =
+              typeof r.durationMs === 'number' && Number.isFinite(r.durationMs) && r.durationMs >= 0
+                ? r.durationMs
+                : null;
+            const names: string[] = [];
+            for (const f of r.failures ?? []) {
+              const name = typeof f?.test === 'string' ? f.test.trim() : '';
+              if (name) names.push(name);
+            }
+            commands.push({
+              command: r.command,
+              passed: r.passed === true,
+              durationMs: duration,
+              // 排序 + 去重：判据比的是「集合」，不是顺序。
+              failureNames: [...new Set(names)].sort(),
+            });
+          }
+          const acceptanceStatus =
+            typeof payload.acceptance?.status === 'string' ? payload.acceptance.status : null;
+          const acceptanceRanViaCommand = commands.some(
+            (c) => c.passed && c.command.includes('acceptance'),
+          );
+          gateRuns.push({
+            sliceId,
+            ts: typeof e.ts === 'string' ? e.ts : '',
+            runGeneration,
+            passed: payload.passed === true,
+            commands,
+            acceptanceStatus,
+            acceptanceRanViaCommand,
+          });
+          break;
+        }
+        case 'stall.classified': {
+          const cls = String(e.payload?.class ?? e.payload?.stallClass ?? '').trim();
+          if (cls) {
+            stalls.push({ sliceId, ts: typeof e.ts === 'string' ? e.ts : '', stallClass: cls });
+          }
+          break;
+        }
+        case 'sign.revised':
+        case 'sign.returned':
+          signLoops.push({
+            sliceId,
+            ts: typeof e.ts === 'string' ? e.ts : '',
+            type: e.type,
+          });
+          break;
+        case 'policy.violation': {
+          const raw = e.payload?.violations;
+          const paths = Array.isArray(raw)
+            ? [...new Set(raw.filter((p): p is string => typeof p === 'string' && p.trim() !== ''))]
+            : [];
+          if (paths.length > 0) {
+            violations.push({ sliceId, ts: typeof e.ts === 'string' ? e.ts : '', paths });
+          }
+          break;
+        }
+        case 'policy.decision': {
+          if (String(e.payload?.decision ?? '') !== 'allow') break;
+          const targets = e.payload?.targets;
+          if (!Array.isArray(targets)) break;
+          for (const t of targets) {
+            const p = typeof t === 'string' ? t.trim() : '';
+            if (p) writes.push({ sliceId, ts: typeof e.ts === 'string' ? e.ts : '', path: p });
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  // 排序只为**稳定**（Map 的插入序虽然稳定，但调用方传入的键序不该影响输出）。
+  return {
+    gateRuns: sortBy(gateRuns, (r) => [r.sliceId, r.ts, String(r.runGeneration)]),
+    stalls: sortBy(stalls, (s) => [s.sliceId, s.ts, s.stallClass]),
+    signLoops: sortBy(signLoops, (s) => [s.sliceId, s.ts, s.type]),
+    violations: sortBy(violations, (v) => [v.sliceId, v.ts, v.paths.join(',')]),
+    writes: sortBy(writes, (w) => [w.sliceId, w.ts, w.path]),
+  };
+}
+
+/** 按一组键稳定排序（键全等时保留原序，保证同输入同输出）。 */
+function sortBy<T>(items: T[], keysOf: (item: T) => string[]): T[] {
+  return items
+    .map((item, index) => ({ item, index, keys: keysOf(item) }))
+    .sort((a, b) => {
+      for (let i = 0; i < Math.max(a.keys.length, b.keys.length); i += 1) {
+        const ka = a.keys[i] ?? '';
+        const kb = b.keys[i] ?? '';
+        if (ka < kb) return -1;
+        if (ka > kb) return 1;
+      }
+      return a.index - b.index;
+    })
+    .map((x) => x.item);
+}
+
+/**
+ * 一组数值的 p90（最近秩法）。
+ *
+ * @returns 空数组返回 null —— 「测不到」不是「0」。
+ */
+export function percentile90(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.max(1, Math.ceil(0.9 * sorted.length));
+  return sorted[Math.min(sorted.length - 1, rank - 1)];
+}
+
+/** 统计每条命令的历史耗时样本（跨切片，用于 `gate-slow` 的基线）。 */
+export function commandDurationHistory(facts: DebriefFacts): Map<string, number[]> {
+  const history = new Map<string, number[]>();
+  for (const run of facts.gateRuns) {
+    for (const c of run.commands) {
+      if (c.durationMs === null) continue;
+      const list = history.get(c.command) ?? [];
+      list.push(c.durationMs);
+      history.set(c.command, list);
+    }
+  }
+  return history;
+}

@@ -22,6 +22,17 @@
 // C2: 零第三方依赖、不 import adapters/。
 // C3: 判定确定性 —— 只读文件、纯计算 + 文件写，不调模型、不触网。
 
+export type {
+  AcceptDebriefOptions,
+  GenerateDebriefOptions,
+  RejectDebriefOptions,
+} from './debrief.js';
+export {
+  acceptInsights,
+  generateDebrief,
+  listAvailableScopes,
+  rejectInsights,
+} from './debrief.js';
 export type { FreezeOptions, ReanchorOptions } from './freeze.js';
 export {
   detectDefaultWrites,

@@ -3,6 +3,31 @@
 ## [Unreleased]
 
 ### Added
+- **复盘结论回流：`zelto debrief`**（ADR-175，落地 D11–D13）。
+  它回答的是「这次为什么返工，下次怎么不再返工」——把事件流与规格事实
+  **确定性**地算成 8 类归因（`gate-flaky` / `gate-slow` / `retry-wasted` /
+  `repeat-question` / `churn-writeset` / `review-loop` / `scope-creep` /
+  `unverified-acceptance`），产出带四要素证据的草稿，人逐条采纳或拒绝。
+  - **判据先量再写**：`gate-slow` 的初稿（单命令耗时 > 门禁总时长 50%）在本仓
+    p50 = 98%、44/51 次恒真 —— 一条「每次都命中」的判据是噪声，不是洞察。
+    改成「该命令**自身历史 p90 × 1.5** 且样本 ≥ 5 次」，实测命中 3 次。
+    实现时又补了一条：基线**不含本次观测**，否则样本少时异常会自证清白
+    （1000ms × 8 加一次 40000ms，p90 正好落到 40000）。
+  - **`retry-wasted` 不许退化**：只比命令名会产假命中，所以它比**失败用例名集合**；
+    遇到「失败但无结构化失败清单」时输出 advisory 明说「测不出」，不静默跳过
+    （本仓 57 次失败门禁里 52 次属于这种，那是「没记」不是「没浪费」）。
+  - **采纳只写三类位置**（D5）：计划 `note`（走 `applyPlanPatch`）、
+    `.zelto/debriefs/snippets/`、`.zelto/debriefs/hints.json`。
+    伪造的 `target: 'policy'` 会被运行时白名单拒绝且**什么都不写**；
+    采纳不改切片状态、不触发 run / gate / merge（ADR-018 同一条纪律）。
+  - **拒绝必填理由**（D6），理由落进草稿的 `decision` 与事件流。
+  - **三个新事件**（D7）：`debrief.generated` / `debrief.accepted` / `debrief.rejected`
+    —— 契约 / 代码 / 审计摘要 / 文档数量四方对账（`tests/event-contract-parity.test.ts`）。
+  - **驾驶舱只读**（D13 = B）：`GET /api/debriefs` 与 `GET /api/debriefs/:id`，
+    非 GET 一律 405 并指向终端命令；视图把证据**默认展开**（不折叠），
+    但不提供采纳按钮 —— 采纳是「人对流程定义下判断」，不该变成点一下的事。
+  - 验证：`tests/debrief-insights.test.ts`（33）、`tests/debrief-lifecycle.test.ts`（17）、
+    `tests/web-debrief-readonly.test.ts`（7）。
 - **9 份验收测试的排除表收敛成一份登记表**（ADR-144）。
   每份历史验收测试都有一条「改动不得越过写集」的判据（ADR-075 / C9），
   但工作树是**共享**的 —— 后续切片落的文件、并行会话正在改的文件、

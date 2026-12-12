@@ -252,6 +252,41 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `artifacts verified on "${String(e.payload?.target ?? '?')}" (${String(
       Array.isArray(e.payload?.satisfied) ? (e.payload.satisfied as string[]).length : 0,
     )} path(s)); reason: ${String(e.payload?.reason ?? '')}`,
+  // ADR-175：复盘 —— 摘要里要能看出「几条建议、基于哪份事实摘要」。
+  // 只说「生成了一份复盘」的话，事后无法回答「当时算出了什么」。
+  'debrief.generated': (e) => {
+    const scope = e.payload?.scope as { kind?: unknown; id?: unknown; label?: unknown } | undefined;
+    const scopeText =
+      scope?.kind === 'slice'
+        ? `slice ${String(scope.id ?? '?')}`
+        : scope?.kind === 'version'
+          ? `version ${String(scope.label ?? '?')}`
+          : scope?.kind === 'plan'
+            ? `plan ${String(scope.id ?? '?')}`
+            : 'unknown scope';
+    return (
+      `Debrief generated (${scopeText}) — ${String(e.payload?.insightCount ?? 0)} insight(s), ` +
+      `${String(e.payload?.sliceCount ?? 0)} slice(s), digest ${String(e.payload?.factsDigest ?? '?')}`
+    );
+  },
+  // 采纳摘要里必须点名**写到哪**（writtenTo）—— 只说「采纳了 N 条」，
+  // 事后查不到「那条建议到底改了什么」（D4 的证据四要素在落点这一侧的对偶）。
+  'debrief.accepted': (e) => {
+    const ids = Array.isArray(e.payload?.insightIds) ? (e.payload.insightIds as string[]) : [];
+    const targets = Array.isArray(e.payload?.targets) ? (e.payload.targets as string[]) : [];
+    const writtenTo = Array.isArray(e.payload?.writtenTo) ? (e.payload.writtenTo as string[]) : [];
+    return (
+      `Debrief accepted by human — ${ids.length} insight(s)` +
+      (targets.length > 0 ? ` [${targets.join(', ')}]` : '') +
+      (writtenTo.length > 0 ? ` → ${writtenTo.join(', ')}` : '')
+    );
+  },
+  // 拒绝摘要里必须带**理由**（D6）—— 不带理由的话，下次看到同一个形状
+  // 只知道「拒过」，不知道「凭什么拒」。
+  'debrief.rejected': (e) => {
+    const ids = Array.isArray(e.payload?.insightIds) ? (e.payload.insightIds as string[]) : [];
+    return `Debrief rejected by human — ${ids.length} insight(s); reason: ${String(e.payload?.reason ?? '')}`;
+  },
 };
 
 export class AuditTrail {

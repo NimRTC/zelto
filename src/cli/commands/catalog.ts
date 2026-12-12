@@ -130,6 +130,15 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--reason, --target, --json',
   },
   {
+    // ADR-175：复盘（**不是**追认 —— 见 ADR-175 D1）。
+    name: 'debrief',
+    group: '核心切片',
+    args: '[<slice-id> | --version <label> | --plan <plan-id>]',
+    summary: '复盘：从事件流确定性地算出返工卡点，产出草稿；人显式采纳/拒绝（ADR-175）',
+    detail:
+      'list, show <id>, accept <id> <insight-id>..., reject <id> <insight-id>... --reason, --json',
+  },
+  {
     name: 'ask',
     group: '核心切片',
     args: '',

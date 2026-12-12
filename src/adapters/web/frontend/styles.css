@@ -667,6 +667,34 @@ tr.clickable:hover td {
   margin: 4px 0;
   color: #d29922;
 }
+/* 复盘建议卡片（ADR-175 D13=B）—— 类别 + 标题 + **证据全展开**。
+ *
+ * 为什么不用 `.stall-card`：那条黄色左边框是「停机」的语义；
+ * 复盘不是停机，复用会让人把「建议」读成「坏了」。
+ * 证据区单独一层边框：它必须**默认可见**（折叠会让人只看结论就做决定）。
+ */
+.insight-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid #0969da;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.insight-card h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.insight-evidence {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+}
+.insight-evidence ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
 /* 看起来像链接的按钮（id 可点） */
 .linklike {
   background: none;

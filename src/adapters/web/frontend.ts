@@ -79,6 +79,7 @@ ${renderStyles()}
         <div id="nav-more-menu" hidden>
           <button data-view="events">事件</button>
           <button data-view="metrics">度量</button>
+          <button data-view="debriefs">复盘</button>
           <button data-view="pipeline">全链</button>
           <button data-view="budget">预算</button>
           <button data-view="policy">策略</button>

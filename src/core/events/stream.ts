@@ -108,6 +108,13 @@ export const EVENT_TYPES = [
   // **不含「验收通过」这层意思** —— 它记的是「产物在目标上，此前没记录，
   // 现在补记」。审计时不能把它读成「门禁通过了」。
   'slice.retrospected',
+  // ADR-175：复盘结论回流（debrief）—— 生成 / 采纳 / 拒绝都留痕。
+  //
+  // 草稿可被重新生成覆盖（不是 append-only），**事件才是**：
+  // 哪份草稿生成过、哪条建议被采纳/拒绝过，全靠这三条。
+  'debrief.generated',
+  'debrief.accepted',
+  'debrief.rejected',
 ] as const;
 
 import { appendChainedEvent, canonicalEventContent, sha256Hex, stableStringify } from './chain.js';

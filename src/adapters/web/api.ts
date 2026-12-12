@@ -27,6 +27,17 @@ import {
   UNLIMITED_BUDGET,
 } from '../../core/budget/collector.js';
 import { loadConfigAt } from '../../core/config/index.js';
+// ADR-175 D13 = B：驾驶舱**只读**复盘草稿与证据 —— 采纳仍在终端。
+// 读法复用 `zelto debrief show` 同一份（不另写一套解析）。
+import {
+  DEBRIEF_ROOT,
+  type DebriefPaths,
+  type DebriefReport,
+  type DebriefScope,
+  DebriefStore,
+  KIND_LABELS,
+  renderMarkdown,
+} from '../../core/debrief/index.js';
 import { DesignStore } from '../../core/design/store.js';
 import { type EventEnvelope, EventStream } from '../../core/events/stream.js';
 import { SignManager } from '../../core/gate/sign.js';
@@ -854,6 +865,114 @@ export class WebApi {
       }
     }
     return out;
+  }
+
+  // ── 复盘草稿（ADR-175 D13 = B：驾驶舱**只读**）────────────────────
+  //
+  // 为什么只读：采纳是「人对流程定义下判断」，与签字同类但更少发生，
+  // 它的价值在于「人认真读过」—— 变成按钮会让它变成点一下的事（ADR-175 §9）。
+  // 而**看报告**进驾驶舱是净收益：驾驶舱已经在展示度量与停机，
+  // 复盘是它们的下一层。
+  //
+  // 因此这里**没有任何** POST：采纳 / 拒绝都在终端
+  // （`zelto debrief accept|reject`），与 CLI 走同一份编排。
+
+  /**
+   * 最近一批复盘草稿（每个 scope 各取最新一份）。
+   *
+   * 与 `zelto debrief list` 同一份读法：扫 `.zelto/debriefs/` 的 scope 子目录，
+   * 每个目录取名字最后一份（名字里带 ISO 时刻，排序即按时间）。
+   *
+   * 只返回**摘要**：报告 id / scope / 生成时刻 / 建议条数 / 已决条数 / 归属切片数。
+   * 完整建议与证据在 `GET /api/debriefs/:id` —— 列表页不该背着全部证据。
+   */
+  async listDebriefs(): Promise<{
+    scopes: Array<{
+      scopeDir: string;
+      debriefId: string;
+      scope: DebriefScope;
+      generatedAt: string;
+      insightCount: number;
+      advisoryCount: number;
+      decisionCount: number;
+      sliceCount: number;
+    }>;
+    hints: Array<{
+      debriefId: string;
+      insightId: string;
+      sliceId?: string;
+      text: string;
+      at: string;
+    }>;
+  }> {
+    // 复盘草稿**只在仓库根**：它是仓库这一份流程的自省产物，
+    // 版本集成目录里的切片事件已经被根的那份扫到了（ADR-112 的边界不变）。
+    const store = new DebriefStore(this.repoRoot);
+    const scopes: Array<{
+      scopeDir: string;
+      debriefId: string;
+      scope: DebriefScope;
+      generatedAt: string;
+      insightCount: number;
+      advisoryCount: number;
+      decisionCount: number;
+      sliceCount: number;
+    }> = [];
+
+    for (const scopeDir of store.listScopesSync()) {
+      const latest = store.latestSync(scopeDir);
+      if (!latest) continue;
+      const report = await store.tryReadScopeDir(scopeDir, latest);
+      // 读不出来的草稿不进列表 —— 但它不该让整个列表 500。
+      if (!report) continue;
+      scopes.push({
+        scopeDir,
+        debriefId: report.id,
+        scope: report.scope,
+        generatedAt: report.generatedAt,
+        insightCount: report.insights.length,
+        advisoryCount: report.advisories.length,
+        decisionCount: report.decisions.length,
+        sliceCount: report.sliceCount,
+      });
+    }
+    scopes.sort((a, b) => (a.generatedAt < b.generatedAt ? 1 : -1));
+
+    return { scopes, hints: store.readHintsSync() };
+  }
+
+  /**
+   * 一份复盘草稿的全文（JSON + 渲染后的 Markdown）。
+   *
+   * 报告 id 里带 scope slug，但切片 id 本身可能含 `-` —— 从 id 反推 scope
+   * 不可靠，所以扫一遍 scope 目录（与 `zelto debrief show` 同一份读法）。
+   *
+   * Markdown 从**同一份报告**重新渲染（`renderMarkdown` 是唯一实现）——
+   * 落盘的 `.md` 与这里返回的必须一致，两份手写迟早分叉。
+   */
+  async getDebrief(debriefId: string): Promise<{
+    report: DebriefReport;
+    markdown: string;
+    paths: DebriefPaths;
+    /** 归因类别的中文名（来自 `core/debrief/render.ts` 的同一份表，不另写一套） */
+    kindLabels: Record<string, string>;
+  } | null> {
+    const store = new DebriefStore(this.repoRoot);
+    const wanted = debriefId.replace(/\.json$/, '');
+    for (const scopeDir of store.listScopesSync()) {
+      const report = await store.tryReadScopeDir(scopeDir, wanted);
+      if (!report) continue;
+      return {
+        report,
+        markdown: renderMarkdown(report),
+        kindLabels: KIND_LABELS,
+        paths: {
+          json: join(DEBRIEF_ROOT, scopeDir, `${report.id}.json`).replace(/\\/g, '/'),
+          markdown: join(DEBRIEF_ROOT, scopeDir, `${report.id}.md`).replace(/\\/g, '/'),
+        },
+      };
+    }
+    return null;
   }
 
   /**

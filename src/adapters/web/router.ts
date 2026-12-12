@@ -21,6 +21,8 @@
 //   GET  /api/pipeline     （需求→设计→版本→切片 全链状态）
 //   GET  /api/plan-coverage（ADR-114：计划 vs 盘上 vs 分支）
 //   GET  /api/worktrees    （执行目录脉络：仓库根 / 版本目录 / 执行目录 / 额外工作区）
+//   GET  /api/debriefs     （复盘草稿清单 —— 每个 scope 最近一份，ADR-175 D13=B）
+//   GET  /api/debriefs/:id （一份复盘草稿：JSON + 渲染后的 Markdown + 落点）
 //   POST /api/sign-requests/:id/approve
 //
 // ADR-084 把驾驶舱从「只读 + 一个签字动作」扩成「可接管」，
@@ -299,6 +301,24 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
   // ADR-114：计划 vs 盘上 vs 版本分支 —— 三个口径并排，只呈现差异
   if (method === 'GET' && path === '/api/plan-coverage') {
     sendJson(res, 200, await api.planCoverage());
+    return;
+  }
+
+  // ── GET /api/debriefs ──────────────────────────────────────────────
+  // ADR-175 D13 = B：驾驶舱**只读**看复盘草稿。采纳 / 拒绝仍在终端 ——
+  // 采纳是「人对流程定义下判断」，它的价值在「人认真读过」，
+  // 不该变成点一下的事（ADR-175 §9）。
+  if (path === '/api/debriefs') {
+    if (method !== 'GET') {
+      // 与 /api/debriefs/:id 同一条纪律、同一句话 —— 两处说的一样才好记。
+      sendJson(res, 405, {
+        error:
+          '驾驶舱只读复盘草稿 —— 采纳与拒绝在终端：' +
+          'zelto debrief accept|reject <debrief-id> <insight-id>',
+      });
+      return;
+    }
+    sendJson(res, 200, await api.listDebriefs());
     return;
   }
 
@@ -1079,6 +1099,37 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
         parseLocation(ctx.query.get('scope') ?? undefined, ctx.query.get('label') ?? undefined),
       ),
     );
+    return;
+  }
+
+  // ── GET /api/debriefs/:id ──────────────────────────────────────────
+  // 一份复盘草稿的全文：JSON + 从同一份报告渲染的 Markdown（ADR-175 D13=B）。
+  //
+  // 报告 id 里带 scope slug，但切片 id 可能含 `-` —— 从 id 反推 scope 不可靠，
+  // 所以 api 层扫一遍 scope 目录（与 `zelto debrief show` 同一份读法）。
+  const debriefMatch = path.match(/^\/api\/debriefs\/([^/]+)$/);
+  if (debriefMatch) {
+    if (method !== 'GET') {
+      // 采纳 / 拒绝**故意**没有 Web 端点（D13=B）—— 405 比 404 更诚实：
+      // 告诉人「这个位置存在，但这个动作不在这里做」。
+      sendJson(res, 405, {
+        error:
+          '驾驶舱只读复盘草稿 —— 采纳与拒绝在终端：' +
+          'zelto debrief accept|reject <debrief-id> <insight-id>',
+      });
+      return;
+    }
+    const id = validId(debriefMatch[1]);
+    if (!id) {
+      sendJson(res, 400, { error: '报告 id 非法' });
+      return;
+    }
+    const found = await api.getDebrief(id);
+    if (!found) {
+      sendJson(res, 404, { error: `复盘草稿不存在：${id}` });
+      return;
+    }
+    sendJson(res, 200, found);
     return;
   }
 

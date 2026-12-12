@@ -256,7 +256,7 @@ v0.7.1 已完成并交付（三个版本 tag 在位、事件链完整、追溯�
 | ZD-041 | 构建锁持有者探活 | 低 | 高 | 🟡 P1 | v0.8.0（并行开发的地基） |
 | ZD-042 | 等锁可见性 | 低 | 中 | 🟡 P1 | 与 ZD-041 同批 |
 | ZD-043 | `zelto doctor` 自助诊断 | 中 | 中 | 🟢 P2 | ✅ v0.7.3（ADR-167） |
-| ADR-175 | 复盘结论回流（`zelto debrief`）| 中 | 中 | 🟡 P1 | 待拍板（提案，见 §D11–D13） |
+| ADR-175 | 复盘结论回流（`zelto debrief`）| 中 | 中 | ✅ 已落地（D11–D13 全部定案：scope 显式给 / p90×1.5 / 驾驶舱只读） |
 
 ---
 
@@ -450,4 +450,4 @@ mtime 也不变；所以「mtime 旧」既可能是死锁，也可能是长任�
 - `docs/adr/adr-114-*.md`（分支可见性与计划对照）
 - `docs/adr/adr-115-*.md`（从钉死的切片清单确定性建版本）
 - `docs/loopforge-对照学习.md`（外部平台对照：学什么 / 不学什么，及 `debrief` 提案来源）
-- `docs/adr/adr-175-review-insight-loopback.md`（复盘结论回流，提案）
+- `docs/adr/adr-175-review-insight-loopback.md`（复盘结论回流，已落地）

@@ -288,7 +288,7 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | **Policy Engine** | `src/core/policy/engine.ts` | 策略规则匹配、保护域、路径逃逸检测、锚点校验 |
 | **Slice State Machine** | `src/core/slice/state.ts` | 6 状态状态机，10 事件转换 |
 | **Slice Store** | `src/core/slice/store.ts` | 切片文件持久化（`.zelto/slices/<id>.json`） |
-| **Event Stream** | `src/core/events/stream.ts` | 75 种事件的 append-only JSONL 流 |
+| **Event Stream** | `src/core/events/stream.ts` | 78 种事件的 append-only JSONL 流 |
 | **Gate Executor** | `src/core/gate/executor.ts` | Shell 命令执行器（门禁②） |
 | **Sign Manager** | `src/core/gate/sign.ts` | 签名请求、审批/拒绝工作流 |
 | **Stall Classifier** | `src/core/stall/classifier.ts` | 10 类停机分类 |
@@ -297,7 +297,7 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | **Clarify Engine** | `src/core/clarify/engine.ts` | 5 类结构化问题生成、自动回答 |
 | **Budget Collector** | `src/core/budget/collector.ts` | 预算跟踪（getSpent, getLimit, isExhausted） |
 | **Metrics Collector** | `src/core/metrics/collector.ts` | rework rate、cycle time、stall counts |
-| **Audit Trail** | `src/core/audit/trail.ts` | 75 种事件摘要、可读审计报告 |
+| **Audit Trail** | `src/core/audit/trail.ts` | 78 种事件摘要、可读审计报告 |
 | **Spec Executor** | `src/core/spec/SpecMdExecutor.ts` | Markdown 规格文件自校验（parse/validate/runChecklists） |
 | **Spec Format** | `src/core/spec/format.ts` | 规格章节契约唯一真源（概念 + 双语别名，ADR-016） |
 | **Hook** | `src/hook/index.ts` | 独立可执行判定进程 |
@@ -408,6 +408,10 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | `zelto contract [check\|baseline\|status] [--json]` | 契约演进检查：当前契约 vs 人工确认的基线，分清写入方 / 读取方破坏（ADR-036）；`baseline` 是人签字接受这次变化 | 治理 |
 | `zelto spec-check <slice-id> [--json]` | 规格符合性检查：改动是否忠实于规格 —— 已实现 / 未实现 / 范围蔓延（确定性判定，ADR-057） | 治理 |
 | `zelto glossary [show\|add\|remove\|check] [--json]` | 领域词汇表：维护项目的共享语言，并检查规格用词与词表是否一致（ADR-057） | 治理 |
+| `zelto retro <id> --reason "…" [--target <ref>]` | 追认一片「产物已落地但记录没跟上」的切片（**不是**验收，也不合并；ADR-148） | 治理 |
+| `zelto debrief <slice-id> \| --version <label> \| --plan <plan-id>` | 复盘：从事件流确定性算出返工卡点，产出带证据的草稿（可 `list` / `show`；ADR-175） | 治理 |
+| `zelto debrief accept <debrief-id> <insight-id>...` | 采纳建议：只写三类位置（计划 note / 规格片段 / 待办提示），不改规格与写集（ADR-175 D5） | 治理 |
+| `zelto debrief reject <debrief-id> <insight-id>... --reason "…"` | 拒绝建议：理由必填，写 append-only 事件（ADR-175 D6） | 治理 |
 
 ### 3.3 独立 Hook
 
@@ -452,7 +456,7 @@ ADR-035），这是**配额**（上游服务商的额度）。配额识别靠**�
 
 ---
 
-## 5. 7420191
+## 5. 事件类型（78 种）
 
 事件类型是**契约**：`contracts/schemas/event-envelope.json` 的 enum 是真源，
 `core/events/stream.ts` 与 `core/audit/trail.ts` 必须与它一致。
@@ -492,6 +496,8 @@ ADR-035），这是**配额**（上游服务商的额度）。配额识别靠**�
 | 版本 | `version.accepted`, `version.delivered`, `version.adopted`, `version.integrated`, `version.regression_recorded`, `version.regression_detected` |
 | 草稿 | `draft.created`, `draft.revised`, `draft.confirmed`, `draft.discarded` |
 | 契约 | `contract.evolution_checked`, `contract.baseline_updated`, `contract.breaking` |
+| 追认 | `slice.retrospected` |
+| 复盘 | `debrief.generated`, `debrief.accepted`, `debrief.rejected` |
 | 接管 | `project.policy_migrated` |
 
 **版本级事件**用 `version-<label>` 作归属键（版本不是切片，事件流按切片分目录），
@@ -544,7 +550,7 @@ zelto/
 │   │   ├── project/       既有项目扫描与治理初始化
 │   │   ├── arch/          架构偏离检查（设计模块图 vs 实际 import 图，只读报告）
 │   │   └── contracts/     契约注册表
-│   ├── cli/               CLI 命令实现（69 个命令）
+│   ├── cli/               CLI 命令实现（70 个命令）
 │   ├── hook/              独立可执行判定进程（+ PreToolUse 钩子）
 │   ├── llm/               AI 流水线草案生成（仅产出草稿，不参与判定）
 │   └── adapters/          执行器适配器（acp / claude-agent / claude-agent-sdk / cursor-agent / ai-chat / web）

@@ -30,7 +30,10 @@ let currentView = 'overview';
 function writeHash() {
   if (typeof location === 'undefined' || typeof history === 'undefined') return;
   let h;
-  if (inDetail && currentSliceId) {
+  if (inDetail && currentDebriefId) {
+    // 复盘详情（ADR-175 D13=B）—— 只读页也要能分享：「这份复盘我看过」
+    h = `#${new URLSearchParams({ debrief: currentDebriefId }).toString()}`;
+  } else if (inDetail && currentSliceId) {
     const p = new URLSearchParams({ slice: currentSliceId });
     if (currentLocation?.scope) p.set('scope', currentLocation.scope);
     if (currentLocation?.label) p.set('label', currentLocation.label);
@@ -47,6 +50,8 @@ function readHash() {
   const raw = location.hash.replace(/^#/, '');
   if (!raw) return null;
   const p = new URLSearchParams(raw);
+  const debrief = p.get('debrief');
+  if (debrief) return { kind: 'debrief', id: debrief };
   const slice = p.get('slice');
   if (slice) {
     return {
@@ -138,6 +143,11 @@ const DIFF_FILE_BUDGET = 20;
 
 // 当前详情页看的切片 id —— 「看全部」那行提示要指名道姓。
 let currentSliceId = null;
+
+// 当前详情页看的是哪份复盘草稿（ADR-175 D13=B）。
+// 与 `currentSliceId` 分开：复盘详情没有「根」的概念（草稿只在仓库根），
+// 混用一个变量会让签字 / 门禁的路由凭据跟着漂。
+let currentDebriefId = null;
 
 // ── HTTP ───────────────────────────────────────────────────────────────
 
@@ -3236,6 +3246,286 @@ function formatDuration(seconds) {
   return `${h} 小时 ${m} 分`;
 }
 
+// ── 复盘（ADR-175 D13 = B：**只读**）───────────────────────────────────
+//
+// 驾驶舱在这里做两件事：**列出来**、**点开看证据**。
+// 采纳与拒绝**不在这里做** —— 它们要求人认真读过完整证据，
+// 而按钮会让「认真读过」变成「点了一下」（ADR-175 §9 的建议 B）。
+// 每一处可采纳的提示都把终端命令写出来，人的动线是「看网页 → 去终端做决定」。
+//
+// 证据**默认展开、不折叠**：若折叠，人只会看到一句「建议改 X」就去做决定，
+// 那正是 `accept` 想防的事（ADR-175 §9 末段）。
+
+async function viewDebriefs(target) {
+  const data = await apiGet('/api/debriefs');
+  clear(target);
+  const scopes = data.scopes || [];
+  target.appendChild(el('h2', null, '复盘'));
+
+  target.appendChild(
+    el(
+      'p',
+      'muted',
+      '每份 scope 取最新一份草稿。这里**只读** —— 采纳与拒绝在终端做，' +
+        '因为那要求人先读过证据。',
+    ),
+  );
+
+  if (scopes.length === 0) {
+    target.appendChild(el('p', 'muted', '还没有复盘草稿。'));
+    target.appendChild(
+      el(
+        'p',
+        'muted small',
+        '生成一份：zelto debrief <slice-id> 或 zelto debrief --version <label>',
+      ),
+    );
+    return;
+  }
+
+  target.appendChild(
+    table(
+      ['报告', '范围', '生成时刻', '建议', '已决', '切片数'],
+      scopes.map((s) => ({
+        onClick: () => {
+          showDebriefDetail(s.debriefId);
+        },
+        cells: [
+          s.debriefId,
+          describeScopePath(s.scope),
+          new Date(s.generatedAt).toLocaleString(),
+          s.insightCount > 0
+            ? el('span', 'badge live-stale', `${s.insightCount} 条`)
+            : el('span', 'muted', '0 条'),
+          s.decisionCount > 0 ? `${s.decisionCount} 条` : el('span', 'muted', '0 条'),
+          String(s.sliceCount),
+        ],
+      })),
+    ),
+  );
+
+  // 待办提示（T3 的落点）—— 它「只影响呈现」，所以照实标出来。
+  const hints = data.hints || [];
+  if (hints.length > 0) {
+    const fold = collapsible(`已采纳的待办提示（${hints.length}）`, '只影响呈现，不影响任何判定');
+    fold.foldBody.appendChild(
+      table(
+        ['提示', '归属切片', '来源报告', '采纳时刻'],
+        hints.map((h) => ({
+          cells: [h.text, h.sliceId || '—', h.debriefId, new Date(h.at).toLocaleString()],
+        })),
+      ),
+    );
+    target.appendChild(fold);
+  }
+}
+
+/** scope 的人话描述（报告里的 scope 是 `{kind, id|label}`）。 */
+function describeScopePath(scope) {
+  if (!scope) return '—';
+  if (scope.kind === 'slice') return `切片 ${scope.id}`;
+  if (scope.kind === 'version') return `版本 ${scope.label}`;
+  if (scope.kind === 'plan') return `计划 ${scope.id}`;
+  return '—';
+}
+
+/**
+ * 一份复盘草稿的详情 —— 建议 + **完整证据**（不折叠）。
+ *
+ * 与切片详情同一条纪律：领渲染代号，慢的那一轮不许盖掉新的；
+ * 进详情页时停掉全局轮询（见 `inDetail`）。
+ */
+async function showDebriefDetail(debriefId) {
+  const myToken = ++renderToken;
+  const isCurrent = () => myToken === renderToken;
+
+  clear(main);
+  inDetail = true;
+  currentSliceId = null;
+  currentDebriefId = debriefId;
+  writeHash();
+  const back = el('button', 'back', '← 返回');
+  back.addEventListener('click', () => {
+    // 离开详情页必须停掉详情页轮询 —— 否则每进一次就多一个计时器。
+    // 复盘页本身不轮询（它是静态草稿），但别的详情页可能留下过计时器。
+    stopDetailPolling();
+    inDetail = false;
+    currentDebriefId = null;
+    render(currentView);
+  });
+  main.appendChild(back);
+
+  let data;
+  try {
+    data = await apiGet(`/api/debriefs/${encodeURIComponent(debriefId)}`);
+  } catch (err) {
+    if (!isCurrent()) return;
+    main.appendChild(el('p', 'notice bad', `加载失败：${friendlyError(err)}`));
+    if (isConnectionError(err)) noteDisconnected(err);
+    return;
+  }
+  if (!isCurrent()) return;
+
+  const report = data.report || {};
+  const labels = data.kindLabels || {};
+  main.appendChild(el('h2', null, `复盘：${describeScopePath(report.scope)}`));
+
+  const dl = el('dl', 'kv');
+  const kv = (k, v) => {
+    dl.appendChild(el('dt', null, k));
+    const dd = el('dd');
+    setValue(dd, v);
+    dl.appendChild(dd);
+  };
+  kv('报告 id', report.id || debriefId);
+  kv('生成时刻', report.generatedAt ? new Date(report.generatedAt).toLocaleString() : '—');
+  kv('参与切片', `${report.sliceCount || 0} 片`);
+  kv('事实摘要', report.factsDigest || '—');
+  if (report.window) kv('时间窗', `${report.window.from} ~ ${report.window.to}`);
+  main.appendChild(dl);
+
+  // 采纳 / 拒绝的命令 —— 只列出来，**不**提供按钮（D13=B）。
+  const insightIds = (report.insights || []).map((i) => i.id);
+  if (insightIds.length > 0) {
+    main.appendChild(
+      el(
+        'p',
+        'muted small',
+        '采纳与拒绝在终端做（本页只读）。看完整证据之后再决定 —— ' +
+          '采纳只写三类位置：计划备注 / 规格片段 / 待办提示。',
+      ),
+    );
+    const cmdBox = el('div', 'kv');
+    for (const cmd of [
+      `zelto debrief show ${report.id}`,
+      `zelto debrief accept ${report.id} <insight-id>`,
+      `zelto debrief reject ${report.id} <insight-id> --reason "为什么不采纳"`,
+    ]) {
+      const row = el('div');
+      const btn = el('button', 'linklike', cmd);
+      btn.addEventListener('click', () => copyText(cmd));
+      row.appendChild(btn);
+      cmdBox.appendChild(row);
+    }
+    main.appendChild(cmdBox);
+  }
+
+  // ── 建议（每条**证据全展开**）────────────────────────────────────
+  const insights = report.insights || [];
+  const decisions = {};
+  for (const d of report.decisions || []) decisions[d.insightId] = d;
+
+  main.appendChild(el('h2', null, `建议（${insights.length}）`));
+  if (insights.length === 0) {
+    main.appendChild(el('p', 'muted', '本轮没有命中的归因类别 —— 空报告是合法结果，不凑数。'));
+  }
+
+  for (const insight of insights) {
+    const card = el('div', 'insight-card');
+    const head = el('div', 'stall-head');
+    head.appendChild(el('span', 'badge live-stale', labels[insight.kind] || insight.kind));
+    const decided = decisions[insight.id];
+    if (decided) {
+      head.appendChild(
+        el(
+          'span',
+          decided.decision === 'accepted' ? 'badge state-completed' : 'badge state-abandoned',
+          decided.decision === 'accepted' ? '✅ 已采纳' : '❌ 已拒绝',
+        ),
+      );
+    }
+    card.appendChild(head);
+    card.appendChild(el('p', 'stall-reason', insight.title));
+
+    const facts = el('dl', 'stall-details');
+    facts.appendChild(el('dt', null, 'id'));
+    facts.appendChild(el('dd', null, insight.id));
+    if (insight.sliceId) {
+      facts.appendChild(el('dt', null, '切片'));
+      const dd = el('dd');
+      const link = el('button', 'linklike', insight.sliceId);
+      link.addEventListener('click', () => showSliceDetail(insight.sliceId));
+      dd.appendChild(link);
+      facts.appendChild(dd);
+    }
+    facts.appendChild(el('dt', null, '采纳落点'));
+    facts.appendChild(el('dd', null, insight.target));
+    card.appendChild(facts);
+
+    // 证据：来源 / 条数 / 时间窗 / 样本 —— 四要素一样不缺（D4）
+    card.appendChild(el('h3', null, '证据'));
+    for (const ev of insight.evidence || []) {
+      const evBox = el('div', 'insight-evidence');
+      evBox.appendChild(
+        el(
+          'p',
+          'muted small',
+          `来源 ${ev.source} · 命中 ${ev.count} 条` +
+            (ev.window ? ` · ${ev.window.from} ~ ${ev.window.to}` : ''),
+        ),
+      );
+      if (Array.isArray(ev.sample) && ev.sample.length > 0) {
+        const ul = el('ul');
+        for (const s of ev.sample) ul.appendChild(el('li', null, s));
+        evBox.appendChild(ul);
+      }
+      card.appendChild(evBox);
+    }
+
+    card.appendChild(el('h3', null, '建议内容'));
+    const pre = el('pre', 'spec-body', insight.proposal || '');
+    card.appendChild(pre);
+
+    // LLM 补的说明（C7：不参与判定）—— 有才显示，且标明它不参与判定
+    const narration = report.narration?.[insight.id];
+    if (narration) {
+      card.appendChild(el('p', 'muted small', '补一段说明（LLM 生成，不参与判定）：'));
+      card.appendChild(el('pre', 'spec-body', narration));
+    }
+
+    if (decided?.reason) {
+      card.appendChild(el('p', 'stall-next', `拒绝理由：${decided.reason}`));
+    }
+    if (decided?.writtenTo) {
+      card.appendChild(el('p', 'stall-next', `写到了：${decided.writtenTo}`));
+    }
+    main.appendChild(card);
+  }
+
+  // ── 判不了的事实（不是「没问题」）────────────────────────────────
+  const advisories = report.advisories || [];
+  if (advisories.length > 0) {
+    main.appendChild(el('h2', null, `判不了的事实（${advisories.length}）`));
+    main.appendChild(el('p', 'muted small', '这不是「没问题」，是「测不出」—— 不要把它读成通过。'));
+    const ul = el('ul');
+    for (const a of advisories) ul.appendChild(el('li', null, a));
+    main.appendChild(ul);
+  }
+
+  // ── 已做的决定（追溯）─────────────────────────────────────────────
+  if ((report.decisions || []).length > 0) {
+    main.appendChild(el('h2', null, `已做的决定（${report.decisions.length}）`));
+    main.appendChild(
+      table(
+        ['建议', '决定', '时刻', '操作者', '理由 / 写入'],
+        report.decisions.map((d) => ({
+          cells: [
+            d.insightId,
+            d.decision === 'accepted' ? '采纳' : '拒绝',
+            new Date(d.at).toLocaleString(),
+            d.actor,
+            d.reason || d.writtenTo || '—',
+          ],
+        })),
+      ),
+    );
+  }
+
+  main.appendChild(el('p', 'muted small', `落盘：${data.paths?.json || '—'}（另有同名 .md）`));
+}
+
+// ── 复盘视图结束 ──────────────────────────────────────────────────────
+
 async function viewStalls(target) {
   const stalls = await apiGet('/api/stalls');
   clear(target);
@@ -4452,6 +4742,7 @@ const VIEWS = {
   signs: viewSigns,
   events: viewEvents,
   metrics: viewMetrics,
+  debriefs: viewDebriefs,
   stalls: viewStalls,
   policy: viewPolicy,
   budget: viewBudget,
@@ -4491,6 +4782,7 @@ async function render(view) {
   writeHash();
   // 回到列表视图 —— 详情页的状态不再成立
   inDetail = false;
+  currentDebriefId = null;
   // 详情页自己的小轮询也要停 —— 离开详情页后它还在往一个已被清空的
   // DOM 节点里写，那只会白费一次请求（而且可能把连接状态误判为断了）。
   stopDetailPolling();
@@ -5116,6 +5408,8 @@ loadProjectInfo();
 const restored = readHash();
 if (restored?.kind === 'slice') {
   void showSliceDetail(restored.id, false, restored.loc);
+} else if (restored?.kind === 'debrief') {
+  void showDebriefDetail(restored.id);
 } else {
   void render(restored?.kind === 'view' ? restored.view : 'overview');
 }
@@ -5126,6 +5420,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     const r = readHash();
     if (r?.kind === 'slice') {
       void showSliceDetail(r.id, false, r.loc);
+    } else if (r?.kind === 'debrief') {
+      void showDebriefDetail(r.id);
     } else {
       void render(r?.kind === 'view' ? r.view : 'overview');
     }

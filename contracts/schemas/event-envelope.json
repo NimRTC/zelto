@@ -62,7 +62,10 @@
         "sign.returned",
         "sign.state_mismatch",
         "forge.pr_opened",
-        "slice.retrospected"
+        "slice.retrospected",
+        "debrief.generated",
+        "debrief.accepted",
+        "debrief.rejected"
       ]
     },
     "actor": { "type": "string", "description": "Actor that produced this event (hook, cli, system, user)" },
