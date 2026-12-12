@@ -26,7 +26,14 @@
   - **驾驶舱只读**（D13 = B）：`GET /api/debriefs` 与 `GET /api/debriefs/:id`，
     非 GET 一律 405 并指向终端命令；视图把证据**默认展开**（不折叠），
     但不提供采纳按钮 —— 采纳是「人对流程定义下判断」，不该变成点一下的事。
-  - 验证：`tests/debrief-insights.test.ts`（33）、`tests/debrief-lifecycle.test.ts`（17）、
+  - **`--describe` 可以补一段人话解释**（D8），但模型只写 `narration`：
+    它不参与判定，也不改 `title` / `evidence` / `proposal` 一个字节，
+    更不进 `factsDigest`（换个模型说明不该换事实摘要）。
+    实现上 `core/` 不 import `llm/`（C2），说明生成是**回调注入**的
+    （`NarrationPort`）；没配密钥、模型挂了、返回的不是 JSON —— 一律降级成
+    「只有确定性草稿」，不报错。过滤三道：键必须是这份草稿里已有的建议、
+    值必须非空、其余字段一律不碰。
+  - 验证：`tests/debrief-insights.test.ts`（33）、`tests/debrief-lifecycle.test.ts`（21）、
     `tests/web-debrief-readonly.test.ts`（7）。
 - **9 份验收测试的排除表收敛成一份登记表**（ADR-144）。
   每份历史验收测试都有一条「改动不得越过写集」的判据（ADR-075 / C9），

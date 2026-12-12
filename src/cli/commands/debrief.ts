@@ -44,11 +44,13 @@ import {
   acceptInsights,
   generateDebrief,
   listAvailableScopes,
+  type NarrationPort,
   rejectInsights,
 } from '../../core/lifecycle/debrief.js';
 import type { LifecycleOutcome } from '../../core/lifecycle/types.js';
 import { readVersionPlans } from '../../core/version/branch.js';
-import { events, register, store } from './shared.js';
+import { generateDebriefNarration } from '../../llm/generators/debrief-narration.js';
+import { createLlmFromConfig, events, register, store } from './shared.js';
 
 const USAGE = [
   'Usage:',
@@ -59,6 +61,10 @@ const USAGE = [
   '  zelto debrief show <debrief-id>         打印一份草稿（Markdown）',
   '  zelto debrief accept <debrief-id> <insight-id> [<insight-id> ...]',
   '  zelto debrief reject <debrief-id> <insight-id> ... --reason "为什么不采纳"',
+  '',
+  '选项：',
+  '  --describe   用 LLM 给每条建议补一段人话解释（只补说明，不改结论与证据；需要密钥）',
+  '  --json       输出 JSON（给脚本用）',
   '',
   '采纳只写三类位置：计划备注 / 规格片段 / 待办提示。',
   '采纳不批准执行、不合并、不改切片状态（ADR-018 同一条纪律）。',
@@ -108,7 +114,10 @@ async function generate(
     return 1;
   }
 
-  const outcome = await generateDebrief(ctx, scope.scope, {});
+  const outcome = await generateDebrief(ctx, scope.scope, {
+    // D8：`--describe` 才走通路 B。没配密钥时不报错 —— 草稿本身已经完整。
+    ...(args.includes('--describe') ? { describe: buildNarrationPort() } : {}),
+  });
   return reportOutcome(outcome, isJson, (facts) => {
     const insights = (facts.insights ?? []) as Array<{
       id: string;
@@ -138,6 +147,23 @@ async function generate(
       );
     }
   });
+}
+
+/**
+ * D8 的端口：用配置里的 LLM 生成说明。
+ *
+ * **没配密钥时返回空表，而不是报错** —— `--describe` 是可选增强，
+ * 草稿的结论与证据都不依赖它。这与 `createLlmFromConfig` 返回 null 同义。
+ */
+function buildNarrationPort(): NarrationPort {
+  return async (insights) => {
+    const llm = createLlmFromConfig('debrief', 'cli');
+    if (!llm) {
+      console.warn('ℹ️  --describe 需要 LLM 密钥（ZELTO_LLM_API_KEY）—— 本次只出确定性草稿。');
+      return {};
+    }
+    return generateDebriefNarration(llm, insights);
+  };
 }
 
 /** 解析 scope：`--version` / `--plan` / 裸切片 id。 */

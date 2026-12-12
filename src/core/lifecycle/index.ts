@@ -25,6 +25,7 @@
 export type {
   AcceptDebriefOptions,
   GenerateDebriefOptions,
+  NarrationPort,
   RejectDebriefOptions,
 } from './debrief.js';
 export {

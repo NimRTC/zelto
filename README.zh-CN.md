@@ -123,7 +123,7 @@ zelto inbox           # 待签名队列
 zelto sign <id> --approve  # 审批（--reject 拒绝，--revoke 撤销）
 zelto halt            # 拉闸暂停，交回控制权
 zelto merge           # 合并已签字的切片（显式动作）
-zelto debrief <id>    # 复盘：确定性算出返工卡点，产出带证据的草稿（ADR-175）
+zelto debrief <id>    # 复盘：确定性算出返工卡点，产出带证据的草稿（--describe 可补人话解释）
 ```
 
 LLM 通路（clarify / spec 草稿，可选）需要密钥。建议走环境变量，不落文件：

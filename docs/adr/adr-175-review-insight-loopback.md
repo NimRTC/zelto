@@ -195,6 +195,25 @@ interface EvidenceRef {
 - LLM 生成的自然语言**只帮人读懂**，不参与任何判定，也不参与 `accept` 的写入内容。
 - 分开存是为了「关掉 LLM 之后草稿依然完整」：`narration` 缺席不影响任何一条建议的可采纳性。
 
+**落地形态（C2 的约束决定了注入方式）**：
+
+C2 不许 `core/` import `llm/`，所以说明生成是**回调注入**的：
+
+| 层 | 职责 |
+|---|---|
+| `core/lifecycle/debrief.ts` | 定义 `NarrationPort`（`insights → Record<id, string>`），在生成后调用它 |
+| `llm/generators/debrief-narration.ts` | 提示词 + 解析；失败返回 `{}`（可选增强失败要降级，不是拖垮主路径） |
+| `cli/commands/debrief.ts` | 把 `createLlmFromConfig` 包成端口；没密钥时**警告并返回空表**，不报错 |
+
+**三道过滤（宁缺勿滥）**：
+
+1. 键必须是**这份草稿里已存在的**建议 id —— 模型编出来的 id 丢掉；
+2. 值必须是非空字符串 —— 空解释等于没解释；
+3. `factsDigest` 的口径**不含 narration** —— 换个模型说明不该换事实摘要。
+
+**为什么允许「说明失败不报错」**：草稿的结论与证据全部来自确定性计算，
+它已经完整了。这与 `generateClarifyQuestions` 失败返回 `[]` 是同一条纪律。
+
 ### D9：不做评分
 
 **决策**：不产出任何单一数字分数。
@@ -371,7 +390,9 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | `src/core/debrief/render.ts`（**新增**） | 草稿的 Markdown 渲染（与 JSON 同源） |
 | `src/core/debrief/store.ts`（**新增**） | 草稿读写（`.zelto/debriefs/`） |
 | `src/core/debrief/index.ts`（**新增**） | 导出 |
-| `src/core/lifecycle/debrief.ts`（**新增**） | 编排：生成 / 采纳 / 拒绝，含事件写入 |
+| `src/core/lifecycle/debrief.ts`（**新增**） | 编排：生成 / 采纳 / 拒绝，含事件写入；`NarrationPort` 定义（D8 的回调注入点） |
+| `src/llm/prompts/debrief-narration.ts`（**新增**） | 说明生成的提示词（只解释，不改写） |
+| `src/llm/generators/debrief-narration.ts`（**新增**） | 说明生成 + 解析；失败返回 `{}` |
 | `src/cli/commands/debrief.ts`（**新增**） | `zelto debrief` / `debrief accept` / `debrief reject` |
 | `src/cli/commands/catalog.ts` | 目录加 `debrief` 一行 |
 | `src/cli/commands/index.ts` | 注册命令 |
@@ -388,7 +409,7 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | `docs/zelto-项目目标.md` | 事件类型数量 |
 | `README.zh-CN.md` | 事件类型数量 |
 | `tests/debrief-insights.test.ts`（**新增**） | 8 类判据各自的命中 / 不命中、边界、确定性与稳定 id |
-| `tests/debrief-lifecycle.test.ts`（**新增**） | 采纳三类写入白名单、拒绝留痕与理由必填、事件载荷、append-only |
+| `tests/debrief-lifecycle.test.ts`（**新增**） | 采纳三类写入白名单、拒绝留痕与理由必填、事件载荷、append-only、D8 的 narration 隔离 |
 | `tests/web-debrief-readonly.test.ts`（**新增**） | 驾驶舱只读接口（D13=B）：`GET` 可用、非 `GET` 一律 405、前端无采纳按钮 |
 
 **不涉及**：`src/hook/`、`policy/`、`src/core/policy/`、`src/core/gate/`、

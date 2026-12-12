@@ -54,6 +54,24 @@ import type { VersionPlan } from '../version/types.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
+/**
+ * 给每条建议补一段人话解释的端口（ADR-175 D8）。
+ *
+ * **为什么是回调而不是直接 import `llm/`**：C2 不许 `core/` import `llm/`。
+ * 上层（CLI / Web）把「怎么生成说明」注进来，`core/` 只知道「有这么个能力」。
+ * 这样 C3 也就自然成立 —— 判定路径上不出现模型，模型只在生成这一步、只写 `narration`。
+ */
+export type NarrationPort = (
+  insights: Array<{
+    id: string;
+    title: string;
+    kind: string;
+    sliceId?: string;
+    evidence: Array<{ source: string; count: number; sample: string[] }>;
+    proposal: string;
+  }>,
+) => Promise<Record<string, string>>;
+
 /** 生成复盘的可选项。 */
 export interface GenerateDebriefOptions {
   /**
@@ -63,6 +81,14 @@ export interface GenerateDebriefOptions {
    * 而两次 `new Date()` 必然不同。生产路径不传（用当前时刻）。
    */
   now?: string;
+  /**
+   * 说明生成端口（D8，可选）。不传 = 只有确定性草稿，`narration` 缺席。
+   *
+   * **它只写 `narration`** —— 拿回结果后这里再做一层过滤（键必须已存在、
+   * 值必须非空），即使端口返回了篡改过的内容，`title` / `evidence` / `proposal`
+   * 也一个字节都不会变。
+   */
+  describe?: NarrationPort;
 }
 
 /** 采纳的可选项。 */
@@ -142,6 +168,36 @@ export async function generateDebrief(
   // buildDebrief 是纯函数 —— `generatedAt` 固定时，两次得到同一份报告。
   const report = buildDebrief(input);
 
+  // ── 人话解释（D8，可选）──────────────────────────────────────────
+  //
+  // 只在**生成**这一步发生，且只写 `narration`。
+  // 注意顺序：先算 digest、再补 narration —— `factsDigest` 的口径不含 narration
+  // （它属于「表述」，不属于「事实」），否则「换个模型说明就换了事实摘要」。
+  if (options.describe && report.insights.length > 0) {
+    try {
+      const narration = await options.describe(
+        report.insights.map((i) => ({
+          id: i.id,
+          title: i.title,
+          kind: i.kind,
+          ...(i.sliceId ? { sliceId: i.sliceId } : {}),
+          evidence: i.evidence.map((e) => ({
+            source: e.source,
+            count: e.count,
+            sample: e.sample,
+          })),
+          proposal: i.proposal,
+        })),
+      );
+      const filtered = filterNarration(narration, report);
+      if (Object.keys(filtered).length > 0) report.narration = filtered;
+    } catch {
+      // 端口挂了不该让复盘失败：草稿的结论与证据**全部**来自确定性计算，
+      // 它已经完整了。这条 catch 与 `generateClarifyQuestions` 失败返回 []
+      // 是同一条纪律 —— 可选增强失败要降级，不是要拖垮主路径。
+    }
+  }
+
   const store = new DebriefStore(repoRoot);
   const paths = await store.save(report, renderMarkdown(report));
 
@@ -183,8 +239,31 @@ export async function generateDebrief(
   );
 }
 
-// ─── 采纳 ─────────────────────────────────────────────────────────────
+/**
+ * 过滤说明端口返回的内容（D8 的最后一道）。
+ *
+ * 三道，都是「宁缺勿滥」：
+ *   1. 键必须是**这份草稿里已存在的**建议 id —— 编造的 id 丢掉；
+ *   2. 值必须非空字符串；
+ *   3. 逐条**不改任何确定性字段** —— 这里只往 `narration` 里放东西，
+ *      `title` / `evidence` / `proposal` 一个都不碰。
+ */
+function filterNarration(
+  raw: Record<string, string>,
+  report: DebriefReport,
+): Record<string, string> {
+  const known = new Set(report.insights.map((i) => i.id));
+  const out: Record<string, string> = {};
+  for (const [id, text] of Object.entries(raw ?? {})) {
+    if (!known.has(id)) continue;
+    const trimmed = typeof text === 'string' ? text.trim() : '';
+    if (!trimmed) continue;
+    out[id] = trimmed;
+  }
+  return out;
+}
 
+// ─── 采纳 ─────────────────────────────────────────────────────────────
 /**
  * 采纳若干条建议（D5）。
  *

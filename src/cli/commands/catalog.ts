@@ -136,7 +136,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '[<slice-id> | --version <label> | --plan <plan-id>]',
     summary: '复盘：从事件流确定性地算出返工卡点，产出草稿；人显式采纳/拒绝（ADR-175）',
     detail:
-      'list, show <id>, accept <id> <insight-id>..., reject <id> <insight-id>... --reason, --json',
+      'list, show <id>, accept <id> <insight-id>..., reject <id> <insight-id>... --reason, --describe, --json',
   },
   {
     name: 'ask',

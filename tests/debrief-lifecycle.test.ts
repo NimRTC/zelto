@@ -606,6 +606,124 @@ describe('rejectInsights', () => {
   });
 });
 
+// ─── D8：LLM 只能补说明，不能改判定 ──────────────────────────────────
+
+describe('--describe（D8：LLM 只产 narration）', () => {
+  it('端口返回的解释只落进 narration，结论与证据逐字节不变', async () => {
+    writeSlice('s1');
+    await seedFacts('s1');
+
+    // 先跑一次**不带** describe 的，作为「确定性原始版本」。
+    const plain = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      { now: '2026-12-12T00:00:00.000Z' },
+    );
+    assert.equal(plain.ok, true, plain.reason);
+    const plainReport = readReport(String(plain.facts?.debriefId));
+    assert.equal(plainReport.narration, undefined, '不传 describe 时不该有 narration');
+
+    // 再跑一次带 describe 的，端口故意**多塞一条编造的 id**。
+    const described = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      {
+        now: '2026-12-12T00:00:00.000Z',
+        describe: async (insights) => {
+          const out: Record<string, string> = { 'ins-000000000000': '编造的建议' };
+          for (const i of insights) out[i.id] = `解释：${i.title}`;
+          return out;
+        },
+      },
+    );
+    assert.equal(described.ok, true, described.reason);
+    const describedReport = readReport(String(described.facts?.debriefId));
+
+    // ① 只有 narration 填上了，且编造的 id 被过滤掉
+    assert.ok(describedReport.narration, '带 describe 时必须有 narration');
+    assert.equal(
+      Object.hasOwn(describedReport.narration, 'ins-000000000000'),
+      false,
+      '编造的建议 id 必须被过滤 —— 草稿里没有这条建议',
+    );
+    for (const insight of describedReport.insights) {
+      assert.ok(describedReport.narration?.[insight.id], `每条建议都该有解释：${insight.id}`);
+    }
+
+    // ② 除 narration 外，两份报告**逐字节相同**
+    const strip = (r: DebriefReport) => {
+      const { narration: _ignored, ...rest } = r;
+      return JSON.stringify(rest);
+    };
+    assert.equal(
+      strip(describedReport),
+      strip(plainReport),
+      'narration 之外的字段必须逐字节不变（D8：模型不参与判定）',
+    );
+  });
+
+  it('解释为空 / 全空白时丢掉，不留空字符串', async () => {
+    writeSlice('s1');
+    await seedFacts('s1');
+
+    const described = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      {
+        now: '2026-12-12T00:00:00.000Z',
+        describe: async (insights) => {
+          const out: Record<string, string> = {};
+          for (const i of insights) out[i.id] = '   ';
+          return out;
+        },
+      },
+    );
+    const report = readReport(String(described.facts?.debriefId));
+    assert.equal(report.narration, undefined, '全是空白等于没解释 —— 不该写进草稿');
+  });
+
+  it('端口抛错时草稿照常生成（--describe 是可选增强）', async () => {
+    writeSlice('s1');
+    await seedFacts('s1');
+
+    const described = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      {
+        now: '2026-12-12T00:00:00.000Z',
+        describe: async () => {
+          throw new Error('模型挂了');
+        },
+      },
+    );
+    assert.equal(described.ok, true, '说明生成失败不该让复盘失败');
+    const report = readReport(String(described.facts?.debriefId));
+    assert.ok(report.insights.length > 0, '确定性建议必须有');
+    assert.equal(report.narration, undefined);
+  });
+
+  it('narration 不进 factsDigest —— 换个模型说明不该换事实摘要', async () => {
+    writeSlice('s1');
+    await seedFacts('s1');
+
+    const a = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      { now: '2026-12-12T00:00:00.000Z' },
+    );
+    const b = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      {
+        now: '2026-12-12T00:00:00.000Z',
+        describe: async (insights) =>
+          Object.fromEntries(insights.map((i) => [i.id, `另一种说法：${i.title}`])),
+      },
+    );
+    assert.equal(a.facts?.factsDigest, b.facts?.factsDigest, '事实摘要的口径不含表述');
+  });
+});
+
 // ─── 事件的 append-only 性质 ──────────────────────────────────────────
 
 describe('事件流（C4）', () => {
