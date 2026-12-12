@@ -202,9 +202,9 @@ LoopForge 靠节点级产物快照实现「从任一点重启」。zelto 的等�
 
 ## 相关
 
-- `docs/adr/adr-094-human-gate-three-actions-and-forge-pr.md` —— 打回三动作（已落地）
+- `docs/adr-094-human-gate-three-actions-and-forge-pr.md` —— 打回三动作（已落地）
 - `docs/adr/adr-175-review-insight-loopback.md` —— 复盘结论回流（提案）
-- `docs/adr/adr-018-no-auto-merge-on-sign.md` —— 签字不自动合并
+- `docs/adr-018-no-auto-merge-on-sign.md` —— 签字不自动合并
 - `docs/adr/adr-148-retrospective-slice-close.md` —— 追认（注意：**追认不是复盘**）
 - `docs/实战缺陷记录-nimrtc-v14.md` —— ZD-027 / ZD-028 这类「靠人肉复盘才发现」的样本
 - `docs/zelto-下一步优化方向.md` —— 度量与错误报告的既有优化项
