@@ -38,8 +38,25 @@ export interface BuildDebriefInput {
   generatedAt: string;
   /** 参与本次复盘的切片 id（scope 决定的集合，已排好序） */
   sliceIds: string[];
-  /** 切片 id → 它的事件（按文件顺序，即写入顺序） */
+  /**
+   * 切片 id → 它的事件（按文件顺序，即写入顺序）。
+   *
+   * 只放 **scope 内**切片 —— 用于「时间窗」与「证据选择」。
+   * 基线（`gate-slow` 的跨切片历史）**不从这里取**，见 `baselineEventsBySlice`。
+   */
   eventsBySlice: Map<string, EventEnvelope[]>;
+  /**
+   * 切片 id → 事件 —— **全量**，只在算基线时用。
+   *
+   * 为什么与 `eventsBySlice` 分开：两件事的语义不同。
+   * - 时间窗 / sliceCount / 证据 = 「这次复盘看的是哪批事实」→ scope 内；
+   * - `gate-slow` 的 p90 基线 = 「这台机器上这条命令通常多慢」→ 全量。
+   *
+   * 混成一份时，小 scope 的基线凑不到 5 条样本，判据静默失效
+   * （2026-12-12 实测：按切片 scope 命中 2 条，按计划 scope 命中 0 条）。
+   * 不传则退化为 `eventsBySlice`（测试与旧调用方行为不变）。
+   */
+  baselineEventsBySlice?: Map<string, EventEnvelope[]>;
   /** 切片 id → 切片侧事实（验收目录在不在 / 状态） */
   sliceFacts: Map<string, SliceSideFacts>;
   /** 切片 id → 版本归属（可选；决定 `accept` 的 T1 能否落） */
@@ -53,9 +70,10 @@ export interface BuildDebriefInput {
  * 这一步是「同样的事实跑两次，报告逐字节相同」这条验收标准的实现处。
  */
 export function buildDebrief(input: BuildDebriefInput): DebriefReport {
-  const facts = collectFacts(input.eventsBySlice);
+  // 基线用全量事实（缺省退化为 scope 内，保持旧调用方行为）。
+  const baselineFacts = collectFacts(input.baselineEventsBySlice ?? input.eventsBySlice);
   const insightInput: InsightInput = {
-    facts,
+    facts: baselineFacts,
     sliceIds: input.sliceIds,
     sliceFacts: input.sliceFacts,
   };

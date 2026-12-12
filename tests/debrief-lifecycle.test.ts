@@ -286,6 +286,67 @@ describe('generateDebrief', () => {
 
     assert.equal(first, second, '同样输入逐字节同输出（D3 / 验收标准 1）');
   });
+
+  it('gate-slow 的基线取**跨切片**历史 —— 计划 scope 也判得出来（2026-12-12 实修）', async () => {
+    // 病灶：`generateDebrief` 曾只 `read()` scope 内的切片，于是
+    // `commandDurationHistory` 拿到的是 **scope 内**历史 —— 与
+    // `computeInsights` 注释里「基线用全量」的承诺不符。
+    //
+    // 现场实测（本仓）：同一条 `lint` 慢 4.1s，
+    //   `debrief adr-134-symlink-containment` → gate-slow 2 条
+    //   `debrief --plan plan-1795507341754`   → gate-slow 0 条
+    // 因为那个计划 6 片里 `lint` 只有 3 次样本。
+    //
+    // 判据没报错，只是悄悄不命中 —— 这是最坏的形态。
+    writeSlice('s1'); // 计划内：只跑过一次门禁，而且是慢的那次
+    writeSlice('s2'); // 计划内：一条门禁事件都没有
+    writePlan('plan-base', ['s1', 's2']);
+
+    // 计划**外**的切片提供历史基线：8 次 1s 的常态
+    writeSlice('history');
+    await appendEvents(
+      'history',
+      Array.from({ length: 8 }, () => ({
+        type: 'gate.result',
+        payload: {
+          passed: true,
+          results: [{ command: 'npm run lint', passed: true, durationMs: 1000 }],
+        },
+      })),
+    );
+    // 计划内的 s1：这一次 40s
+    await appendEvents('s1', [
+      {
+        type: 'gate.result',
+        payload: {
+          sliceId: 's1',
+          passed: true,
+          results: [{ command: 'npm run lint', passed: true, durationMs: 40000 }],
+        },
+      },
+    ]);
+
+    const out = await generateDebrief(
+      ctx,
+      { kind: 'plan', id: 'plan-base' },
+      { now: '2026-12-12T00:00:00.000Z' },
+    );
+    assert.equal(out.ok, true, out.reason);
+
+    const report = readReport(String(out.facts?.debriefId));
+    const slow = report.insights.filter((i) => i.kind === 'gate-slow');
+    assert.equal(
+      slow.length,
+      1,
+      '计划内只有 1 次样本，但基线必须取全仓历史 —— 否则这条判据在小 scope 上静默失效',
+    );
+    assert.equal(slow[0].sliceId, 's1', '证据只能来自 scope 内 —— 基线的片子不该变成被指认的对象');
+    assert.equal(
+      report.insights.some((i) => i.sliceId === 'history'),
+      false,
+      '基线切片只提供 p90，不该被报成「有问题的切片」',
+    );
+  });
 });
 
 // ─── 采纳 ─────────────────────────────────────────────────────────────

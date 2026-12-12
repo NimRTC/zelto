@@ -459,4 +459,29 @@ export class EventStream {
       return [];
     }
   }
+
+  /**
+   * 列出**所有**事件归属键（事件目录名）。
+   *
+   * 为什么需要它：`gate-slow` 的基线是「该命令的跨切片历史」（ADR-175 D12）。
+   * 基线若只从 scope 内取，scope 只选出一片时样本必然 < 5 —— 判据永不触发。
+   * `tests/debrief-insights.test.ts` 有一条专门断言「基线必须跨切片取」，
+   * 但它把 scope 外的事实**直接喂给**纯函数，因而抓不到「生产路径只读了
+   * scope 内」这个偏差。这个方法就是修复那条偏差用的：
+   * 调用方据此读全量事实来算基线。
+   *
+   * 目录名即归属键（C1：状态只在文件里，不另建索引）。
+   */
+  async listStreamIds(): Promise<string[]> {
+    const { readdir } = await import('node:fs/promises');
+    try {
+      const entries = await readdir(this.baseDir, { withFileTypes: true });
+      return entries
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort();
+    } catch {
+      return [];
+    }
+  }
 }

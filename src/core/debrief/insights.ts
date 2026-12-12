@@ -67,7 +67,18 @@ export interface SliceSideFacts {
 
 /** 一次判据计算的完整入参。 */
 export interface InsightInput {
-  /** 摊平后的事实 */
+  /**
+   * 摊平后的事实 —— **全量**（不含 scope 过滤）。
+   *
+   * 为什么是全量：`gate-slow` 的基线是「该命令的跨切片历史」（ADR-175 D12）。
+   * 只喂 scope 内的事实时，scope 只选出一片就必然凑不到 ≥ 5 条样本，
+   * 判据会**静默失效** —— 这是 2026-12-12 实测抓到的真缺陷：
+   * 同一条 `lint` 慢 4.1s，按切片 scope 跑判得出 2 条 `gate-slow`，
+   * 按含该切片的计划 scope 跑却是 0 条（计划内其它片没跑过 `lint` 几次）。
+   *
+   * 过滤由本函数内的 `sliceIds` 负责 —— 见 `filterFacts`。
+   * 这样「算基线用全量、选证据用 scope」两件事不会再次混在一起。
+   */
   facts: DebriefFacts;
   /** 参与本次复盘的切片 id（scope 决定的集合） */
   sliceIds: string[];
@@ -91,6 +102,10 @@ export function computeInsights(input: InsightInput): InsightResult {
   // 基线必须用**全量**事实算（见 gateSlow 的注释）：
   // scope 只选出一片时，片内样本几乎必然 < 5，用它当基线等于永不判定。
   // 过滤只用来"选证据"，不用来"算基线" —— 这两件事混了就会静默失效。
+  //
+  // 调用方必须传**全量**事实（`InsightInput.facts` 的注释说明了为什么）：
+  // 若传进来的已是 scope 内子集，这里的 `commandDurationHistory` 就是
+  // scope 内历史 —— 判据不会报错，只会悄悄不命中。
   const history = commandDurationHistory(input.facts);
   const facts = filterFacts(input.facts, inScope);
 

@@ -182,6 +182,38 @@ describe('判据 gate-slow（自身历史 p90 × 1.5）', () => {
     assert.equal(hits[0].sliceId, 's1', '证据只能来自 scope 内的切片');
   });
 
+  it('基线切片只提供 p90，绝不被报成「有问题的切片」', () => {
+    // 与上一条互补：基线用的是 scope 外的事实，但**判定对象**永远只有 scope 内的。
+    // 少了这条，修「基线用全量」时容易顺手把「证据选择」也放宽成全量 ——
+    // 那样每份报告都会指着别人的切片说话。
+    const facts = emptyFacts();
+    // 20 次常态样本：p90 稳稳落在 1000（21 条里第 19 名），
+    // 这样后面两条异常都能被自己的基线判出来 —— 差值来自「谁在 scope 内」。
+    for (let i = 1; i <= 20; i += 1) {
+      facts.gateRuns.push(
+        run('other', `2026-12-01T00:00:${String(i).padStart(2, '0')}.000Z`, {
+          commands: [cmd('npm test', true, 1000)],
+        }),
+      );
+    }
+    // scope 内的 s1 慢一次 → 必须报
+    facts.gateRuns.push(
+      run('s1', '2026-12-01T01:00:00.000Z', { commands: [cmd('npm test', true, 30000)] }),
+    );
+    // scope 外的 `other` 也慢一次 → 同样超阈值，但它不在 scope 内，不许出现在结论里
+    facts.gateRuns.push(
+      run('other', '2026-12-01T01:00:01.000Z', { commands: [cmd('npm test', true, 90000)] }),
+    );
+
+    const { insights } = runAll(facts, ['s1']);
+    const hits = ofKind(insights, 'gate-slow');
+    assert.deepEqual(
+      [...new Set(hits.map((i) => i.sliceId))],
+      ['s1'],
+      'scope 外的切片只用来算基线，不许被指认',
+    );
+  });
+
   it('durationMs 为 null 的命令不参与判定（坏数据不该被当成「特别快」）', () => {
     const facts = emptyFacts();
     for (let i = 1; i <= 8; i += 1) {

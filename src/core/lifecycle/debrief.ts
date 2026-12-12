@@ -161,6 +161,7 @@ export async function generateDebrief(
     generatedAt: options.now ?? new Date().toISOString(),
     sliceIds: scopeResult.sliceIds,
     eventsBySlice,
+    baselineEventsBySlice: await readBaselineEvents(ctx, eventsBySlice),
     sliceFacts,
     sliceOwners: collectOwners(plans),
   };
@@ -828,4 +829,43 @@ function collectOwners(plans: VersionPlan[]): Map<string, SliceOwner> {
     }
   }
   return owners;
+}
+
+/**
+ * 读**全量**事件（用于 `gate-slow` 的跨切片基线，ADR-175 D12）。
+ *
+ * ── 为什么需要这一步（2026-12-12 实测抓到的缺陷）────────────────────
+ *
+ * `gate-slow` 的判据是「本次耗时 > 该命令**自身历史 p90** × 1.5，样本 ≥ 5」。
+ * 历史指「这台机器上这条命令通常多慢」，自然是**跨切片**的。
+ * 但生成路径此前只 `read()` 了 scope 内的切片 —— 于是：
+ *
+ *   `zelto debrief adr-134-symlink-containment` → `gate-slow` 2 条 ✅
+ *   `zelto debrief --plan plan-1795507341754`   → `gate-slow` 0 条 ❌
+ *   （该计划 6 片里 `lint` 只有 3 次样本，`build` 只有 4 次 —— 都 < 5）
+ *
+ * 判据没报错，只是**悄悄不命中**。而 ADR-175 §4.3 记录的基线是 3 次命中，
+ * 「按计划跑」看起来就像「这项目没问题」—— 这正是「判据静默失效」最坏的形态。
+ *
+ * ── 为什么把已读的 `eventsBySlice` 合进去而不是重读 scope ────────────
+ *
+ * scope 内的事件**已按同一口径读过一遍**（`ctx.events.read`）。重读会让
+ * 「证据里的这条 gate.result」和「基线里的同一条」来自两次不同的读 ——
+ * 中间若有人写了一条事件，两者会对不上。合进来就只有一个来源。
+ *
+ * ── 为什么不总是读全量 ────────────────────────────────────────────
+ *
+ * 时间窗、`sliceCount`、证据样本都必须是 scope 内的 —— 那是「这次复盘
+ * 看的是哪批事实」。全量只用于基线。两件事分开，才不会被对方带偏。
+ */
+async function readBaselineEvents(
+  ctx: LifecycleContext,
+  scopeEvents: Map<string, EventEnvelope[]>,
+): Promise<Map<string, EventEnvelope[]>> {
+  const merged = new Map<string, EventEnvelope[]>(scopeEvents);
+  for (const id of await ctx.events.listStreamIds()) {
+    if (merged.has(id)) continue;
+    merged.set(id, await ctx.events.read(id));
+  }
+  return merged;
 }
