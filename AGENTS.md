@@ -203,5 +203,6 @@ node scripts/dev-worktree.mjs verify <提交> --keep  # 验完保留目录，好
 - 架构与不变量：`docs/zelto-技术架构.md`
 - 开工包：`docs/zelto-开工包.md`
 - 并行自治路线：`docs/zelto-并行自治计划.md`
+- 缺陷修复流程（实际做法、粒度判据、分诊与现存缺口）：`docs/zelto-缺陷修复流程.md`
 - 本切片规格：`specs/slices/<id>.md`
 - 相关契约：`contracts/schemas/<name>.json`
