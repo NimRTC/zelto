@@ -471,15 +471,31 @@ export class EventStream {
    * 调用方据此读全量事实来算基线。
    *
    * 目录名即归属键（C1：状态只在文件里，不另建索引）。
+   *
+   * ── 只返回**真的有事件流**的目录 ────────────────────────────────
+   *
+   * `.zelto/events/` 下还住着 `locks/`、`snapshots/`、`test-run/` 这类
+   * 非切片目录（实测本仓 254 个目录里 5 个是这种）。它们没有
+   * `events.jsonl`，把它们当成归属键去 `read()` 只会得到空数组 ——
+   * 代价是多读一轮盘，而收益为零。基线本来也只关心有门禁事件的流。
    */
   async listStreamIds(): Promise<string[]> {
-    const { readdir } = await import('node:fs/promises');
+    const { readdir, stat } = await import('node:fs/promises');
+    const { join } = await import('node:path');
     try {
       const entries = await readdir(this.baseDir, { withFileTypes: true });
-      return entries
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name)
-        .sort();
+      const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      const present = await Promise.all(
+        dirs.map(async (name) => {
+          try {
+            const s = await stat(join(this.baseDir, name, 'events.jsonl'));
+            return s.isFile() ? name : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      return present.filter((n): n is string => n !== null).sort();
     } catch {
       return [];
     }

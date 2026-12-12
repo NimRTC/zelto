@@ -327,7 +327,7 @@ scope 外的事件并进来 —— scope 内的**复用已读的那一份**，�
 
 ### 4.2 `retry-wasted` 必须比「失败用例名」，不能只比「命令名」
 
-**实测**：只比命令名时，相邻门禁「失败命令集合完全相同」= 1 对 / 99 对（看着像没东西）。
+**设计期实测**：只比命令名时，相邻门禁「失败命令集合完全相同」= 1 对 / 99 对（看着像没东西）。
 比**失败用例名集合**时也是 1 对 —— 但**两边都无失败的有 50 对**。
 
 **关键发现**：57 次失败门禁里，**只有 5 次带结构化失败清单**（`gate.result.results[].failures`）。
@@ -336,6 +336,20 @@ scope 外的事件并进来 —— scope 内的**复用已读的那一份**，�
 ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧事件里根本无从判定 ——
 那正是 ZD-027 修掉的东西（失败清单进 `gate.result`）。新事件才有。
 
+**2026-12-12 实现后的实测修正**：按「连续失败 + 失败用例名集合完全相同」严格判定，
+本仓命中 **0**，不是 1。逐个核对那 5 条带清单的失败门禁：
+
+- `v2-cockpit` 两次（10 个 vs 9 个用例名）—— 集合不同，是真的在推进；
+- `v2-contract-evolution` 两次（各 2 个）—— 中间隔着一次**通过**的门禁，
+  按「连续」的口径不该算。
+
+所以 **0 是正确结论**，不是判据失灵。设计期那个「1 对」是把「相邻两次失败」
+（不要求连续、也不要求真的相同）粗估出来的，与判据的实际口径不同 ——
+**这正是「设计期粗估」与「实现后在本仓实跑」必须分开记录的理由**。
+
+同时它暴露了一个实现缺陷（§4.3 末尾的补记）：验收专用事件会打断连续失败，
+修好之后判据在这个粒度上才是对的。
+
 **所以**：`retry-wasted` 实现时必须**明说测不出** —— 当 `failures` 为空且 `passed === false` 时，
 输出「命令失败但无结构化失败清单，无法判断是否重复」（作为 `advisory`），
 **不许**退化成「比命令名」然后报一个假的「命中」。这是 ADR-118 的同一把尺子：
@@ -343,22 +357,61 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 
 ### 4.3 各判据在本仓的真实命中数（噪声基线）
 
-| kind | 命中 | 评价 |
-|---|---|---|
-| `repeat-question` | 9 片（共 16 片有停机） | 有效，但要注意 `environment_failure` 占 22/42 次 |
-| `gate-slow`（新判据） | 3 次（**按计划 scope 实测**，见 §4.1 第二条补记） | 有效，信噪比好 |
-| `retry-wasted`（失败用例名） | 1 片 | 有效但稀，且受「证据不全」限制（§4.2） |
-| `review-loop` | **0 片** | 全仓只有 1 条退回事件 —— 这条判据在本仓测不到 |
-| `gate-flaky` / `churn-writeset` / `scope-creep` / `unverified-acceptance` | 实现后实测见 CHANGELOG | 判据各有其证据门槛，样本不足时宁可不判 |
+**2026-12-12 全量实测**（249 条事件流、91 片有门禁事件、103 个 scope：
+`plan` × 11 + `slice` × 91 + 一个「全仓」scope）：
 
-**`gate-slow` 的命中数**与「怎么算基线」强相关 —— 基线若退化成 scope 内历史，
-命中数会从 3 掉到 0，且**没有任何报错**。这正是 §4.1 第二条补记记下的缺陷，
-也是「判据必须在本仓真实数据上跑一遍」这条纪律的又一个例证。
+| kind | 全仓合计（各 scope 求和） | 单片最大 | 评价 |
+|---|---|---|---|
+| `repeat-question` | 26 | 4 | 最有价值的一类：停机分类的重复直接指向需求/环境问题 |
+| `churn-writeset` | 22 | 4 | 有效，但要人复核「反复写同一路径」是不是正常的迭代 |
+| `gate-slow` | 16 | 2 | 有效，信噪比好（受 §4.1 两条补记的修正影响） |
+| `gate-flaky` | 4 | 2 | 稀但都是真的（`adr-135` 的 `PFP` 序列） |
+| `unverified-acceptance` | 4 | 2 | 稀，但每条都值得看一眼 |
+| `scope-creep` | 3 | 1 | 稀 —— 越界本来就该少 |
+| `retry-wasted` | **0** | 0 | 见下 |
+| `review-loop` | **0** | 0 | 全仓只有 1 条 `sign.revised`、0 条 `sign.returned` |
+
+advisory 合计 **69 条**（每条都是「判不了」的如实说明，不是建议）。
+
+**`retry-wasted` 为什么是 0 —— 三个层次，别混为一谈：**
+
+1. **证据不全**：57 次失败门禁里只有 **5 次**带结构化失败清单
+   （§4.2 的老结论，仍然成立）。
+2. **语义不重复**：这 5 次的失败用例名集合各不相同 —— 分别属于
+   `v2-cockpit`（10 个 vs 9 个）和 `v2-contract-evolution`（2 次各 2 个，
+   但中间隔着一次通过的门禁）。按「连续失败 + 集合完全相同」判定，0 命中是**对的**。
+3. **曾被一个实现缺陷压掉**：见下面的补记。修好之后若将来出现真实的连续重复，
+   判据会报出来。
 
 **`review-loop` 命中 0 的启示**：退回机制刚落地（ADR-094），本仓用得很少。
 这说明它**不是**没价值，而是**还没到能评估的时候**。实现时不许因为「本仓 0 命中」
 就把它删掉 —— 那会重演「只按当前数据剪裁判据、错过未来场景」的错误。
 但**也不许**为了让它有输出就放宽到「退回 1 次」—— 一次退回是正常的评审往返。
+
+**2026-12-12 实测抓到的第三个缺陷**：一次门禁写**两条** `gate.result`。
+
+`src/core/gate/executor.ts` 的 `runAcceptance` 自己 append 一条
+（只有 `acceptance`、`results` 为空），与命令结果那条相距 1–2ms。
+全仓 190 条 `gate.result` 里 **54 条**是这种「验收专用」。
+
+`collectFacts` 此前把每一条都当成**一次独立运行**。后果不是报错，是判据少算：
+
+- `retry-wasted` 的「连续失败」被验收那条 `passed: true` 打断。
+  实测排除验收事件后，本仓「相邻且命令集合相同」的对数 **从 1 组涨到 4 组**，
+  其中 `v2-cockpit` / `v2-contract-evolution` 两组还带真实失败清单。
+- `gate-flaky` 的 `runGeneration` 语义被稀释（多出的运行不推进代际号）。
+
+**修法**：`collectFacts` 把「无命令 + 有 `acceptance`」的事件**挂起**，
+并入紧跟其后的那条命令结果 —— `passed` 取**合取**（验收失败 = 这次门禁没过）。
+孤立的验收事件（相邻没有命令结果，比如事件流被截断）**保留为独立运行**：
+不许静默吞掉，否则「验收失败」会从事实里消失。
+
+回归用例：`tests/debrief-facts.test.ts`（8 条），锁住合并、合取、
+反向顺序、孤立事件、流末尾、双验收、老口径（验收跑在命令里）七种形态。
+
+**教训（与 §4.1 第二条同源）**：「一条事件 = 一次运行」是想当然的假设。
+写判据前先在真实事件流上 `grep` 一遍「同一次动作写了几个事件」，
+否则判据会在错误的粒度上计数 —— 而它不会报错。
 
 ---
 
@@ -425,9 +478,9 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | 文件 | 改动 |
 |---|---|
 | `src/core/debrief/types.ts`（**新增**） | `Insight` / `EvidenceRef` / `DebriefReport` / `InsightKind` |
-| `src/core/debrief/facts.ts`（**新增**） | 事实**提取**（只读事件流与规格事实） |
-| `src/core/debrief/insights.ts`（**新增**） | 8 类判据的纯函数实现 |
-| `src/core/debrief/build.ts`（**新增**） | `buildDebrief()` —— 事实 → 报告（纯函数） |
+| `src/core/debrief/facts.ts`（**新增**） | 事实**提取**（只读事件流与规格事实）；把「验收专用」的 `gate.result` 并入同一次门禁 |
+| `src/core/debrief/insights.ts`（**新增**） | 8 类判据的纯函数实现；`InsightInput.facts` 必须是**全量**（基线跨切片） |
+| `src/core/debrief/build.ts`（**新增**） | `buildDebrief()` —— 事实 → 报告（纯函数）；`baselineEventsBySlice` 与 scope 事实分开 |
 | `src/core/debrief/render.ts`（**新增**） | 草稿的 Markdown 渲染（与 JSON 同源） |
 | `src/core/debrief/store.ts`（**新增**） | 草稿读写（`.zelto/debriefs/`） |
 | `src/core/debrief/index.ts`（**新增**） | 导出 |
@@ -438,7 +491,7 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | `src/cli/commands/catalog.ts` | 目录加 `debrief` 一行 |
 | `src/cli/commands/index.ts` | 注册命令 |
 | `src/cli/commands/plan-patch.ts` | `accept` 复用 `applyPlanPatch`（**不新增写入路径**） |
-| `src/core/events/stream.ts` | `EVENT_TYPES` 加 3 种 |
+| `src/core/events/stream.ts` | `EVENT_TYPES` 加 3 种；`listStreamIds()`（基线枚举，只返回真有事件流的目录） |
 | `contracts/schemas/event-envelope.json` | enum 加 3 种 |
 | `src/core/audit/trail.ts` | 审计摘要加 3 条 |
 | `src/adapters/web/api.ts` / `router.ts`（**新增两路由**） | `GET /api/debriefs`、`GET /api/debriefs/:id`；非 GET 一律 405（D13=B） |
@@ -449,8 +502,9 @@ ZD-028 那条「810 秒花在再确认同一个失败」的真实浪费，在旧
 | `docs/zelto-技术架构.md` | 事件类型数量 |
 | `docs/zelto-项目目标.md` | 事件类型数量 |
 | `README.zh-CN.md` | 事件类型数量 |
-| `tests/debrief-insights.test.ts`（**新增**） | 8 类判据各自的命中 / 不命中、边界、确定性与稳定 id |
-| `tests/debrief-lifecycle.test.ts`（**新增**） | 采纳三类写入白名单、拒绝留痕与理由必填、事件载荷、append-only、D8 的 narration 隔离 |
+| `tests/debrief-insights.test.ts`（**新增**） | 8 类判据各自的命中 / 不命中、边界、确定性与稳定 id；基线跨切片、基线切片不被指认 |
+| `tests/debrief-facts.test.ts`（**新增**） | 一次门禁写两条 `gate.result` 的合并（含合取、反向顺序、孤立事件、流末尾、双验收、老口径） |
+| `tests/debrief-lifecycle.test.ts`（**新增**） | 采纳三类写入白名单、拒绝留痕与理由必填、事件载荷、append-only、D8 的 narration 隔离；`gate-slow` 在**计划 scope** 上也判得出 |
 | `tests/web-debrief-readonly.test.ts`（**新增**） | 驾驶舱只读接口（D13=B）：`GET` 可用、非 `GET` 一律 405、前端无采纳按钮 |
 
 **不涉及**：`src/hook/`、`policy/`、`src/core/policy/`、`src/core/gate/`、
@@ -536,11 +590,14 @@ p50 = 4，**最大 29**。
 
 ```
 gate-slow 命中 ⟺
-  该命令历史样本 ≥ 5 次
+  该命令历史样本 ≥ 5 次（**不含本次**，且基线取**全量跨切片**历史）
   且 本次耗时 > 该命令历史 p90 × 1.5
 ```
 
-实测命中 **3 次** ✅ 信噪比可接受（`v1-acceptance-triage/build` 18s vs p90 7s 等）。
+设计期实测命中 **3 次**（`v1-acceptance-triage/build` 18s vs p90 7s 等）。
+2026-12-12 实现后用全量事实重算，全仓合计 **16 次**（各 scope 求和）——
+差异来自「scope 怎么切」和「基线是否跨切片」两件事，见 §4.1 的两条补记。
+判据本身没变，变的是**基线的取材范围**。
 
 **不做成 `config.yaml` 可配**（原候选 C）：一个刚上线、只有 3 次命中的判据，
 做成配置项等于把「该定多少」的负担推给人，而人手上没有任何依据。

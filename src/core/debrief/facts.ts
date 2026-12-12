@@ -118,6 +118,20 @@ export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): Debri
 
   for (const [sliceId, events] of eventsBySlice) {
     let runGeneration = 0;
+    /**
+     * 上一条 `gate.result` 是不是「验收专用」的那条（无命令、只有 `acceptance`）。
+     *
+     * 为什么需要：一次门禁会写 **两条** `gate.result` ——
+     * 一条是命令结果（`results[]`），另一条单独承载切片级验收
+     * （`src/core/gate/executor.ts` 的 `runAcceptance` 自己 append 一条）。
+     * 实测本仓 190 条 `gate.result` 里有 **54 条**是这种「验收专用」，两者相距 1–2ms。
+     *
+     * 不合并的后果（实测）：验收那条 `passed: true` 会被当成一次**独立且通过的门禁**，
+     * 于是 `retry-wasted` 的「连续失败」被打断 —— 排除验收事件后，
+     * 本仓的相邻单调对从 1 组涨到 4 组，其中两组还带真实失败清单。
+     * 判据没报错，只是把「浪费」看成了「没有浪费」。
+     */
+    let pendingAcceptance: { status: string | null; ts: string } | null = null;
     for (const e of events) {
       switch (e.type) {
         case 'run.started':
@@ -150,16 +164,49 @@ export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): Debri
           }
           const acceptanceStatus =
             typeof payload.acceptance?.status === 'string' ? payload.acceptance.status : null;
+          const ts = typeof e.ts === 'string' ? e.ts : '';
+
+          // ── 验收专用事件：挂起，等紧跟其后的那条命令结果 ────────────
+          if (commands.length === 0 && acceptanceStatus !== null) {
+            // 前一条挂起还没被认领 —— 说明它不是「成对写入」的那一半
+            // （比如更老的事件格式）。不许静默丢掉：它作为独立运行保留，
+            // 否则「验收失败但不影响任何判据」就成了新的静默。
+            if (pendingAcceptance) {
+              gateRuns.push({
+                sliceId,
+                ts: pendingAcceptance.ts,
+                runGeneration,
+                passed: pendingAcceptance.status === 'passed',
+                commands: [],
+                acceptanceStatus: pendingAcceptance.status,
+                acceptanceRanViaCommand: false,
+              });
+            }
+            pendingAcceptance = { status: acceptanceStatus, ts };
+            break;
+          }
+
+          // ── 命令结果：若有挂起的验收，把它并进来（同一次门禁）────────
+          //
+          // 判定「同一次」的口径是「相邻」而不是「同一个 id」—— 事件里
+          // 没有能把两者配对的稳定字段（`run` 是 null，`runSeq` 每次自增）。
+          // 实测两条相距 1–2ms 且 runSeq 连续，相邻是唯一可用的口径。
+          //
+          // `passed` 取**两者都会通过才算通过**：验收失败会让门禁失败
+          // （`executor.ts` 里 `acceptance.status === 'failed'` 会把 passed 置 false），
+          // 但老事件的命令结果可能写在自己那条上，取合取两种格式都对。
+          const mergedAcceptance = pendingAcceptance?.status ?? acceptanceStatus;
+          pendingAcceptance = null;
           const acceptanceRanViaCommand = commands.some(
             (c) => c.passed && c.command.includes('acceptance'),
           );
           gateRuns.push({
             sliceId,
-            ts: typeof e.ts === 'string' ? e.ts : '',
+            ts,
             runGeneration,
-            passed: payload.passed === true,
+            passed: payload.passed === true && mergedAcceptance !== 'failed',
             commands,
-            acceptanceStatus,
+            acceptanceStatus: mergedAcceptance,
             acceptanceRanViaCommand,
           });
           break;
@@ -202,6 +249,22 @@ export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): Debri
         default:
           break;
       }
+    }
+
+    // 流末尾还挂着的验收事件 —— 它是「这条流最后一次门禁只写了验收、
+    // 没写命令结果」（少见，但事件流可能被截断，或老格式如此）。
+    // 保留为独立运行，理由与循环内那条相同：不许静默吞掉证据。
+    if (pendingAcceptance) {
+      gateRuns.push({
+        sliceId,
+        ts: pendingAcceptance.ts,
+        runGeneration,
+        passed: pendingAcceptance.status === 'passed',
+        commands: [],
+        acceptanceStatus: pendingAcceptance.status,
+        acceptanceRanViaCommand: false,
+      });
+      pendingAcceptance = null;
     }
   }
 
