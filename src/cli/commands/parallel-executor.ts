@@ -1014,6 +1014,10 @@ export async function executeSlicesParallel(
               agentName,
               timeout,
               st.worktreePath ?? process.cwd(),
+              // ADR-161：重试也要落回**同一个项目根**（与 Phase 3 首轮创建同值）。
+              // 漏传时它缺省成 process.cwd() = worktree → 会话文件写进 worktree，
+              // status / 看门狗 / doctor 在项目根下找不到它，worktree 清理时证据一起没了。
+              projectRoot,
             );
             const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
             // ADR-129 一 + ADR-130：重试是新的一轮 —— 与 run.aborted 写回的

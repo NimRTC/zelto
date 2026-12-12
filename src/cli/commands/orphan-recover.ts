@@ -255,6 +255,8 @@ async function recoverOne(
     session.agentCommand ?? task?.agentName,
     undefined,
     workDir,
+    // ADR-161：会话文件跟着**项目根**走。这里 `workDir` 是 agent 的隔离目录，
+    // 把它当项目根（漏传或缺省成 cwd）会让恢复扫到的会话与新写的会话分居两处。
     projectRoot,
   );
 
