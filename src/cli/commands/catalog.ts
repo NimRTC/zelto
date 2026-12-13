@@ -8,11 +8,13 @@
 // help 与补全自动跟上；`tests/cli-catalog.test.ts` 守着「注册了的命令
 // 必须在目录里、目录里不能有没实现的命令」这条不变式。
 
-// mcp / notify 命令在此注册：index.ts 不在写集内（改不动命令导入清单），
-// 而 catalog.ts 被 info-help / completion 加载 —— 副作用 import 就能把
-// `zelto mcp` / `zelto notify` 登记进 commands 表，目录测试照常守得住。
+// mcp / notify / policy-pack 命令在此注册：index.ts 不在写集内（改不动命令
+// 导入清单），而 catalog.ts 被 info-help / completion 加载 —— 副作用 import
+// 就能把 `zelto mcp` / `zelto notify` / `zelto policy-pack` 登记进 commands 表，
+// 目录测试照常守得住。
 import './mcp.js';
 import './notify.js';
+import './policy-pack.js';
 
 /** 一个命令的元信息 */
 export interface CommandInfo {
@@ -285,6 +287,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '[check|baseline|status]',
     summary: '契约演进检查：当前契约 vs 人工确认的基线，算出破坏性变化',
     detail: '--json',
+  },
+  {
+    name: 'policy-pack',
+    group: '治理与运行时',
+    args: '<list|show|apply>',
+    summary: '流程包：列出、预览并应用可复用的策略模板（TDD / 安全 / 发版）',
+    detail: 'list, show <name>, apply <name> [--output <path>]',
   },
   {
     name: 'spec-check',
