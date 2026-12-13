@@ -251,9 +251,11 @@ export const COMMAND_CATALOG: CommandInfo[] = [
   {
     name: 'audit',
     group: '治理与运行时',
-    args: '<slice-id> | verify <slice-id>',
-    summary: '查看切片的审计追踪 / 校验事件哈希链',
-    detail: '--json',
+    args: '<slice-id> | verify <slice-id> | export',
+    summary: '查看切片的审计追踪 / 校验事件哈希链 / 导出审计事件',
+    detail:
+      '--json, export: --slice <id>|--version <label>|--all, --format json|jsonl, ' +
+      '--since <ISO>, --until <ISO>, --type <event-type>, --verify',
   },
   {
     name: 'hook',
