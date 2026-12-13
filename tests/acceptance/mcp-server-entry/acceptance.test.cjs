@@ -107,8 +107,10 @@ function writeSlice(root, id, overrides = {}) {
 }
 
 function writeEvents(root, id, events) {
+  const dir = path.join(root, '.zelto', 'events', id);
+  fs.mkdirSync(dir, { recursive: true });
   const text = `${events.map((e) => JSON.stringify(e)).join('\n')}\n`;
-  fs.writeFileSync(path.join(root, '.zelto', 'events', id, 'events.jsonl'), text);
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), text);
 }
 
 /** 记录整个目录树里每个文件的字节数 —— 用于「只读查询不写文件」。 */
@@ -406,12 +408,11 @@ test('AC-03 submit_review 与 zelto sign --request 同一份实现', async () =>
   const { EventStream } = await importDist('core', 'events', 'stream.js');
 
   const tmp2 = tempProject('ac03b');
-  const id2 = 's-ac03-2';
-  writeSlice(tmp2, id2);
+  writeSlice(tmp2, id);
   const store2 = new SliceStore(path.join(tmp2, '.zelto', 'slices'));
   const events2 = new EventStream(path.join(tmp2, '.zelto', 'events'));
   const signer = new SignManager(path.join(tmp2, '.zelto'), events2, store2);
-  const req = await signer.request(id2, 'human');
+  const req = await signer.request(id, 'human');
 
   const lock2 = JSON.parse(
     fs.readFileSync(path.join(tmp2, '.zelto', 'locks', `${req.id}.json`), 'utf-8'),
