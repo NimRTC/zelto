@@ -100,9 +100,21 @@ function buildExportProject() {
 
   // s1：真实格式链（hash 由共享规范算出）
   const s1Specs = [
-    { ts: '2026-01-01T00:00:00.000Z', type: 'slice.state.changed', payload: { from: 'new', to: 'running' } },
-    { ts: '2026-01-02T00:00:00.000Z', type: 'gate.result', payload: { passed: true, totalDurationMs: 120 } },
-    { ts: '2026-01-03T00:00:00.000Z', type: 'slice.state.changed', payload: { from: 'running', to: 'completed' } },
+    {
+      ts: '2026-01-01T00:00:00.000Z',
+      type: 'slice.state.changed',
+      payload: { from: 'new', to: 'running' },
+    },
+    {
+      ts: '2026-01-02T00:00:00.000Z',
+      type: 'gate.result',
+      payload: { passed: true, totalDurationMs: 120 },
+    },
+    {
+      ts: '2026-01-03T00:00:00.000Z',
+      type: 'slice.state.changed',
+      payload: { from: 'running', to: 'completed' },
+    },
   ];
   const s1 = [];
   let prevHash = null;
@@ -208,7 +220,14 @@ function buildExportProject() {
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line));
-  return { root, eventsRoot, s1: readSlice('s1'), s2: readSlice('s2'), s3: readSlice('s3'), s4: readSlice('s4') };
+  return {
+    root,
+    eventsRoot,
+    s1: readSlice('s1'),
+    s2: readSlice('s2'),
+    s3: readSlice('s3'),
+    s4: readSlice('s4'),
+  };
 }
 
 /** 一条导出记录必须原样保留原信封的每个字段（可多出摘要字段）。 */
@@ -284,7 +303,7 @@ test('AC-01 三种范围互斥：--slice 与 --all 一起给 → 错误', () => 
 // ─── AC-02 原样保留 ──────────────────────────────────────────────────────
 
 test('AC-02 --all 无过滤：行数与事件文件一致，字段逐一相同，且有摘要字段', () => {
-  const { root, eventsRoot, s1, s2, s3, s4 } = buildExportProject();
+  const { root, s1, s2, s3, s4 } = buildExportProject();
   try {
     const r = runCli(['audit', 'export', '--all'], root);
     assert.equal(r.exit, 0);
@@ -336,8 +355,14 @@ test('AC-03 --since：边界含端点', () => {
     const records = parseExportLines(r.out);
     // Jan 1 的 slice.state.changed 被排除，Jan 2 的 gate.result（边界）保留
     assert.equal(records.length, 6);
-    assert.ok(!records.some((rec) => rec.ts === '2026-01-01T00:00:00.000Z'), '早于 since 的事件必须排除');
-    assert.ok(records.some((rec) => rec.ts === '2026-01-02T00:00:00.000Z'), '等于 since 的事件必须保留（含端点）');
+    assert.ok(
+      !records.some((rec) => rec.ts === '2026-01-01T00:00:00.000Z'),
+      '早于 since 的事件必须排除',
+    );
+    assert.ok(
+      records.some((rec) => rec.ts === '2026-01-02T00:00:00.000Z'),
+      '等于 since 的事件必须保留（含端点）',
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -350,9 +375,18 @@ test('AC-03 --until：边界含端点', () => {
     assert.equal(r.exit, 0);
     const records = parseExportLines(r.out);
     assert.equal(records.length, 2);
-    assert.ok(records.some((rec) => rec.ts === '2026-01-01T00:00:00.000Z'), '早于 until 的事件保留');
-    assert.ok(records.some((rec) => rec.ts === '2026-01-02T00:00:00.000Z'), '等于 until 的事件必须保留（含端点）');
-    assert.ok(!records.some((rec) => rec.ts === '2026-01-03T00:00:00.000Z'), '晚于 until 的事件必须排除');
+    assert.ok(
+      records.some((rec) => rec.ts === '2026-01-01T00:00:00.000Z'),
+      '早于 until 的事件保留',
+    );
+    assert.ok(
+      records.some((rec) => rec.ts === '2026-01-02T00:00:00.000Z'),
+      '等于 until 的事件必须保留（含端点）',
+    );
+    assert.ok(
+      !records.some((rec) => rec.ts === '2026-01-03T00:00:00.000Z'),
+      '晚于 until 的事件必须排除',
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
