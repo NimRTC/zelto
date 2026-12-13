@@ -8,10 +8,11 @@
 // help 与补全自动跟上；`tests/cli-catalog.test.ts` 守着「注册了的命令
 // 必须在目录里、目录里不能有没实现的命令」这条不变式。
 
-// mcp 命令在此注册：index.ts 不在本切片写集内（改不动命令导入清单），
+// mcp / notify 命令在此注册：index.ts 不在写集内（改不动命令导入清单），
 // 而 catalog.ts 被 info-help / completion 加载 —— 副作用 import 就能把
-// `zelto mcp` 登记进 commands 表，目录测试照常守得住。
+// `zelto mcp` / `zelto notify` 登记进 commands 表，目录测试照常守得住。
 import './mcp.js';
+import './notify.js';
 
 /** 一个命令的元信息 */
 export interface CommandInfo {
@@ -453,6 +454,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--shell, --install',
   },
   { name: 'help', group: '其他', args: '[<cmd>]', summary: '显示帮助 / 查看某个命令的用法' },
+  {
+    name: 'notify',
+    group: '其他',
+    args: '<list|test>',
+    summary: '查看 / 测试外部通知渠道（webhook / 企业微信 / Slack）',
+    detail: 'list --json, test',
+  },
 ];
 
 /** 按名字查命令 */
