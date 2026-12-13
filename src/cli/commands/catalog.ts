@@ -8,6 +8,11 @@
 // help 与补全自动跟上；`tests/cli-catalog.test.ts` 守着「注册了的命令
 // 必须在目录里、目录里不能有没实现的命令」这条不变式。
 
+// mcp 命令在此注册：index.ts 不在本切片写集内（改不动命令导入清单），
+// 而 catalog.ts 被 info-help / completion 加载 —— 副作用 import 就能把
+// `zelto mcp` 登记进 commands 表，目录测试照常守得住。
+import './mcp.js';
+
 /** 一个命令的元信息 */
 export interface CommandInfo {
   /** 命令名（不含 `zelto ` 前缀） */
@@ -421,6 +426,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     summary: '启动浏览器驾驶舱（总览 + 接管 + 油门）',
     detail:
       '--port, --open（--port 0 = 系统分配空闲端口）；签字/拒签/退回/答问/拉闸/冻结/门禁/开跑/续跑/合并/交付',
+  },
+  {
+    name: 'mcp',
+    group: '全景与依赖',
+    args: '<serve|tools>',
+    summary: '在 stdio 上启动 MCP 服务器（只读查询 + 显式操作，前台进程）',
+    detail: 'serve（Ctrl+C 停止）, tools（打印工具清单）',
   },
 
   // ─── 其他 ──────────────────────────────────────────────────────────────
