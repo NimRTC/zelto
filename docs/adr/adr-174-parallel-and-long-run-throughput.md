@@ -325,6 +325,10 @@ D-64 整批回退、预算闸门与拉闸分开记。
    片级闸门各自拦到片级上限，批次预检按批次上限告知、只告知不阻断。
 6. **§3.5 worktree 依赖共享**：软链 / junction / 每次重装
    （并行自治计划 §6 第 4 问，至今未决）。
+   *已定（2026-12-14，切片 `adr-174-long-project-cost` 拍板）*：
+   Windows junction 优先（指向主仓 `node_modules`，方向正确、可删）；
+   junction 失败（权限 / 跨卷）退回原有重装路径并说明原因；
+   共享失败不阻断切片运行。
 7. **§2.6 亲和串行的收窄**：默认收窄，还是提供开关保持现行为？
    *已定（2026-12-14）*：**默认收窄**（同组只对写集重叠的成员串行），
    配置 `affinityStrictSerial: true` 退回「整组串行」。默认收窄是为了让
@@ -472,3 +476,32 @@ D-64 整批回退、预算闸门与拉闸分开记。
 - **测试**：`tests/adr-174-plan-signals.test.ts`（33 例：预演对选择、冲突聚合、
   稳定重排、预览渲染、真实 git merge-tree 预演、跨版本呈现、执行计划打印接警告、
   接口摘要提取、源接线断言）。既有相关回归保持全绿。
+
+### 2026-12-14 · §3.5 长项目的线性成本（切片 adr-174-long-project-cost）
+
+三件事收口「长项目成本线性」：hook 预检增量缓存、事件归档、worktree 依赖共享。
+前两件在本片落地并测试；第三件的实现另开切片
+`adr-174-worktree-dep-junction`（写集含 `src/core/worktree/**`）。
+
+- **hook 增量缓存**（`src/hook/cache.ts` + `src/hook/pretool.ts`）：
+  本地轻量、CI 全量（检测到 CI 环境变量即不读缓存）。键 = 策略哈希 +
+  anchor + 规范化路径 + 操作 —— 策略或 `policy/lock.json` 的 anchor 一变，
+  键就变，旧缓存自然失效（验收标准 1）。只缓存 `evaluateRules` 的**纯函数结果**
+  （C3），**不**缓存 `judgeWriteTargets` 的整体结论 —— 整体判定还依赖写集预约、
+  切片 id、符号链接解析等**不在键里**的输入，缓存它等于用旧上下文判新请求。
+  缓存文件损坏 / 写失败一律 miss 退回重算，命中与否结论必然一致。
+  状态只在 `.zelto/cache/hook/`（C1），无常驻进程。
+- **事件归档**（`src/core/archive/split.ts` + `src/core/events/stream.ts`）：
+  活动文件超过阈值（默认 512 KiB，构造可配）时，把「除链尾之外的所有旧行」
+  搬进 `.zelto/events/<slice>/archive/events.jsonl`（append-only，不重排不改写，C4）。
+  切分是纯函数 `planArchiveSplit`（C3），在事件锁内执行；顺序是
+  「先追加归档段、再收尾活动文件」—— 崩溃最坏结果是事件重复
+  （`verifyChain` 可检出），绝不是删除。`read` / `loadChain` / `verifyChain`
+  跨「归档 + 活动」拼接，哈希链不变；`appendChainedEvent` 只读活动文件的
+  链尾算 prevHash / runSeq，所以归档必须留一条链尾。
+- **worktree 依赖共享**（junction）：决策已定（见 §6 第 6 项）——junction 优先、
+  失败退回重装、共享失败不阻断切片运行。实现落在
+  `src/core/worktree/dependencies.ts` 的 `prepareVersionDependencies`，
+  由切片 `adr-174-worktree-dep-junction` 落地（本片写集不含该目录）。
+- **测试**：`tests/adr-174-cost.test.ts`（32 例：CI 检测、缓存键与命中、
+  anchor 读入、缓存一致性、归档切分纯函数、端到端归档、跨文件读链、接线源码断言）。

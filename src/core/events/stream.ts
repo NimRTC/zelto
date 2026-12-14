@@ -119,7 +119,15 @@ export const EVENT_TYPES = [
   'debrief.rejected',
 ] as const;
 
-import { appendChainedEvent, canonicalEventContent, sha256Hex, stableStringify } from './chain.js';
+import { DEFAULT_EVENT_ARCHIVE_THRESHOLD_BYTES, planArchiveSplit } from '../archive/split.js';
+import {
+  appendChainedEvent,
+  canonicalEventContent,
+  eventFilePath,
+  sha256Hex,
+  stableStringify,
+} from './chain.js';
+import { acquireEventLock } from './lock.js';
 
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -240,10 +248,13 @@ function stripBom(line: string): string {
 
 export class EventStream {
   private readonly baseDir: string;
+  private readonly archiveThresholdBytes: number;
   private seq: number = 0;
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, options: { archiveThresholdBytes?: number } = {}) {
     this.baseDir = baseDir;
+    this.archiveThresholdBytes =
+      options.archiveThresholdBytes ?? DEFAULT_EVENT_ARCHIVE_THRESHOLD_BYTES;
     // Restore last sequence number from existing files to survive restarts
     this.restoreSeq().catch(() => {
       /* non-fatal */
@@ -320,6 +331,10 @@ export class EventStream {
 
     // 内存计数器同步跟上（它只用于观测，不参与发号判定）。
     this.seq = Math.max(this.seq, envelope.runSeq);
+
+    // 事件归档（ADR-174 §3.5）：活动文件超过阈值时把旧段搬进归档文件。
+    // 追加后检查 —— 归档失败不阻断写入（下一次追加再试）。
+    await this.maybeArchive(sliceId);
 
     return envelope as EventEnvelope;
   }
@@ -434,12 +449,17 @@ export class EventStream {
     const { readFile } = await import('node:fs/promises');
     const { join } = await import('node:path');
 
-    try {
-      const content = await readFile(join(this.baseDir, sliceId, 'events.jsonl'), 'utf-8');
-      return content
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => {
+    // 读取跨「归档文件 + 活动文件」（ADR-174 §3.5）：
+    // 归档先（旧事件），活动文件后（新事件），拼接回逻辑上的整条流。
+    const dir = join(this.baseDir, sliceId);
+    const files = [join(dir, 'archive', 'events.jsonl'), join(dir, 'events.jsonl')];
+
+    const out: EventEnvelope[] = [];
+    for (const file of files) {
+      try {
+        const content = await readFile(file, 'utf-8');
+        for (const line of content.split('\n')) {
+          if (!line.trim()) continue;
           try {
             // Windows 编辑器可能带 BOM —— 去掉再解析。
             //
@@ -451,14 +471,67 @@ export class EventStream {
             // 仓库惯例是「读时容错、写时不动」（core/design/store.ts、
             // core/version/branch.ts 等 8 处都是这个写法）：
             // 工具没资格改文件的编码标记。
-            return JSON.parse(stripBom(line)) as EventEnvelope;
+            out.push(JSON.parse(stripBom(line)) as EventEnvelope);
           } catch {
-            return null;
+            // 单行解析失败 —— 跳过（与归档/活动文件都不存在时的空结果一致）
           }
-        })
-        .filter((e): e is EventEnvelope => e !== null);
+        }
+      } catch {
+        // 文件不存在（无归档 / 无事件）—— 跳过
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 活动事件文件超过阈值时，把旧段搬进归档文件（ADR-174 §3.5）。
+   *
+   * 归档不删事件（C4）：先**追加**归档段，再**收尾**活动文件 ——
+   * 崩溃在任意一步的最坏结果是事件重复（可被 verifyChain 检出），
+   * 绝不是删除。
+   *
+   * 在事件锁内进行：归档与追加都改 `events.jsonl`，
+   * 与「读链尾 → 算 hash → 写」同一个临界区语义，串行不打架。
+   */
+  private async maybeArchive(sliceId: string): Promise<void> {
+    const { appendFile, mkdir, readFile, rename, stat, writeFile } = await import(
+      'node:fs/promises'
+    );
+    const { dirname, join } = await import('node:path');
+
+    const eventFile = eventFilePath(this.baseDir, sliceId);
+
+    // 锁外先看大小 —— 大概率不需要归档，省一次锁。
+    try {
+      const st = await stat(eventFile);
+      if (!st.isFile() || st.size <= this.archiveThresholdBytes) return;
     } catch {
-      return [];
+      return;
+    }
+
+    const handle = acquireEventLock(eventFile, { timeoutMs: 5_000 });
+    if (!handle) return;
+
+    try {
+      // 锁内重读：归档临界区 = 读活动 → 追加归档 → 收尾活动。
+      const content = await readFile(eventFile, 'utf-8');
+      const plan = planArchiveSplit(content, this.archiveThresholdBytes);
+      if (!plan) return;
+
+      const archiveFile = join(this.baseDir, sliceId, 'archive', 'events.jsonl');
+      await mkdir(dirname(archiveFile), { recursive: true });
+      await appendFile(archiveFile, plan.archive, 'utf-8');
+
+      // 用临时文件 + rename 收尾活动文件 —— rename 原子替换，
+      // 读者不会看到半截文件。
+      const tmp = `${eventFile}.arch-tmp`;
+      await writeFile(tmp, plan.active, 'utf-8');
+      await rename(tmp, eventFile);
+    } catch {
+      // 归档失败不阻断事件写入 —— 下一次 append 再试。
+      // 归档是纯优化（收住活动文件大小），失败只损失优化，不伤追溯。
+    } finally {
+      handle.release();
     }
   }
 
