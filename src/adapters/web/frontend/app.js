@@ -2288,6 +2288,58 @@ function renderWorktreeMap(target, map) {
   target.appendChild(fold);
 }
 
+// ── 慢聚合的「记忆槽」──────────────────────────────────────────────
+//
+// 病灶（2026-12-14）：总览页的「版本计划」「执行目录脉络」每 5 秒闪一次。
+//
+// 成因是两件事撞在一起：
+//   ① 这两节是**异步补位**的（plan-coverage 实测 4–42s、worktrees 同量级），
+//      首画时它们只是空 div；
+//   ② 轮询每 5 秒整块重建 main，重建前用 textContent 比较「内容变没变」。
+//      而新画出来的那一份**永远缺这两节**（接口还没回来），与 main 里
+//      上一轮已经填好的文本**永远不相等** → 判定「变了」→ 重建 →
+//      两节变空 → 几秒后接口回来再填上。于是每轮都「先空后满」。
+//
+// 而且这个循环**自我维持**：只要接口比一轮轮询慢，签名比较就永远不命中，
+// 哪怕别的数据一个字都没变。
+//
+// 修法：把慢聚合的**上一份成功结果**记在这里。下次渲染先用它**同步**画出
+// 完整的一节；新结果到了，只在**文本真的变了**时换掉这一节自己的 DOM。
+// 于是：首画不再空白、慢接口回来不会触发整页重建、签名比较也不会再被骗。
+const slowMemory = new Map();
+
+/**
+ * 建一个慢聚合的槽位，返回「收到新结果时调用」的函数。
+ *
+ * @param target 落在哪个容器里
+ * @param key    记忆键（同一接口在不同视图间共用）
+ * @param draw   `(容器, 数据) => void`，只负责画，不判定
+ */
+function slowSlot(target, key, draw) {
+  const slot = el('div');
+  target.appendChild(slot);
+  /** 画一份，但**内容没变就不碰 DOM**（与待办栏 updateTodoPanel 同一手法）。 */
+  function paint(value) {
+    const next = document.createElement('div');
+    draw(next, value);
+    if (next.textContent === slot.textContent) return;
+    // 折叠展开状态活在 DOM 节点上，换内容会把它重置成默认值 ——
+    // 人刚展开的「版本计划」不该因为接口又回了一份而自己合上。
+    const restoreOpen = preserveOpenWithin(slot);
+    clear(slot);
+    while (next.firstChild) slot.appendChild(next.firstChild);
+    restoreOpen();
+  }
+  const remembered = slowMemory.get(key);
+  if (remembered !== undefined) paint(remembered);
+  return function update(value) {
+    // 拿不到就不编 —— 保持上一份（与整页刷新时「失败保留旧内容」同一条纪律）
+    if (value === null || value === undefined) return;
+    slowMemory.set(key, value);
+    paint(value);
+  };
+}
+
 async function viewOverview(target) {
   // 三个请求**并发**发出去，不是串行等。
   //
@@ -2647,13 +2699,11 @@ async function viewOverview(target) {
   // 「同一个仓库在盘上有几份检出、每份各在哪、各承担什么」——
   // 之前列表里只有「仓库根 / 版本目录」，人在 D:/_wt_v14_code 这种
   // 手工并行工作区里签过的字，驾驶舱一个字也不会提。
-  // 拿不到就整节不显示（不编）。
-  const worktreeSlot = el('div');
-  target.appendChild(worktreeSlot);
+  // 拿不到就整节不显示（不编）—— 但上一份成功的会先画出来（见 slowSlot）。
+  const updateWorktrees = slowSlot(target, 'worktrees', renderWorktreeMap);
   worktreesP.then((m) => {
     if (myToken !== renderToken) return;
-    clear(worktreeSlot);
-    renderWorktreeMap(worktreeSlot, m);
+    updateWorktrees(m);
   });
 
   // ── 扫了哪些根（ADR-112）─────────────────────────────────────────
@@ -2693,12 +2743,13 @@ async function viewOverview(target) {
   // 实测（nimrtc-v14，2026-11-25）三者的差是：计划 16 项全 draft、
   // 盘上 15 片全 completed、版本分支只跟踪 3 片 —— 只看其中一个都会误判。
   // 这里只呈现计数，不给「完成度」这种合成结论（合成会抹掉差别）。
-  const coverageSlot = el('div');
-  target.appendChild(coverageSlot);
+  //
+  // 2026-12-14：改用 slowSlot 记忆上一份结果 —— 否则这一节每 5 秒
+  // 「先空后满」地闪一次（成因见 slowSlot 上方的注释）。
+  const updateCoverage = slowSlot(target, 'plan-coverage', renderPlanCoverage);
   coverageP.then((c) => {
     if (myToken !== renderToken) return;
-    clear(coverageSlot);
-    renderPlanCoverage(coverageSlot, c);
+    updateCoverage(c);
   });
 
   // ── 基线切片的清单 ──
@@ -2898,36 +2949,74 @@ async function viewSlices(target, planReady) {
   const planCoverageP = apiGet('/api/plan-coverage').catch(() => null);
   const worktreesP = apiGet('/api/worktrees').catch(() => null);
   const slices = await apiGet('/api/slices');
-  let planIndex = null;
-  if (planReady) {
+  // 计划索引优先用**记忆里的上一份**（与总览页同一个 slowMemory）。
+  //
+  // 为什么不能每轮都从空开始（2026-12-14）：plan-coverage 要 4–42 秒，
+  // 首画时它必然还没回来 → 表格少了「计划」「产物证据」两列 →
+  // 与 main 里上一轮的内容不同 → 轮询判定「变了」→ 整块重建 →
+  // 两列消失 → 接口回来再画上去。每 5 秒一轮，看起来就是一直在闪。
+  const rememberedCoverage = slowMemory.get('plan-coverage');
+  let planIndex = rememberedCoverage ? buildPlanIndex(rememberedCoverage) : null;
+  if (planReady && !planIndex) {
+    // 「补位那一轮」—— 只在记忆里确实没有时才真的等一次。
     const pc = await planCoverageP;
-    planIndex = pc ? buildPlanIndex(pc) : null;
-  } else {
+    if (pc) {
+      slowMemory.set('plan-coverage', pc);
+      planIndex = buildPlanIndex(pc);
+    }
+  }
+  if (!planReady && !planIndex) {
+    // 首画：不让慢接口拖住列表 —— 到了再**补画一次**。
     planCoverageP.then((pc) => {
-      if (pc && myToken === renderToken) void viewSlices(target, true);
+      if (!pc) return; // 拿不到就不编（不出「计划」列）
+      slowMemory.set('plan-coverage', pc);
+      // 补画走与轮询**同一条**离屏替换路径（requestRedraw）。
+      //
+      // 不能直接把重画落到 `target`（2026-12-14 顺带发现的旧 bug）：
+      // `target` 是这一轮的离屏容器，`render()` / `refreshSilently()` 在
+      // 视图函数返回后就把它搬进 main 并清空了 —— 对着它重画等于画进一个
+      // 已经不在文档里的节点，「计划」列要等到下一轮轮询才碰巧出现。
+      if (myToken === renderToken) requestRedraw('slices');
     });
   }
   clear(target);
   target.appendChild(el('h2', null, `全部切片（${slices.length}）`));
-  const filter = sliceFilterBar(slices.length, () => viewSlices(target, planReady));
-  target.appendChild(filter.bar);
-
-  // ── 过滤只影响「显示哪些行」—— 分组口径仍与服务端一致 ──────────
+  // ── 筛选：**原地重画表格**，不重新取数、不重画整页 ────────────────
+  //
+  // 2026-12-14 修（两个叠在一起的旧 bug）：
+  //   ① 原来写的是 `() => viewSlices(target, ...)` —— `target` 是这一轮的
+  //      **离屏容器**，视图函数一返回，它的子节点就被搬进 main 并清空了。
+  //      那个闭包捕获的是一个**已经脱离文档的空节点**：人在搜索框里打字，
+  //      表格照算，却画进了谁也看不见的地方 —— 屏幕上一个字都不变。
+  //   ② 就算改对容器，每次按键重跑整个视图也要重新取一次 `/api/slices`
+  //      （几百毫秒），人打字就是一顿一顿的。
+  //
+  // 所以：筛选只重画**表格那一段**（`listSlot` 常驻 main 里），
+  // 数据是已经在内存里的那一份（服务端已返回全量，见 sliceFilterBar 说明）。
+  // 输入框在 `listSlot` 之外 —— 重画表格不会碰到它，焦点与光标位置都保住。
+  const listSlot = el('div');
+  /** 命中的行 —— 过滤只改「显示什么」，不改任何事实。 */
   const shown = slices.filter(sliceMatches);
-  filter.count.textContent = `${shown.length} / ${slices.length} 片`;
+  const filter = sliceFilterBar(slices.length, () => {
+    // 重新筛一遍（用内存里那一份，服务端已返回全量）——
+    // 计数与表格必须来自**同一次**判定，否则「显示 12 / 15 片」
+    // 与表格里的行数会在极端情况下对不上。
+    const rows = slices.filter(sliceMatches);
+    drawList(listSlot, rows);
+    filter.count.textContent = `${rows.length} / ${slices.length} 片`;
+  });
+  target.appendChild(filter.bar);
 
   // ── 执行目录脉络（多工作区进展）─────────────────────────────────
   //
   // 切片表只分「仓库根 / 版本目录」两类根；同一仓库在盘上还有别的工作区
   // （zelto run 建的执行目录、git 额外工作区）。先把「几条战线」摆出来，
   // 每条战线附上它名下的切片与分支/HEAD —— 再往下才是逐片明细。
-  // 拿不到就整节不显示（不编）。
-  const worktreeSlot = el('div');
-  target.appendChild(worktreeSlot);
+  // 拿不到就整节不显示（不编）—— 但上一份成功的会先画出来（见 slowSlot）。
+  const updateWorktrees = slowSlot(target, 'worktrees', renderWorktreeMap);
   worktreesP.then((m) => {
     if (myToken !== renderToken) return;
-    clear(worktreeSlot);
-    renderWorktreeMap(worktreeSlot, m);
+    updateWorktrees(m);
   });
 
   // ── ADR-112：按「根」分组 ────────────────────────────────────────
@@ -2937,114 +3026,129 @@ async function viewSlices(target, planReady) {
   // 「哪片在哪个根」是一个要人去做决定的事实（签字/门禁去哪个目录）。
   //
   // 分组判据是列表行上的 scope + label（服务端给的归属），不按 id 猜。
-  var byRoot = {};
-  var rootOrder = [];
-  for (const s of shown) {
-    const key = `${s.scope || 'root'}/${s.label || ''}`;
-    if (!byRoot[key]) {
-      byRoot[key] = { scope: s.scope || 'root', label: s.label || null, rows: [] };
-      rootOrder.push(key);
+  target.appendChild(listSlot);
+  drawList(listSlot, shown);
+  filter.count.textContent = `${shown.length} / ${slices.length} 片`;
+
+  /**
+   * 把「按根分组 → 开发切片 / 基线切片」两张表画进 `into`。
+   *
+   * 抽成函数是为了筛选能**原地重画**（见上面 listSlot 的说明）——
+   * 这样按键时不再重新取数，也不会把输入框连同焦点一起重建掉。
+   */
+  function drawList(into, rows) {
+    clear(into);
+    var byRoot = {};
+    var rootOrder = [];
+    for (const s of rows) {
+      const key = `${s.scope || 'root'}/${s.label || ''}`;
+      if (!byRoot[key]) {
+        byRoot[key] = { scope: s.scope || 'root', label: s.label || null, rows: [] };
+        rootOrder.push(key);
+      }
+      byRoot[key].rows.push(s);
     }
-    byRoot[key].rows.push(s);
-  }
-  // 仓库根排第一，版本目录按 label 排 —— 与服务端根发现顺序一致
-  rootOrder.sort((a, b) => {
-    var A = byRoot[a];
-    var B = byRoot[b];
-    if (A.scope !== B.scope) return A.scope === 'root' ? -1 : 1;
-    return String(A.label || '') < String(B.label || '')
-      ? -1
-      : String(A.label || '') > String(B.label || '')
-        ? 1
-        : 0;
-  });
+    // 仓库根排第一，版本目录按 label 排 —— 与服务端根发现顺序一致
+    rootOrder.sort((a, b) => {
+      var A = byRoot[a];
+      var B = byRoot[b];
+      if (A.scope !== B.scope) return A.scope === 'root' ? -1 : 1;
+      return String(A.label || '') < String(B.label || '')
+        ? -1
+        : String(A.label || '') > String(B.label || '')
+          ? 1
+          : 0;
+    });
 
-  for (const key of rootOrder) {
-    const group = byRoot[key];
-    // 这一组里的开发 / 基线分开 —— 与全量口径同一套理由（基线不算进度）
-    const devSlices = group.rows.filter((s) => s.kind !== 'baseline');
-    const baseSlices = group.rows.filter((s) => s.kind === 'baseline');
+    for (const key of rootOrder) {
+      const group = byRoot[key];
+      // 这一组里的开发 / 基线分开 —— 与全量口径同一套理由（基线不算进度）
+      const devSlices = group.rows.filter((s) => s.kind !== 'baseline');
+      const baseSlices = group.rows.filter((s) => s.kind === 'baseline');
 
-    target.appendChild(
-      el('h2', null, `${rootName(group.scope, group.label)}（${group.rows.length}）`),
-    );
-    if (group.scope === 'version') {
-      target.appendChild(
-        el(
-          'p',
-          'muted small',
-          '这个版本集成目录里有自己独立的 .zelto 状态 —— 在这里冻结、过门禁、签字的切片，都落在这个目录里。',
-        ),
+      into.appendChild(
+        el('h2', null, `${rootName(group.scope, group.label)}（${group.rows.length}）`),
       );
-    }
+      if (group.scope === 'version') {
+        into.appendChild(
+          el(
+            'p',
+            'muted small',
+            '这个版本集成目录里有自己独立的 .zelto 状态 —— 在这里冻结、过门禁、签字的切片，都落在这个目录里。',
+          ),
+        );
+      }
 
-    if (devSlices.length > 0) {
-      target.appendChild(el('h3', null, `开发切片（${devSlices.length}）`));
-      const devHeaders = ['切片', '标题', '状态'];
-      if (planIndex) devHeaders.push('计划');
-      devHeaders.push(
-        '分支证据',
-        '产物证据',
-        '活性 / 进度',
-        '追溯(需/契/测)',
-        '写集',
-        '运行',
-        '花费',
-        '更新',
-      );
-      target.appendChild(
-        table(
-          devHeaders,
-          devSlices.map((s) => {
-            var wd = '';
-            if (s.escalated) wd = ' 🚨已上报';
-            else if (s.recoveries > 0) wd = ` 自愈${s.recoveries}次`;
-            var cells = [s.id, s.title, stateBadge(s.state, s)];
-            if (planIndex) cells.push(planCell(planIndex, s.id));
-            cells.push(
-              branchCell(s),
-              artifactCell(planIndex, s.id),
-              livenessCell(s),
-              traceCounts(s.trace),
-              String(s.writeCount),
-              s.runCount === 0 ? '—' : (s.lastRunOk ? `✅ ${s.runCount}` : `❌ ${s.runCount}`) + wd,
-              costCell(s),
-              new Date(s.updatedAt).toLocaleString(),
-            );
-            return {
+      if (devSlices.length > 0) {
+        into.appendChild(el('h3', null, `开发切片（${devSlices.length}）`));
+        const devHeaders = ['切片', '标题', '状态'];
+        if (planIndex) devHeaders.push('计划');
+        devHeaders.push(
+          '分支证据',
+          '产物证据',
+          '活性 / 进度',
+          '追溯(需/契/测)',
+          '写集',
+          '运行',
+          '花费',
+          '更新',
+        );
+        into.appendChild(
+          table(
+            devHeaders,
+            devSlices.map((s) => {
+              var wd = '';
+              if (s.escalated) wd = ' 🚨已上报';
+              else if (s.recoveries > 0) wd = ` 自愈${s.recoveries}次`;
+              var cells = [s.id, s.title, stateBadge(s.state, s)];
+              if (planIndex) cells.push(planCell(planIndex, s.id));
+              cells.push(
+                branchCell(s),
+                artifactCell(planIndex, s.id),
+                livenessCell(s),
+                traceCounts(s.trace),
+                String(s.writeCount),
+                s.runCount === 0
+                  ? '—'
+                  : (s.lastRunOk ? `✅ ${s.runCount}` : `❌ ${s.runCount}`) + wd,
+                costCell(s),
+                new Date(s.updatedAt).toLocaleString(),
+              );
+              return {
+                onClick: () => {
+                  showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+                },
+                cells: cells,
+              };
+            }),
+          ),
+        );
+      }
+
+      if (baseSlices.length > 0) {
+        into.appendChild(el('h3', null, `基线切片（${baseSlices.length}）`));
+        into.appendChild(
+          el('p', 'muted', '描述接管项目时已有的现状，不改代码 —— 不计入开发进度。'),
+        );
+        into.appendChild(
+          table(
+            ['切片', '标题', '状态', '追溯(需/契/测)', '写集', '更新'],
+            baseSlices.map((s) => ({
               onClick: () => {
                 showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
               },
-              cells: cells,
-            };
-          }),
-        ),
-      );
-    }
-
-    if (baseSlices.length > 0) {
-      target.appendChild(el('h3', null, `基线切片（${baseSlices.length}）`));
-      target.appendChild(
-        el('p', 'muted', '描述接管项目时已有的现状，不改代码 —— 不计入开发进度。'),
-      );
-      target.appendChild(
-        table(
-          ['切片', '标题', '状态', '追溯(需/契/测)', '写集', '更新'],
-          baseSlices.map((s) => ({
-            onClick: () => {
-              showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
-            },
-            cells: [
-              s.id,
-              s.title,
-              stateBadge(s.state, s),
-              traceCounts(s.trace),
-              String(s.writeCount),
-              new Date(s.updatedAt).toLocaleString(),
-            ],
-          })),
-        ),
-      );
+              cells: [
+                s.id,
+                s.title,
+                stateBadge(s.state, s),
+                traceCounts(s.trace),
+                String(s.writeCount),
+                new Date(s.updatedAt).toLocaleString(),
+              ],
+            })),
+          ),
+        );
+      }
     }
   }
 }
@@ -3804,12 +3908,26 @@ async function showSliceDetail(id, forSign, loc) {
   // 同步那遍执行时计划索引还没回来，恒为 null，是死代码；
   // 而且槽排在「所在根 / 分支证据」之前，顺序也不对。
   // 现在只有这一处，槽挪到分支证据之后。
+  //
+  // 2026-12-14：先用**记忆里的上一份**同步画出这一行（见 slowSlot 上方）——
+  // 否则每次进详情页这一段都要空白等 4–42 秒，看起来像"内容后来才冒出来"。
   const artifactSlot = el('div');
+  const paintArtifact = (pc) => {
+    planIndexForDetail = pc ? buildPlanIndex(pc) : null;
+    const next = document.createElement('div');
+    if (planIndexForDetail?.[id]) {
+      next.appendChild(artifactEvidenceLine(planIndexForDetail, id));
+    }
+    if (next.textContent === artifactSlot.textContent) return;
+    clear(artifactSlot);
+    while (next.firstChild) artifactSlot.appendChild(next.firstChild);
+  };
+  const rememberedCoverage = slowMemory.get('plan-coverage');
+  if (rememberedCoverage) paintArtifact(rememberedCoverage);
   planCoverageP.then((pc) => {
     if (!isCurrent() || !pc) return;
-    planIndexForDetail = buildPlanIndex(pc);
-    if (!planIndexForDetail[id]) return;
-    artifactSlot.appendChild(artifactEvidenceLine(planIndexForDetail, id));
+    slowMemory.set('plan-coverage', pc);
+    paintArtifact(pc);
   });
   // ADR-112：说清这片看的是哪个根 —— 同一个 id 可能在好几个根里都有副本
   if (d.summary?.scope) {
@@ -4437,7 +4555,20 @@ function renderThrottleButtons(row, sliceId, slice, summary) {
  * liveness / progressLine / elapsedMs 全是服务端读的现场。
  */
 function renderLiveBox(box, summary) {
+  // 先画到离屏容器，内容没变就不换 DOM（2026-12-14）。
+  //
+  // 病灶：详情页每 3 秒轮询一次，这里无条件 clear + 重建。
+  // 重建会丢掉文本选择、让正在看的数字闪一下 —— 而绝大多数轮询是「没变」的。
+  // 与 main 的轮询（refreshSilently）、待办栏（updateTodoPanel）同一条判据：
+  // 同样的数据就该是同样的文本，文本一样就什么都不做。
+  const next = document.createElement('div');
+  paintLiveBox(next, summary);
+  if (next.textContent === box.textContent) return;
   clear(box);
+  while (next.firstChild) box.appendChild(next.firstChild);
+}
+
+function paintLiveBox(box, summary) {
   if (!summary) return;
   const row = el('div', 'check');
   row.appendChild(el('span', 'label', '状态'));
@@ -4998,6 +5129,29 @@ async function refreshSilently(view) {
   restoreFocus();
   noteConnected();
   await refreshSummary();
+}
+
+// ── 慢聚合到达后的「补画一次」──────────────────────────────────────
+//
+// 病灶（2026-12-14）：`viewSlices` 本来在 plan-coverage 到位后直接
+// `void viewSlices(target, true)` 重画 —— 但 `target` 是**这一轮的离屏
+// 容器**，`render()` / `refreshSilently()` 在视图函数返回后就把它搬进 main
+// 并清空了。于是那次重画画进了一个已经不在文档里的节点：
+// 「计划」列要等到下一轮轮询才碰巧出现，人看到的是它「一会儿有一会儿没有」。
+//
+// 所以补画必须走与轮询**同一条**路径（离屏构建 + 内容签名 + 保住焦点与折叠）。
+// 顺带做两件防抖：
+//   · **合并**：一轮里有好几个慢接口同时到达时，只补画一次；
+//   · **推迟到微任务之后**：别在某个视图函数的执行过程中就地重入渲染。
+let redrawTimer = null;
+function requestRedraw(view) {
+  if (view !== currentView || redrawTimer) return;
+  redrawTimer = setTimeout(() => {
+    redrawTimer = null;
+    // 排队期间人可能已经切走 / 进了详情页 —— 那时不该重画
+    if (view !== currentView || inDetail) return;
+    void refreshSilently(view);
+  }, 0);
 }
 
 // ── 连接状态 ───────────────────────────────────────────────────────────
