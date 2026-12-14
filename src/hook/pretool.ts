@@ -43,6 +43,13 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 // hook 不在约束面里。真正要守的是「判定内核与编排层分离」——
 // chain.ts 是纯 IO + 纯计算，不含判定逻辑，不触网、不调模型（C3）。
 import { appendChainedEvent } from '../core/events/chain.js';
+import {
+  HookRuleCache,
+  hookCacheRoot,
+  isCiEnvironment,
+  type RuleEvalVerdict,
+  readPolicyAnchor,
+} from './cache.js';
 
 // ── 判定所需的数据结构 ──────────────────────────────────────────────────────
 
@@ -566,17 +573,31 @@ export function extractWriteTargets(payload: PreToolPayload): string[] {
  * 与 core/policy/engine.ts 的 evaluatePolicy 保持同一套规则：
  * 保护域 → 路径逃逸 → zelto 托管的规格文件（ADR-054）→ deny 优先 →
  * 首个 allow/ask → 默认 deny。
+ *
+ * `cache` 可选（ADR-174 §3.5）：传了则先查缓存、命中直接返回，
+ * 未命中算完写回。缓存只复用**纯函数结果**（策略 + 路径 + 操作都在键里），
+ * 命中与否结论必然一致。
  */
 export function evaluateRules(
   rules: NonNullable<PreToolContext['rules']>,
   path: string,
   operation: string,
-): {
-  action: 'allow' | 'deny' | 'ask';
-  ruleId: string | null;
-  basis: string;
-  guidance: string | null;
-} {
+  cache?: HookRuleCache,
+): RuleEvalVerdict {
+  if (cache) {
+    const hit = cache.read(path, operation);
+    if (hit) return hit;
+  }
+  const verdict = computeRuleVerdict(rules, path, operation);
+  if (cache) cache.write(path, operation, verdict);
+  return verdict;
+}
+
+function computeRuleVerdict(
+  rules: NonNullable<PreToolContext['rules']>,
+  path: string,
+  operation: string,
+): RuleEvalVerdict {
   const sorted = [...rules].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   let finalAction: 'allow' | 'deny' | 'ask' | null = null;
   let matched: (typeof sorted)[number] | null = null;
@@ -645,6 +666,7 @@ export function evaluateRules(
 export function judgeWriteTargets(
   targets: string[] | 'unknown',
   ctx: PreToolContext,
+  cache?: HookRuleCache,
 ): PreToolVerdict {
   if (targets === 'unknown') {
     // 「读不全」≠「没有写目标」。审计不能把一次越界尝试读成「没写东西」
@@ -840,7 +862,7 @@ export function judgeWriteTargets(
   }
 
   for (const rel of relativeTargets) {
-    const result = evaluateRules(ctx.rules, rel, 'write');
+    const result = evaluateRules(ctx.rules, rel, 'write', cache);
     const isRuntimeArtifact = runtimeArtifacts.has(rel);
     if (result.action === 'deny') {
       // 运行期产物只服从显式 deny 规则（`default` 是兜底拒绝，不是策略意图）。
@@ -1342,9 +1364,24 @@ export async function runPreTool(argv: string[]): Promise<HookResponse> {
   }
 
   const ctx = buildContext(args);
+  // 增量缓存（ADR-174 §3.5）：本地轻量、CI 全量。
+  // CI（检测到 CI 环境变量）强制全量 —— 不建缓存对象，连读带写一起跳过；
+  // 没有策略文件也无从缓存（键里必须有策略哈希）。
+  // 缓存不改变判定结果：键 = 策略哈希 + anchor + 路径 + 操作，命中必然等价。
+  const cache =
+    !isCiEnvironment() && ctx.rules !== null
+      ? new HookRuleCache(
+          hookCacheRoot(ctx.projectRoot),
+          ctx.policyVersion,
+          readPolicyAnchor(ctx.projectRoot),
+        )
+      : undefined;
   const targets = extractWriteTargets(normalized);
   // v3-hook-cache：多目标并行判定 + 判定缓存，只对「完整读出的写目标」启用。
   // 空目标（只读工具 / 无写目标）走原判定内核（只读放行），不引入缓存路径。
+  //
+  // ADR-174 §3.5：CI 上强制全量 —— `cache` 在 CI 下为 undefined（不建缓存对象），
+  // 这里据此关掉预检缓存；本地才读缓存。缓存不改变判定结果，只是复用已算结论。
   const verdict =
     targets.length === 0
       ? judgeWriteTargets(targets, ctx)
@@ -1353,6 +1390,7 @@ export async function runPreTool(argv: string[]): Promise<HookResponse> {
           // PreToolUse 逐写判定只查本次写入的目标（R5 轻量口径），不做全量扫描；
           // 显式传档位，不让默认 ci 档把逐写判定拖成全量扫描。
           tier: 'local',
+          useCache: cache !== undefined,
           // R1/AC-02：目标文件内容纳入缓存 key —— 内容变了 key 就变，确定性失效。
           contentHash: createContentHashReader(ctx.worktreeRoot),
         });

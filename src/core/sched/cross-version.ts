@@ -226,3 +226,47 @@ function severityForCategory(category: ArtifactMapping['category']): ConflictSev
 export function versionsOverlap(a: string[], b: string[]): boolean {
   return writeSetsOverlap(a, b);
 }
+
+// ─── ADR-174 §3.7：跨版本冲突的**结构化警告输出**（可复用呈现）────────────
+//
+// 检出函数只有 `detectCrossVersionConflicts` 一份；这里补的是它的
+// 呈现层 —— 新的调用点（执行计划打印、版本计划确认页）一律走这份，
+// 不再各自手写一套警告措辞。
+
+/**
+ * 把跨版本冲突渲染成给人看的警告块。
+ *
+ * 与 `cli/commands/version-runtime.ts` 的 `formatCrossVersionConflicts`
+ * 同一口径（那是版本 start 的既有呈现，本切片不改它）；
+ * 这里是 core 里的**可复用**版本，新调用点用它。
+ *
+ * **必须**说清楚这是启发式判断 —— 不能让人以为「跨版本也安全了」。
+ */
+export function formatCrossVersionWarningLines(conflicts: CrossVersionConflict[]): string[] {
+  if (conflicts.length === 0) return [];
+  const lines: string[] = [];
+  const errors = conflicts.filter((c) => c.severity === 'error');
+  const rest = conflicts.filter((c) => c.severity !== 'error');
+
+  if (errors.length > 0) {
+    lines.push(`⚠️  与其它在跑的版本有 ${errors.length} 处高风险重叠：`);
+    for (const c of errors) {
+      lines.push(`   - ${c.description}`);
+    }
+    lines.push('');
+    lines.push('   两个版本并行改同一批文件，后合的那个会覆盖先合的。');
+  }
+  if (rest.length > 0) {
+    lines.push(`ℹ️  另有 ${rest.length} 处较低风险重叠：`);
+    for (const c of rest) {
+      lines.push(`   - ${c.description}`);
+    }
+  }
+  lines.push('');
+  lines.push('   注意：这是**基于写集与工件命名**的启发式判断 ——');
+  lines.push(
+    '   它挡得住「两个版本都改 types.ts」，挡不住「一个版本改了语义、另一个按旧语义写」。',
+  );
+  lines.push('   那类问题要到合并或版本级验收时才暴露。');
+  return lines;
+}

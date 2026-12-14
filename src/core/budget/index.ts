@@ -1,3 +1,4 @@
+export { type BatchCapOptions, resolveBatchCap } from './batch-cap.js';
 export { BudgetCollector, UNLIMITED_BUDGET } from './collector.js';
 export {
   type BudgetGateAvailability,

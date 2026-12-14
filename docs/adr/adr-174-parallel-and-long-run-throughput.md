@@ -3,7 +3,11 @@
 **状态**：**部分落地（Accepted-in-part）**（2026-12-14 更新）
 - §2.1（门禁②流水线化）：**已落地**（`gate-pipeline-parallel` 切片，`parallel-executor.ts` 的 `createFinishPipelines`；拉闸判定在门禁之前）
 - §3.3（重试路径丢 `projectRoot`）：**已落地**
-- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.4–§3.8：**提案，未实现**
+- §3.4（批次级预算上限 + 起跑前预检）：**已落地**（`adr-174-batch-budget` 切片：`batch.budget` 配置 + 起跑前预检，见 §7）
+- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.5：**提案，未实现**
+- §3.6–§3.8（计划期信号）：**部分落地**（`adr-174-plan-signals` 切片：合并序预演 +
+  跨版本警告呈现 + 接口摘要提取；`buildAffinityContext` 接线与 `plan confirm` 页呈现
+  为文档接线点，见 §7）
 - §2.3 的 `maxConcurrency`：**代码中零实现**（只在 `specs/slices/gate-pipeline-parallel.md` 的风险段被引用）；本 ADR 不声称它已存在。
 
 **日期**：2026-12-12（初稿）/ 2026-12-14（状态对齐）
@@ -301,6 +305,8 @@ D-64 整批回退、预算闸门与拉闸分开记。
    还是执行器也降级留痕？两条都对，但改的测试面不同。
 2. **§2.3 并发上限的默认值**：默认不限（与现状一致）还是默认 `N`？
    默认值会改变所有人的行为。
+   *已定（2026-12-14）*：默认**不限**（与现状一致）。需要的人配
+   `maxConcurrency: N`。默认值改变所有人的行为，所以不给默认上限。
 3. **§3.1 批次监督的形态**：复用现有 `supervisor.ts` 框架的批次模式，
    还是新建一个批次入口？
    *已定（2026-12-14）*：新建批次入口（`batch-supervisor.ts` + `batch-supervisor-entry.ts`），
@@ -313,9 +319,21 @@ D-64 整批回退、预算闸门与拉闸分开记。
    （`failed`/`stalled`/`asked`/`halted`）都重跑，`running` 视为中断也重跑
    （重跑前仍走写集预约，C9 不变）。
 5. **§3.4 批次级预算键名与默认值**，以及与片级上限的叠加方式。
+   *已定（2026-12-14，切片 `adr-174-batch-budget`）*：键名 `batch.budget`，
+   默认（未配置）= 各片上限之和（沿用片级口径，语义不变）；`0` = 不限（与片级同义）。
+   叠加方式：与片级 `budgetLimitUsd` 并存，两者都配时批次花不过更严的那个 ——
+   片级闸门各自拦到片级上限，批次预检按批次上限告知、只告知不阻断。
 6. **§3.5 worktree 依赖共享**：软链 / junction / 每次重装
    （并行自治计划 §6 第 4 问，至今未决）。
+   *已定（2026-12-14，切片 `adr-174-long-project-cost` 拍板）*：
+   Windows junction 优先（指向主仓 `node_modules`，方向正确、可删）；
+   junction 失败（权限 / 跨卷）退回原有重装路径并说明原因；
+   共享失败不阻断切片运行。
 7. **§2.6 亲和串行的收窄**：默认收窄，还是提供开关保持现行为？
+   *已定（2026-12-14）*：**默认收窄**（同组只对写集重叠的成员串行），
+   配置 `affinityStrictSerial: true` 退回「整组串行」。默认收窄是为了让
+   ADR-157 §1.2 抱怨过的并行度塌缩不再由亲和单独造成；想回到旧行为的人
+   有一个显式开关，而不是反过来。
 
 ---
 
@@ -353,3 +371,159 @@ D-64 整批回退、预算闸门与拉闸分开记。
   快测 2688 例、验收 295 例全绿。
 - **事件与文档对账**：新增 `batch.resumed`，事件类型 78 → 79；
   命令目录新增 `batches`，70 → 71；README 与五份文档计数同步更新。
+
+### 2026-12-14 · §2.2–§2.7 阶段编排吞吐（切片 adr-174-phase-throughput）
+
+一个批次串行执行准备、全开 agent、集中跑门禁、失败整批 skip、冲突整批 abort、
+亲和硬串行、几十个定时器 —— 这些吞吐瓶颈一次收口。判定本身（依赖分层、
+写集冲突、拉闸、预算闸门）一律不动。
+
+- **§2.2 准备阶段并行化**：`startRun`（状态迁移 frozen → running）保持逐片串行；
+  它之后的准备（约束包构建/写盘、`ensureWorktree`、装运行时守卫、
+  `run.started` 事件）互不依赖，只读写各自切片自己的文件，改为
+  `Promise.allSettled` 并发执行。并发准备里任何一片失败，中止路径的
+  `revertStartedRound(startedThisRound, reason)` 仍覆盖**全部**已 `startRun` 的片
+  （D-64 语义不变），已装好的守卫一并释放。
+- **§2.3 并发上限**：新增 `core/parallel/semaphore.ts`（进程内计数信号量，
+  C1 例外：批次运行期的调度瞬时状态，不落盘）。配置键 `maxConcurrency: N`
+  由 `core/parallel/config.ts` 从 `.zelto/config.yaml` 读取（行前缀解析，
+  不扩展 ZeltoConfig 类型），默认**不限**（对应 §6 第 2 问已定项）。
+  排队中的片状态为 `queued`、渲染显示「排队」；许可只罩「agent 在跑」的时间段，
+  agent 退出即释放。排队中的片**不响应过期拉闸、响应新鲜拉闸**
+  （`isBlockingNewWork`，ZD-023 口径）。
+- **§2.4 阶段失败只跳下游闭包**：新增 `core/parallel/downstream.ts`
+  `downstreamClosure(deps, failedIds)` —— 纯图运算（反向邻接 BFS，C3）。
+  `executeSlicesByPhase` 增加可选 `deps`；传了 → 阶段失败只跳过失败片的下游闭包，
+  无关分支继续跑；没传 → 回退旧行为（阶段失败即整批停）。失败与跳过分开
+  呈现（`result.skipped`），最终 `ok` 仍为 false。
+- **§2.5 准入冲突不再整批 abort**：`executeSlicesParallel` 的
+  `scheduler.checkConflicts` 冲突只 `console.warn`（提示「已由执行计划降级」），
+  不再 `return { aborted: true }`。冲突片的拆分以 `execution-plan` 的阶段降级
+  为唯一口径。
+- **§2.6 亲和收窄**：`splitPhaseByAffinity` 增加可选 `{ writesBySlice, strictSerial, judgeMode }`。
+  缺省（`narrowing`）= 同组只对写集**重叠/软重叠**的成员分轮串行，写集不相交的
+  组内成员仍并行；普通代码路径重叠（ADR-157 的 `deferred`）与阶段规划同一判据
+  放行，合并期 `merge-tree` 实测兜底。没传写集数据 → 保守整组串行（fail closed）。
+  配置 `affinityStrictSerial: true` 退回「整组串行」（对应 §6 第 7 问已定项）。
+  组内前序上下文（`affinityPrevious`）在并行时仍以只读建议方式提供（C7）。
+- **§2.7 轮询合并**：新增 `core/parallel/poll-hub.ts` `PollHub` —— 单一
+  `setInterval` tick 驱动所有订阅者（等待轮询 / 进展探针 / 预算闸门 / 拉闸判定 /
+  渲染），第一个订阅者出现自动启动、最后一个退订自动停止、`unref()` 不阻塞进程。
+  每片的 `waitForExitOrHalt` 等待轮询与渲染定时器都挂到同一个枢纽；渲染按 2s
+  节流。行为语义不变（拉闸、空转超时判据不动）。
+- **测试**：`tests/adr-174-phase.test.ts`（26 例：下游闭包、信号量、轮询枢纽、
+  亲和收窄、阶段配置解析、接线源码断言）。既有 47 例相关回归（halt-wait /
+  d66 源码断言 / affinity-groups / ZD-007）保持全绿。
+
+### 2026-12-14 · §3.4 批次级预算上限 + 起跑前预检（切片 adr-174-batch-budget）
+
+批次这一档的预算上限与起跑前配额预检。判定链路（聚合与判定是纯计算，C3）：
+配置读取在 `core/config`，上限聚合在 `core/budget`，预检判定在 `core/parallel`，
+接线在 `cli/`。
+
+- **配置**：`batch: { budget: N }` —— 批次上限就是 N 美元，与片级 `budgetLimitUsd`
+  **并存**（互不覆盖）。没配 → 批次上限 = 各片上限之和（默认沿用片级口径，语义不变）；
+  `0` = 不限（`Infinity`，与片级同义）。负数 / 解析不出数 → 当作没配。
+- **上限聚合**：`core/budget/batch-cap.ts` `resolveBatchCap({ configured, sliceLimits })` ——
+  纯函数（C3）。配置优先；未配置 = 各片上限之和。与片级 `budgetLimitUsd` 并存，
+  两者都配时批次花不过更严的那个（片级闸门各自拦到片级上限，批次预检按批次上限告知）。
+- **读上限**：`run-support.ts` `readBatchBudgetLimit(ids)` —— 复用 `BudgetCollector.getLimit`
+  的片级口径与 `loadConfig`。返回 `null` = 读不到上限 → **不判定**（不得当作 0 或当作无限）。
+- **起跑前预检**（`parallel-executor.ts`，agents 拉起之前）：
+  1. 读批次上限；读不到 / 不限 → 跳过判定；
+  2. 配额测不测得到用与片级同一套 `diagnoseRuntimeBudgetGate`（pricing / stream-json /
+     适配器 live usage）；
+  3. 测不到 → `markBatchUnmeasurableWarned()` 进程内布尔锁**告警一次**，说清
+     「测不到 ≠ 判为 0」，不静默照跑；
+  4. 测得到 → `BudgetCollector.getSpentDetail` 读各片已用 →
+     `aggregateBatchSpend` 聚合 → `evaluateBatchPreflight` 判「余额不足」
+     （已用 `unmeasured` / `unavailable` 不参与超限判定）→ 打印告知
+     （含上限、已用、原因），**只告知、不阻断**（退出码不受影响）。
+- **测试**：`tests/adr-174-budget.test.ts`（配置解析、上限聚合、已用聚合、
+  预检判定、一次性告警锁、消息渲染、`readBatchBudgetLimit`、接线源码断言）。
+  无新事件类型（预检只告知，不写事件）。
+
+### 2026-12-14 · §3.6–§3.8 计划期信号（切片 adr-174-plan-signals）
+
+计划期的三路「把风险提前暴露」信号，全部只读、不改准入：
+预演排序（纯计算在 `core/sched`，git 接线在 `cli`）、
+跨版本冲突呈现（core 可复用层）、接口摘要提取（core 纯函数，接线点留给 engine.ts）。
+
+- **§3.6 合并序预演**：`core/sched/merge-plan.ts` 提供纯函数
+  `rehearsalPairsFor`（选对：全量两两；对总数超过 16 对上限退回相邻对并注明
+  「部分预演」）、`sumRehearsalConflicts`（只累计**可判定**的对 —— 判不了的不计，
+  不是 0）、`optimizeMergeOrder`（按冲突数升序**稳定**重排同阶段切片，阶段划分不动）、
+  `buildRehearsalSummary` / `formatRehearsalPreview`（预览的「预估冲突」段，
+  全部判不了时不输出，不把判不了当 0）。`cli/commands/merge.ts` 在**预览路径**
+  （`merge plan` / `--dry-run`）且 ≥2 片时用 `git merge-tree --write-tree`
+  （`mergeTreePreview`）两两实测冲突文件数，重排结果写回阶段，并把 `rehearsal`
+  载荷写进 `merge.planned` 事件 —— **不新增事件类型**，只加载荷字段
+  （event-contract-parity 不变）。默认计划路径不跑预演（O(n²) 风险控制）；
+  预演发生在 `commitPendingWorktrees` 之前，只读不碰 git 状态。
+  `MergeResult`（merge-output.ts，本切片写集外）用类型扩展接上 `rehearsal` 预览载荷。
+- **§3.7 跨版本冲突进计划输出**：`core/sched/cross-version.ts` 新增可复用呈现
+  `formatCrossVersionWarningLines`（error 级「高风险重叠」块 + 非 error「较低风险」块 +
+  启发式声明），与 `version-runtime.ts` 既有 `formatCrossVersionConflicts` 同一口径；
+  `printExecutionPlan` 增可选参数 `crossVersionConflicts`，非空时在计划后追加警告块。
+  只改呈现、不改准入（D5-B）；`--strict` 阻断由既有调用方负责。
+  `plan confirm` 确认页的接线点不在本切片写集内，落地记录于文档。
+- **§3.8 前序片对外接口摘要**：`core/sched/affinity-context.ts` 提供确定性提取
+  `extractInterfaceSummary` / `interfaceSummaryBlock` —— 从冻结规格的接口小节
+  （`接口` / `Interfaces` / `API` 标题；子标题如 `### CLI` 不退出小节）与已合入 diff
+  的新增 `export` 行提取，稳定去重、限量截断；两边都没有 → 明说「无摘要」，不猜。
+  摘要仍只读建议（C7）。`buildAffinityContext` 的接线点在 engine.ts（本切片写集外），
+  本切片交付函数 + 测试 + 文档接线点。
+- **测试**：`tests/adr-174-plan-signals.test.ts`（33 例：预演对选择、冲突聚合、
+  稳定重排、预览渲染、真实 git merge-tree 预演、跨版本呈现、执行计划打印接警告、
+  接口摘要提取、源接线断言）。既有相关回归保持全绿。
+
+### 2026-12-14 · §3.5 长项目的线性成本（切片 adr-174-long-project-cost）
+
+三件事收口「长项目成本线性」：hook 预检增量缓存、事件归档、worktree 依赖共享。
+前两件在本片落地并测试；第三件的实现另开切片
+`adr-174-worktree-dep-junction`（写集含 `src/core/worktree/**`）。
+
+- **hook 增量缓存**（`src/hook/cache.ts` + `src/hook/pretool.ts`）：
+  本地轻量、CI 全量（检测到 CI 环境变量即不读缓存）。键 = 策略哈希 +
+  anchor + 规范化路径 + 操作 —— 策略或 `policy/lock.json` 的 anchor 一变，
+  键就变，旧缓存自然失效（验收标准 1）。只缓存 `evaluateRules` 的**纯函数结果**
+  （C3），**不**缓存 `judgeWriteTargets` 的整体结论 —— 整体判定还依赖写集预约、
+  切片 id、符号链接解析等**不在键里**的输入，缓存它等于用旧上下文判新请求。
+  缓存文件损坏 / 写失败一律 miss 退回重算，命中与否结论必然一致。
+  状态只在 `.zelto/cache/hook/`（C1），无常驻进程。
+- **事件归档**（`src/core/archive/split.ts` + `src/core/events/stream.ts`）：
+  活动文件超过阈值（默认 512 KiB，构造可配）时，把「除链尾之外的所有旧行」
+  搬进 `.zelto/events/<slice>/archive/events.jsonl`（append-only，不重排不改写，C4）。
+  切分是纯函数 `planArchiveSplit`（C3），在事件锁内执行；顺序是
+  「先追加归档段、再收尾活动文件」—— 崩溃最坏结果是事件重复
+  （`verifyChain` 可检出），绝不是删除。`read` / `loadChain` / `verifyChain`
+  跨「归档 + 活动」拼接，哈希链不变；`appendChainedEvent` 只读活动文件的
+  链尾算 prevHash / runSeq，所以归档必须留一条链尾。
+- **worktree 依赖共享**（junction）：决策已定（见 §6 第 6 项）——junction 优先、
+  失败退回重装、共享失败不阻断切片运行。实现落在
+  `src/core/worktree/dependencies.ts` 的 `prepareVersionDependencies`，
+  由切片 `adr-174-worktree-dep-junction` 落地（本片写集不含该目录）。
+- **测试**：`tests/adr-174-cost.test.ts`（32 例：CI 检测、缓存键与命中、
+  anchor 读入、缓存一致性、归档切分纯函数、端到端归档、跨文件读链、接线源码断言）。
+
+### 2026-12-14 · §3.5 worktree 依赖 junction 共享（切片 adr-174-worktree-dep-junction）
+
+已落地：`src/core/worktree/dependencies.ts` 的 `prepareVersionDependencies`。
+
+- **共享优先**：`planVersionDependencies` 判出 `link`（锁文件一致）时，
+  Windows 上优先用 `fs.symlinkSync(source, dest, 'junction')` 把版本工作目录
+  的 `node_modules` 指向主仓那一份（`shareVersionNodeModules`）。方向
+  worktree → 主仓；junction 是目录重解析点，`rmSync` 可普通删除，且只删
+  连接本身、不碰主仓依赖（Windows 实测）。纯文件操作（C1），判定可确定（C3）。
+- **失败退回**：junction 创建失败（权限不足 / 跨卷）、主仓没有 `node_modules`、
+  非 Windows —— 都不尝试 junction，直接走原「独立安装」路径，并把原因
+  （说事实，不猜）经 `error` 字段带回调用方，由 `version start` 的输出展示。
+  退回路径仍能完成依赖准备，共享失败不阻断切片运行。
+- **只读判断**：只有 `link` 策略（锁文件一致 → 依赖只读、无需新装）才建
+  junction；`install` 策略（锁文件不一致 → 版本要独立装依赖）不进共享路径，
+  在版本工作目录里独立安装，不会写进主仓。
+- **测试**：`tests/adr-174-dep-junction.test.ts`（10 例：非 Windows 不尝试、
+  主仓缺 `node_modules` 不尝试、junction 方向与可删性、已有 `node_modules`
+  不动、创建失败原因带回、`prepareVersionDependencies` 的 dryRun / 共享成功 /
+  退回不抛 / install 策略不建 junction）。真实安装仍属验收测试领域，单元层
+  只测判定与文件操作。

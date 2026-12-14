@@ -3,6 +3,11 @@
 // ADR-056 §3.7 / D4-C：版本工作目录默认链接主仓那一份 `node_modules`；
 // 但当版本工作目录的锁文件与主干不同时，各自装一份。
 //
+// ADR-174 §3.5 / §6 第 6 项：Windows 上这个「链接」用 junction 实现
+// （`fs.symlinkSync(target, path, 'junction')`，指向主仓 node_modules，
+// 方向正确、可被普通删除）；junction 创建失败（权限 / 跨卷 / 主仓没有
+// node_modules / 非 Windows）退回独立安装，并把原因原样带给调用方。
+//
 // 为什么需要这个（ADR-011 §3.2 的原话）：
 //
 //   共享连接成本恒定，且不触碰依赖清单。
@@ -24,8 +29,8 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 /** 锁文件候选（按优先级） */
 const LOCKFILES = [
@@ -172,7 +177,51 @@ function installArgs(manager: PackageManager): string[] {
 }
 
 /**
+ * 尝试用 junction 把版本工作目录的 `node_modules` 指向主仓那一份。
+ *
+ * 设计（ADR-174 §3.5 / §6 第 6 项）：
+ * - 先探测：平台为 win32 **且** 主仓 `node_modules` 存在 → 尝试 junction；
+ *   否则不尝试，直接返回原因（说事实，不猜）。
+ * - junction 创建失败（权限不足 / 跨卷）→ 错误原样带回，由调用方退回重装。
+ *
+ * `platform` 参数可注入（测试用）；默认取 `process.platform`。
+ *
+ * @returns `null` 表示共享成功；否则返回面向人的原因。
+ */
+export function shareVersionNodeModules(
+  repoRoot: string,
+  worktreePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (platform !== 'win32') {
+    return '当前平台不是 Windows —— junction 不可用，退回独立安装';
+  }
+  const source = resolve(join(repoRoot, 'node_modules'));
+  if (!existsSync(source)) {
+    return '主仓没有 node_modules —— 退回独立安装';
+  }
+  const dest = join(worktreePath, 'node_modules');
+  if (existsSync(dest)) return null; // 已有 node_modules（独立装的或已链接的）—— 不动
+  try {
+    mkdirSync(worktreePath, { recursive: true });
+    symlinkSync(source, dest, 'junction');
+    return null;
+  } catch (err) {
+    return `创建 junction 失败：${describeLinkError(err)} —— 退回独立安装`;
+  }
+}
+
+function describeLinkError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
  * 执行依赖准备。
+ *
+ * D4-C：锁文件一致 → 默认共享主仓那份（Windows 上优先 junction）；
+ * 共享失败（权限 / 跨卷 / 主仓没有 node_modules / 非 Windows）时
+ * **退回独立安装**，并把原因带给调用方 —— 共享失败不得让切片跑不起来
+ * （ADR-174 §3.5 / §6 第 6 项）。
  *
  * 装完之后**校验锁文件没被改**（ADR-056 D4-C 的补救措施）：
  * 改了就把锁文件还原（从 git checkout）并报错 ——
@@ -181,20 +230,27 @@ function installArgs(manager: PackageManager): string[] {
 export function prepareVersionDependencies(options: PrepareDependenciesOptions): DependencyResult {
   const plan = planVersionDependencies(options);
 
-  if (plan.strategy === 'link') {
-    return { ...plan, applied: false, error: null, lockfileChanged: false };
-  }
-
   if (options.dryRun) {
     return { ...plan, applied: false, error: null, lockfileChanged: false };
   }
 
+  // ── 共享路径 ─────────────────────────────────────────────────────────
+  let fallbackNote: string | null = null;
+  if (plan.strategy === 'link') {
+    const shareError = shareVersionNodeModules(options.repoRoot, options.worktreePath);
+    if (shareError === null) {
+      return { ...plan, applied: true, error: null, lockfileChanged: false };
+    }
+    fallbackNote = shareError;
+  }
+
+  // ── 独立安装路径（重装）─────────────────────────────────────────────
   const manager = plan.worktreeLock.manager ?? plan.repoLock.manager;
   if (!manager) {
     return {
       ...plan,
       applied: false,
-      error: '判断不出用哪个包管理器（没有可识别的锁文件）—— 不装，依赖保持共享',
+      error: fallbackNote ?? '判断不出用哪个包管理器（没有可识别的锁文件）—— 不装',
       lockfileChanged: false,
     };
   }
@@ -216,7 +272,10 @@ export function prepareVersionDependencies(options: PrepareDependenciesOptions):
     return {
       ...plan,
       applied: false,
-      error: `依赖安装失败（${manager} ${installArgs(manager).join(' ')}）：${detail.slice(0, 400)}`,
+      error: withFallbackNote(
+        fallbackNote,
+        `依赖安装失败（${manager} ${installArgs(manager).join(' ')}）：${detail.slice(0, 400)}`,
+      ),
       lockfileChanged: false,
     };
   }
@@ -242,21 +301,29 @@ export function prepareVersionDependencies(options: PrepareDependenciesOptions):
     return {
       ...plan,
       applied: true,
-      error:
+      error: withFallbackNote(
+        fallbackNote,
         `依赖安装改动了锁文件（${before.file ?? '无'} → ${after.file ?? '无'}）—— 已还原。` +
-        `依赖清单被悄悄改掉比装不上更难查，所以这一律报错。`,
+          `依赖清单被悄悄改掉比装不上更难查，所以这一律报错。`,
+      ),
       lockfileChanged: true,
     };
   }
 
-  return { ...plan, applied: true, error: null, lockfileChanged: false };
+  return { ...plan, applied: true, error: fallbackNote, lockfileChanged: false };
+}
+
+function withFallbackNote(fallbackNote: string | null, message: string): string {
+  return fallbackNote ? `${fallbackNote}\n${message}` : message;
 }
 
 /**
  * 摘掉版本工作目录里的 `node_modules`（目录或连接）。
  *
- * 只删目录本身 —— 版本工作目录的 `node_modules` 是真的（自己装的），
- * 不像切片 worktree 那样是指向主仓的连接。
+ * 版本工作目录的 `node_modules` 有两种形态：独立安装出来的**真目录**，
+ * 或 ADR-174 共享依赖时的 **junction**（指向主仓那份）。
+ * `rmSync(dest, { recursive: true })` 对 junction 只删连接本身、不碰
+ * 指向的内容（Windows 实测），对真目录则整棵删掉 —— 两种都正确。
  */
 export function removeVersionNodeModules(worktreePath: string): void {
   const dest = join(worktreePath, 'node_modules');

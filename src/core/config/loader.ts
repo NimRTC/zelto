@@ -274,6 +274,20 @@ export interface ZeltoConfig {
    * 不配 → 用默认 0.8（80%）。配了必须在 (0, 1] 内，否则按默认。
    */
   budgetWarnThreshold?: number;
+  /**
+   * 批次级预算上限（美元）—— ADR-174 §3.4。
+   *
+   * 语义（与片级 `budgetLimitUsd` 一致，只是把上限从「片」提到「批次这一档」）：
+   * - `batch.budget > 0` → 批次上限就是 N 美元；
+   * - `batch.budget: 0` → **不限**（`Infinity`）—— 与片级 `0 = 不限` 同义；
+   * - 没配 `batch.budget` → 批次上限 = 各片上限之和（默认沿用片级口径，语义不变）。
+   *
+   * 与片级 `budgetLimitUsd` **并存**：两者都配时批次花不过更严的那个 ——
+   * 片级闸门各自拦到片级上限，批次预检按批次上限告知（ADR-174 §3.4 风险条）。
+   */
+  batch?: {
+    budget?: number;
+  };
   /** External project configuration for cross-repo workflows.
    *  When set, `zelto gate` and `zelto slice create` operate in the
    *  target project directory instead of the current working directory. */
@@ -413,6 +427,8 @@ export function loadConfigAt(repoRoot: string): ZeltoConfig {
         ...(parsed.budgetWarnThreshold !== undefined
           ? { budgetWarnThreshold: parsed.budgetWarnThreshold }
           : {}),
+        // 批次级预算上限（美元）—— 不配就没有这个字段（= 各片上限之和）。
+        ...(parsed.batch ? { batch: parsed.batch } : {}),
         llm: parsed.llm,
         targetProject: parsed.targetProject,
       };
@@ -556,6 +572,10 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
   let budgetLimitUsd: number | undefined;
   /** 预算软阈值（比例，0–1）。undefined = 用默认 0.8。 */
   let budgetWarnThreshold: number | undefined;
+  /** 批次级预算上限（美元）。`0` = 不限；undefined = 未配置（= 各片上限之和）。 */
+  let batchBudget: number | undefined;
+  // batch: 段（ADR-174 §3.4）—— 批次级预算上限
+  let inBatchSection = false;
   // worktree: 段（ADR-095 §3.2）—— 生成物清单
   let inWorktreeSection = false;
   let inWorktreePrepareSection = false;
@@ -612,6 +632,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       inLlmSection = false;
       inWebSection = false;
       inProfileSection = false;
+      inBatchSection = false;
       currentProfile = null;
       continue;
     }
@@ -621,6 +642,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       inLlmSection = false;
       inWebSection = false;
       inProfileSection = false;
+      inBatchSection = false;
       currentProfile = null;
       continue;
     }
@@ -632,6 +654,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       inTargetProjectSection = false;
       inProfileSection = false;
       inLlmPricingSection = false;
+      inBatchSection = false;
       currentProfile = null;
       continue;
     }
@@ -642,6 +665,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       inLlmSection = false;
       inProfileSection = false;
       inLlmPricingSection = false;
+      inBatchSection = false;
       currentProfile = null;
       continue;
     }
@@ -657,6 +681,23 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       inWebSection = false;
       inProfileSection = false;
       inLlmPricingSection = false;
+      inBatchSection = false;
+      currentProfile = null;
+      continue;
+    }
+    // batch: 段（ADR-174 §3.4）—— 批次级预算上限。
+    //
+    // 与 worktree: 段同款：**平级**的顶层节，且会**关掉**其它段的标志位 ——
+    // 否则 batch 下面的键会被当成别的段的键读走。
+    if (trimmed === 'batch:' && !inTargetProjectSection) {
+      inBatchSection = true;
+      inGateSection = false;
+      inAgentSection = false;
+      inLlmSection = false;
+      inWebSection = false;
+      inWorktreeSection = false;
+      inProfileSection = false;
+      inLlmPricingSection = false;
       currentProfile = null;
       continue;
     }
@@ -667,6 +708,7 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       inLlmSection = false;
       inWebSection = false;
       inProfileSection = false;
+      inBatchSection = false;
       currentProfile = null;
       targetProjectDepth = 0;
       continue;
@@ -1075,6 +1117,27 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
       // 小于 1000 视为无效 —— 太短的开跑预算必然误报超时。
       webLaunchTimeoutMs = Number.isFinite(raw) && raw >= 1000 ? raw : undefined;
       continue;
+    }
+
+    // ── batch: 段（ADR-174 §3.4）── 批次级预算上限 ──────────────────
+    //
+    // `batch.budget` —— 批次这一档的上限（美元）。
+    //
+    // 语义与片级 `budgetLimitUsd` 一致（`core/budget/collector.ts` 的 getLimit）：
+    // - `0` → 不限（`Infinity`）
+    // - 正数 → 这个数就是批次上限
+    // - 负数 / 解析不出数 → 无效（当作没配 = 批次上限退回「各片上限之和」）
+    //
+    // 放在顶层标量（haltTtlSec / budgetLimitUsd）之前判 —— 段里的键
+    // 不能被顶层标量分支吃掉。
+    if (inBatchSection) {
+      if (trimmed.startsWith('budget:')) {
+        const raw = Number.parseFloat(trimmed.slice(7).trim());
+        batchBudget = Number.isFinite(raw) && raw >= 0 ? raw : undefined;
+        continue;
+      }
+      // 认不出的 batch 子键 → 结束该节，交回其它段处理。
+      inBatchSection = false;
     }
 
     // ── haltTtlSec：拉闸请求的默认有效期（秒）────────────────────────
@@ -1487,7 +1550,8 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
     worktree ||
     haltTtlSec !== undefined ||
     budgetLimitUsd !== undefined ||
-    budgetWarnThreshold !== undefined
+    budgetWarnThreshold !== undefined ||
+    batchBudget !== undefined
     ? {
         gate,
         agent: {
@@ -1525,6 +1589,8 @@ export function parseConfigYaml(content: string): ZeltoConfig | null {
         ...(budgetLimitUsd !== undefined ? { budgetLimitUsd } : {}),
         // 预算软阈值（比例，0–1）。
         ...(budgetWarnThreshold !== undefined ? { budgetWarnThreshold } : {}),
+        // 批次级预算上限（美元）。`0` = 不限；不配 = 各片上限之和。
+        ...(batchBudget !== undefined ? { batch: { budget: batchBudget } } : {}),
         llm,
         ...(targetProject ? { targetProject } : {}),
       }
