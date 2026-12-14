@@ -66,6 +66,7 @@ import {
   freezeSlice,
   reanchorSlice,
 } from '../../core/lifecycle/freeze.js';
+import { runPreflight } from '../../core/lifecycle/preflight.js';
 import {
   attributeSpecDrift,
   describeSpecDrift,
@@ -2032,6 +2033,27 @@ register('run', async (args) => {
     //   `zelto check` 早就报出了这句话，但没人跑 check 就等于没有闸门。
     //   **判定有、闸门没接上** —— 这里把闸门接上。
     const preResolved = await resolveWriteSet(id);
+    // v3-run-preflight-guard：run 按规格「范围」物化写集（spec → slice.writes
+    // 落盘）也是一次**受控**的边界变更 —— 与 `zelto set --field writes` 同口径：
+    // 重算 boundaryHash 并留痕。否则起跑前预检 / 门禁会把「系统按冻结的规格
+    // 物化写集」误判成越权漂移 —— 冻结时 slice.writes 为空，物化后就非空了，
+    // 但边界实质没变（写集内容仍由 frozenHash 钉住的规格决定）。
+    if (preResolved.changed && preResolved.source !== 'slice') {
+      const materialized = await store.read(id);
+      if (materialized.state === 'frozen' && materialized.spec.boundaryHash) {
+        materialized.spec.boundaryHash = computeBoundaryHash(materialized, resolveRepoRoot());
+        await store.write(materialized);
+        await events
+          .append(id, 'spec.writeset.changed', 'zelto', {
+            sliceId: id,
+            from: [],
+            to: [...materialized.writes],
+            reason: 'run-materialize',
+            via: 'cli',
+          })
+          .catch(() => undefined);
+      }
+    }
     {
       const verdict = await precheckWriteSetAgainstPolicy(id, preResolved.writes);
       for (const a of verdict.advisories) console.warn(`  ⚠️  ${a}`);
@@ -2231,6 +2253,49 @@ register('run', async (args) => {
         } else {
           console.error(`zelto run ${id} — ❌ 起跑前预检失败，拒绝起跑`);
           for (const issue of issues) console.error(`  - ${issue}`);
+        }
+        return 1;
+      }
+    }
+
+    // v3-run-preflight-guard（R1–R5）：冻结基线 + 架构护栏 起跑前预检。
+    //
+    // 放在 ADR-171 预检块之后、`judgeDuplicateAgent` / `startRun` 之前 ——
+    // 失败时切片仍 frozen（无需回滚 running），且判定与 gate 同源
+    // （`checkFrozenBaseline` / `checkSliceGateGuard`，同一函数、同一措辞来源）。
+    // 病灶（v3-hook-cache 实战）：这两类判定只在门禁②才做，agent 已经跑完、
+    // 门禁已经花掉数分钟 —— 这里把它们前移，越界当场拦下。
+    {
+      const preflightResult = await runPreflight({ repoRoot: process.cwd(), store }, id).catch(
+        (err) => ({
+          ok: false,
+          blockedBy: ['preflight-error'],
+          issues: [`起跑前预检判定失败：${err instanceof Error ? err.message : String(err)}`],
+          advisories: [] as string[],
+        }),
+      );
+      if (!preflightResult.ok) {
+        await events
+          .append(id, 'sched.blocked', 'zelto', {
+            sliceId: id,
+            reason: preflightResult.issues.join('；'),
+            phase: 'preflight',
+            blockedBy: preflightResult.blockedBy,
+          })
+          .catch(() => undefined);
+        if (isJson) {
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              decision: 'blocked',
+              reason: preflightResult.issues.join('；'),
+              blockedBy: preflightResult.blockedBy,
+            }),
+          );
+        } else {
+          console.error(`zelto run ${id} — ❌ 起跑前预检失败，拒绝起跑`);
+          for (const issue of preflightResult.issues) console.error(`  - ${issue}`);
+          for (const a of preflightResult.advisories) console.warn(`  ⚠  ${a}`);
         }
         return 1;
       }

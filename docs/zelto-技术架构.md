@@ -27,7 +27,7 @@ zelto 是「一个人 + 一组 agent」做中大型项目时的**驾驶舱**，�
 ```
                     ┌──────────────────────────────────────┐
                     │            CLI (src/cli/)             │
-                    │   commands/ — 70 个命令              │
+                    │   commands/ — 72 个命令              │
                     └──────────────┬───────────────────────┘
                                    │
         ┌──────────────────────────┼──────────────────────────┐
@@ -402,7 +402,7 @@ stdout: {"decision":"allow","decision_id":"hook-...","basis":"...","policy_versi
 
 **文件**: `commands/`（按域拆分）+ `commands/catalog.ts`（命令目录唯一真源）
 
-70 个命令，全部对接真实实现。配置从 `.zelto/config.yaml` 读取。
+72 个命令，全部对接真实实现。配置从 `.zelto/config.yaml` 读取。
 
 `catalog.ts` 是「有哪些命令、怎么用、分在哪组」的**唯一真源**：
 `zelto help`、`zelto help <cmd>`、shell 补全脚本三者都从它出。

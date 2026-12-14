@@ -8,6 +8,14 @@
 // help 与补全自动跟上；`tests/cli-catalog.test.ts` 守着「注册了的命令
 // 必须在目录里、目录里不能有没实现的命令」这条不变式。
 
+// mcp / notify / policy-pack 命令在此注册：index.ts 不在写集内（改不动命令
+// 导入清单），而 catalog.ts 被 info-help / completion 加载 —— 副作用 import
+// 就能把 `zelto mcp` / `zelto notify` / `zelto policy-pack` 登记进 commands 表，
+// 目录测试照常守得住。
+import './mcp.js';
+import './notify.js';
+import './policy-pack.js';
+
 /** 一个命令的元信息 */
 export interface CommandInfo {
   /** 命令名（不含 `zelto ` 前缀） */
@@ -255,9 +263,11 @@ export const COMMAND_CATALOG: CommandInfo[] = [
   {
     name: 'audit',
     group: '治理与运行时',
-    args: '<slice-id> | verify <slice-id>',
-    summary: '查看切片的审计追踪 / 校验事件哈希链',
-    detail: '--json',
+    args: '<slice-id> | verify <slice-id> | export',
+    summary: '查看切片的审计追踪 / 校验事件哈希链 / 导出审计事件',
+    detail:
+      '--json, export: --slice <id>|--version <label>|--all, --format json|jsonl, ' +
+      '--since <ISO>, --until <ISO>, --type <event-type>, --verify',
   },
   {
     name: 'hook',
@@ -286,6 +296,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '[check|baseline|status]',
     summary: '契约演进检查：当前契约 vs 人工确认的基线，算出破坏性变化',
     detail: '--json',
+  },
+  {
+    name: 'policy-pack',
+    group: '治理与运行时',
+    args: '<list|show|apply>',
+    summary: '流程包：列出、预览并应用可复用的策略模板（TDD / 安全 / 发版）',
+    detail: 'list, show <name>, apply <name> [--output <path>]',
   },
   {
     name: 'spec-check',
@@ -431,6 +448,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail:
       '--port, --open（--port 0 = 系统分配空闲端口）；签字/拒签/退回/答问/拉闸/冻结/门禁/开跑/续跑/合并/交付',
   },
+  {
+    name: 'mcp',
+    group: '全景与依赖',
+    args: '<serve|tools>',
+    summary: '在 stdio 上启动 MCP 服务器（只读查询 + 显式操作，前台进程）',
+    detail: 'serve（Ctrl+C 停止）, tools（打印工具清单）',
+  },
 
   // ─── 其他 ──────────────────────────────────────────────────────────────
   {
@@ -448,6 +472,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--shell, --install',
   },
   { name: 'help', group: '其他', args: '[<cmd>]', summary: '显示帮助 / 查看某个命令的用法' },
+  {
+    name: 'notify',
+    group: '其他',
+    args: '<list|test>',
+    summary: '查看 / 测试外部通知渠道（webhook / 企业微信 / Slack）',
+    detail: 'list --json, test',
+  },
 ];
 
 /** 按名字查命令 */
