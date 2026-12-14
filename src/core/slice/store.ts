@@ -185,14 +185,16 @@ export interface SliceSpec {
    * 切片开始时对规格做的快照（v1-slice-state）。
    *
    * 由 `core/spec-snapshot` 的 `captureSpecSnapshot` 写入，
-   * 是执行完成后对比的基准。老切片没有这个字段 —— 读时归一化成 `null`。
+   * 是执行完成后对比的基准。老切片没有这个字段 ——
+   * 读时**不**补 `null`（保持与 CLI 直读文件同口径），消费方用 `?? null` 兜底。
    */
   snapshot?: SpecSnapshotRecord | null;
   /**
    * 执行完成后与实际提交规格的对比结果（v1-slice-state）。
    *
    * 由 `core/spec-snapshot` 的 `applySpecDiff` 写入；差异同时追加为
-   * `spec.diff` 事件并提醒人工复核。老切片没有这个字段 —— 读时归一化成 `null`。
+   * `spec.diff` 事件并提醒人工复核。老切片没有这个字段 ——
+   * 读时**不**补 `null`（保持与 CLI 直读文件同口径），消费方用 `?? null` 兜底。
    */
   diff?: SpecDiffRecord | null;
 }
@@ -403,14 +405,6 @@ export class SliceStore {
       }
       if (slice.spec.acceptanceDigestAt === undefined || slice.spec.acceptanceDigestAt === null) {
         slice.spec.acceptanceDigestAt = null;
-      }
-      // v1-slice-state：老切片没有 spec.snapshot / spec.diff —— 读时补 `null`，
-      // 不伪造（无快照就如实说「无快照」，而不是编一个空的）。
-      if (slice.spec.snapshot === undefined || slice.spec.snapshot === null) {
-        slice.spec.snapshot = null;
-      }
-      if (slice.spec.diff === undefined || slice.spec.diff === null) {
-        slice.spec.diff = null;
       }
     }
     // `acceptance.frozenHash`（ADR-156 决策 2）：**死字段**，全仓库无任何读取者。
