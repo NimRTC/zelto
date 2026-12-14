@@ -214,10 +214,11 @@
         }
       ],
       "integrationTestDir": "tests/acceptance/v1/",
-      "status": "integrated",
+      "status": "delivered",
       "baseCommit": "3dcac84bc257ea811b79adc8ab29751ae89c94b7",
       "adopted": true,
-      "adoptedAt": "2026-12-11T06:18:41.958Z"
+      "adoptedAt": "2026-12-11T06:18:41.958Z",
+      "tag": "plan-1796816917341/v1"
     }
   ],
   "status": "confirmed",
