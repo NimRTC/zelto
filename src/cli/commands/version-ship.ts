@@ -656,7 +656,7 @@ export async function handleVersionShip(
     return 1;
   }
 
-  // ── 要打的 tag 名，在**动手之前**就验一遍（ADR-166）──────────────
+  // ── 要打的 tag 名，在**动手之前**就验一遍（ADR-177）──────────────
   //
   // 两个入口都能造出非法 tag：
   //   ① `version.tag` —— 人显式钉的锚点（ADR-078），优先于派生值；
@@ -832,7 +832,7 @@ export async function handleVersionShip(
   // `version.tag` 优先：那是**人显式钉的锚点**（ADR-078 的语义），
   // 不该被自动派生覆盖。
   //
-  // 这里复用 `plannedTag`（上面已经过 ADR-166 的命名判定），
+  // 这里复用 `plannedTag`（上面已经过 ADR-177 的命名判定），
   // 不另算一遍 —— 两处各算一次就是「同一个问题有两处判定」，
   // 一处改了另一处没改，又回到「工具造自己拒绝的东西」这个病。
   // `--no-tag` 时 `plannedTag` 是 null，但 `tag` 仍要算出来：

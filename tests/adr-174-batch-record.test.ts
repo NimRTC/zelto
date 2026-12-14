@@ -11,13 +11,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-
-import {
-  isResumable,
-  parseBatchSupervisorArgs,
-  slicesToResume,
-  summarizeBatch,
-} from '../src/cli/commands/batch-supervisor.js';
 import {
   type BatchRecord,
   listBatchRecords,
@@ -28,6 +21,12 @@ import {
   setPhaseStatus,
   setSliceStatus,
 } from '../src/cli/commands/batch-record.js';
+import {
+  isResumable,
+  parseBatchSupervisorArgs,
+  slicesToResume,
+  summarizeBatch,
+} from '../src/cli/commands/batch-supervisor.js';
 
 function baseRecord(overrides: Partial<BatchRecord> = {}): BatchRecord {
   return {
@@ -71,7 +70,10 @@ describe('ADR-174 批次记录：文件态 + 补丁式更新', () => {
       const loaded = loadBatchRecord('batch-test-1');
       assert.ok(loaded);
       assert.equal(loaded.eventKey, 'batch');
-      assert.deepEqual(loaded.phases.map((p) => p.slices), [['s1', 's2'], ['s3']]);
+      assert.deepEqual(
+        loaded.phases.map((p) => p.slices),
+        [['s1', 's2'], ['s3']],
+      );
     });
   });
 

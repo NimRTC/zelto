@@ -1,7 +1,12 @@
 # ADR-174：并行与长流程的吞吐与韧性收口
 
-**状态**：**提案（Proposed）**，等人拍板
-**日期**：2026-12-12
+**状态**：**部分落地（Accepted-in-part）**（2026-12-14 更新）
+- §2.1（门禁②流水线化）：**已落地**（`gate-pipeline-parallel` 切片，`parallel-executor.ts` 的 `createFinishPipelines`；拉闸判定在门禁之前）
+- §3.3（重试路径丢 `projectRoot`）：**已落地**
+- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.4–§3.8：**提案，未实现**
+- §2.3 的 `maxConcurrency`：**代码中零实现**（只在 `specs/slices/gate-pipeline-parallel.md` 的风险段被引用）；本 ADR 不声称它已存在。
+
+**日期**：2026-12-12（初稿）/ 2026-12-14（状态对齐）
 **决策人**：项目负责人（待定）
 **相关**：
 ADR-019（分阶段执行）、ADR-020（拉闸）、ADR-024（亲和调度）、
@@ -53,6 +58,12 @@ git 版本不满足时 fail closed 降级，各有 ADR 与测试守着。
 需要确认门禁内部的构建锁（`scripts/build-lock.mjs`）在并发下仍是
 「排队但可见」而不是「卡住」—— ZD-041/042 修过这一点，本文只是新增并发来源。
 
+> **实现状态（2026-12-14）**：**已落地**。收尾流水线在 `parallel-executor.ts`
+> 的 `createFinishPipelines` 里（每片一个 promise、同片只跑一次、门禁前查拉闸），
+> 行为测试见 `tests/adr-174-parallel-finish.test.ts`。门禁耗时按并发口径
+> 记进事件（`via: auto-gate:parallel|serial`），复盘据此分组取样
+> （否则 `gate-slow` 的 p90 基线不可比）。
+
 ### 2.2 准备阶段并行化
 
 **病灶**：Phase 2 的 `startRun → constraints bundle → ensureWorktree →
@@ -74,6 +85,9 @@ installRuntimeGuard → run.started` 是逐片串行循环，N 片准备时间�
 
 **决定**：引入 `maxConcurrency`（配置项，默认不限，与现状一致），
 批次内按上限放行；排队中的片排在最前，状态显示为「排队」。
+
+> **实现状态（2026-12-14）**：**未实现**。代码里没有任何信号量或上限，
+> 本 ADR 只是决定「要引入」，不是「已经引入」。
 
 **理由**：
 - 预算闸门是「花超了才拦」，并发上限是「一开始就别花那么多」；

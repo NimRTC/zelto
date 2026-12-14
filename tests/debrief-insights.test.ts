@@ -43,8 +43,9 @@ function cmd(
   passed: boolean,
   durationMs: number | null = null,
   failureNames: string[] = [],
+  gateMode: GateCommandRun['gateMode'] = null,
 ): GateCommandRun {
-  return { command, passed, durationMs, failureNames };
+  return { command, passed, durationMs, failureNames, gateMode };
 }
 
 function run(

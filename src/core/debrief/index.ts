@@ -15,7 +15,7 @@ export type {
   ViolationFact,
   WriteFact,
 } from './facts.js';
-export { collectFacts, commandDurationHistory, percentile90 } from './facts.js';
+export { collectFacts, commandDurationHistory, durationHistoryKey, percentile90 } from './facts.js';
 
 export type { InsightInput, InsightResult, SliceSideFacts } from './insights.js';
 export {

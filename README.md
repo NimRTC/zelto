@@ -151,6 +151,7 @@ zelto inbox           # pending signature queue
 zelto sign <id> --approve | --reject | --revoke
 zelto halt            # emergency stop: pause the batch, hand control back to you
 zelto merge <id>      # merge an approved slice (explicit; never automatic)
+zelto debrief <id>    # debrief: deterministic rework hotspots as an evidence-backed draft
 zelto dashboard --tty # terminal status: stalled, running, next actions
 ```
 

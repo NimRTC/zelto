@@ -51,7 +51,7 @@ export class MetricsCollector {
   }
 
   /**
-   * 门禁执行时长之和（ADR-169）—— 不是「首末事件跨度」。
+   * 门禁执行时长之和（ADR-179）—— 不是「首末事件跨度」。
    * 口径见 `cycleTimeFrom`。
    */
   async cycleTime(sliceId: string): Promise<MetricSnapshot | null> {
@@ -142,7 +142,7 @@ function reworkRateFrom(sliceId: string, evts: EventEnvelope[]): MetricSnapshot 
 }
 
 /**
- * cycle_time 的纯计算 —— 门禁执行时长之和（ADR-169）。
+ * cycle_time 的纯计算 —— 门禁执行时长之和（ADR-179）。
  *
  * **为什么不再是「首末事件跨度」**：事件流覆盖切片的整个生命周期，
  * 签字之后还会写 `budget.spent` / `slice.drift_detected` / `merge.*`。

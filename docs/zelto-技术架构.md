@@ -1,4 +1,4 @@
-﻿# zelto 技术架构
+# zelto 技术架构
 
 > 版本: v0.7.1 · 最后更新: 2026-12-02
 > 项目定位见 `docs/zelto-项目目标.md`；功能全貌见 `docs/zelto-场景功能地图.md`
@@ -312,7 +312,7 @@ class Scheduler {
 | 指标 | 公式 | 单位 |
 |---|---|---|
 | rework_rate | gate.retry / gate.executed | ratio |
-| cycle_time | 门禁执行时长之和（`gate.executed` → 最近 `gate.result`，ADR-169） | seconds |
+| cycle_time | 门禁执行时长之和（`gate.executed` → 最近 `gate.result`，ADR-179） | seconds |
 | stall_counts | stall.classified 事件数 | count |
 
 ### 3.9 Audit Trail — `src/core/audit/`

@@ -92,7 +92,7 @@ ADR-094 补的就是这一档：
 | 已有能力 | 位置 | 它回答的问题 |
 |---|---|---|
 | 返工率 | `core/metrics/collector.ts` `rework_rate` | 这一片返工了几次 |
-| 门禁总耗时 | `cycle_time`（ADR-169 口径：门禁执行时长之和） | 这一片门禁花了多久 |
+| 门禁总耗时 | `cycle_time`（ADR-179 口径：门禁执行时长之和） | 这一片门禁花了多久 |
 | 停机分布 | `stall_counts`（10 类） | 停在哪一类 |
 | 停机下一步 | `core/stall/next-step.ts` | 这一类停机现在该敲什么命令 |
 | 状态报告 | `zelto report` / `zelto summary` | 项目现在什么状态 |

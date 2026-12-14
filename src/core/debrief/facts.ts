@@ -13,6 +13,10 @@
 // C2: 只用 Node 内置；不 import adapters/
 // C3: 纯函数 —— 入参是已读好的事件，不出网、不读时钟
 
+// 例外说明（P2-2）：耗时样本按「并发口径」分组时，`gateMode` 取自事件 payload
+// 里的 `via`（自动门禁写 `auto-gate:serial|parallel`）。并发时同一条命令会
+// 与别的门禁抢 CPU/磁盘，耗时不可比；混在一起算 p90 会让 `gate-slow` 两边都判错。
+
 import type { EventEnvelope } from '../events/stream.js';
 
 /** 一条门禁命令的结果（一行 `gate.result.results[]`）。 */
@@ -20,6 +24,15 @@ export interface GateCommandRun {
   command: string;
   passed: boolean;
   durationMs: number | null;
+  /**
+   * 这条样本的并发口径（取自 `gate.result` 的 `via`）：
+   * `'parallel'` = 并行批次收尾时并发跑的门禁；`'serial'` = 前台单片串行；
+   * `null` = 老事件，没有口径。
+   *
+   * 为什么必须分开：门禁并发后同一命令的耗时分布是两种（并发时互相抢 CPU/磁盘），
+   * 混在一起算 p90 会让 `gate-slow` 的基线既不代表串行也不代表并发。
+   */
+  gateMode: 'serial' | 'parallel' | null;
   /**
    * 失败的**用例名**（ZD-027 的结构化失败清单）。
    *
@@ -92,12 +105,38 @@ export interface DebriefFacts {
 interface GateResultPayloadLike {
   passed?: boolean;
   acceptance?: { status?: string } | null;
+  /** 门禁是从哪儿发起的（`cli` / `web` / `auto-gate:serial` / `auto-gate:parallel`） */
+  via?: string;
   results?: Array<{
     command?: string;
     passed?: boolean;
     durationMs?: number;
     failures?: Array<{ test?: string }>;
   }>;
+}
+
+/** 从 `via` 取并发口径。只有 `auto-gate:*` 才说明是自动门禁的哪条路径。 */
+function gateModeFrom(via: unknown): 'serial' | 'parallel' | null {
+  if (via === 'auto-gate:parallel') return 'parallel';
+  if (via === 'auto-gate:serial') return 'serial';
+  return null;
+}
+
+/**
+ * 「验收专用」事件与紧随其后的命令结果之间允许的最大间隔（毫秒）。
+ *
+ * 实测两条相距 1–2ms（`runAcceptance` 在命令结果之后立刻 append）。
+ * 没有时间窗时，一条**孤立**的验收事件会被任意远之后的下一条命令结果
+ * 认领成「同一次门禁」—— 跨了 run.started 也照认，于是下一轮的 `passed`
+ * 被上一轮的残留污染。窗口给到 10 秒：远大于实测，又远小于任何两次门禁的间隔。
+ */
+export const ACCEPTANCE_PAIR_WINDOW_MS = 10_000;
+
+/** 解析事件时间戳；缺失或坏值 → null（无法比较 = 不合并）。 */
+function tsMs(ts: string): number | null {
+  if (!ts) return null;
+  const ms = Date.parse(ts);
+  return Number.isNaN(ms) ? null : ms;
 }
 
 /**
@@ -137,10 +176,14 @@ export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): Debri
         case 'run.started':
         case 'run.resumed':
           runGeneration += 1;
+          // 新一轮开始：上一轮残留的挂起验收不许被这一轮的命令结果认领。
+          // （代际号变了，但挂起项本身不会自己消失 —— 必须显式清。）
+          pendingAcceptance = null;
           break;
         case 'gate.result': {
           const payload = (e.payload ?? {}) as GateResultPayloadLike;
           const commands: GateCommandRun[] = [];
+          const gateMode = gateModeFrom(payload.via);
           for (const r of payload.results ?? []) {
             if (typeof r?.command !== 'string') continue;
             // `durationMs` 只认有限非负数 —— 负数/NaN 是坏数据，
@@ -160,6 +203,7 @@ export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): Debri
               durationMs: duration,
               // 排序 + 去重：判据比的是「集合」，不是顺序。
               failureNames: [...new Set(names)].sort(),
+              gateMode,
             });
           }
           const acceptanceStatus =
@@ -195,7 +239,30 @@ export function collectFacts(eventsBySlice: Map<string, EventEnvelope[]>): Debri
           // `passed` 取**两者都会通过才算通过**：验收失败会让门禁失败
           // （`executor.ts` 里 `acceptance.status === 'failed'` 会把 passed 置 false），
           // 但老事件的命令结果可能写在自己那条上，取合取两种格式都对。
-          const mergedAcceptance = pendingAcceptance?.status ?? acceptanceStatus;
+          //
+          // 只在**时间窗内**才认领：挂起的验收若离这条命令结果太远，
+          // 它就不是「成对写入」的那一半（流被截断、老格式、跨轮残留），
+          // 按孤立事件处理 —— 留痕，但不污染这一轮。
+          const pendingTs = pendingAcceptance ? tsMs(pendingAcceptance.ts) : null;
+          const cmdTs = tsMs(ts);
+          const withinWindow =
+            pendingAcceptance !== null &&
+            (pendingTs === null ||
+              cmdTs === null ||
+              cmdTs - pendingTs <= ACCEPTANCE_PAIR_WINDOW_MS);
+          const pairedAcceptance = withinWindow ? pendingAcceptance : null;
+          if (pendingAcceptance && !pairedAcceptance) {
+            gateRuns.push({
+              sliceId,
+              ts: pendingAcceptance.ts,
+              runGeneration,
+              passed: pendingAcceptance.status === 'passed',
+              commands: [],
+              acceptanceStatus: pendingAcceptance.status,
+              acceptanceRanViaCommand: false,
+            });
+          }
+          const mergedAcceptance = pairedAcceptance?.status ?? acceptanceStatus;
           pendingAcceptance = null;
           const acceptanceRanViaCommand = commands.some(
             (c) => c.passed && c.command.includes('acceptance'),
@@ -306,15 +373,30 @@ export function percentile90(values: number[]): number | null {
   return sorted[Math.min(sorted.length - 1, rank - 1)];
 }
 
-/** 统计每条命令的历史耗时样本（跨切片，用于 `gate-slow` 的基线）。 */
+/**
+ * 耗时样本的分组键：**命令 × 并发口径**。
+ *
+ * 门禁并发之后，同一条命令的耗时是两种分布（并发时互相抢 CPU/磁盘）：
+ * 串行 20s 与「并发 4 份时的 60s」放在一起算 p90，基线既不代表串行也不代表并发，
+ * `gate-slow` 会两边都判错。老事件没有口径 → 归到 `unknown` 一组（仍可比较）。
+ */
+export function durationHistoryKey(
+  command: string,
+  gateMode: 'serial' | 'parallel' | null,
+): string {
+  return `${gateMode ?? 'unknown'}\u0000${command}`;
+}
+
+/** 统计每条命令的历史耗时样本（跨切片、按并发口径分开，用于 `gate-slow` 的基线）。 */
 export function commandDurationHistory(facts: DebriefFacts): Map<string, number[]> {
   const history = new Map<string, number[]>();
   for (const run of facts.gateRuns) {
     for (const c of run.commands) {
       if (c.durationMs === null) continue;
-      const list = history.get(c.command) ?? [];
+      const key = durationHistoryKey(c.command, c.gateMode);
+      const list = history.get(key) ?? [];
       list.push(c.durationMs);
-      history.set(c.command, list);
+      history.set(key, list);
     }
   }
   return history;

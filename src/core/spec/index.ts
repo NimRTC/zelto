@@ -18,6 +18,7 @@ export {
   PREFLIGHT_SECTION_TEXT,
   parseFixtureDeclarations,
   parsePreflightCommands,
+  parseSimpleCommand,
   runPreflightCommands,
 } from './fixtures.js';
 export type { SectionSpec } from './format.js';

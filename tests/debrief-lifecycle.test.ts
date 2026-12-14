@@ -473,6 +473,47 @@ describe('acceptInsights', () => {
     assert.deepEqual(eventTypesOf('s1'), typesBefore, '被拒绝的采纳不许写 debrief.accepted 事件');
   });
 
+  it('批量采纳中途失败时：已写文件保留，但必须写 `debrief.accepted`（partial: true）留痕', async () => {
+    writeSlice('s1');
+    await seedFacts('s1');
+    const gen = await generateDebrief(
+      ctx,
+      { kind: 'slice', id: 's1' },
+      { now: '2026-12-12T00:00:00.000Z' },
+    );
+    const id = String(gen.facts?.debriefId);
+    const report = readReport(id);
+    const hint = report.insights.find((i) => i.target === 'pending-hint');
+    const planNote = report.insights.find((i) => i.target === 'plan-note');
+    assert.ok(hint && planNote, '这份事实里应当有 pending-hint 与 plan-note');
+
+    // 让第二条（计划备注）写不进去：不建任何版本计划 → applyPlanNote 失败。
+    // 第一条（待办提示）先写成功，第二条失败 → 正是「半批」。
+    const typesBefore = eventTypesOf('s1');
+    const out = await acceptInsights(ctx, id, [hint.id, planNote.id], {
+      now: '2026-12-12T01:00:00.000Z',
+    });
+    assert.equal(out.ok, false, '第二条写失败 → 整批失败');
+    // 第一条的写入已经落盘：这就是「有写入」。
+    assert.ok(existsSync(join(ROOT, HINTS_FILE)), '第一条已经写了 hints.json');
+    // 有写入就必须有审计事件（不是静默的）。
+    const appended = eventTypesOf('s1').slice(typesBefore.length);
+    assert.ok(
+      appended.includes('debrief.accepted'),
+      `已写文件而不写事件 = 有写入无审计。实际追加：${appended.join(',') || '（无）'}`,
+    );
+    const file = join(ROOT, '.zelto', 'events', 's1', 'events.jsonl');
+    const last = JSON.parse(readFileSync(file, 'utf-8').trim().split('\n').pop() as string) as {
+      payload: { partial?: boolean; failedInsightId?: string; insightIds?: string[] };
+    };
+    assert.equal(last.payload.partial, true, '半批必须显式标 partial');
+    assert.equal(last.payload.failedInsightId, planNote.id);
+    assert.deepEqual(last.payload.insightIds, [hint.id], '事件只记真正写进去的那条');
+    // 草稿里不记决定（决定只在整批成功时记）。
+    const after = readReport(id);
+    assert.equal(after.decisions.length, 0, '半批不记决定 —— 草稿保持原样');
+  });
+
   it('已采纳过的建议不重复写（不重复追加 hint）', async () => {
     writeSlice('s1');
     await seedFacts('s1');

@@ -80,7 +80,7 @@ function makeProject(dir: string): { baseCommit: string } {
             // （`planVersionTagName` 另有单测）。
             // 显式钉住才能让本测试的断言与派生规则解耦。
             //
-            // 钉的名字必须是**合法形态**（ADR-166）：`vx` 这种裸 tag
+            // 钉的名字必须是**合法形态**（ADR-177）：`vx` 这种裸 tag
             // 会被 `version ship` 当场拒绝（它正是 ADR-110 要取代的形态），
             // 于是本测试连「第一次 ship」都跑不过 —— 那不是在测 D-73。
             // 这里用一个合法的版本锚点形态；它由人显式钉，不经过派生。

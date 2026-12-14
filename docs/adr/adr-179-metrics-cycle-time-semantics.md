@@ -1,4 +1,4 @@
-# ADR-169 · 度量的 `cycle_time` 改为「门禁执行时长」，并修掉单位显示
+# ADR-179 · 度量的 `cycle_time` 改为「门禁执行时长」，并修掉单位显示
 
 **状态**：**已实现**（2026-12-10）
 **日期**：2026-12-10
@@ -146,5 +146,5 @@ ADR-086 §3（一条 `gate.executed`）、C3（确定性）、C4（事件流是�
 |---|---|
 | 所属版本号 | （待定） |
 | 关联 ADR 编号 | ADR-010 / ADR-072 / ADR-081 / ADR-086 |
-| 提交哈希 | （实施提交，见 `git log --grep ADR-169`） |
-| 验证方式 | 新增 `tests/metrics-cycle-time.test.ts` + `npm test` 全绿 + `npm run lint` 通过 |
+| 提交哈希 | （实施提交，见 `git log --grep ADR-179`） |
+| 验证方式 | 新增 `tests/adr179-metrics-cycle-time.test.ts` + `npm test` 全绿 + `npm run lint` 通过 |
