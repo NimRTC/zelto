@@ -28,7 +28,12 @@
 // 这些数字就是对「不许为了让它有输出而放宽阈值」这句话的执行记录。
 
 import { createHash } from 'node:crypto';
-import { commandDurationHistory, type DebriefFacts, percentile90 } from './facts.js';
+import {
+  commandDurationHistory,
+  type DebriefFacts,
+  durationHistoryKey,
+  percentile90,
+} from './facts.js';
 import type { Insight } from './types.js';
 
 /** 单次耗时超过该命令**自身历史 p90** 的多少倍算慢（ADR-175 D12）。 */
@@ -152,7 +157,8 @@ function gateSlow(facts: DebriefFacts, history: Map<string, number[]>): Insight[
   for (const run of facts.gateRuns) {
     for (const c of run.commands) {
       if (c.durationMs === null) continue;
-      const samples = history.get(c.command) ?? [];
+      // 基线只取**同口径**样本：串行与并发耗时不可比（见 durationHistoryKey）。
+      const samples = history.get(durationHistoryKey(c.command, c.gateMode)) ?? [];
       if (samples.length === 0) continue;
       // 减掉**本次**这一条（值相等时去掉一个出现）—— 基线是「本次之前」。
       const baseline = removeOnce(samples, c.durationMs);

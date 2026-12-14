@@ -12,13 +12,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { collectFacts } from '../src/core/debrief/facts.js';
+import {
+  collectFacts,
+  commandDurationHistory,
+  durationHistoryKey,
+} from '../src/core/debrief/facts.js';
 import type { EventEnvelope } from '../src/core/events/stream.js';
 
 function ev(ts: string, payload: Record<string, unknown>, type = 'gate.result'): EventEnvelope {
   return { ts, type, payload } as unknown as EventEnvelope;
 }
-
 /** 命令结果那条。 */
 function cmdResult(ts: string, opts: { passed: boolean; command?: string; durationMs?: number }) {
   return ev(ts, {
@@ -204,5 +207,118 @@ describe('collectFacts —— 「验收专用」的 gate.result 必须并入同�
 
     assert.equal(facts.gateRuns.length, 1);
     assert.equal(facts.gateRuns[0].acceptanceRanViaCommand, true);
+  });
+});
+
+describe('collectFacts —— 相邻合并必须有时限，且跨轮重置（P2-1）', () => {
+  it('相距很远的孤立验收事件不被后面的命令结果认领', () => {
+    const facts = collectFacts(
+      new Map([
+        [
+          's1',
+          [
+            // 验收事件孤立地挂在流里（例如上一轮事件的残留），5 分钟之后才有命令结果
+            acceptanceOnly('2026-12-01T00:00:00.000Z', 'failed'),
+            cmdResult('2026-12-01T00:05:00.000Z', { passed: true }),
+          ],
+        ],
+      ]),
+    );
+
+    // 孤立验收保留为独立运行；命令结果不被它污染。
+    assert.equal(facts.gateRuns.length, 2, '超时窗不许合并');
+    const cmdRun = facts.gateRuns.find((r) => r.commands.length === 1);
+    assert.ok(cmdRun);
+    assert.equal(cmdRun.acceptanceStatus, null, '命令结果不该继承几分钟前的验收结论');
+    assert.equal(cmdRun.passed, true);
+    assert.ok(
+      facts.gateRuns.some((r) => r.acceptanceStatus === 'failed'),
+      '孤立的验收仍留痕',
+    );
+  });
+
+  it('run.started 清空挂起的验收事件 —— 上一轮残留不污染下一轮 passed', () => {
+    const facts = collectFacts(
+      new Map([
+        [
+          's1',
+          [
+            // 上一轮的孤立验收（失败）
+            acceptanceOnly('2026-12-01T00:00:00.000Z', 'failed'),
+            // 新一轮开始
+            ev('2026-12-01T00:00:01.000Z', { sliceId: 's1' }, 'run.started'),
+            // 新一轮的第一条命令结果（通过，且与验收只差 2ms）
+            cmdResult('2026-12-01T00:00:01.002Z', { passed: true }),
+          ],
+        ],
+      ]),
+    );
+
+    const cmdRun = facts.gateRuns.find((r) => r.commands.length === 1);
+    assert.ok(cmdRun);
+    assert.equal(cmdRun.passed, true, '新一轮的 passed 不许被上一轮的残留验收拖成 false');
+    assert.equal(cmdRun.acceptanceStatus, null);
+    assert.equal(cmdRun.runGeneration, 1);
+  });
+});
+
+describe('collectFacts —— 耗时样本按并发口径分组（P2-2）', () => {
+  it('via=auto-gate:parallel/serial 记进口径；老事件为 null', () => {
+    const facts = collectFacts(
+      new Map([
+        [
+          's1',
+          [
+            ev('2026-12-01T00:00:00.100Z', {
+              via: 'auto-gate:parallel',
+              passed: true,
+              results: [{ command: 'test', passed: true, durationMs: 9000 }],
+            }),
+            ev('2026-12-01T00:01:00.100Z', {
+              via: 'auto-gate:serial',
+              passed: true,
+              results: [{ command: 'test', passed: true, durationMs: 1000 }],
+            }),
+            cmdResult('2026-12-01T00:02:00.100Z', { passed: true, durationMs: 1100 }),
+          ],
+        ],
+      ]),
+    );
+    const modes = facts.gateRuns.flatMap((r) => r.commands.map((c) => c.gateMode));
+    assert.deepEqual(modes, ['parallel', 'serial', null]);
+  });
+
+  it('同一条命令的串行与并发样本不混进同一个基线', () => {
+    const mk = (ts: string, via: string, durationMs: number) =>
+      ev(ts, {
+        via,
+        passed: true,
+        results: [{ command: 'lint', passed: true, durationMs }],
+      });
+    const facts = collectFacts(
+      new Map([
+        [
+          's1',
+          [
+            mk('2026-12-01T00:00:00.000Z', 'auto-gate:serial', 1000),
+            mk('2026-12-01T00:01:00.000Z', 'auto-gate:serial', 1100),
+            mk('2026-12-01T00:02:00.000Z', 'auto-gate:serial', 1200),
+            mk('2026-12-01T00:03:00.000Z', 'auto-gate:parallel', 30000),
+            mk('2026-12-01T00:04:00.000Z', 'auto-gate:parallel', 32000),
+          ],
+        ],
+      ]),
+    );
+    const history = commandDurationHistory(facts);
+    assert.deepEqual(
+      history.get(durationHistoryKey('lint', 'serial')),
+      [1000, 1100, 1200],
+      '串行样本自成一组',
+    );
+    assert.deepEqual(
+      history.get(durationHistoryKey('lint', 'parallel')),
+      [30000, 32000],
+      '并发样本自成一组 —— 不许拉高串行的 p90',
+    );
   });
 });

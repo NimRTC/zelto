@@ -406,6 +406,79 @@ interface SliceState {
 
 // ─── 执行器 ──────────────────────────────────────────────────────────────────
 
+// ─── 收尾流水线（ADR-174 §2.1 的可单测那一段）────────────────────────────
+
+/** 收尾流水线依赖的动作 —— 全部注入，测试才能给可控延时（不碰真门禁 / 真拉闸）。 */
+export interface FinishPipelineDeps {
+  /**
+   * 拉闸判定。返回原因字符串 = 已拉闸；null = 没拉闸。
+   *
+   * 用 `isHalted` 语义（**不看过期**）：这是「在跑的活」的收尾，
+   * 人两小时前踩下的刹车也还是要停。
+   */
+  haltReasonFor: (sliceId: string) => Promise<string | null>;
+  /**
+   * 跑门禁②并发签名请求。
+   * @returns true=门禁通过，false=未通过，null=没跑（autoGate 关掉时）
+   */
+  runGate: (sliceId: string) => Promise<boolean | null>;
+  /** 读切片当前状态（门禁通过会把状态推到 completed） */
+  readState: (sliceId: string) => Promise<string | null>;
+}
+
+/** 一片的收尾结论。 */
+export interface FinishPipelineResult {
+  sliceId: string;
+  /** 收尾前发现已拉闸 → 没进门禁、没发签名请求 */
+  halted: boolean;
+  haltReason: string | null;
+  gatePassed: boolean | null;
+  signRequested: boolean;
+}
+
+/**
+ * 每片一条收尾流水线：**同一片只跑一次**，不同片各自并发。
+ *
+ * 为什么抽出来：ADR-174 §2.1 把门禁从批次末尾的串行循环挂到每片自己的
+ * 等待之后。这个并发改动此前**没有任何行为测试**（只断言源码文本）。
+ * 这里把「并发 + 只跑一次 + 门禁前查拉闸」收成一个纯依赖注入的函数，
+ * 执行器与测试走**同一条代码路径**。
+ *
+ * 拉闸判定在门禁之前：agent 退出之后才到的拉闸请求也必须拦得住
+ * （`specs/slices/gate-pipeline-parallel.md` 验收 #3）。
+ */
+export function createFinishPipelines(deps: FinishPipelineDeps): {
+  run: (sliceId: string) => Promise<FinishPipelineResult>;
+} {
+  const pending = new Map<string, Promise<FinishPipelineResult>>();
+
+  const run = (sliceId: string): Promise<FinishPipelineResult> => {
+    const existing = pending.get(sliceId);
+    if (existing) return existing;
+
+    const created = (async (): Promise<FinishPipelineResult> => {
+      // ① 拉闸优先于门禁。
+      const haltReason = await deps.haltReasonFor(sliceId);
+      if (haltReason !== null) {
+        return { sliceId, halted: true, haltReason, gatePassed: null, signRequested: false };
+      }
+      // ② 门禁 + 签名请求（同片串行：签名请求是「读状态再写」）。
+      const gate = await deps.runGate(sliceId);
+      if (gate === null) {
+        return { sliceId, halted: false, haltReason: null, gatePassed: null, signRequested: false };
+      }
+      const state = gate ? await deps.readState(sliceId) : null;
+      const gatePassed = gate && state === 'completed';
+      return { sliceId, halted: false, haltReason: null, gatePassed, signRequested: gatePassed };
+    })();
+
+    pending.set(sliceId, created);
+    return created;
+  };
+
+  return { run };
+}
+
 /**
  * 并行执行一批切片。
  *
@@ -907,6 +980,22 @@ export async function executeSlicesParallel(
     finishNotes.set(id, lines);
   };
 
+  // 每片一条收尾流水线（拉闸 → 门禁 → 签名）。同一片只跑一次；
+  // 不同片并发。拉闸判定用 `isHalted`（在跑的活不看过期）。
+  const finishPipelines = createFinishPipelines({
+    haltReasonFor: async (_sliceId) => {
+      const req = await haltStore.isHalted(haltScope);
+      return req ? (req.reason ?? '人工拉闸') : null;
+    },
+    runGate: async (sliceId) => {
+      if (!autoGate) return null;
+      await autoGateAfterRun(sliceId, { mode: 'parallel' });
+      const after = await store.read(sliceId).catch(() => null);
+      return after?.state === 'completed';
+    },
+    readState: async (sliceId) => (await store.read(sliceId).catch(() => null))?.state ?? null,
+  });
+
   // 门禁与签名请求都写事件流与切片状态；事件追加本身有锁（ADR-149），
   // 但签名请求是「读切片状态再写」的动作，同一片的多个动作必须保序。
   const finishShared = async (st: SliceState): Promise<SliceOutcome> => {
@@ -987,13 +1076,21 @@ export async function executeSlicesParallel(
       };
     }
 
-    let gatePassed: boolean | null = null;
-    let signRequested = false;
-    if (autoGate) {
-      await autoGateAfterRun(st.id);
-      const after = await store.read(st.id).catch(() => null);
-      gatePassed = after?.state === 'completed';
-      signRequested = gatePassed;
+    // 门禁② + 签名请求 —— 走与单测同一条收尾流水线（`createFinishPipelines`）：
+    // 拉闸判定在门禁之前，agent 退出之后才到的拉闸请求同样拦得住。
+    const finished = await finishPipelines.run(st.id);
+    if (finished.halted) {
+      haltedIds.add(st.id);
+      if (finished.haltReason) haltReason = finished.haltReason;
+      note(st.id, `⏸️  ${st.id}: 收尾前已拉闸（${finished.haltReason ?? '人工拉闸'}）—— 不进门禁`);
+      return {
+        id: st.id,
+        status: 'halted',
+        exitCode: null,
+        elapsedSec: st.elapsedSec,
+        gatePassed: null,
+        signRequested: false,
+      };
     }
 
     return {
@@ -1001,8 +1098,8 @@ export async function executeSlicesParallel(
       status: 'completed',
       exitCode: 0,
       elapsedSec: st.elapsedSec,
-      gatePassed,
-      signRequested,
+      gatePassed: finished.gatePassed,
+      signRequested: finished.signRequested,
     };
   };
 
@@ -1244,18 +1341,24 @@ export async function executeSlicesParallel(
   console.log('');
   const outcomes: SliceOutcome[] = [];
 
-  for (const result of results) {
+  // allSettled 的结果与 states 按下标一一对应 —— 拒单的片必须用它自己的 id，
+  // 不能去 states 里找「第一个 failed」：那可能归因到别的片，找不到就成了 unknown。
+  for (const [index, result] of results.entries()) {
+    const sliceId = states[index]?.id ?? 'unknown';
     // 收尾日志（并发阶段缓冲的）按原顺序打印。
     const flushNotes = (id: string): void => {
       for (const line of finishNotes.get(id) ?? []) console.log(line);
     };
 
     if (result.status === 'rejected') {
+      flushNotes(sliceId);
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      console.error(`  ❌ ${sliceId}: 收尾异常：${reason}`);
       outcomes.push({
-        id: states.find((s) => s.status === 'failed')?.id ?? 'unknown',
+        id: sliceId,
         status: 'failed',
         exitCode: -1,
-        elapsedSec: 0,
+        elapsedSec: states[index]?.elapsedSec ?? 0,
         gatePassed: null,
         signRequested: false,
       });

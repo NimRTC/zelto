@@ -27,6 +27,7 @@ export const PROTECTED_PATTERNS: readonly string[] = [
   '.zelto/**',
   'AGENTS.md',
   '.cursor/rules/**',
+  '.gitignore',
   'zelto-hook',
   'zelto-hook.exe',
   '.github/workflows/**',

@@ -337,8 +337,22 @@ export async function acceptInsights(
   for (const insight of picked) {
     const result = await applyInsight(ctx, report, insight, now);
     if (!result.ok) {
-      // 落点写不进去 → **整批失败**。已写的文件保留，但决定不记、事件不写 ——
-      // 那正是「追溯链上不许出现半批采纳」的意思。
+      // 落点写不进去 → **整批失败**。决定不记（草稿保持不变），
+      // 但**已写的文件必须留痕**：磁盘已经变了，事件流不能是空的
+      // （「有写入无审计」比半批采纳更难追溯）。
+      if (written.length > 0) {
+        await ctx.events.append(scopeEventKey(report.scope), 'debrief.accepted', ctx.actor, {
+          debriefId: report.id,
+          insightIds: written.map((w) => w.insightId),
+          targets: written.map((w) => w.target),
+          writtenTo: written.map((w) => w.writtenTo),
+          // 半批：文件已写、草稿未记决定 —— 读事件的人必须知道这两件事不同步。
+          partial: true,
+          failedInsightId: insight.id,
+          failedReason: result.reason,
+          via: ctx.via,
+        });
+      }
       return fail(`采纳 ${insight.id} 失败：${result.reason}`, [
         ...(result.details ?? []),
         ...(written.length > 0

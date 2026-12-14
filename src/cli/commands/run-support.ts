@@ -480,8 +480,15 @@ export async function checkBudget(id: string): Promise<boolean> {
  *
  * The gate executes inside the slice's worktree so it validates the agent's
  * actual output, not the main worktree.
+ *
+ * @param options.mode 门禁是从哪条路径发起的（`'serial'` 前台单片 / `'parallel'` 批次收尾）。
+ *   只进事件的 payload（`gateMode`），不参与判定。ADR-174 §2.1 之后同一批门禁
+ *   可能是串行也可能是并发跑的，两种耗时分布不可比 —— 复盘要能把它们分开取样。
  */
-export async function autoGateAfterRun(id: string): Promise<void> {
+export async function autoGateAfterRun(
+  id: string,
+  options: { mode?: 'serial' | 'parallel' } = {},
+): Promise<void> {
   const config = loadConfig();
   const gateConfig: GateConfig = {
     commands: config.gate.commands.map((c) => ({
@@ -531,7 +538,11 @@ export async function autoGateAfterRun(id: string): Promise<void> {
   const executor = new GateExecutor(store, events, gateConfig, gateRoot);
   console.log(`\n  Auto-running gate②...`);
   console.log(`  CWD: ${gateRoot}`);
-  const report = await executor.execute(id);
+  const report = await executor.execute(
+    id,
+    'zelto',
+    options.mode ? { via: `auto-gate:${options.mode}` } : {},
+  );
 
   console.log(`  Gate commands: ${report.results.length}`);
   // 门禁作用域（ADR-097）：自动门禁也必须说清楚「这次跑的是全量还是收窄」。

