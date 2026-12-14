@@ -1,4 +1,4 @@
-# ADR-166 · tag 名要在**创建的地方**校验，而不是只在发布闸门上
+# ADR-177 · tag 名要在**创建的地方**校验，而不是只在发布闸门上
 
 **状态**：**已实施**（2026-12-09）
 **日期**：2026-12-09
@@ -194,10 +194,10 @@ export function checkVersionTagName(tag: string): VersionTagCheck
 |---|---|
 | 所属版本号 | v0.7.2 |
 | 关联 ADR 编号 | ADR-110 / ADR-078 / ADR-156 |
-| 提交哈希 | （实施提交，见 `git log --grep ADR-166`） |
+| 提交哈希 | （实施提交，见 `git log --grep ADR-177`） |
 | 验证方式 | [见下方「验证记录」] |
 
 ### 验证记录
 
-（实施后回填：`tests/adr-166-tag-name-validated-at-creation.test.ts` 用例数、
+（实施后回填：`tests/adr-177-tag-name-validated-at-creation.test.ts` 用例数、
 等价性对照条数、全量 `npm test` 结果、`pnpm lint` 结果。）

@@ -1,4 +1,4 @@
-// cycle_time = 门禁执行时长之和（ADR-169）
+// cycle_time = 门禁执行时长之和（ADR-179）
 //
 // 病灶：原来是「末事件 − 首事件」。事件流覆盖整个切片生命周期，
 // 签字之后的 budget.spent / slice.drift_detected 会把跨度拉到几十天。
@@ -30,7 +30,7 @@ function streamOf(events: EventEnvelope[]): EventStream {
   return { read: async () => events } as unknown as EventStream;
 }
 
-describe('cycle_time：门禁执行时长（ADR-169）', () => {
+describe('cycle_time：门禁执行时长（ADR-179）', () => {
   it('签字后的长尾事件不把值拉大', async () => {
     const c = new MetricsCollector(
       streamOf([

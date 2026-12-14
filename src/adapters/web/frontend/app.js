@@ -3185,7 +3185,7 @@ async function viewMetrics(target) {
     const summary = metricSummary(name, rows);
     if (summary) target.appendChild(el('p', 'muted', summary));
     // 不再有单独的「单位」列：值列已经带了单位（`50.0%` / `12 分 30 秒`），
-    // 两列并排只会互相矛盾（ADR-169）。
+    // 两列并排只会互相矛盾（ADR-179）。
     target.appendChild(
       table(
         ['切片', '值', '时间'],
@@ -3197,7 +3197,7 @@ async function viewMetrics(target) {
             x.sliceId,
             formatMetricValue(x.value, x.unit),
             // 时间列是**指标自身**的时间（如 cycle_time 的结束时刻），
-            // 读不出来就留空 —— 不拿报告生成时刻冒充（ADR-169）。
+            // 读不出来就留空 —— 不拿报告生成时刻冒充（ADR-179）。
             x.timestamp ? new Date(x.timestamp).toLocaleString() : '—',
           ],
         })),

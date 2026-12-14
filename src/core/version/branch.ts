@@ -187,7 +187,7 @@ export function planVersionTagName(planId: string, label: string): string {
  * ADR-110 的两条命名规则 —— **这里是唯一真源**。
  *
  * `scripts/tag-namespace.mjs` 有一份逐字相同的正则（那个脚本要能独立跑，
- * 不能 import `dist/`）。两份必须同源，`tests/adr-166-*.test.ts` 用一组
+ * 不能 import `dist/`）。两份必须同源，`tests/adr-177-*.test.ts` 用一组
  * 正反例把「脚本接受 = 内核接受」钉死 —— 一处放宽而另一处没放宽，
  * 就是「工具造出自己拒绝的东西」这个病本身。
  */
