@@ -308,9 +308,11 @@ test('AC-03 消息内容来自 core/pending，不是另写一份', async () => {
     );
     const pending = server.requests[0].body.pending;
     // 待办事实由 core/pending 的 collectPendingFacts 产出（AC-03：不另写一份）
+    // prepare 文案在 af3fc6b 由英文改为中文（collect.ts 只改文案，判定不动）——
+    // 这里断言的是「通知里的文案来自 core/pending」，所以按当前文案核对。
     assert.equal(pending.label, '待签字');
     assert.equal(pending.title, 'Alpha 切片');
-    assert.equal(pending.prepare, 'Review and sign off');
+    assert.equal(pending.prepare, '评审后签字');
     assert.equal(pending.action, `zelto sign ${id} --approve`);
     assert.equal(pending.reason, '门禁过了，等人签字');
   } finally {
