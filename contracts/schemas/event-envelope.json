@@ -29,6 +29,7 @@
         "queue.enqueued", "queue.dequeued",
         "sign.requested", "sign.approved", "sign.rejected", "sign.revoked",
         "batch.halted",
+        "batch.resumed",
         "merge.completed",
         "merge.planned",
         "merge.phase_complete",

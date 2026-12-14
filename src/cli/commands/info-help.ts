@@ -1323,9 +1323,23 @@ register('stall', async (args) => {
 // ─── resume ──────────────────────────────────────────────────────────────────
 
 register('resume', async (args) => {
+  // ADR-174 §3.2：`zelto resume --batch <id>` 续跑一个批次。
+  // 不带 --batch 时仍是原来的单片语义（同名命令、不同作用对象）。
+  const batchIdx = args.indexOf('--batch');
+  if (batchIdx >= 0) {
+    const batchId = args[batchIdx + 1];
+    if (!batchId || batchId.startsWith('--')) {
+      console.error('Usage: zelto resume --batch <batch-id>');
+      return 1;
+    }
+    const { resumeBatch } = await import('./batch-run.js');
+    return resumeBatch(batchId, args);
+  }
+
   const [id] = args;
   if (!id || id.startsWith('--')) {
     console.error('Usage: zelto resume <slice-id> [--skip] [--abandon] [--reset-retry]');
+    console.error('       zelto resume --batch <batch-id>');
     return 1;
   }
 

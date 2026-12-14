@@ -289,9 +289,53 @@ D-64 整批回退、预算闸门与拉闸分开记。
    默认值会改变所有人的行为。
 3. **§3.1 批次监督的形态**：复用现有 `supervisor.ts` 框架的批次模式，
    还是新建一个批次入口？
+   *已定（2026-12-14）*：新建批次入口（`batch-supervisor.ts` + `batch-supervisor-entry.ts`），
+   复用 `supervisor.ts` 的日志/探活工具（`makeLogger`、`readLogTail`），
+   但批次有自己的记录格式与续跑语义，不塞进单片监督进程的分支里。
 4. **§3.2 「完成」的判据**：门禁通过、已签字、还是已合入阶段分支？
    三者对续跑的语义不同。
+   *已定（2026-12-14）*：以**门禁②通过（`completed`）** 为不重跑的判据。
+   已签字与已合入是之后的人工步骤，续跑不替人做；其余状态
+   （`failed`/`stalled`/`asked`/`halted`）都重跑，`running` 视为中断也重跑
+   （重跑前仍走写集预约，C9 不变）。
 5. **§3.4 批次级预算键名与默认值**，以及与片级上限的叠加方式。
 6. **§3.5 worktree 依赖共享**：软链 / junction / 每次重装
    （并行自治计划 §6 第 4 问，至今未决）。
 7. **§2.6 亲和串行的收窄**：默认收窄，还是提供开关保持现行为？
+
+---
+
+## 7. 落地记录
+
+### 2026-12-14 · §3.3 重试路径丢 `projectRoot`
+
+已修：重试重建 adapter 时传同一 `projectRoot`，并加回归测试。
+
+### 2026-12-14 · §2.1 门禁②流水线化
+
+已实现：阶段完成即验，不再等整轮跑完统一验。
+
+### 2026-12-14 · §3.1 批次 `--detach` 与监督进程 + §3.2 断点续跑
+
+- **批次记录（C1）**：`.zelto/batches/<batchId>.json`，由 `batch-record.ts` 读写；
+  更新走 `patchBatchRecord`（读-改-写补丁式），避免并发写者互相覆盖（D-50/D-53）。
+  记录含批次 id、事件键、来源、阶段计划及各阶段/各片状态、监督进程 pid、
+  日志路径、起止时间。
+- **监督进程**：`batch-supervisor.ts` 负责派生子进程（入口
+  `batch-supervisor-entry.ts`），日志落 `.zelto/supervisor/<batchId>.log`；
+  沿用 ADR-125：独立进程、1.2s 启动探活（`isProcessAlive`）、unref 心跳、
+  收尾后宽限期内强制退出。已完成的批次不再重复执行。
+- **detach 触发**：`zelto run --parallel` 在交互终端里默认 detach
+  （`--foreground` 保持前台，`--json`/`--dry-run` 不 detach）；
+  `zelto version start` 同样支持 `--detach`。驾驶舱不在 detach 下启动。
+- **续跑**：`zelto resume --batch <batchId>` 读记录，只重跑未到终态的片，
+  跳过剩余未完成阶段的已通过片；恢复前写 `batch.resumed` 事件（C4）。
+  续跑由人显式触发（ADR-018 纪律），不自动。
+- **查看**：`zelto batches`（列出）/ `zelto batches <id>`（详情）。
+- **判据**（对应 §6 第 4 问已定项）：`completed` 不重跑；
+  `failed`/`stalled`/`asked`/`halted`/`running` 重跑，重跑照常走写集预约。
+- **测试**：`tests/adr-174-batch-record.test.ts`（14 例：记录落盘、补丁隔离、
+  确定性批次 id、可续跑判定、待续跑片集合、摘要、监督参数解析）；
+  快测 2688 例、验收 295 例全绿。
+- **事件与文档对账**：新增 `batch.resumed`，事件类型 78 → 79；
+  命令目录新增 `batches`，70 → 71；README 与五份文档计数同步更新。

@@ -118,7 +118,9 @@ real value — use it only when a script needs the actual credential.
 
       const indent = line.match(/^\s*/)?.[0].length ?? 0;
       // 只认「键行」：`name:` 或 `name: value`，且不是列表项（`- ...`）。
-      const keyMatch = !trimmed.startsWith('-') ? trimmed.match(/^([A-Za-z_][\w.-]*):(?:\s|$)/) : null;
+      const keyMatch = !trimmed.startsWith('-')
+        ? trimmed.match(/^([A-Za-z_][\w.-]*):(?:\s|$)/)
+        : null;
       if (!keyMatch) return line;
 
       // 同级或更浅的键出现 → 回退栈，恢复到正确的祖先路径。

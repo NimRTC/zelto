@@ -233,7 +233,7 @@ export async function spawnSupervisor(args: SupervisorArgs): Promise<SupervisorL
 }
 
 /** 读日志文件的最后几行（给「启动后立刻退出」这类场景留现场）。 */
-function readLogTail(logPath: string, lines: number): string {
+export function readLogTail(logPath: string, lines: number): string {
   try {
     const text = readFileSync(logPath, 'utf-8');
     const all = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
@@ -1035,7 +1035,7 @@ async function resumeAgentSession(
 }
 
 /** 往日志文件追加一行（失败静默 —— 少了日志只是排查变难）。 */
-function makeLogger(logFile?: string): (line: string) => void {
+export function makeLogger(logFile?: string): (line: string) => void {
   return (line: string) => {
     if (!logFile) return;
     try {

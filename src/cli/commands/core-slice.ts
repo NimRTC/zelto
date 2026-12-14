@@ -102,6 +102,14 @@ import {
   renderSubmoduleStatus,
 } from '../../core/worktree/submodule-probe.js';
 import { generateClarifyQuestions } from '../../llm/generators/clarify.js';
+import {
+  type BatchRecord,
+  type BatchSliceStatus,
+  makeBatchId,
+  patchBatchRecord,
+  saveBatchRecord,
+} from './batch-record.js';
+import { batchLogPath, spawnBatchSupervisor } from './batch-supervisor.js';
 import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
 // ADR-124 修法二：重复 agent 守卫要读**两个目录**的全部 running 记录，
 // 并在放行前把「没有 pid 可查」的残留记录收尾。
@@ -3176,6 +3184,58 @@ async function runParallel(args: string[]): Promise<number> {
 
   printExecutionPlan(plan);
 
+  // ── 批次 detach（ADR-174 §3.1）───────────────────────────────────────
+  //
+  // 与单片 `--detach` 同一判据（交互终端默认 detach，非 TTY 保持前台），
+  // 同一纪律：主进程只做**准备与交接**，跑的是独立主管进程。
+  //
+  // 为什么批次更需要它：并行批次是最长的活，也最容易被终端带走。
+  const isDryRun = args.includes('--dry-run');
+  const isDetach =
+    args.includes('--detach') ||
+    (!args.includes('--foreground') &&
+      !args.includes('--json') &&
+      !isDryRun &&
+      Boolean(process.stdout.isTTY));
+
+  if (isDetach) {
+    const startedAt = new Date().toISOString();
+    const batchId = makeBatchId('batch', startedAt);
+    const allIds = plan.phases.flat();
+    const record: BatchRecord = {
+      batchId,
+      eventKey: 'batch',
+      source: 'run-parallel',
+      phases: plan.phases.map((slices, index) => ({ index, slices, status: 'pending' })),
+      slices: Object.fromEntries(allIds.map((id) => [id, 'pending' as BatchSliceStatus])),
+      params: { ids, ...(agentName ? { agentName } : {}), ...(adapterType ? { adapterType } : {}) },
+      status: 'running',
+      startedAt,
+      updatedAt: startedAt,
+      supervisorLog: batchLogPath(process.cwd(), batchId),
+    };
+    saveBatchRecord(record);
+
+    const launch = await spawnBatchSupervisor({ projectRoot: process.cwd(), batchId });
+    if (!launch.ok) {
+      console.error(`zelto run --parallel — ❌ 无法拉起批次监督进程，这一批没有在后台跑`);
+      console.error(`     ${launch.reason}`);
+      console.error('     请改用前台运行： zelto run --parallel <ids> --foreground');
+      patchBatchRecord(batchId, {
+        status: 'aborted',
+        reason: `无法拉起批次监督进程: ${launch.reason}`,
+        endedAt: new Date().toISOString(),
+      });
+      return 1;
+    }
+    patchBatchRecord(batchId, { supervisorPid: launch.pid });
+    console.log(`zelto run --parallel — ✅ Detached (batch: ${batchId})`);
+    console.log(`  Supervisor: pid ${launch.pid}（独立进程：按阶段跑完整批）`);
+    console.log(`  进度: zelto batches ${batchId}`);
+    console.log(`  续跑: zelto resume --batch ${batchId}（中断之后）`);
+    return 0;
+  }
+
   // 驾驶舱：与单片路径同一口径（默认交互终端里启动，--no-web / --json 等可关）。
   const cockpit: RunCockpit | null = await startRunCockpit(args);
   let result: Awaited<ReturnType<typeof executeSlicesByPhase>>;
@@ -3189,7 +3249,7 @@ async function runParallel(args: string[]): Promise<number> {
       eventKey: 'batch',
       affinity: plan.affinity,
       affinityPrevious: plan.affinityPrevious,
-      dryRun: args.includes('--dry-run'),
+      dryRun: isDryRun,
     });
   } finally {
     if (cockpit) await cockpit.stop();

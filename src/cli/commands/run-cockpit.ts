@@ -40,6 +40,7 @@ export function shouldStartCockpit(args: string[]): boolean {
   if (args.includes('--no-web')) return false;
   if (args.includes('--json')) return false;
   if (args.includes('--dry-run')) return false;
+  // `--detach` 与 `--foreground` 同时给时，detach 优先（与 run 的起跑判据一致）。
   if (args.includes('--detach')) return false;
   // 非交互终端（CI / 管道 / 后台）里起驾驶舱没有意义：
   // 没人看得到地址，进程却要多活一份。

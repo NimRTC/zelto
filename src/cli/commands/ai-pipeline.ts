@@ -49,6 +49,14 @@ import { generateDesign, refineDesign } from '../../llm/generators/design.js';
 import { generateRequirements, refineRequirements } from '../../llm/generators/requirements.js';
 import { generateSlicePlan, generateVersion } from '../../llm/generators/slice-plan.js';
 import { getDefaultFormatter } from '../output-formatter.js';
+import {
+  type BatchRecord,
+  type BatchSliceStatus,
+  makeBatchId,
+  patchBatchRecord,
+  saveBatchRecord,
+} from './batch-record.js';
+import { batchLogPath, spawnBatchSupervisor } from './batch-supervisor.js';
 import { designFacts, planFacts, requirementFacts, showDraft } from './draft-review.js';
 import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
 import { branchExists, isMergedIntoHead, isMergedIntoRef } from './merge-executor.js';
@@ -2226,17 +2234,61 @@ register('version', async (args) => {
 
     printExecutionPlan(plan);
 
+    // ── 批次 detach（ADR-174 §3.1）──────────────────────────────────
+    // 与 `run --parallel` 同一个判据与同一份批次记录。
+    const versionDetach =
+      args.includes('--detach') ||
+      (!args.includes('--foreground') && !args.includes('--json') && Boolean(process.stdout.isTTY));
+    const versionEvent = versionEventKey(versionLabel);
+
+    if (versionDetach) {
+      const startedAt = new Date().toISOString();
+      const batchId = makeBatchId(versionEvent, startedAt);
+      const allIds = plan.phases.flat();
+      const record: BatchRecord = {
+        batchId,
+        eventKey: versionEvent,
+        source: 'version-start',
+        version: versionLabel,
+        phases: plan.phases.map((slices, index) => ({ index, slices, status: 'pending' })),
+        slices: Object.fromEntries(allIds.map((id) => [id, 'pending' as BatchSliceStatus])),
+        params: { ids: prepared, agentName: cfg.agent.command },
+        status: 'running',
+        startedAt,
+        updatedAt: startedAt,
+        supervisorLog: batchLogPath(process.cwd(), batchId),
+      };
+      saveBatchRecord(record);
+
+      const launch = await spawnBatchSupervisor({ projectRoot: process.cwd(), batchId });
+      if (!launch.ok) {
+        f.error('BLOCKED', `无法拉起批次监督进程，这一批没有在后台跑：${launch.reason}`);
+        f.out(`   请改用前台运行： zelto version start ${versionLabel} --foreground`);
+        patchBatchRecord(batchId, {
+          status: 'aborted',
+          reason: `无法拉起批次监督进程: ${launch.reason}`,
+          endedAt: new Date().toISOString(),
+        });
+        return 1;
+      }
+      patchBatchRecord(batchId, { supervisorPid: launch.pid });
+      f.out('');
+      f.out(`✅ 版本 ${versionLabel} 已在后台跑（batch: ${batchId}，主管 pid ${launch.pid}）`);
+      f.out(`   进度：zelto batches ${batchId}`);
+      f.out(`   续跑：zelto resume --batch ${batchId}（中断之后）`);
+      return 0;
+    }
+
     const result = await executeSlicesByPhase({
       ids: prepared,
       phases: plan.phases,
       agentName: cfg.agent.command,
       title: `版本 ${versionLabel}`,
-      eventKey: `version-${versionLabel}`,
+      eventKey: versionEvent,
       affinity: plan.affinity,
       affinityPrevious: plan.affinityPrevious,
       baseCommitOverride: versionBaseCommit,
     });
-
     if (result.aborted) {
       f.error('BLOCKED', `并行执行未开始：${result.abortReason}`);
       return 1;

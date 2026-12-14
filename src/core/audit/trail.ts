@@ -115,6 +115,10 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Sign revoked by ${String(e.payload?.revokedBy ?? '?')}: ${String(e.payload?.reason ?? '')}`,
   'batch.halted': (e) =>
     `Batch halted (${String(e.payload?.stage ?? 'running')}): ${String(e.payload?.reason ?? '')}`,
+  'batch.resumed': (e) =>
+    `Batch resumed${e.payload?.resumedFrom ? ` from ${String(e.payload.resumedFrom)}` : ''}: ${String(
+      Array.isArray(e.payload?.slices) ? (e.payload.slices as string[]).join(', ') : '',
+    )}`,
   'merge.completed': () => 'Merge completed',
   'merge.planned': (e) =>
     `Merge planned: ${String(e.payload?.strategy ?? '?')} for ${String(Array.isArray(e.payload?.slices) ? (e.payload.slices as string[]).join(', ') : '?')} slices`,

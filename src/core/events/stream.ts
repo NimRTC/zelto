@@ -59,6 +59,8 @@ export const EVENT_TYPES = [
   'sign.rejected',
   'sign.revoked',
   'batch.halted',
+  // ADR-174 §3.2：批次续跑（人显式触发，不是自动的）
+  'batch.resumed',
   'merge.completed',
   'merge.planned',
   'merge.phase_complete',

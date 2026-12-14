@@ -38,6 +38,7 @@ import './dashboard.js';
 import './depgraph.js';
 import './artifact.js';
 import './batch.js';
+import './batch-run.js';
 import './halt.js';
 import './merge.js';
 import './architecture.js';

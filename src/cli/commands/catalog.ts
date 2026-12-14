@@ -79,7 +79,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '执行切片',
-    detail: '--dry-run, --agent, --adapter, --hotfix --yes, --json, --no-web',
+    detail: '--dry-run, --agent, --adapter, --hotfix --yes, --json, --no-web, --detach',
   },
   {
     name: 'start',
@@ -128,7 +128,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '恢复停机切片',
-    detail: '--skip, --abandon, --reset-retry',
+    detail: '--skip, --abandon, --reset-retry, --batch <batch-id>（续跑批次，ADR-174）',
   },
   {
     name: 'retro',
@@ -432,6 +432,14 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '<id> [id ...]',
     summary: '审核这批切片能否一起开工，并排出执行阶段',
     detail: '--depends-on, --json',
+  },
+  {
+    // ADR-174 §3.1 / §3.2：并行批次的记录查询（与 `batch` 审核不同 —— 它看的是**跑过的**批次）
+    name: 'batches',
+    group: '全景与依赖',
+    args: '[batch-id]',
+    summary: '列出批次运行记录，或查看一个批次的阶段与切片状态（ADR-174）',
+    detail: '',
   },
   {
     name: 'dashboard',

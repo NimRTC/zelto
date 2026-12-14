@@ -23,6 +23,12 @@ import { Scheduler } from '../../core/sched/engine.js';
 import { makeRunId } from '../../core/sched/run-id.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 import type { WorktreeInfo } from '../../core/worktree/index.js';
+import {
+  type BatchPhaseRecord,
+  type BatchSliceStatus,
+  setPhaseStatus,
+  setSliceStatus,
+} from './batch-record.js';
 import { judgeDuplicateAgent } from './orphan-records.js';
 import { recoverOrphanRuns } from './orphan-recover.js';
 import { SliceProgressProbe } from './progress-probe.js';
@@ -1417,6 +1423,13 @@ export interface PhasedExecutionOptions extends ParallelExecutionOptions {
   phases: string[][];
   /** 事件归属键（版本级用 version-<label>，run --parallel 用 batch） */
   eventKey?: string;
+  /**
+   * 批次运行记录的 id（ADR-174 §3.1 / §3.2）。
+   *
+   * 给了就在每个阶段 / 每片状态变化时更新 `.zelto/batches/<id>.json`。
+   * 不给就不写记录（老调用方与测试不受影响）。
+   */
+  batchId?: string;
 }
 
 /**
@@ -1439,6 +1452,21 @@ export async function executeSlicesByPhase(
   const outcomes: SliceOutcome[] = [];
   const skipped: string[] = [];
   let ok = true;
+
+  // 批次运行记录（ADR-174 §3.1 / §3.2）—— 只为「续跑」而写。
+  // 记录是**事实快照**：阶段走到哪、每片结局。判定仍只看事件流与切片状态。
+  const batchId = options.batchId;
+  const markPhase = (index: number, status: BatchPhaseRecord['status']): void => {
+    if (batchId) setPhaseStatus(batchId, index, status);
+  };
+  const markSlices = (ids: string[], status: BatchSliceStatus): void => {
+    if (!batchId) return;
+    for (const id of ids) setSliceStatus(batchId, id, status);
+  };
+  const markOutcomes = (list: SliceOutcome[]): void => {
+    if (!batchId) return;
+    for (const o of list) setSliceStatus(batchId, o.id, o.status);
+  };
 
   // 阶段之间是安全点：人在这两阶段之间喊停，后面的阶段不再启动
   const haltStore = new HaltStore(ZELTO_DIR);
@@ -1480,6 +1508,7 @@ export async function executeSlicesByPhase(
           slices: phases.slice(p).flat(),
         });
         skipped.push(...phases.slice(p).flat());
+        markSlices(phases.slice(p).flat(), 'skipped');
         ok = false;
         break;
       }
@@ -1487,6 +1516,8 @@ export async function executeSlicesByPhase(
 
     console.log('');
     console.log(`── 阶段 ${p + 1}/${phases.length}: ${phaseIds.join(', ')} ${parallel}`);
+    markPhase(p, 'running');
+    markSlices(phaseIds, 'running');
 
     const affinityRecord: Record<string, string | null> = {};
     for (const id of phaseIds) {
@@ -1514,7 +1545,10 @@ export async function executeSlicesByPhase(
         reason: result.abortReason,
       });
       outcomes.push(...result.outcomes);
+      markOutcomes(result.outcomes);
+      markPhase(p, 'failed');
       skipped.push(...phases.slice(p + 1).flat());
+      markSlices(phases.slice(p + 1).flat(), 'skipped');
       return {
         outcomes,
         completed: 0,
@@ -1531,16 +1565,19 @@ export async function executeSlicesByPhase(
     }
 
     outcomes.push(...result.outcomes);
+    markOutcomes(result.outcomes);
 
     await events.append(eventKey, 'coord.phase_complete', 'zelto', {
       phase: p,
       slices: phaseIds,
       ok: result.ok,
     });
+    markPhase(p, result.ok ? 'done' : 'failed');
 
     if (!result.ok) {
       ok = false;
       skipped.push(...phases.slice(p + 1).flat());
+      markSlices(phases.slice(p + 1).flat(), 'skipped');
       if (phases.length > p + 1) {
         console.log('');
         console.log(`⏸️  阶段 ${p + 1} 未全部通过 —— 后续 ${phases.length - p - 1} 个阶段不再启动`);
