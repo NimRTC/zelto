@@ -505,3 +505,25 @@ D-64 整批回退、预算闸门与拉闸分开记。
   由切片 `adr-174-worktree-dep-junction` 落地（本片写集不含该目录）。
 - **测试**：`tests/adr-174-cost.test.ts`（32 例：CI 检测、缓存键与命中、
   anchor 读入、缓存一致性、归档切分纯函数、端到端归档、跨文件读链、接线源码断言）。
+
+### 2026-12-14 · §3.5 worktree 依赖 junction 共享（切片 adr-174-worktree-dep-junction）
+
+已落地：`src/core/worktree/dependencies.ts` 的 `prepareVersionDependencies`。
+
+- **共享优先**：`planVersionDependencies` 判出 `link`（锁文件一致）时，
+  Windows 上优先用 `fs.symlinkSync(source, dest, 'junction')` 把版本工作目录
+  的 `node_modules` 指向主仓那一份（`shareVersionNodeModules`）。方向
+  worktree → 主仓；junction 是目录重解析点，`rmSync` 可普通删除，且只删
+  连接本身、不碰主仓依赖（Windows 实测）。纯文件操作（C1），判定可确定（C3）。
+- **失败退回**：junction 创建失败（权限不足 / 跨卷）、主仓没有 `node_modules`、
+  非 Windows —— 都不尝试 junction，直接走原「独立安装」路径，并把原因
+  （说事实，不猜）经 `error` 字段带回调用方，由 `version start` 的输出展示。
+  退回路径仍能完成依赖准备，共享失败不阻断切片运行。
+- **只读判断**：只有 `link` 策略（锁文件一致 → 依赖只读、无需新装）才建
+  junction；`install` 策略（锁文件不一致 → 版本要独立装依赖）不进共享路径，
+  在版本工作目录里独立安装，不会写进主仓。
+- **测试**：`tests/adr-174-dep-junction.test.ts`（10 例：非 Windows 不尝试、
+  主仓缺 `node_modules` 不尝试、junction 方向与可删性、已有 `node_modules`
+  不动、创建失败原因带回、`prepareVersionDependencies` 的 dryRun / 共享成功 /
+  退回不抛 / install 策略不建 junction）。真实安装仍属验收测试领域，单元层
+  只测判定与文件操作。
