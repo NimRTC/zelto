@@ -55,6 +55,7 @@ const ALL_CODES: RefusalCode[] = [
   'ownership-ambiguous',
   'ownership-unresolved',
   'target-divergent',
+  'target-not-worktree',
   'artifacts-missing',
   'worktree-dirty',
   'merge-conflict',

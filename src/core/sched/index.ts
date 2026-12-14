@@ -44,13 +44,17 @@ export {
 export {
   findDescendants,
   findPidsByCmdline,
+  findPidsByCmdlineSync,
   invalidateProcessTable,
   isProcessTreeAlive,
+  isProcessTreeAliveSync,
   type ProcessRow,
   readProcessTable,
+  readProcessTableSyncDirect,
 } from './process-table.js';
 export {
   type AcquireOptions,
+  agentProcessAliveFor,
   isProcessAlive,
   LOCKS_DIR,
   ReservationStore,

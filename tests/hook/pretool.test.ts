@@ -12,6 +12,7 @@ import {
   extractWriteTargets,
   isProtectedPath,
   judgeWriteTargets,
+  normalizeShellPath,
   type PreToolContext,
   parsePolicyRules,
   relativizeTarget,
@@ -177,6 +178,82 @@ describe('extractRedirectTargets —— 重定向必须认引号（ADR-043）', 
 
   it('引号在前、后面才有真重定向时，两边都认', () => {
     assert.deepEqual(extractBashWriteTargets("echo 'x > y' > out.txt"), ['out.txt']);
+  });
+});
+
+// 实测回归点（nimrtc v1.4.x，2026-12-10，s1-vp9-svc-send）：
+// heredoc 的正文是字面文本，不是 shell 语法。
+describe('extractBashWriteTargets —— heredoc 正文不是命令', () => {
+  it('正文里的 #include <x.h> 不再造出假目标', () => {
+    const command = [
+      "cat > probe.c <<'EOF'",
+      '#include <float.h>',
+      'unsigned short f(void) { return (unsigned short)_control87(0, 0); }',
+      'EOF',
+    ].join('\n');
+    assert.deepEqual(extractBashWriteTargets(command), ['probe.c']);
+  });
+
+  it('无引号的 <<EOF 同样剥掉', () => {
+    const command = ['cat > out.txt <<EOF', 'a > b', 'EOF'].join('\n');
+    assert.deepEqual(extractBashWriteTargets(command), ['out.txt']);
+  });
+
+  it('<<-EOF 去掉前导 tab 后再比结束标记', () => {
+    const command = ['cat > out.txt <<-EOF', '\tcontent > x', '\tEOF'].join('\n');
+    assert.deepEqual(extractBashWriteTargets(command), ['out.txt']);
+  });
+
+  it('heredoc 之后同一行的真重定向仍然认', () => {
+    const command = ['cat > a.txt <<EOF', 'body > fake', 'EOF', 'echo hi > b.txt'].join('\n');
+    assert.deepEqual(extractBashWriteTargets(command), ['a.txt', 'b.txt']);
+  });
+
+  it('here-string <<< 不是 heredoc（后面的内容照常解析）', () => {
+    assert.deepEqual(extractBashWriteTargets('cat <<< "x" > out.txt'), ['out.txt']);
+  });
+});
+
+describe('extractBashWriteTargets —— 目标词边界', () => {
+  it('重定向目标是独立 token，不会被当成命令参数', () => {
+    // 修复前 `out.c` 既被当重定向目标、又被当 cat 的第一个非选项参数
+    assert.deepEqual(extractBashWriteTargets('cat > out.c'), ['out.c']);
+  });
+
+  it('输入重定向的文件不是写入目标', () => {
+    assert.deepEqual(extractBashWriteTargets('sort < in.txt'), []);
+    assert.deepEqual(extractBashWriteTargets('wc -l < in.txt'), []);
+  });
+
+  it('未加引号的右括号不粘在目标上（2>/dev/null) ）', () => {
+    // 实测：`(cmd 2>/dev/null)` 曾造出目标 `/dev/null)`，
+    // 它既不是 /dev/null（不被过滤）也不是合法路径 → 整条命令被拒。
+    assert.deepEqual(extractBashWriteTargets('(cmd 2>/dev/null)'), []);
+  });
+});
+
+describe('normalizeShellPath —— Windows 上的 shell 路径形态', () => {
+  it('非 Windows 上原样返回', { skip: process.platform === 'win32' }, () => {
+    assert.equal(normalizeShellPath('/tmp/a.log', 'cmd > /tmp/a.log'), '/tmp/a.log');
+  });
+
+  it('MSYS 的盘符形态映射回盘符路径', { skip: process.platform !== 'win32' }, () => {
+    assert.equal(
+      normalizeShellPath('/c/Users/x/AppData/Local/Temp/a.txt', 'cmd'),
+      'C:/Users/x/AppData/Local/Temp/a.txt',
+    );
+  });
+
+  it('/tmp 映射到系统临时目录', { skip: process.platform !== 'win32' }, () => {
+    assert.equal(normalizeShellPath('/tmp/a.log', 'cmd'), join(tmpdir(), 'a.log'));
+  });
+
+  it('$TEMP 前缀在命令里没赋值时展开成临时目录', { skip: process.platform !== 'win32' }, () => {
+    assert.equal(normalizeShellPath('$TEMP/a.log', 'cmd > $TEMP/a.log'), join(tmpdir(), '/a.log'));
+  });
+
+  it('命令里给 TEMP 赋过值就不展开（那是别的目录）', { skip: process.platform !== 'win32' }, () => {
+    assert.equal(normalizeShellPath('$TEMP/a.log', 'TEMP=src; cmd > $TEMP/a.log'), '$TEMP/a.log');
   });
 });
 

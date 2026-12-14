@@ -1,4 +1,4 @@
-// ADR-166 · tag 名要在**创建的地方**校验
+// ADR-177 · tag 名要在**创建的地方**校验
 //
 // 病灶（实测主干 b3f5211，2026-12-09）：
 //   `planVersionTagName()` 只拼字符串，不判断结果合不合法；
@@ -44,7 +44,7 @@ function git(args: string[], cwd: string): string {
 
 // ── 1. 四种形态 ─────────────────────────────────────────────────────────────
 
-describe('ADR-166 决策一：checkVersionTagName 的判据', () => {
+describe('ADR-177 决策一：checkVersionTagName 的判据', () => {
   it('版本锚点 plan-<13 位数字>/v<n> 合法', () => {
     for (const tag of [
       'plan-1795507341754/v1',
@@ -96,7 +96,7 @@ describe('ADR-166 决策一：checkVersionTagName 的判据', () => {
 
 // ── 2. 等价性：内核判定 ⟺ 脚本判定 ───────────────────────────────────────────
 
-describe('ADR-166 决策四：内核判定与 tag-namespace.mjs 必须同结论', () => {
+describe('ADR-177 决策四：内核判定与 tag-namespace.mjs 必须同结论', () => {
   it('一组正反例逐条对照（两处任一处放宽就会红）', () => {
     const cases = [
       // 合法
@@ -241,7 +241,7 @@ function runCli(cwd: string, args: string[]): { stdout: string; stderr: string; 
   return { stdout: r.stdout ?? '', stderr: r.stderr ?? '', code: r.status ?? -1 };
 }
 
-describe('ADR-166 决策二：version ship 在源头拒绝非法 tag 名', () => {
+describe('ADR-177 决策二：version ship 在源头拒绝非法 tag 名', () => {
   let dir: string;
   let repo: string;
 
@@ -334,7 +334,7 @@ describe('ADR-166 决策二：version ship 在源头拒绝非法 tag 名', () =>
   });
 });
 
-describe('ADR-166 决策二：plan patch --tag 拒绝非法名字且不写盘', () => {
+describe('ADR-177 决策二：plan patch --tag 拒绝非法名字且不写盘', () => {
   let dir: string;
   let repo: string;
 

@@ -115,6 +115,10 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Sign revoked by ${String(e.payload?.revokedBy ?? '?')}: ${String(e.payload?.reason ?? '')}`,
   'batch.halted': (e) =>
     `Batch halted (${String(e.payload?.stage ?? 'running')}): ${String(e.payload?.reason ?? '')}`,
+  'batch.resumed': (e) =>
+    `Batch resumed${e.payload?.resumedFrom ? ` from ${String(e.payload.resumedFrom)}` : ''}: ${String(
+      Array.isArray(e.payload?.slices) ? (e.payload.slices as string[]).join(', ') : '',
+    )}`,
   'merge.completed': () => 'Merge completed',
   'merge.planned': (e) =>
     `Merge planned: ${String(e.payload?.strategy ?? '?')} for ${String(Array.isArray(e.payload?.slices) ? (e.payload.slices as string[]).join(', ') : '?')} slices`,
@@ -131,7 +135,8 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'sched.admitted': () => 'Scheduled: admitted',
   'sched.blocked': (e) =>
     `Scheduled: blocked by ${String(Array.isArray(e.payload?.blockedBy) ? (e.payload.blockedBy as string[]).join(', ') : '?')}`,
-  'merge.stale_base': () => 'Merge blocked: stale base',
+  'merge.stale_base': (e) =>
+    `Merge: base drifted${e.payload?.target ? ` (target ${String(e.payload.target)})` : ''} — falling back to a merge commit`,
   'worktree.created': (e) =>
     `Worktree created: ${String(e.payload?.path ?? '')} (branch ${String(e.payload?.branch ?? '')})`,
   'worktree.removed': (e) => `Worktree removed: ${String(e.payload?.path ?? '')}`,
@@ -191,6 +196,21 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Contract baseline updated by human — ${String(
       Array.isArray(e.payload?.contracts) ? (e.payload.contracts as string[]).join(', ') : '',
     )}`,
+  // v2-contract-evolution：破坏性契约变化的留痕 —— 摘要里要点名「几处破坏、
+  // 涉及哪些路径」，否则事后翻审计只看到「有破坏」，看不到破坏在哪。
+  'contract.breaking': (e) => {
+    const changes = Array.isArray(e.payload?.changes) ? (e.payload.changes as unknown[]) : [];
+    const paths = changes
+      .map((c) =>
+        c && typeof c === 'object' ? String((c as { path?: unknown }).path ?? '?') : '?',
+      )
+      .slice(0, 5)
+      .join(', ');
+    return (
+      `Contract breaking changes detected — ${String(e.payload?.count ?? changes.length)} breaking` +
+      (paths ? ` (${paths}${changes.length > 5 ? ', …' : ''})` : '')
+    );
+  },
   'version.regression_recorded': (e) =>
     `Regression baseline recorded for version ${String(e.payload?.version ?? '?')} — ${String(e.payload?.tests ?? 0)} test(s)`,
   'version.regression_detected': (e) =>
@@ -236,6 +256,41 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `artifacts verified on "${String(e.payload?.target ?? '?')}" (${String(
       Array.isArray(e.payload?.satisfied) ? (e.payload.satisfied as string[]).length : 0,
     )} path(s)); reason: ${String(e.payload?.reason ?? '')}`,
+  // ADR-175：复盘 —— 摘要里要能看出「几条建议、基于哪份事实摘要」。
+  // 只说「生成了一份复盘」的话，事后无法回答「当时算出了什么」。
+  'debrief.generated': (e) => {
+    const scope = e.payload?.scope as { kind?: unknown; id?: unknown; label?: unknown } | undefined;
+    const scopeText =
+      scope?.kind === 'slice'
+        ? `slice ${String(scope.id ?? '?')}`
+        : scope?.kind === 'version'
+          ? `version ${String(scope.label ?? '?')}`
+          : scope?.kind === 'plan'
+            ? `plan ${String(scope.id ?? '?')}`
+            : 'unknown scope';
+    return (
+      `Debrief generated (${scopeText}) — ${String(e.payload?.insightCount ?? 0)} insight(s), ` +
+      `${String(e.payload?.sliceCount ?? 0)} slice(s), digest ${String(e.payload?.factsDigest ?? '?')}`
+    );
+  },
+  // 采纳摘要里必须点名**写到哪**（writtenTo）—— 只说「采纳了 N 条」，
+  // 事后查不到「那条建议到底改了什么」（D4 的证据四要素在落点这一侧的对偶）。
+  'debrief.accepted': (e) => {
+    const ids = Array.isArray(e.payload?.insightIds) ? (e.payload.insightIds as string[]) : [];
+    const targets = Array.isArray(e.payload?.targets) ? (e.payload.targets as string[]) : [];
+    const writtenTo = Array.isArray(e.payload?.writtenTo) ? (e.payload.writtenTo as string[]) : [];
+    return (
+      `Debrief accepted by human — ${ids.length} insight(s)` +
+      (targets.length > 0 ? ` [${targets.join(', ')}]` : '') +
+      (writtenTo.length > 0 ? ` → ${writtenTo.join(', ')}` : '')
+    );
+  },
+  // 拒绝摘要里必须带**理由**（D6）—— 不带理由的话，下次看到同一个形状
+  // 只知道「拒过」，不知道「凭什么拒」。
+  'debrief.rejected': (e) => {
+    const ids = Array.isArray(e.payload?.insightIds) ? (e.payload.insightIds as string[]) : [];
+    return `Debrief rejected by human — ${ids.length} insight(s); reason: ${String(e.payload?.reason ?? '')}`;
+  },
 };
 
 export class AuditTrail {

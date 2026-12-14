@@ -56,6 +56,7 @@ function readSrc(...parts: string[]): string {
 
 const APP_JS = readSrc('adapters', 'web', 'frontend', 'app.js');
 const CSS = readSrc('adapters', 'web', 'frontend', 'styles.css');
+const FRONTEND_TS_DOC = readSrc('adapters', 'web', 'frontend.ts');
 const RANK_TS = readSrc('core', 'pending', 'rank.ts');
 
 /** 取出 `viewOverview` 函数体（按花括号配平，不靠下一个函数名）。 */
@@ -157,7 +158,10 @@ describe('总览 · 信息架构：关键信息前置', () => {
     it('待办余项按类别分组折叠 —— 原来 47 条平铺占 1606px', () => {
       const start = APP_JS.indexOf('function renderNextActions');
       assert.notEqual(start, -1, '找不到 renderNextActions');
-      const body = APP_JS.slice(start, start + 4000);
+      // 截到**下一个函数**，不用固定 4000 字符窗口 ——
+      // 函数里多写几行注释就会把断言挤到窗口外，假红而代码没变。
+      const next = APP_JS.indexOf('\nfunction ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 8000);
       assert.match(body, /collapsible\(/, 'renderNextActions 必须把余项折叠（不能平铺）');
       assert.match(
         body,
@@ -166,14 +170,60 @@ describe('总览 · 信息架构：关键信息前置', () => {
       );
     });
 
-    it('余项分组按优先级排序 —— 第一组默认展开，其余折叠', () => {
+    it('余项分组按优先级排序 —— 全部默认收起，展开与否由用户决定', () => {
       const start = APP_JS.indexOf('function renderNextActions');
-      const body = APP_JS.slice(start, start + 4000);
-      assert.match(
+      const next = APP_JS.indexOf('\nfunction ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 8000);
+      // 2026-12-11 改：原来第一组默认展开。现在一律收起 ——
+      // 人收起的段落不该被下一轮渲染重置，展开也应完全由人控制。
+      assert.doesNotMatch(
         body,
         /fold\.open\s*=\s*true/,
-        '第一组必须默认展开 —— 其余折叠（否则人看不到任何余项）',
+        '余项分组不得默认展开（展开/收起由用户控制）',
       );
+      // 但「最该人管的那一件」不能被藏起来 —— 大号提示本来就摆在分组之上。
+      assert.match(body, /pending\.top/, '必须仍有大号提示（就这一件）');
+    });
+  });
+
+  describe('导航与空节（2026-12-12 功能审视）', () => {
+    it('低频视图收进「更多」菜单，高频四个留在外面', () => {
+      const nav = FRONTEND_TS_DOC;
+      const listStart = nav.indexOf('<div id="nav-list">');
+      const listEnd = nav.indexOf('</div>', nav.indexOf('id="nav-more-menu"'));
+      const inner = nav.slice(listStart, listEnd);
+      for (const v of ['overview', 'slices', 'signs', 'stalls']) {
+        assert.match(inner, new RegExp(`data-view="${v}"`), `${v} 必须直接可见（高频）`);
+      }
+      for (const v of ['events', 'metrics', 'pipeline', 'budget', 'policy']) {
+        assert.match(
+          inner,
+          new RegExp(`data-view="${v}"`),
+          `${v} 必须在 #nav-list 内（入口不能消失）`,
+        );
+      }
+      // 低频的必须在菜单容器里
+      const menuStart = nav.indexOf('id="nav-more-menu"');
+      const menu = nav.slice(menuStart, nav.indexOf('</div>', menuStart));
+      for (const v of ['events', 'metrics', 'pipeline', 'budget', 'policy']) {
+        assert.match(menu, new RegExp(`data-view="${v}"`), `${v} 应收进更多菜单`);
+      }
+    });
+
+    it('空的运行/待签字/停机节收成一行汇总，不再各占一个折叠条', () => {
+      const body = viewOverviewBody();
+      assert.match(body, /empty-notes/, '必须有空节汇总行');
+      assert.match(body, /if \(runningRows\.length > 0\)/, '运行节有内容才渲染');
+      assert.match(body, /if \(signRows\.length > 0\)/, '待签字节有内容才渲染');
+      assert.match(body, /if \(stallRows\.length > 0\)/, '停机节有内容才渲染');
+    });
+
+    it('告警卡是异常汇总入口 —— 可点、可键盘进入、直达对应视图', () => {
+      const body = viewOverviewBody();
+      assert.match(body, /role', 'link'/, '告警卡必须有链接角色');
+      assert.match(body, /tabIndex = 0/, '告警卡必须可键盘聚焦');
+      assert.match(body, /go\([\s\S]{0,200}?'signs'/, '待签字卡必须直达待签字视图');
+      assert.match(body, /go\([\s\S]{0,200}?'stalls'/, '停机卡必须直达停机视图');
     });
   });
 
@@ -187,14 +237,16 @@ describe('总览 · 信息架构：关键信息前置', () => {
       assert.ok(cardIdx < foldIdx, '状态卡必须排在折叠明细之前 —— 否则「现在怎么样」又被埋了');
     });
 
-    it('异常节（要人管的）默认展开且排在明细之前', () => {
+    it('异常节（要人管的）排在明细之前 —— 展开与否由用户决定', () => {
       const body = viewOverviewBody();
       const abIdx = body.indexOf("'fold abnormal'");
       assert.ok(abIdx > -1, '必须有异常节（.fold.abnormal）');
-      assert.match(
+      // 2026-12-11 改：原来异常节默认展开。现在与其余折叠段落一致，
+      // 一律收起、由用户点开；标题带条数，不展开也知道有几件事。
+      assert.doesNotMatch(
         body,
         /abnormal\.open\s*=\s*true/,
-        '异常节必须默认展开 —— 它就是这趟来驾驶舱的原因',
+        '异常节不得默认展开（展开/收起由用户控制）',
       );
       const foldIdx = body.indexOf('collapsible(');
       assert.ok(abIdx < foldIdx, '异常节必须排在折叠明细之前');

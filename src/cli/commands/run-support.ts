@@ -480,8 +480,15 @@ export async function checkBudget(id: string): Promise<boolean> {
  *
  * The gate executes inside the slice's worktree so it validates the agent's
  * actual output, not the main worktree.
+ *
+ * @param options.mode 门禁是从哪条路径发起的（`'serial'` 前台单片 / `'parallel'` 批次收尾）。
+ *   只进事件的 payload（`gateMode`），不参与判定。ADR-174 §2.1 之后同一批门禁
+ *   可能是串行也可能是并发跑的，两种耗时分布不可比 —— 复盘要能把它们分开取样。
  */
-export async function autoGateAfterRun(id: string): Promise<void> {
+export async function autoGateAfterRun(
+  id: string,
+  options: { mode?: 'serial' | 'parallel' } = {},
+): Promise<void> {
   const config = loadConfig();
   const gateConfig: GateConfig = {
     commands: config.gate.commands.map((c) => ({
@@ -531,7 +538,11 @@ export async function autoGateAfterRun(id: string): Promise<void> {
   const executor = new GateExecutor(store, events, gateConfig, gateRoot);
   console.log(`\n  Auto-running gate②...`);
   console.log(`  CWD: ${gateRoot}`);
-  const report = await executor.execute(id);
+  const report = await executor.execute(
+    id,
+    'zelto',
+    options.mode ? { via: `auto-gate:${options.mode}` } : {},
+  );
 
   console.log(`  Gate commands: ${report.results.length}`);
   // 门禁作用域（ADR-097）：自动门禁也必须说清楚「这次跑的是全量还是收窄」。
@@ -701,7 +712,7 @@ export async function markSliceStalled(
 export async function handleAgentFailure(
   id: string,
   exitCode: number | null,
-  options?: { maxRetries?: number; agentOutput?: string },
+  options?: { maxRetries?: number; agentOutput?: string; attempts?: number },
 ): Promise<{ action: 'retry' | 'stall'; retryCount?: number }> {
   // ADR-142：先看是不是服务端配额耗尽。
   //
@@ -717,7 +728,13 @@ export async function handleAgentFailure(
         ? 'build_failure'
         : 'test_failure',
     message: `Agent exited with code ${exitCode ?? 'signal'}`,
-    attempts: 1,
+    // 真实的重试轮次，不是写死的 1。
+    //
+    // 病灶：三处调用都传 `attempts: 1`，于是 `classifyStall` 里
+    // 「attempts >= 2 → cognitive_stuck」这条规则**永远不可能触发**，
+    // 同一失败每轮都被归成 environment_failure（可自愈），重试预算被烧光。
+    // 传真实轮次：第一次失败 attempts=1，第二次起就是 2 → 不可自愈 → 停机。
+    attempts: (options?.attempts ?? 0) + 1,
   });
 
   const maxRetries = options?.maxRetries ?? 2;

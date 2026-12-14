@@ -172,6 +172,44 @@ describe('ADR-082：写状态的命令在「没改动」时必须报错', () => 
     assert.ok(content.includes('timeoutSec: 300'), `文件没被改成期望值，实际：${content}`);
   });
 
+  // 病灶（实测 2026-12-13）：`zelto config set gate.acceptance.command "..."`
+  // 把 `agent.command` 也一起改了 —— 两处键名都叫 `command`，
+  // 而旧的实现离开目标段后会退回「在全文任意位置找同名键」。
+  // 后果：下一轮 `zelto run` 的 agent 变成了验收命令，整轮切片空跑。
+  it('config set：只改目标路径，不同段里的同名键不许被连带改掉', async () => {
+    const cfgPath = join(workDir, '.zelto', 'config.yaml');
+    writeFileSync(
+      cfgPath,
+      [
+        'gate:',
+        '  timeoutSec: 120',
+        '  acceptance:',
+        '    command: "node --test {acceptance}"',
+        'agent:',
+        '  command: "claude"',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const { code, stdout, stderr } = await runCommand(
+      'config',
+      'set',
+      'gate.acceptance.command',
+      'node --test {acceptance} --test-reporter=spec',
+    );
+    assert.equal(code, 0, `改值应成功，实际输出：${stdout}${stderr}`);
+
+    const after = readFileSync(cfgPath, 'utf-8');
+    // 目标键被改
+    assert.ok(after.includes('--test-reporter=spec'), `目标键没被改成期望值，实际：${after}`);
+    // 同名但不同路径的键必须原样保留
+    assert.ok(
+      /agent:\s*\n\s+command:\s*"claude"/.test(after),
+      `agent.command 被连带改掉了，实际：${after}`,
+    );
+  });
+
   it('policy edit：改成同样的值 → 退出码 ≠ 0，文件没变', async () => {
     const before = readFileSync(join(workDir, 'policy', 'policy.yaml'), 'utf-8');
     const { code, stdout, stderr } = await runCommand(

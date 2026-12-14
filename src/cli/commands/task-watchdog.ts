@@ -24,7 +24,12 @@ import {
   recordEscalation,
   recordRecovery,
 } from '../../core/activity/watchdog.js';
-import { findRunConclusion, isProcessAlive, type RunConclusion } from '../../core/sched/index.js';
+import {
+  findRunConclusion,
+  isProcessAlive,
+  isProcessTreeAliveSync,
+  type RunConclusion,
+} from '../../core/sched/index.js';
 import { events, store } from './shared.js';
 import { mergeSessionLiveness, saveTask, type TaskInfo } from './task-store.js';
 
@@ -57,8 +62,11 @@ export function taskLivenessOf(task: TaskInfo): ReturnType<typeof classifyLivene
     typeof task.supervisorPid === 'number' &&
     task.supervisorPid > 0 &&
     !isProcessAlive(task.supervisorPid) &&
-    (typeof merged.pid !== 'number' || !isProcessAlive(merged.pid)) &&
-    (typeof merged.agentPid !== 'number' || !isProcessAlive(merged.agentPid))
+    !isProcessTreeAliveSync(task.supervisorPid) &&
+    (typeof merged.pid !== 'number' ||
+      !(isProcessAlive(merged.pid) || isProcessTreeAliveSync(merged.pid))) &&
+    (typeof merged.agentPid !== 'number' ||
+      !(isProcessAlive(merged.agentPid) || isProcessTreeAliveSync(merged.agentPid)))
   ) {
     return {
       state: 'dead',
@@ -69,7 +77,10 @@ export function taskLivenessOf(task: TaskInfo): ReturnType<typeof classifyLivene
     };
   }
 
-  return classifyLiveness(merged, { isProcessAlive });
+  return classifyLiveness(merged, {
+    isProcessAlive,
+    isProcessTreeAlive: isProcessTreeAliveSync,
+  });
 }
 
 /**

@@ -215,6 +215,81 @@ describe('D-69：认不出本片的提交时，审计必须 fail closed', () => 
     assert.ok(res.violations.includes('squashed.txt'), '声明了本片 id 的提交要纳入审计');
   });
 
+  it('从别处合进来的无归属提交不算盲区（基点漂移的正常场景）', () => {
+    // 实测（nimrtc v1.4.x，2026-12-10，s4-svc-measurement）：
+    // 本片分支的基点是老的，别处（interop 分支 / 主干）的工作已经在分支上。
+    // 那些提交没有切片 trailer，被判成「说不清 → 纳入审计」，
+    // 于是它们的文件被报成「本片越界写入」→ run.aborted，一轮 101 分钟白跑。
+    //
+    // 判据必须是 git 事实：那些提交同时也在**本片分支之外的 ref** 上。
+    const base = git(['rev-parse', 'HEAD'], repo).trim();
+
+    // 主干先前进一条（无归属的普通提交）
+    commitFile('main-work.txt', 'main\n', ['-m', 'chore: 主干的工作']);
+
+    // 本片分支从主干最新处开出（于是基点 base 是**老的**）
+    git(['checkout', '-q', '-b', 'slice'], repo);
+    commitFile('mine.txt', 'mine\n', ['-m', 'chore: 我也说不清归属']);
+
+    const res = auditWorktreeWrites(repo, ['mine.txt'], {
+      baseCommit: base,
+      sliceId: 'v9-demo',
+    });
+
+    // 主干那条不算盲区、不算越界
+    assert.ok(
+      !res.violations.includes('main-work.txt'),
+      `从别处来的提交不该算本片越界，实际：${JSON.stringify(res.violations)}`,
+    );
+    // 本片独有的那条仍然纳入审计（真盲区，保守方向不变）
+    assert.match(res.coverageGap ?? '', /1 条提交没写明归属/);
+  });
+
+  it('从别处来的提交不再造出越界（写集外的文件也不报）', () => {
+    const base = git(['rev-parse', 'HEAD'], repo).trim();
+
+    // 主干上有一条写了「写集外」文件的提交
+    commitFile('elsewhere-out.txt', 'x\n', ['-m', 'chore: 别处的工作']);
+    // 本片分支从主干最新处开出，基点仍是老的
+    git(['checkout', '-q', '-b', 'slice'], repo);
+    commitFile('in-set.txt', 'ok\n', ['-m', 'chore: 本片的工作']);
+
+    const res = auditWorktreeWrites(repo, ['in-set.txt'], {
+      baseCommit: base,
+      sliceId: 'v9-demo',
+    });
+
+    assert.deepEqual(
+      res.violations,
+      [],
+      `别处的改动不该算成本片越界，实际：${JSON.stringify(res.violations)}`,
+    );
+    assert.equal(res.error, null);
+  });
+
+  it('合并提交本身不算盲区（内容在它合进来的提交里）', () => {
+    const base = git(['rev-parse', 'HEAD'], repo).trim();
+
+    // 主干前进
+    commitFile('main-only.txt', 'm\n', ['-m', 'chore: 主干自己的改动']);
+
+    // 本片分支从老基点开出，然后把主干合进来（带合并提交）
+    git(['checkout', '-q', '-b', 'slice'], repo);
+    commitFile('side.txt', 'side\n', ['-m', 'feat(v9-demo): 本片的工作']);
+    git(['merge', '--no-ff', '-q', 'main', '-m', 'Merge branch main into slice'], repo);
+
+    const res = auditWorktreeWrites(repo, ['side.txt'], {
+      baseCommit: base,
+      sliceId: 'v9-demo',
+    });
+
+    assert.deepEqual(
+      res.violations,
+      [],
+      `合进来的主干改动不该算越界，实际：${JSON.stringify(res.violations)}`,
+    );
+  });
+
   it('isSliceCommit：标题精确匹配切片 id', () => {
     assert.equal(isSliceCommit('feat(v1-a): slice approved', 'v1-a'), true);
     // 前缀不能匹配

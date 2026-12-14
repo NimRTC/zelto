@@ -16,6 +16,11 @@
 // C2: 只依赖 core/ports，不 import adapters/。
 
 import type { LlmAdapter } from '../../core/ports/llm.js';
+import {
+  DIR_GRADING_TEXT,
+  FIXTURE_SECTION_TEXT,
+  PREFLIGHT_SECTION_TEXT,
+} from '../../core/spec/fixtures.js';
 import { type DesignContext, renderDesignContext } from '../design-context.js';
 import { SLICE_SPEC_PROMPT } from '../prompts/slice-spec.js';
 
@@ -224,6 +229,8 @@ export function buildDeterministicSliceSpec(input: SliceSpecInput): string {
   }
 
   lines.push('', '## 风险', ...buildRiskItems(input), '');
+  // ADR-171：目录分级 + 夹具清单 + 起跑预检模板段（文字层默认，不自动扩写集）
+  lines.push('', DIR_GRADING_TEXT, FIXTURE_SECTION_TEXT, PREFLIGHT_SECTION_TEXT);
 
   return lines.join('\n');
 }
@@ -314,10 +321,19 @@ function extractAcceptanceBody(content: string): string | null {
  * 不改写模型写出的实质内容，只补齐结构性的东西。
  */
 function normalizeSpec(content: string, input: SliceSpecInput): string {
-  const spec = content.replace(/\r\n/g, '\n');
+  let spec = content.replace(/\r\n/g, '\n');
 
   if (!/^#\s+Slice:/m.test(spec)) {
-    return `# Slice: ${input.sliceId}\n\n${spec}`;
+    spec = `# Slice: ${input.sliceId}\n\n${spec}`;
+  }
+
+  // ADR-171：模型产出缺目录分级/夹具清单/起跑预检段时补上模板占位，
+  // 保证「声明了就强制执行」的契约对 LLM 路径同样成立（只补段，不改正文）。
+  const gradingBlock = [DIR_GRADING_TEXT, FIXTURE_SECTION_TEXT, PREFLIGHT_SECTION_TEXT]
+    .filter(Boolean)
+    .join('\n');
+  if (!/^##\s+目录分级/m.test(spec)) {
+    spec = `${spec.replace(/\n*$/, '\n')}\n${gradingBlock}\n`;
   }
 
   return spec.endsWith('\n') ? spec : `${spec}\n`;

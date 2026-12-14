@@ -50,6 +50,9 @@ describe('保护域定义一致', () => {
       'PACKAGE.JSON',
       'Scripts/Test.mjs',
       'POLICY/POLICY.YAML',
+      // 保护域：.gitignore 能改写「什么被跟踪」—— 必须与 AGENTS.md 同档
+      '.gitignore',
+      '.GITIGNORE',
       'src/core/policy/engine.ts',
       'tests/policy-engine.test.ts',
       'docs/zelto-技术架构.md',
@@ -74,6 +77,7 @@ describe('保护域定义一致', () => {
       '.zelto/config.yaml',
       'AGENTS.md',
       '.cursor/rules/x.md',
+      '.gitignore',
     ]) {
       assert.equal(coreIsProtectedPath(p), true, `${p} 应在保护域内`);
       assert.equal(hookIsProtectedPath(p), true, `${p} 应在保护域内`);
@@ -103,6 +107,10 @@ describe('保护域定义一致', () => {
       'script/test.mjs',
       'packages/x/package.json',
       'SRC/core/a.ts',
+      // `.gitignore` 是精确名，不是后缀/子串：这些都不该被拦
+      'docs/.gitignore-notes.md',
+      'src/gitignore.ts',
+      'sub/.gitignore',
     ]) {
       assert.equal(coreIsProtectedPath(p), false, `${p} 不该在保护域内`);
       assert.equal(hookIsProtectedPath(p), false, `${p} 不该在保护域内`);

@@ -29,6 +29,7 @@
         "queue.enqueued", "queue.dequeued",
         "sign.requested", "sign.approved", "sign.rejected", "sign.revoked",
         "batch.halted",
+        "batch.resumed",
         "merge.completed",
         "merge.planned",
         "merge.phase_complete",
@@ -52,6 +53,7 @@
         "draft.discarded",
         "contract.evolution_checked",
         "contract.baseline_updated",
+        "contract.breaking",
         "version.regression_recorded",
         "version.regression_detected",
         "spec.conformance_checked",
@@ -61,7 +63,10 @@
         "sign.returned",
         "sign.state_mismatch",
         "forge.pr_opened",
-        "slice.retrospected"
+        "slice.retrospected",
+        "debrief.generated",
+        "debrief.accepted",
+        "debrief.rejected"
       ]
     },
     "actor": { "type": "string", "description": "Actor that produced this event (hook, cli, system, user)" },

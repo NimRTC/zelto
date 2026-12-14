@@ -196,6 +196,10 @@ function claimedFiles(raw: string): string[] {
       const p = m[1].trim();
       // 去掉 `（**新增**）` 之类的尾注
       const clean = p.replace(/[（(].*$/, '').trim();
+      // Glob / 模板占位不是「声称改过的文件」——目录分级表里的
+      // `examples/**`、`src/modules/<本片模块>/**` 描述的是策略口径，
+      // 不是具体文件是否存在（ADR-171）。含 `*` 或 `<...>` 一律跳过。
+      if (clean.includes('*') || clean.includes('<') || clean.includes('>')) continue;
       if (/^(src|tests|scripts|contracts|policy)\//.test(clean)) {
         out.add(clean);
       }

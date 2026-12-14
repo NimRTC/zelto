@@ -787,10 +787,13 @@ register('merge', async (args) => {
       ? `Merge aborted — ${result.abortReason}. The target branch was not modified.`
       : `Merge aborted — ${result.conflicts.length} slice(s) conflicted. The target branch was not modified.`;
     // ADR-158：中止要分类 —— 「工作区脏」与「真冲突」排查方向完全不同
-    // （前者只要提交，后者要解冲突）。`abortReason` 是唯一能分开它们的信号。
+    // （前者只要提交，后者要解冲突）。执行器现在给出结构化 abortCode：
+    // worktree-dirty（要提交/暂存）与 target-not-worktree（目标目录虚设，
+    // 要重建工作区）分开记账，不能再靠自由文本猜成 worktree-dirty。
     // 两种模式都记账（C4）。
-    const isDirty = Boolean(result.abortReason);
-    if (isDirty) {
+    if (result.abortCode) {
+      await refuse(result.abortCode, { target: targetLabel, targetDir });
+    } else if (result.abortReason) {
       await refuse('worktree-dirty', { target: targetLabel, targetDir });
     } else {
       for (const c of result.conflicts) {

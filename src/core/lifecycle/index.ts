@@ -22,6 +22,18 @@
 // C2: 零第三方依赖、不 import adapters/。
 // C3: 判定确定性 —— 只读文件、纯计算 + 文件写，不调模型、不触网。
 
+export type {
+  AcceptDebriefOptions,
+  GenerateDebriefOptions,
+  NarrationPort,
+  RejectDebriefOptions,
+} from './debrief.js';
+export {
+  acceptInsights,
+  generateDebrief,
+  listAvailableScopes,
+  rejectInsights,
+} from './debrief.js';
 export type { FreezeOptions, ReanchorOptions } from './freeze.js';
 export {
   detectDefaultWrites,
@@ -31,7 +43,9 @@ export {
   resolveEffectiveWrites,
 } from './freeze.js';
 export type { GateConfigSource, GateOptions } from './gate.js';
-export { runGate } from './gate.js';
+export { checkFrozenBaseline, runGate } from './gate.js';
+export type { RunPreflightContext, RunPreflightResult } from './preflight.js';
+export { runPreflight } from './preflight.js';
 export type { ResumeOptions } from './resume.js';
 export { resumeSlice } from './resume.js';
 export type { LifecycleContext, LifecycleOutcome } from './types.js';

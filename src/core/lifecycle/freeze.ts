@@ -30,11 +30,13 @@ import { loadPolicy } from '../policy/data-access.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import { resolveRepoRoot } from '../project/repo-root.js';
 import type { SliceData } from '../slice/store.js';
+import { evaluateFixtureConsistency, parseFixtureDeclarations } from '../spec/fixtures.js';
 import { parseReferencedPaths } from '../spec/reference.js';
 import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '../spec/scope.js';
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
 import { evaluateWriteSetCoverage } from '../spec/write-set.js';
 import { evaluateWriteSetAgainstPolicy } from '../spec/write-set-policy.js';
+import { attributeSpecDrift, describeSpecDrift } from './spec-drift-attribution.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
@@ -64,6 +66,11 @@ export async function freezeSlice(
 ): Promise<LifecycleOutcome> {
   const { store, events, actor, via } = ctx;
 
+  // v3-run-preflight-guard（R4 / AC-05）：refreeze 不得静默重锚 ——
+  // 在 refreeze 分支里算出规格漂移归因证据，随成功输出带给人的是
+  // 「为什么哈希对不上」的事实，而不是一笔带过的重钉。
+  let refreezeDrift: string[] = [];
+
   // ── 1. 状态检查 ────────────────────────────────────────────────────
   let slice = await store.read(sliceId);
 
@@ -87,6 +94,26 @@ export async function freezeSlice(
     //
     // 顺序要紧：`store.transit` 会重新读盘并整份覆写，
     // 所以字段修改必须在 transit **之后**再做（否则刚改的字段会被冲掉）。
+    //
+    // ── R4：refreeze 不得静默重锚 ────────────────────────────────────
+    // 这里 `slice` 还是冻结时的对象（frozenHash / frozenAt 都还在），
+    // 趁清空之前算「今天的规格 ≠ 冻结时钉的规格」的归因证据
+    // （复用 gate 同一份 attributeSpecDrift / describeSpecDrift 输出，
+    // 措辞与门禁同一口径）。哈希对不上才归因 —— 对得上说明规格没漂，
+    // refreeze 只是在重锚边界（写集 / 门禁命令）。
+    if (options.refreeze === true) {
+      const specPath = slice.spec.path;
+      const frozenHash = slice.spec.frozenHash;
+      const frozenAt = slice.spec.frozenAt ?? null;
+      if (specPath && frozenHash) {
+        const currentHash = currentSpecHash(ctx.repoRoot, specPath);
+        if (currentHash !== frozenHash) {
+          const evidence = attributeSpecDrift(specPath, frozenAt, ctx.repoRoot);
+          refreezeDrift = [`规格漂移归因（重锚前）：${describeSpecDrift(evidence)}`];
+        }
+      }
+    }
+
     await store.transit(sliceId, 'REFREEZE', actor);
 
     const refreshed = await store.read(sliceId);
@@ -168,6 +195,30 @@ export async function freezeSlice(
     return fail('写集与策略互相矛盾，拒绝冻结', policyVerdict.details, policyVerdict.advisories);
   }
 
+  // ── 3b. ADR-171：夹具声明 × 写集一致性 ────────────────────────────
+  // 可写夹具必须在写集内，落保护域拒绝冻结（C5）。放在 D-4 之前：
+  // D-4 只看「提到的路径」，这里看结构化声明的「可写」意图，两者互补。
+  const fixtureDeclarations = parseFixtureDeclarations(specContent);
+  const fixtureGate = evaluateFixtureConsistency(
+    fixtureDeclarations,
+    effectiveWrites,
+    ctx.repoRoot,
+  );
+  if (!fixtureGate.ok) {
+    await events.append(sliceId, 'spec.checked', actor, {
+      sliceId,
+      issues: fixtureGate.issues.length,
+      passed: false,
+      details: fixtureGate.issues,
+      phase: 'freeze',
+      via,
+    });
+    return fail('夹具声明与写集不一致，拒绝冻结', fixtureGate.issues, [
+      '可写夹具加进写集，或改标只读（两种改法方向相反，先想清楚本片会不会改它）',
+      '落保护域的夹具不可授权（C5）—— 请去掉该声明',
+    ]);
+  }
+
   // ── 4. D-4：规格提到的文件必须在写集里 ────────────────────────────
   //
   // 「规格说要改 + 写集不允许改」这个矛盾，在冻结时就能看出来 ——
@@ -179,6 +230,11 @@ export async function freezeSlice(
   // （它是人批准的出处）。把指路当成要求修改 → 冻结被误报。
   const mentionedPaths = parseMentionedPaths(specContent);
   const referencedPaths = new Set(parseReferencedPaths(specContent));
+  // ADR-171：结构化声明为只读的夹具不算「规格要求修改」——与可写夹具的
+  // 一致性校验互补，避免只读夹具路径被 D-4 当成未授权修改误报。
+  for (const f of fixtureDeclarations) {
+    if (!f.writable) referencedPaths.add(f.path);
+  }
   const requiredPaths = mentionedPaths.filter((p) => !referencedPaths.has(p));
   const coverage = evaluateWriteSetCoverage(requiredPaths, effectiveWrites, ctx.repoRoot);
   if (coverage.uncovered.length > 0) {
@@ -328,15 +384,20 @@ export async function freezeSlice(
     via,
   });
 
-  return ok('切片已冻结', {
-    sliceId,
-    state: 'frozen',
-    frozenHash: slice.spec.frozenHash,
-    boundaryHash: slice.spec.boundaryHash,
-    frozenAt: slice.spec.frozenAt,
-    materializedRequirements: traceGate.requirements.length,
-    traceSource: materialized ? 'spec' : 'declared',
-  });
+  return ok(
+    '切片已冻结',
+    {
+      sliceId,
+      state: 'frozen',
+      frozenHash: slice.spec.frozenHash,
+      boundaryHash: slice.spec.boundaryHash,
+      frozenAt: slice.spec.frozenAt,
+      materializedRequirements: traceGate.requirements.length,
+      traceSource: materialized ? 'spec' : 'declared',
+    },
+    // R4（AC-05）：refreeze 的输出带规格漂移归因证据 —— 不是静默重锚。
+    refreezeDrift,
+  );
 }
 
 /**
@@ -421,6 +482,21 @@ export function resolveSpecPath(repoRoot: string, specPath: string): string {
   if (!specPath) return specPath;
   if (isAbsolute(specPath)) return specPath;
   return join(repoRoot, specPath);
+}
+
+/**
+ * 当前规格文件的哈希 —— 按 `repoRoot` 解析（C1：不绑进程 cwd）。
+ *
+ * 与 `hashSpecFile` 同一哈希函数（`hashContent`），但**不**用
+ * `resolveRepoRoot()` 兜底 —— refreeze 归因场景下 repoRoot 由调用方显式给出
+ * （测试用临时目录），上溯 cwd 会读错文件。
+ */
+function currentSpecHash(repoRoot: string, specPath: string): string | null {
+  try {
+    return hashContent(readFileSync(resolveSpecPath(repoRoot, specPath), 'utf-8'));
+  } catch {
+    return null;
+  }
 }
 
 /**

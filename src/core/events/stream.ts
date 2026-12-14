@@ -59,6 +59,8 @@ export const EVENT_TYPES = [
   'sign.rejected',
   'sign.revoked',
   'batch.halted',
+  // ADR-174 §3.2：批次续跑（人显式触发，不是自动的）
+  'batch.resumed',
   'merge.completed',
   'merge.planned',
   'merge.phase_complete',
@@ -89,6 +91,9 @@ export const EVENT_TYPES = [
   'draft.discarded',
   'contract.evolution_checked',
   'contract.baseline_updated',
+  // ADR-036 补充（v2-contract-evolution）：检出破坏性契约变化时追加，
+  // 载荷带变更清单 —— 与 evolution_checked 分开，是「有破坏」这个事实的留痕。
+  'contract.breaking',
   'version.regression_recorded',
   'version.regression_detected',
   // ADR-057：规格符合性检查（Spec 轴）与词汇表检查
@@ -105,6 +110,13 @@ export const EVENT_TYPES = [
   // **不含「验收通过」这层意思** —— 它记的是「产物在目标上，此前没记录，
   // 现在补记」。审计时不能把它读成「门禁通过了」。
   'slice.retrospected',
+  // ADR-175：复盘结论回流（debrief）—— 生成 / 采纳 / 拒绝都留痕。
+  //
+  // 草稿可被重新生成覆盖（不是 append-only），**事件才是**：
+  // 哪份草稿生成过、哪条建议被采纳/拒绝过，全靠这三条。
+  'debrief.generated',
+  'debrief.accepted',
+  'debrief.rejected',
 ] as const;
 
 import { appendChainedEvent, canonicalEventContent, sha256Hex, stableStringify } from './chain.js';
@@ -445,6 +457,47 @@ export class EventStream {
           }
         })
         .filter((e): e is EventEnvelope => e !== null);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 列出**所有**事件归属键（事件目录名）。
+   *
+   * 为什么需要它：`gate-slow` 的基线是「该命令的跨切片历史」（ADR-175 D12）。
+   * 基线若只从 scope 内取，scope 只选出一片时样本必然 < 5 —— 判据永不触发。
+   * `tests/debrief-insights.test.ts` 有一条专门断言「基线必须跨切片取」，
+   * 但它把 scope 外的事实**直接喂给**纯函数，因而抓不到「生产路径只读了
+   * scope 内」这个偏差。这个方法就是修复那条偏差用的：
+   * 调用方据此读全量事实来算基线。
+   *
+   * 目录名即归属键（C1：状态只在文件里，不另建索引）。
+   *
+   * ── 只返回**真的有事件流**的目录 ────────────────────────────────
+   *
+   * `.zelto/events/` 下还住着 `locks/`、`snapshots/`、`test-run/` 这类
+   * 非切片目录（实测本仓 254 个目录里 5 个是这种）。它们没有
+   * `events.jsonl`，把它们当成归属键去 `read()` 只会得到空数组 ——
+   * 代价是多读一轮盘，而收益为零。基线本来也只关心有门禁事件的流。
+   */
+  async listStreamIds(): Promise<string[]> {
+    const { readdir, stat } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    try {
+      const entries = await readdir(this.baseDir, { withFileTypes: true });
+      const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      const present = await Promise.all(
+        dirs.map(async (name) => {
+          try {
+            const s = await stat(join(this.baseDir, name, 'events.jsonl'));
+            return s.isFile() ? name : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      return present.filter((n): n is string => n !== null).sort();
     } catch {
       return [];
     }

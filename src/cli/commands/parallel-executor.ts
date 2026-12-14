@@ -23,8 +23,17 @@ import { Scheduler } from '../../core/sched/engine.js';
 import { makeRunId } from '../../core/sched/run-id.js';
 import { classifyStall } from '../../core/stall/classifier.js';
 import type { WorktreeInfo } from '../../core/worktree/index.js';
+import {
+  type BatchPhaseRecord,
+  type BatchSliceStatus,
+  setPhaseStatus,
+  setSliceStatus,
+} from './batch-record.js';
+import { judgeDuplicateAgent } from './orphan-records.js';
+import { recoverOrphanRuns } from './orphan-recover.js';
 import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
+import { runStartedIdentity } from './run-identity.js';
 import {
   agentFailedMessage,
   budgetExhaustedMessage,
@@ -397,6 +406,79 @@ interface SliceState {
 
 // ─── 执行器 ──────────────────────────────────────────────────────────────────
 
+// ─── 收尾流水线（ADR-174 §2.1 的可单测那一段）────────────────────────────
+
+/** 收尾流水线依赖的动作 —— 全部注入，测试才能给可控延时（不碰真门禁 / 真拉闸）。 */
+export interface FinishPipelineDeps {
+  /**
+   * 拉闸判定。返回原因字符串 = 已拉闸；null = 没拉闸。
+   *
+   * 用 `isHalted` 语义（**不看过期**）：这是「在跑的活」的收尾，
+   * 人两小时前踩下的刹车也还是要停。
+   */
+  haltReasonFor: (sliceId: string) => Promise<string | null>;
+  /**
+   * 跑门禁②并发签名请求。
+   * @returns true=门禁通过，false=未通过，null=没跑（autoGate 关掉时）
+   */
+  runGate: (sliceId: string) => Promise<boolean | null>;
+  /** 读切片当前状态（门禁通过会把状态推到 completed） */
+  readState: (sliceId: string) => Promise<string | null>;
+}
+
+/** 一片的收尾结论。 */
+export interface FinishPipelineResult {
+  sliceId: string;
+  /** 收尾前发现已拉闸 → 没进门禁、没发签名请求 */
+  halted: boolean;
+  haltReason: string | null;
+  gatePassed: boolean | null;
+  signRequested: boolean;
+}
+
+/**
+ * 每片一条收尾流水线：**同一片只跑一次**，不同片各自并发。
+ *
+ * 为什么抽出来：ADR-174 §2.1 把门禁从批次末尾的串行循环挂到每片自己的
+ * 等待之后。这个并发改动此前**没有任何行为测试**（只断言源码文本）。
+ * 这里把「并发 + 只跑一次 + 门禁前查拉闸」收成一个纯依赖注入的函数，
+ * 执行器与测试走**同一条代码路径**。
+ *
+ * 拉闸判定在门禁之前：agent 退出之后才到的拉闸请求也必须拦得住
+ * （`specs/slices/gate-pipeline-parallel.md` 验收 #3）。
+ */
+export function createFinishPipelines(deps: FinishPipelineDeps): {
+  run: (sliceId: string) => Promise<FinishPipelineResult>;
+} {
+  const pending = new Map<string, Promise<FinishPipelineResult>>();
+
+  const run = (sliceId: string): Promise<FinishPipelineResult> => {
+    const existing = pending.get(sliceId);
+    if (existing) return existing;
+
+    const created = (async (): Promise<FinishPipelineResult> => {
+      // ① 拉闸优先于门禁。
+      const haltReason = await deps.haltReasonFor(sliceId);
+      if (haltReason !== null) {
+        return { sliceId, halted: true, haltReason, gatePassed: null, signRequested: false };
+      }
+      // ② 门禁 + 签名请求（同片串行：签名请求是「读状态再写」）。
+      const gate = await deps.runGate(sliceId);
+      if (gate === null) {
+        return { sliceId, halted: false, haltReason: null, gatePassed: null, signRequested: false };
+      }
+      const state = gate ? await deps.readState(sliceId) : null;
+      const gatePassed = gate && state === 'completed';
+      return { sliceId, halted: false, haltReason: null, gatePassed, signRequested: gatePassed };
+    })();
+
+    pending.set(sliceId, created);
+    return created;
+  };
+
+  return { run };
+}
+
 /**
  * 并行执行一批切片。
  *
@@ -509,6 +591,11 @@ export async function executeSlicesParallel(
   // ── Phase 1: 准入 / 写集 / 冲突 / 预算 ─────────────────────────────
   console.log(`${title} — admitting ${ids.length} slices...`);
 
+  // 孤儿收尾补写：已退出孤儿先补齐收尾，再进准入。
+  if (!options.dryRun) {
+    await recoverOrphanRuns({ sliceIds: ids }).catch(() => null);
+  }
+
   for (const st of states) {
     const result = await scheduler.admit(st.id);
     if (result.decision !== 'admitted') {
@@ -550,6 +637,15 @@ export async function executeSlicesParallel(
     const ok = await checkBudget(id);
     if (!ok) {
       return { ...empty(), abortReason: `${id}: 预算耗尽`, aborted: true };
+    }
+  }
+
+  // 重复 agent 守卫前移（Phase 1）：startRun 之前拒绝整批，不污染已 startRun 切片状态。
+  for (const id of ids) {
+    const verdict = await judgeDuplicateAgent(process.cwd(), id);
+    if (verdict.decision === 'blocked') {
+      console.error(`  ❌ ${id}: ${verdict.reason}`);
+      return { ...empty(), abortReason: `${id}: ${verdict.reason}`, aborted: true };
     }
   }
 
@@ -693,6 +789,8 @@ export async function executeSlicesParallel(
       previousSlices: affinityPrev,
       // ADR-129 一：并行路径与单片用同一口径算 runId
       runId: makeRunId(st.id, runStartedAts[i], 0),
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
     });
   }
 
@@ -766,6 +864,11 @@ export async function executeSlicesParallel(
       });
       st.sessionId = sessionId;
       st.status = 'running';
+      // Issue 2：回填真 agentPid 到预约，回收判据认 agent 本人。
+      await guards
+        .get(st.id)
+        ?.attachAgentForSession(sessionId)
+        .catch(() => false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`  ❌ ${st.id}: failed to start agent: ${msg}`);
@@ -861,6 +964,155 @@ export async function executeSlicesParallel(
     }
     console.error('');
   }
+
+  // 每片一条完整流水线：等 agent → 写集审计 → 状态回写 → 门禁② → 签名请求。
+  //
+  // ADR-174 §2.1：门禁不再在批次末尾逐片串行执行，而是跟在同一片的等待之后并发跑。
+  // 理由：门禁的输入是 agent 留下的现场，agent 一结束现场就定稿，不依赖别的片；
+  // 每片在自己的 worktree 里跑门禁，构建锁也按 worktree 各自一份，互不抢锁。
+  // 这样阶段墙钟从 max(agent) + Σ(gate) 压到约 max(agent + gate)。
+  //
+  // 收尾日志逐片缓冲、按原顺序集中打印，避免并发输出交错。
+  const finishNotes = new Map<string, string[]>();
+  const note = (id: string, line: string): void => {
+    const lines = finishNotes.get(id) ?? [];
+    lines.push(line);
+    finishNotes.set(id, lines);
+  };
+
+  // 每片一条收尾流水线（拉闸 → 门禁 → 签名）。同一片只跑一次；
+  // 不同片并发。拉闸判定用 `isHalted`（在跑的活不看过期）。
+  const finishPipelines = createFinishPipelines({
+    haltReasonFor: async (_sliceId) => {
+      const req = await haltStore.isHalted(haltScope);
+      return req ? (req.reason ?? '人工拉闸') : null;
+    },
+    runGate: async (sliceId) => {
+      if (!autoGate) return null;
+      await autoGateAfterRun(sliceId, { mode: 'parallel' });
+      const after = await store.read(sliceId).catch(() => null);
+      return after?.state === 'completed';
+    },
+    readState: async (sliceId) => (await store.read(sliceId).catch(() => null))?.state ?? null,
+  });
+
+  // 门禁与签名请求都写事件流与切片状态；事件追加本身有锁（ADR-149），
+  // 但签名请求是「读切片状态再写」的动作，同一片的多个动作必须保序。
+  const finishShared = async (st: SliceState): Promise<SliceOutcome> => {
+    const idx = states.findIndex((s) => s.id === st.id);
+    const adapter = idx >= 0 ? adapters[idx] : undefined;
+    const sessionId = st.sessionId;
+
+    // 提问回路：某个切片以问题收尾 → 只挂起该切片，批次里其它切片不受影响（ADR-013 §3.5）
+    const question = adapter && sessionId ? await detectQuestion(st.id, adapter, sessionId) : null;
+    if (question) {
+      await suspendSliceForQuestion(st.id, question);
+      note(st.id, `❓ ${st.id}: asked a question (${question.type}) — suspended`);
+      note(st.id, `   ${question.question}`);
+      note(st.id, `   Answer with: zelto answer ${question.id} "<your answer>"`);
+      return {
+        id: st.id,
+        status: 'asked',
+        exitCode: 0,
+        elapsedSec: st.elapsedSec,
+        gatePassed: null,
+        signRequested: false,
+        question: { id: question.id, question: question.question },
+      };
+    }
+
+    // 写集审计（ADR-014 §5）—— 越界就不进 gate
+    //
+    // `enforceWriteSet` 已经把切片退回 frozen 并写了 `run.aborted` 事件，
+    // 这里不再重复写事件（append-only 事件流里重复条目只会让人误以为发生了两次）。
+    const verdict = await enforceWriteSet(st.id, guards.get(st.id) ?? null);
+    if (!verdict.ok) {
+      for (const line of writeSetOutcomeLines({ sliceId: st.id, compact: true }, verdict)) {
+        note(st.id, line);
+      }
+      return {
+        id: st.id,
+        status: 'stalled',
+        exitCode: 0,
+        elapsedSec: st.elapsedSec,
+        gatePassed: null,
+        signRequested: false,
+      };
+    }
+
+    await store.transit(st.id, 'RUN_FINISH');
+    const finishedAffinity = options.affinity?.get(st.id) ?? null;
+    // 花费结算（ADR-035）：先记账，再复判预算；超预算则该片不进 gate。
+    const cost =
+      adapter && sessionId
+        ? await settleRunCost(st.id, adapter, sessionId)
+        : { costUsd: null, exhausted: false, spent: 0, limit: Number.POSITIVE_INFINITY };
+    await events.append(st.id, 'run.finished', 'zelto', {
+      sliceId: st.id,
+      exitCode: 0,
+      costUsd: cost.costUsd,
+      affinityGroup: finishedAffinity,
+      // ADR-129：并行路径没有 CLI 层重试，attempt 恒为 0
+      runId: makeRunId(st.id, runStartedAts[idx >= 0 ? idx : 0] ?? '', 0),
+    });
+    note(st.id, `✅ ${st.id}: completed (${st.elapsedSec}s)`);
+
+    if (cost.exhausted) {
+      // 超预算：停在 frozen 等人 —— 不进 gate、不发签字请求（ADR-035 §3.5）。
+      for (const line of budgetExhaustedMessage(
+        { sliceId: st.id, compact: true },
+        cost.spent,
+        cost.limit,
+      )) {
+        note(st.id, line);
+      }
+      return {
+        id: st.id,
+        status: 'stalled',
+        exitCode: 0,
+        elapsedSec: st.elapsedSec,
+        gatePassed: null,
+        signRequested: false,
+      };
+    }
+
+    // 门禁② + 签名请求 —— 走与单测同一条收尾流水线（`createFinishPipelines`）：
+    // 拉闸判定在门禁之前，agent 退出之后才到的拉闸请求同样拦得住。
+    const finished = await finishPipelines.run(st.id);
+    if (finished.halted) {
+      haltedIds.add(st.id);
+      if (finished.haltReason) haltReason = finished.haltReason;
+      note(st.id, `⏸️  ${st.id}: 收尾前已拉闸（${finished.haltReason ?? '人工拉闸'}）—— 不进门禁`);
+      return {
+        id: st.id,
+        status: 'halted',
+        exitCode: null,
+        elapsedSec: st.elapsedSec,
+        gatePassed: null,
+        signRequested: false,
+      };
+    }
+
+    return {
+      id: st.id,
+      status: 'completed',
+      exitCode: 0,
+      elapsedSec: st.elapsedSec,
+      gatePassed: finished.gatePassed,
+      signRequested: finished.signRequested,
+    };
+  };
+
+  // 同一片的收尾动作串行（签名请求是「读状态再写」，不能与同片的门禁并发），
+  // 不同片之间并行。
+  const sharedBySlice = new Map<string, Promise<SliceOutcome>>();
+  const finishSharedOnce = (st: SliceState): Promise<SliceOutcome> => {
+    const pending = sharedBySlice.get(st.id);
+    if (pending) return pending;
+    const created = finishShared(st);
+    sharedBySlice.set(st.id, created);
+    return created;
+  };
 
   const results = await Promise.allSettled(
     states.map(async (st, i) => {
@@ -967,7 +1219,9 @@ export async function executeSlicesParallel(
 
         if (exitCode.exitCode === 0) {
           st.status = 'completed';
-          return st;
+          // ADR-174 §2.1：成功的片立刻进入收尾流水线（审计 → 门禁 → 签名），
+          // 与其它片的等待 / 收尾并发，而不是等批次末尾逐片串行。
+          return await finishSharedOnce(st);
         }
 
         // 失败 —— 按配置在 CLI 层自动重试
@@ -979,6 +1233,8 @@ export async function executeSlicesParallel(
           });
           const result = await handleAgentFailure(st.id, exitCode.exitCode, {
             maxRetries,
+            // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+            attempts: attempt,
             // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
             //（退出码说不了这件事）。不传就识别不了 = 配额错误照样被重试。
             agentOutput: safeGetOutput(adapters[i], st.sessionId),
@@ -990,6 +1246,10 @@ export async function executeSlicesParallel(
               agentName,
               timeout,
               st.worktreePath ?? process.cwd(),
+              // ADR-161：重试也要落回**同一个项目根**（与 Phase 3 首轮创建同值）。
+              // 漏传时它缺省成 process.cwd() = worktree → 会话文件写进 worktree，
+              // status / 看门狗 / doctor 在项目根下找不到它，worktree 清理时证据一起没了。
+              projectRoot,
             );
             const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
             // ADR-129 一 + ADR-130：重试是新的一轮 —— 与 run.aborted 写回的
@@ -1075,16 +1335,30 @@ export async function executeSlicesParallel(
   process.stdout.write(`\x1b[${statusLineCount}A${' '.repeat(80)}\n`);
 
   // ── Phase 6: 逐片收尾（写集审计 → 门禁 → 签名请求）─────────────────
+  //
+  // ADR-174 §2.1：成功的片已在上面并发跑完收尾；这里只处理其余结局
+  // （预算/拉闸/失败/拒单），并按原顺序集中打印所有片的收尾日志。
   console.log('');
   const outcomes: SliceOutcome[] = [];
 
-  for (const result of results) {
+  // allSettled 的结果与 states 按下标一一对应 —— 拒单的片必须用它自己的 id，
+  // 不能去 states 里找「第一个 failed」：那可能归因到别的片，找不到就成了 unknown。
+  for (const [index, result] of results.entries()) {
+    const sliceId = states[index]?.id ?? 'unknown';
+    // 收尾日志（并发阶段缓冲的）按原顺序打印。
+    const flushNotes = (id: string): void => {
+      for (const line of finishNotes.get(id) ?? []) console.log(line);
+    };
+
     if (result.status === 'rejected') {
+      flushNotes(sliceId);
+      const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      console.error(`  ❌ ${sliceId}: 收尾异常：${reason}`);
       outcomes.push({
-        id: states.find((s) => s.status === 'failed')?.id ?? 'unknown',
+        id: sliceId,
         status: 'failed',
         exitCode: -1,
-        elapsedSec: 0,
+        elapsedSec: states[index]?.elapsedSec ?? 0,
         gatePassed: null,
         signRequested: false,
       });
@@ -1186,97 +1460,15 @@ export async function executeSlicesParallel(
       continue;
     }
 
-    // 提问回路：某个切片以问题收尾 → 只挂起该切片，批次里其它切片不受影响（ADR-013 §3.5）
-    const idx = states.findIndex((s) => s.id === st.id);
-    const adapter = idx >= 0 ? adapters[idx] : undefined;
-    const sessionId = st.sessionId;
-    const question = adapter && sessionId ? await detectQuestion(st.id, adapter, sessionId) : null;
-
-    if (question) {
-      await suspendSliceForQuestion(st.id, question);
-      console.log(`❓ ${st.id}: asked a question (${question.type}) — suspended`);
-      console.log(`   ${question.question}`);
-      console.log(`   Answer with: zelto answer ${question.id} "<your answer>"`);
-      outcomes.push({
-        id: st.id,
-        status: 'asked',
-        exitCode: 0,
-        elapsedSec: st.elapsedSec,
-        gatePassed: null,
-        signRequested: false,
-        question: { id: question.id, question: question.question },
-      });
-      continue;
-    }
-
-    // 写集审计（ADR-014 §5）—— 越界就不进 gate
+    // 提问 / 审计 / 状态回写 / 门禁 / 签名（ADR-174 §2.1：与上面的等待并发执行，
+    // 这里只取结论并打印缓冲的日志）。
     //
-    // `enforceWriteSet` 已经把切片退回 frozen 并写了 `run.aborted` 事件，
-    // 这里不再重复写事件（append-only 事件流里重复条目只会让人误以为发生了两次）。
-    const verdict = await enforceWriteSet(st.id, guards.get(st.id) ?? null);
-    if (!verdict.ok) {
-      printOutcome(writeSetOutcomeLines({ sliceId: st.id, compact: true }, verdict));
-      outcomes.push({
-        id: st.id,
-        status: 'stalled',
-        exitCode: 0,
-        elapsedSec: st.elapsedSec,
-        gatePassed: null,
-        signRequested: false,
-      });
-      continue;
-    }
-
-    await store.transit(st.id, 'RUN_FINISH');
-    const finishedAffinity = options.affinity?.get(st.id) ?? null;
-    // 花费结算（ADR-035）：先记账，再复判预算；超预算则该片不进 gate。
-    const cost =
-      adapter && sessionId
-        ? await settleRunCost(st.id, adapter, sessionId)
-        : { costUsd: null, exhausted: false, spent: 0, limit: Number.POSITIVE_INFINITY };
-    await events.append(st.id, 'run.finished', 'zelto', {
-      sliceId: st.id,
-      exitCode: 0,
-      costUsd: cost.costUsd,
-      affinityGroup: finishedAffinity,
-      // ADR-129：并行路径没有 CLI 层重试，attempt 恒为 0
-      runId: makeRunId(st.id, runStartedAts[idx >= 0 ? idx : 0] ?? '', 0),
-    });
-    console.log(`✅ ${st.id}: completed (${st.elapsedSec}s)`);
-
-    if (cost.exhausted) {
-      // 超预算：停在 frozen 等人 —— 不进 gate、不发签字请求（ADR-035 §3.5）。
-      printOutcome(
-        budgetExhaustedMessage({ sliceId: st.id, compact: true }, cost.spent, cost.limit),
-      );
-      outcomes.push({
-        id: st.id,
-        status: 'stalled',
-        exitCode: 0,
-        elapsedSec: st.elapsedSec,
-        gatePassed: null,
-        signRequested: false,
-      });
-      continue;
-    }
-
-    let gatePassed: boolean | null = null;
-    let signRequested = false;
-    if (autoGate) {
-      await autoGateAfterRun(st.id);
-      const after = await store.read(st.id).catch(() => null);
-      gatePassed = after?.state === 'completed';
-      signRequested = gatePassed;
-    }
-
-    outcomes.push({
-      id: st.id,
-      status: 'completed',
-      exitCode: 0,
-      elapsedSec: st.elapsedSec,
-      gatePassed,
-      signRequested,
-    });
+    // 走到这里的片一定是成功退出的 SliceState：它在上面的等待循环里
+    // 已经进入过收尾流水线，`finishSharedOnce` 会复用同一个 promise，
+    // 不会把同一片收尾两次。
+    const outcome = await finishSharedOnce(st as SliceState);
+    flushNotes(st.id);
+    outcomes.push(outcome);
   }
 
   // 被拉闸的切片保留预约与钩子 —— 现场交回给人（ADR-020 §3.5）。
@@ -1334,6 +1526,13 @@ export interface PhasedExecutionOptions extends ParallelExecutionOptions {
   phases: string[][];
   /** 事件归属键（版本级用 version-<label>，run --parallel 用 batch） */
   eventKey?: string;
+  /**
+   * 批次运行记录的 id（ADR-174 §3.1 / §3.2）。
+   *
+   * 给了就在每个阶段 / 每片状态变化时更新 `.zelto/batches/<id>.json`。
+   * 不给就不写记录（老调用方与测试不受影响）。
+   */
+  batchId?: string;
 }
 
 /**
@@ -1356,6 +1555,21 @@ export async function executeSlicesByPhase(
   const outcomes: SliceOutcome[] = [];
   const skipped: string[] = [];
   let ok = true;
+
+  // 批次运行记录（ADR-174 §3.1 / §3.2）—— 只为「续跑」而写。
+  // 记录是**事实快照**：阶段走到哪、每片结局。判定仍只看事件流与切片状态。
+  const batchId = options.batchId;
+  const markPhase = (index: number, status: BatchPhaseRecord['status']): void => {
+    if (batchId) setPhaseStatus(batchId, index, status);
+  };
+  const markSlices = (ids: string[], status: BatchSliceStatus): void => {
+    if (!batchId) return;
+    for (const id of ids) setSliceStatus(batchId, id, status);
+  };
+  const markOutcomes = (list: SliceOutcome[]): void => {
+    if (!batchId) return;
+    for (const o of list) setSliceStatus(batchId, o.id, o.status);
+  };
 
   // 阶段之间是安全点：人在这两阶段之间喊停，后面的阶段不再启动
   const haltStore = new HaltStore(ZELTO_DIR);
@@ -1397,6 +1611,7 @@ export async function executeSlicesByPhase(
           slices: phases.slice(p).flat(),
         });
         skipped.push(...phases.slice(p).flat());
+        markSlices(phases.slice(p).flat(), 'skipped');
         ok = false;
         break;
       }
@@ -1404,6 +1619,8 @@ export async function executeSlicesByPhase(
 
     console.log('');
     console.log(`── 阶段 ${p + 1}/${phases.length}: ${phaseIds.join(', ')} ${parallel}`);
+    markPhase(p, 'running');
+    markSlices(phaseIds, 'running');
 
     const affinityRecord: Record<string, string | null> = {};
     for (const id of phaseIds) {
@@ -1431,7 +1648,10 @@ export async function executeSlicesByPhase(
         reason: result.abortReason,
       });
       outcomes.push(...result.outcomes);
+      markOutcomes(result.outcomes);
+      markPhase(p, 'failed');
       skipped.push(...phases.slice(p + 1).flat());
+      markSlices(phases.slice(p + 1).flat(), 'skipped');
       return {
         outcomes,
         completed: 0,
@@ -1448,16 +1668,19 @@ export async function executeSlicesByPhase(
     }
 
     outcomes.push(...result.outcomes);
+    markOutcomes(result.outcomes);
 
     await events.append(eventKey, 'coord.phase_complete', 'zelto', {
       phase: p,
       slices: phaseIds,
       ok: result.ok,
     });
+    markPhase(p, result.ok ? 'done' : 'failed');
 
     if (!result.ok) {
       ok = false;
       skipped.push(...phases.slice(p + 1).flat());
+      markSlices(phases.slice(p + 1).flat(), 'skipped');
       if (phases.length > p + 1) {
         console.log('');
         console.log(`⏸️  阶段 ${p + 1} 未全部通过 —— 后续 ${phases.length - p - 1} 个阶段不再启动`);

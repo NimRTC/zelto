@@ -219,4 +219,14 @@ describe('卡死切片判定 —— 批次死了切片还卡在 running', () => 
 
     assert.deepEqual(stuck, ['dead']);
   });
+
+  it('P1-4：包装 pid 已死但 agentPid 还活着 → 不算卡住（Windows 上包装先退）', async () => {
+    await makeRunning('s1');
+
+    // 外层 cmd.exe 的 pid 已经不在了，但 agent 本人还活着。
+    const held = { ...reservation('s1', 999999), agentPid: process.pid };
+    const stuck = await findStuckRunningSlices(store, [held]);
+
+    assert.deepEqual(stuck, [], '只看包装 pid 会把仍在工作的 agent 判成卡死并抢走它的切片');
+  });
 });

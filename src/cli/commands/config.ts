@@ -101,52 +101,38 @@ real value — use it only when a script needs the actual credential.
     }
 
     let found = false;
-    let inSection = parts.length > 1 ? parts[0] : null;
-    const inSubSection = parts.length > 2 ? parts[1] : null;
 
+    // 按缩进维护一条「当前在哪个 YAML 路径上」的栈，逐行判等。
+    //
+    // 病灶（实测 2026-12-13）：原来只记「顶层段名」，一旦离开目标段就退回
+    // 「在全文任意位置找同名键」—— `zelto config set gate.acceptance.command`
+    // 于是把 `agent.command` 也一起改了（两处都叫 `command`）。
+    // 配置被静默改错，跑起来才发现 agent 变成了验收命令。
+    //
+    // 判据：一行键的完整路径（祖先段名 + 自身，点号相连）必须**精确等于**
+    // 要设的 key，才替换。名字相同但路径不同的键一律不碰。
+    const stack: Array<{ indent: number; name: string }> = [];
     const newLines = lines.map((line) => {
       const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return line;
 
-      // Track which YAML section we're in
-      if (inSection && trimmed === `${inSection}:`) {
-        return line;
-      }
+      const indent = line.match(/^\s*/)?.[0].length ?? 0;
+      // 只认「键行」：`name:` 或 `name: value`，且不是列表项（`- ...`）。
+      const keyMatch = !trimmed.startsWith('-')
+        ? trimmed.match(/^([A-Za-z_][\w.-]*):(?:\s|$)/)
+        : null;
+      if (!keyMatch) return line;
 
-      // If we're looking for a key in a specific section
-      if (inSection) {
-        // Check if this line has the key we want
-        if (trimmed.startsWith(`${yamlKey}:`)) {
-          // Only replace if we're in the right section
-          const indent = line.match(/^\s*/)?.[0] ?? '';
-          // For nested keys like gate.retry.max, track sub-section
-          if (inSubSection && trimmed.startsWith(`${inSubSection}:`)) {
-            return line;
-          }
-          if (!inSubSection || (trimmed.startsWith('  ') && !trimmed.startsWith('-'))) {
-            found = true;
-            return `${indent}${yamlKey}: ${formattedValue}`;
-          }
-        }
-        // Check if we've moved to a different top-level key
-        if (trimmed.endsWith(':') && !trimmed.startsWith(' ') && !trimmed.startsWith('-')) {
-          if (trimmed !== `${inSection}:`) {
-            inSection = null;
-          }
-        }
-      } else {
-        // Not in a specific section, just find the key anywhere
-        if (trimmed.startsWith(`${yamlKey}:`)) {
-          const indent = line.match(/^\s*/)?.[0] ?? '';
-          found = true;
-          return `${indent}${yamlKey}: ${formattedValue}`;
-        }
-        // Track section entry
-        if (trimmed.endsWith(':') && !trimmed.startsWith(' ') && !trimmed.startsWith('-')) {
-          if (parts.length > 1 && trimmed === `${parts[0]}:`) {
-            inSection = parts[0];
-          }
-        }
+      // 同级或更浅的键出现 → 回退栈，恢复到正确的祖先路径。
+      while (stack.length > 0 && stack[stack.length - 1].indent >= indent) stack.pop();
+
+      const keyName = keyMatch[1];
+      const fullPath = [...stack.map((s) => s.name), keyName].join('.');
+      if (fullPath === key) {
+        found = true;
+        return `${line.match(/^\s*/)?.[0] ?? ''}${keyName}: ${formattedValue}`;
       }
+      stack.push({ indent, name: keyName });
       return line;
     });
 

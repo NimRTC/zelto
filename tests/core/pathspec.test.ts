@@ -74,6 +74,15 @@ describe('pathsOverlap', () => {
     assert.equal(pathsOverlap('src/core/**', 'src/core/x/**'), true);
     assert.equal(pathsOverlap('src/core/**', 'src/other/**'), false);
   });
+
+  it('detects glob against glob where neither prefix contains the other', () => {
+    // 旧实现只比 `*` 之前的目录前缀：`**/*.ts` 与 `docs/**` 前缀互不包含，
+    // 但交集是 `docs/x.ts`（非空）。三方见证搜索应判出重叠。
+    assert.equal(pathsOverlap('src/**/*.ts', 'src/**'), true);
+    assert.equal(pathsOverlap('**/*.ts', 'docs/**'), true);
+    assert.equal(pathsOverlap('src/**', 'src/**'), true);
+    assert.equal(pathsOverlap('src/**', 'docs/**'), false);
+  });
 });
 
 describe('writeSetsOverlap', () => {

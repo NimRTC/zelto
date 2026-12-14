@@ -1,4 +1,4 @@
-﻿# zelto 技术架构
+# zelto 技术架构
 
 > 版本: v0.7.1 · 最后更新: 2026-12-02
 > 项目定位见 `docs/zelto-项目目标.md`；功能全貌见 `docs/zelto-场景功能地图.md`
@@ -27,7 +27,7 @@ zelto 是「一个人 + 一组 agent」做中大型项目时的**驾驶舱**，�
 ```
                     ┌──────────────────────────────────────┐
                     │            CLI (src/cli/)             │
-                    │   commands/ — 69 个命令              │
+                    │   commands/ — 74 个命令              │
                     └──────────────┬───────────────────────┘
                                    │
         ┌──────────────────────────┼──────────────────────────┐
@@ -46,7 +46,7 @@ zelto 是「一个人 + 一组 agent」做中大型项目时的**驾驶舱**，�
                                    ▼
                     ┌──────────────────────────────────────┐
                     │  core/events — append-only 事件流    │
-                    │  74 种事件 · 判定留痕 · 追溯的底座    │
+                    │  79 种事件 · 判定留痕 · 追溯的底座    │
                     └──────────────────────────────────────┘
 
      ┌────────────────┐  ┌────────────────┐  ┌────────────────┐
@@ -187,7 +187,7 @@ interface EventEnvelope {
   runSeq: number;       // 单调递增
   slice: string;        // 切片 ID
   run: string | null;   // 运行 ID
-  type: EventType;      // 74 种之一
+  type: EventType;      // 79 种之一
   actor: string;        // 产生者
   payload: Record<string, unknown>;
 }
@@ -195,7 +195,7 @@ interface EventEnvelope {
 
 **存储**: `.zelto/events/<sliceId>/events.jsonl`
 
-**74 种事件类型**: 见场景功能地图 §5。事件类型的真源是
+**79 种事件类型**: 见场景功能地图 §5。事件类型的真源是
 `contracts/schemas/event-envelope.json` 的 enum —— 代码与契约不允许不一致。
 
 这份清单由 `stream.ts` 的 `EVENT_TYPES`（运行时数组）承载，`EventType` 联合类型派生自它，
@@ -312,14 +312,14 @@ class Scheduler {
 | 指标 | 公式 | 单位 |
 |---|---|---|
 | rework_rate | gate.retry / gate.executed | ratio |
-| cycle_time | 末事件时间 - 首事件时间 | seconds |
+| cycle_time | 门禁执行时长之和（`gate.executed` → 最近 `gate.result`，ADR-179） | seconds |
 | stall_counts | stall.classified 事件数 | count |
 
 ### 3.9 Audit Trail — `src/core/audit/`
 
 **文件**: `trail.ts`
 
-为 74 种事件各定义摘要生成器。支持：
+为 79 种事件各定义摘要生成器。支持：
 - `forSlice(sliceId)` — 获取结构化审计条目
 - `toText(sliceId)` — 生成可读文本报告
 - `latestEvent(sliceId, eventType)` — 获取最新事件
@@ -402,7 +402,7 @@ stdout: {"decision":"allow","decision_id":"hook-...","basis":"...","policy_versi
 
 **文件**: `commands/`（按域拆分）+ `commands/catalog.ts`（命令目录唯一真源）
 
-69 个命令，全部对接真实实现。配置从 `.zelto/config.yaml` 读取。
+74 个命令，全部对接真实实现。配置从 `.zelto/config.yaml` 读取。
 
 `catalog.ts` 是「有哪些命令、怎么用、分在哪组」的**唯一真源**：
 `zelto help`、`zelto help <cmd>`、shell 补全脚本三者都从它出。
@@ -574,6 +574,11 @@ CLI 入口：`zelto arch check [--design <id>] [--root <dir>] [--strict] [--json
 
 两条都接在 `zelto version deliver` 这一层：交付是版本对外生效的边界，
 契约破坏与行为退化留到交付之后才发现，代价已经出去了。
+
+检出破坏性变化时，事件流追加 `contract.breaking`（载荷带变更清单）——
+「这里有破坏」与「检查跑过」（`contract.evolution_checked`）分开留痕，
+事后审计一眼分得清「出过事」和「只是跑过」。破坏方向按 ADR-036 的两分法：
+收窄 = 写入方破坏，放宽 = 读取方破坏。
 
 基线的更新是**人显式跑 `zelto contract baseline`** —— 更新基线等于签字接受
 这次变化，自动化会把破坏也一起签掉，那道闸门就白设了。

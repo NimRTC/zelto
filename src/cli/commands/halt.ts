@@ -18,11 +18,22 @@
 // C4: 每个动作写事件（拉闸、解除都留痕）
 
 import { resolve } from 'node:path';
+import { terminateProcessTree } from '../../adapters/process-tree.js';
+import { type PersistentSessionData, SessionStore } from '../../adapters/session-store.js';
 import { loadConfig } from '../../core/config/loader.js';
-import type { HaltRollbackResult } from '../../core/halt/index.js';
-import { findStuckRunningSlices, HaltStore, rollbackHaltedSlices } from '../../core/halt/index.js';
+import type {
+  HaltAbortOutcome,
+  HaltAbortTarget,
+  HaltRollbackResult,
+} from '../../core/halt/index.js';
+import {
+  abortHaltedRuns,
+  findStuckRunningSlices,
+  HaltStore,
+  rollbackHaltedSlices,
+} from '../../core/halt/index.js';
 import { DEFAULT_HALT_TTL_MS } from '../../core/halt/store.js';
-import { ReservationStore } from '../../core/sched/index.js';
+import { isProcessAlive, ReservationStore } from '../../core/sched/index.js';
 import { events, existingWorktreePath, register, store, ZELTO_DIR } from './shared.js';
 
 /**
@@ -86,6 +97,63 @@ async function printScene(): Promise<void> {
 }
 
 /**
+ * 从会话文件里找出「正在跑的 agent 运行」。
+ *
+ * 判据（确定性，C3）：会话状态是 `running`，对应的切片状态是 `running`，
+ * 且进程还活着（`pid` 或 `agentPid`）。
+ *
+ * 只认「切片在 running」的会话：已回退 / 已完成切片的会话是陈旧残留，
+ * 它的 pid 可能已被系统复用 —— 杀它会误伤无辜进程。
+ */
+async function discoverLiveAgentRuns(): Promise<HaltAbortTarget[]> {
+  const sessionStore = new SessionStore(process.cwd());
+  const targets: HaltAbortTarget[] = [];
+
+  for (const sessionId of sessionStore.list()) {
+    const session: PersistentSessionData | null = sessionStore.load(sessionId);
+    if (session?.status !== 'running') continue;
+
+    const slice = await store.read(session.sliceId).catch(() => null);
+    if (slice?.state !== 'running') continue;
+
+    const pid = livePidOf(session);
+    if (!pid) continue;
+
+    targets.push({
+      sliceId: session.sliceId,
+      pid,
+      sessionId,
+      runId: session.runId ?? null,
+    });
+  }
+
+  return targets;
+}
+
+/** 会话里那个还活着的进程根 pid：先包装进程，再 agent 进程。 */
+function livePidOf(session: PersistentSessionData): number | null {
+  if (session.pid && isProcessAlive(session.pid)) return session.pid;
+  if (session.agentPid && isProcessAlive(session.agentPid)) return session.agentPid;
+  return null;
+}
+
+/** 打印终止 + 回退的结果（给人看现场交回得干不干净）。 */
+function printAbortOutcomes(outcomes: HaltAbortOutcome[]): void {
+  if (outcomes.length === 0) return;
+  console.log('拉闸处置：');
+  for (const o of outcomes) {
+    const term = o.termination;
+    const killed =
+      term?.wasAlive === true
+        ? term.killed
+          ? '已终止（进程树）'
+          : '终止信号已发但仍在存活'
+        : '无存活进程';
+    console.log(`  ${o.sliceId}: ${o.from} → ${o.to}（${killed}）`);
+  }
+}
+
+/**
  * 把「卡在 running」的切片强制回退。
  *
  * 场景：批次进程崩了 / 被 Ctrl-C 杀了 —— 切片永远卡在 `running`，
@@ -124,6 +192,9 @@ register('halt', async (args) => {
     );
     console.log('');
     console.log('Scopes: all（所有批次）| batch（zelto run --parallel）| version-<label>');
+    console.log('');
+    console.log('拉闸时（v1-halt）：正在跑的 agent 进程会被终止（进程树），');
+    console.log('被打断的切片退回 frozen，事件流写入 run.aborted —— 不依赖批次是否健康。');
     console.log('');
     console.log('有效期：默认 30 分钟。过期后不再拦住新工作（但仍会停下当时正在跑的活）。');
     console.log('过期不等于解除 —— 请求仍在盘上，要彻底清掉请用 --clear。');
@@ -321,8 +392,26 @@ register('halt', async (args) => {
     expiresAt: req.expiresAt,
   });
 
+  // ── 高可用拉闸（v1-halt）：主动终止 + 回退 + 写 run.aborted ──────────
+  //
+  // 原来拉闸只写暂停请求，靠正在跑的批次在安全点自己收手 —— 批次活着且
+  // 健康时够用；批次死了 / 卡住 / 没在轮询时，拉闸就成了「一纸没人执行的
+  // 命令」。这里把「停掉正在跑的 agent」从批次手里接过来：终止进程树、
+  // 切片退回 frozen、事件流写 run.aborted —— 不依赖批次的健康状态，
+  // 即使其他模块异常，人也能通过这条独立的 halt 路径收回控制权。
+  //
+  // 幂等：重复拉闸时，已死的进程不会二次终止，已回退的切片不再迁移，
+  // 也不会重复写 run.aborted。
+  const abortOutcomes = await abortHaltedRuns(
+    store,
+    events,
+    await discoverLiveAgentRuns(),
+    { reason, scope, actor: 'human' },
+    terminateProcessTree,
+  );
+
   if (isJson) {
-    console.log(JSON.stringify({ halted: true, ...req }, null, 2));
+    console.log(JSON.stringify({ halted: true, aborted: abortOutcomes, ...req }, null, 2));
     return 0;
   }
 
@@ -338,7 +427,14 @@ register('halt', async (args) => {
   console.log('');
   await printScene();
   console.log('');
-  console.log('正在跑的批次会在下一个安全点停下来（不再启动新的 agent，已跑的 agent 会被停掉）。');
+  printAbortOutcomes(abortOutcomes);
+  if (abortOutcomes.length > 0) {
+    console.log('正在跑的 agent 进程已被终止（进程树），被打断的切片已退回 frozen。');
+  } else {
+    console.log(
+      '正在跑的批次会在下一个安全点停下来（不再启动新的 agent，已跑的 agent 会被停掉）。',
+    );
+  }
   console.log(`处理完之后：zelto halt --clear${scope === 'all' ? '' : ` --scope ${scope}`}`);
 
   // 顺带留一份快照：现场要能被事后回看（C4）

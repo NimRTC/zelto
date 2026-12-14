@@ -1,5 +1,9 @@
 const TOKEN = window.__ZELTO_TOKEN__;
 const main = document.getElementById('main');
+// 待办固定栏 —— 它**不在** main 里（见 frontend.ts 的注释）：
+// main 每 5 秒轮询重建，待办跟着重建就会「先空后满」地闪。
+const todoBody = document.getElementById('todo-body');
+const todoDetail = document.getElementById('todo-detail');
 const summaryLine = document.getElementById('summary-line');
 const projectName = document.getElementById('project-name');
 const projectRoot = document.getElementById('project-root');
@@ -26,7 +30,10 @@ let currentView = 'overview';
 function writeHash() {
   if (typeof location === 'undefined' || typeof history === 'undefined') return;
   let h;
-  if (inDetail && currentSliceId) {
+  if (inDetail && currentDebriefId) {
+    // 复盘详情（ADR-175 D13=B）—— 只读页也要能分享：「这份复盘我看过」
+    h = `#${new URLSearchParams({ debrief: currentDebriefId }).toString()}`;
+  } else if (inDetail && currentSliceId) {
     const p = new URLSearchParams({ slice: currentSliceId });
     if (currentLocation?.scope) p.set('scope', currentLocation.scope);
     if (currentLocation?.label) p.set('label', currentLocation.label);
@@ -43,6 +50,8 @@ function readHash() {
   const raw = location.hash.replace(/^#/, '');
   if (!raw) return null;
   const p = new URLSearchParams(raw);
+  const debrief = p.get('debrief');
+  if (debrief) return { kind: 'debrief', id: debrief };
   const slice = p.get('slice');
   if (slice) {
     return {
@@ -134,6 +143,11 @@ const DIFF_FILE_BUDGET = 20;
 
 // 当前详情页看的切片 id —— 「看全部」那行提示要指名道姓。
 let currentSliceId = null;
+
+// 当前详情页看的是哪份复盘草稿（ADR-175 D13=B）。
+// 与 `currentSliceId` 分开：复盘详情没有「根」的概念（草稿只在仓库根），
+// 混用一个变量会让签字 / 门禁的路由凭据跟着漂。
+let currentDebriefId = null;
 
 // ── HTTP ───────────────────────────────────────────────────────────────
 
@@ -444,14 +458,41 @@ function table(headers, rows) {
  * 实测（2026-11-26，v1-rtcp-processor-collaborator）：agent 因未登录
  * exit 1，列表行只显示 `frozen` + 活性「—」，看不出它跑挂过。
  */
+/**
+ * 切片状态 → 中文名。
+ *
+ * 状态值是**契约**（英文枚举，见 contracts/schemas/slice.json）——
+ * 只在**显示**这一层翻译，不改任何数据、不改 class 名（`state-*` 仍用原值）。
+ * 未知状态原样显示（不编一个中文名）。
+ */
+const STATE_LABELS = {
+  draft: '草稿',
+  clarifying: '澄清中',
+  frozen: '已冻结',
+  running: '在跑',
+  completed: '已完成',
+  abandoned: '已作废',
+};
+function stateLabel(state) {
+  return STATE_LABELS[state] || state;
+}
+
+/** 状态 → 卡片色调：完成的绿、在跑的黄、作废的红、其余中性。 */
+function stateTone(state) {
+  if (state === 'completed') return 'ok';
+  if (state === 'running') return 'warn';
+  if (state === 'abandoned') return 'bad';
+  return undefined;
+}
 function stateBadge(state, slice) {
   var wrap = el('span');
-  wrap.appendChild(el('span', `badge state-${state}`, state));
+  wrap.appendChild(el('span', `badge state-${state}`, stateLabel(state)));
   if (slice?.stalled) {
     const s = el('span', 'badge live-stale', '⚠ 停机');
     s.title =
       '上次运行被停机（' +
-      (slice.stallClass || '原因未分类') +
+      (slice.stallLabel || slice.stallClass || '原因未分类') +
+      (slice.stallSummary ? `：${slice.stallSummary}` : '') +
       '）—— 可重跑 / 续跑，不是「还没跑」';
     wrap.appendChild(document.createTextNode(' '));
     wrap.appendChild(s);
@@ -574,6 +615,46 @@ function artifactCell(planIndex, id) {
     return b2;
   }
   return el('span', 'muted', '未知');
+}
+
+/**
+ * 「产物证据」整行（徽标 + 一句解释）—— 详情页用。
+ *
+ * 抽出来是因为这行原来在详情页里**写了两遍**（一处渐进补位、一处同步渲染）：
+ * 同步那遍执行时计划索引还没回来，恒为空，是死代码；两处还各自维护同一段
+ * 解释文案，改一处忘另一处就会漂。现在只有一个来源。
+ */
+function artifactEvidenceLine(planIndex, id) {
+  var pa = planIndex?.[id];
+  var aLine = el('p', 'small');
+  aLine.appendChild(el('span', null, '产物证据：'));
+  aLine.appendChild(artifactCell(planIndex, id));
+  if (!pa) return aLine;
+  if (pa.artifactOnBranch === false) {
+    aLine.appendChild(
+      el(
+        'span',
+        'muted small',
+        pa.artifactOnAncestor === true
+          ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
+              (pa.artifactAncestorCommit ? `（提交 ${pa.artifactAncestorCommit}）` : '') +
+              ' —— 已随栈进入本版。'
+          : ' 所属版本分支（' +
+              (pa.versionBranch || '?') +
+              '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
+              ' —— 可能合到了别的分支（归属错位），也可能还没合。',
+      ),
+    );
+  } else if (pa.artifactOnBranch === true && pa.artifactCommit) {
+    aLine.appendChild(
+      el(
+        'span',
+        'muted small',
+        ` ${pa.artifactCommit}${pa.artifactSubject ? ` ${pa.artifactSubject}` : ''}`,
+      ),
+    );
+  }
+  return aLine;
 }
 
 /**
@@ -914,26 +995,56 @@ function renderNextActions(target, pending) {
   //
   // 但「该人管的」是哪一类，前端**不判断** ——
   // 判据在服务端（`core/pending/rank.ts` 的优先级表）。
-  // 前端只按服务端给的**顺序**（优先级从高到低）呈现，
-  // 第一组展开、其余收起。
+  // 前端只按服务端给的**顺序**（优先级从高到低）呈现，全部默认收起。
   const rest = items.slice(1);
   if (rest.length > 0) {
-    // 服务端的 groups 是权威；拿不到就退回自己按 kind 归并
-    // （只归并，不重排 —— 顺序仍按 items 的原序）。
-    const groups =
-      Array.isArray(pending.groups) && pending.groups.length > 0
-        ? pending.groups
-        : groupRestLocally(rest);
-    // 第一组展开（那是「最该人管的」那一类），其余收起。
+    // ── 分组：顺序与标签取自服务端，成员取自 `rest` ──────────────────
+    //
+    // 2026-12-11 修：原来直接用 `pending.groups`，而它是按**全部** items
+    // 分组的（含大号提示那一条）—— 于是同一条待办被画两遍：
+    // 顶部「待发签 v2-completion-help」，下面分组里又是「待发签 v2-completion-help」。
+    //
+    // 为什么不是「从 groups 里按 id 剔掉 top」：id 不唯一
+    // （同一片可能同时有「待签」和「待合」两类），按 id 剔会误伤。
+    // 也不能按对象身份剔：groups 与 items 过了一趟 JSON，不是同一批对象。
+    //
+    // 改成**按 kind 重新分桶**：服务端仍决定「有哪些组、什么顺序、叫什么」
+    // （那是排序口径的真源），前端只把 rest 按 kind 装进去。
+    // 不重排、不自己分类、也不可能重复。
+    const serverGroups = Array.isArray(pending.groups) ? pending.groups : [];
+    let groups = [];
+    if (serverGroups.length > 0) {
+      const byKind = new Map();
+      for (const it of rest) {
+        if (!byKind.has(it.kind)) byKind.set(it.kind, []);
+        byKind.get(it.kind).push(it);
+      }
+      for (const g of serverGroups) {
+        const gItems = byKind.get(g.kind) || [];
+        if (gItems.length === 0) continue;
+        groups.push({ kind: g.kind, label: g.label, items: gItems });
+      }
+      // 服务端没给到的类别（老服务 / 新类别）别丢掉。
+      const covered = new Set(groups.map((g) => g.kind));
+      for (const g of groupRestLocally(rest)) {
+        if (!covered.has(g.kind)) groups.push(g);
+      }
+    } else {
+      groups = groupRestLocally(rest);
+    }
+    // 第一组原来默认展开（那是「最该人管的」那一类）——
+    // 2026-12-11 改为**全部默认收起**：展开与否完全由用户决定。
+    // 大号提示（就这一件）本来就摆在分组之上，最要紧的那件事没有被藏起来；
+    // 而分组标题自带条数，不展开也知道各组有几条。
+    // 用户点开/收起之后，状态由 preserveOpenWithin 跨轮询保住，不会被重置。
     for (let gi = 0; gi < groups.length; gi++) {
       const g = groups[gi];
       const gItems = g.items || [];
       if (gItems.length === 0) continue;
       const fold = collapsible(
         `${g.label || pendingKindLabel(g.kind)}（${gItems.length}）`,
-        gi === 0 ? '' : '点开看逐条',
+        '点开看逐条',
       );
-      if (gi === 0) fold.open = true;
       for (const it of gItems) {
         fold.foldBody.appendChild(pendingRow(it));
       }
@@ -964,6 +1075,66 @@ function renderNextActions(target, pending) {
       target.appendChild(details);
     }
   }
+}
+
+/**
+ * 待办固定栏的更新入口（2026-12-11）。
+ *
+ * 病灶：待办原来是 main 里一块异步补位的 div，而 main 每 5 秒轮询整块重建
+ * —— 每轮都「先空约 1 秒再填满」，看起来在闪（实测 MutationObserver：
+ * 12 秒里 next-block 出现两次 ABSENT）。
+ *
+ * 修法：待办搬进 main 之外的固定栏（#todo-panel），并在这里做两件事：
+ *   1. **内容没变就不碰 DOM** —— 轮询数据没变时连重建都不发生；
+ *   2. 真要重画时，**保住折叠的展开状态**（人点开的那一折不自己合上）。
+ *
+ * 判据：新内容与上次渲染的文本完全相同 → 跳过。
+ * 用整块文本而不是逐项比较 —— 待办是服务端排好序的清单，
+ * 同样的清单就该是同样的 DOM；逐项比较只会多出一份容易漂的判定。
+ */
+let lastTodoSignature = null;
+function updateTodoPanel(pending) {
+  if (!todoBody) return;
+  if (!pending || !Array.isArray(pending.items)) return; // 拿不到就不编（保持上一份）
+  const holder = document.createElement('div');
+  renderNextActions(holder, pending);
+  const signature = holder.textContent;
+  if (signature === lastTodoSignature) return; // 没变 —— 不闪
+  const restoreOpen = preserveOpenWithin(todoBody);
+  clear(todoBody);
+  while (holder.firstChild) todoBody.appendChild(holder.firstChild);
+  restoreOpen();
+  lastTodoSignature = signature;
+}
+
+/**
+ * 记住一组 `<details>` 的展开状态，返回「重建后还原」的函数。
+ *
+ * 键用 summary 的文本（重复的标题再加一个出现序号）——
+ * 列表顺序稳定，且同一折的标题在两次渲染间不变；
+ * 用序号而不是纯下标，是因为条目增减时下标会整体错位，
+ * 而「第 2 个『执行目录脉络』」不会。
+ */
+function preserveOpenWithin(root) {
+  const keyOf = () => {
+    const seen = new Map();
+    const keys = new Map();
+    for (const d of root.querySelectorAll('details')) {
+      const base = d.querySelector('summary')?.textContent || '';
+      const n = (seen.get(base) || 0) + 1;
+      seen.set(base, n);
+      keys.set(d, `${base}#${n}`);
+    }
+    return keys;
+  };
+  const before = keyOf();
+  const state = new Map();
+  for (const [d, k] of before) state.set(k, d.open);
+  return function restore() {
+    for (const [d, k] of keyOf()) {
+      if (state.has(k)) d.open = state.get(k);
+    }
+  };
 }
 
 /**
@@ -1227,24 +1398,36 @@ function draftKindLabel(kind) {
 //     而第三次点错就是真的合进主干了。
 //
 // 弹层是**一次性**的（DOM 里只有一份），用完即销。
+//
+// 2026-12-11：动作确认层改成了待办栏里的**就地详情**（见下方的
+// openTodoDetail）—— 不再盖住页面、不再抢焦点、不会因为点到遮罩就消失。
 
-/** 当前打开的弹层（同一时刻只有一个）。 */
-var activeModal = null;
+// ── 待办栏里的就地详情（2026-12-11）──────────────────────────────────
+//
+// 待办行点开的预览 / 理由输入 / 确认按钮**不再做成弹层**：
+// 弹层会盖住页面、抢焦点，还得靠遮罩/Esc 关掉（手一滑就没了）。
+// 现在它们展开在固定栏里（#todo-detail），和待办本身待在一起：
+// 不遮罩、不抢焦点、不会自己关 —— 想关就点 ✕。
+//
+// 保留 .modal-* 的类名只为复用样式（标题行 / 事实表 / 按钮行），
+// 但不加 .modal-overlay，也不挂 aria-modal。
+
+/** 当前展开在待办栏里的详情（同一时刻只有一个）。 */
+var activeDetail = null;
 
 /**
- * 打开一个弹层。
+ * 在待办栏里就地展开一块详情。
  *
  * @param title 标题
  * @param body  内容节点（由调用方构造）
- * @param foot  底部按钮行（由调用方构造；可为 null）
+ * @param foot  底部按钮行（可为 null）
+ * @returns 详情容器（外部要往里补内容时用）
  */
-function openModal(title, body, foot) {
-  closeModal();
-
-  var overlay = el('div', 'modal-overlay');
-  var box = el('div', 'modal');
-  box.setAttribute('role', 'dialog');
-  box.setAttribute('aria-modal', 'true');
+function openTodoDetail(title, body, foot) {
+  if (!todoDetail) return null;
+  clear(todoDetail);
+  var box = el('div', 'modal todo-detail');
+  box.setAttribute('role', 'region');
   box.setAttribute('aria-label', title);
 
   var head = el('div', 'modal-head');
@@ -1252,7 +1435,7 @@ function openModal(title, body, foot) {
   var x = el('button', 'modal-x', '✕');
   x.type = 'button';
   x.setAttribute('aria-label', '关闭');
-  x.addEventListener('click', closeModal);
+  x.addEventListener('click', closeTodoDetail);
   head.appendChild(x);
   box.appendChild(head);
 
@@ -1266,36 +1449,23 @@ function openModal(title, body, foot) {
     box.appendChild(f);
   }
 
-  overlay.appendChild(box);
-  // 点遮罩外面 = 取消。合并预览这种「看一眼」的场景，
-  // 不该逼人点「取消」才能关掉。
-  overlay.addEventListener('click', (ev) => {
-    if (ev.target === overlay) closeModal();
-  });
-
-  document.body.appendChild(overlay);
-  activeModal = overlay;
-
-  // 焦点进弹层 —— 键盘用户不该还停在后面的页面上。
-  var first = box.querySelector('input, textarea, button.btn');
-  if (first) first.focus();
-
-  // Esc 关闭
-  document.addEventListener('keydown', modalEscHandler);
-  return overlay;
+  todoDetail.appendChild(box);
+  activeDetail = box;
+  // 让人能看到它展开了（栏可能滚在别处）。
+  if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ block: 'nearest' });
+  // 不加 focus trap，但**展开是有意图的**（人点了「合并…」「拉闸」）：
+  // 里面若有输入框（拉闸理由 / 签字意见），直接聚焦它，省掉一串 Tab。
+  // 只读预览（没有输入框）不聚焦任何东西。
+  var firstInput = box.querySelector('textarea, input, select');
+  if (firstInput && typeof firstInput.focus === 'function') firstInput.focus();
+  return box;
 }
 
-/** Esc 关闭弹层。 */
-function modalEscHandler(ev) {
-  if (ev.key === 'Escape') closeModal();
-}
-
-/** 关掉当前弹层。 */
-function closeModal() {
-  if (!activeModal) return;
-  if (activeModal.parentNode) activeModal.parentNode.removeChild(activeModal);
-  activeModal = null;
-  document.removeEventListener('keydown', modalEscHandler);
+/** 收起待办栏里的详情。 */
+function closeTodoDetail() {
+  if (!activeDetail) return;
+  clear(todoDetail);
+  activeDetail = null;
 }
 
 /**
@@ -1341,7 +1511,7 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
-  cancel.addEventListener('click', closeModal);
+  cancel.addEventListener('click', closeTodoDetail);
   var ok = el(
     'button',
     `btn ${isConfirm ? 'ok' : 'bad'}`,
@@ -1367,7 +1537,7 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
       Object.assign({ id: id, reason: reason }, locBody(where)),
     );
     if (res.ok && res.body?.ok) {
-      closeModal();
+      closeTodoDetail();
       showBanner('notice ok', `✅ ${res.body.reason || (isConfirm ? '已确认。' : '已作废。')}`);
       if (btn) {
         btn.disabled = false;
@@ -1381,7 +1551,7 @@ function openDraftReasonModal(kind, id, action, title, btn, loc) {
     ok.textContent = isConfirm ? '✓ 确认这份草稿' : '✕ 作废这份草稿';
   });
 
-  openModal(isConfirm ? '确认草稿' : '作废草稿', body, foot);
+  openTodoDetail(isConfirm ? '确认草稿' : '作废草稿', body, foot);
 }
 
 /**
@@ -1395,7 +1565,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   var body = el('div');
   body.appendChild(el('p', 'modal-lead', '正在算合并计划…'));
 
-  openModal('合并预览', body, null);
+  openTodoDetail('合并预览', body, null);
 
   var res = await apiPost('/api/merge/preview', Object.assign({ ids: [sliceId] }, locBody(where)));
   if (!res.ok || !res.body?.ok) {
@@ -1410,6 +1580,24 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
           '上面的原因就是它拒绝的理由。',
       ),
     );
+    // ADR-158 决策八：预览失败也**按码呈现** —— 服务端在 409 里已经透传了
+    // 结构化 refusals（码 + 归因 + 修法 + 一键修动作），别把它丢掉。
+    // 之前这里只显示一行人话摘要：`worktree-dirty` 的人明明能一键暂存，
+    // 却只能自己去敲 git。
+    if (res.body?.refusals && res.body.refusals.length > 0) {
+      body.appendChild(
+        renderMergeRefusals(res.body.refusals, where, () =>
+          openMergePreviewModal(sliceId, title, null, loc),
+        ),
+      );
+    } else {
+      // 没有结构化拒绝（比如归属解析的纯文本报错）—— 至少给一条能直接敲的
+      // 重试命令，别让人对着「预览失败」四个字猜。
+      const hint = el('div', 'refusal-remedy');
+      hint.appendChild(el('span', 'muted small', '修法：'));
+      hint.appendChild(el('code', null, `zelto merge ${sliceId} --dry-run`));
+      body.appendChild(hint);
+    }
     return;
   }
 
@@ -1448,7 +1636,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
-  cancel.addEventListener('click', closeModal);
+  cancel.addEventListener('click', closeTodoDetail);
   var ok = el('button', 'btn ok', '⚡ 确认合并');
   ok.type = 'button';
   foot.appendChild(cancel);
@@ -1459,7 +1647,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
     ok.textContent = '合并中…（可能要一会儿）';
     var run = await apiPost('/api/merge', Object.assign({ ids: [sliceId] }, locBody(where)));
     if (run.ok && run.body?.ok) {
-      closeModal();
+      closeTodoDetail();
       showBanner('notice ok', `✅ ${run.body.reason || '合并完成。'}`);
       if (run.body.merged && run.body.merged.length > 0) {
         showBanner('notice', `已合入：${run.body.merged.join('、')}`);
@@ -1493,12 +1681,14 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
   });
 
   // 预览已经算好了 —— 换成带按钮的底栏。
-  var overlay = activeModal;
-  var oldFoot = overlay.querySelector('.modal-foot');
-  if (oldFoot) overlay.removeChild(oldFoot);
-  var f = el('div', 'modal-foot');
-  f.appendChild(foot);
-  overlay.querySelector('.modal').appendChild(f);
+  // 就地详情没有遮罩层可找，直接挂进当前详情容器。
+  if (activeDetail) {
+    const oldFoot = activeDetail.querySelector('.modal-foot');
+    if (oldFoot) oldFoot.parentNode.removeChild(oldFoot);
+    const f = el('div', 'modal-foot');
+    f.appendChild(foot);
+    activeDetail.appendChild(f);
+  }
 }
 
 /**
@@ -1515,7 +1705,7 @@ async function openMergePreviewModal(sliceId, title, _btn, loc) {
  * **前端不解析人话**：服务端给的是结构化的 `refusals`
  * （码 + 归因 + 修法 + 一键修动作）—— 照着摆出来就行。
  */
-function renderMergeRefusals(refusals, where) {
+function renderMergeRefusals(refusals, where, onFixed) {
   var box = el('div', 'refusal-box');
 
   // 按归因分组 —— 顺序固定：**先人该动的**，再系统的。
@@ -1548,7 +1738,7 @@ function renderMergeRefusals(refusals, where) {
     group.appendChild(head);
 
     for (const r of items) {
-      group.appendChild(renderOneRefusal(r, where));
+      group.appendChild(renderOneRefusal(r, where, onFixed));
     }
     box.appendChild(group);
   }
@@ -1557,7 +1747,7 @@ function renderMergeRefusals(refusals, where) {
 }
 
 /** 一条拒绝 —— 一行事实 + 可选的修法与一键修。 */
-function renderOneRefusal(r, where) {
+function renderOneRefusal(r, where, onFixed) {
   const row = el('div', 'refusal-row');
 
   // 码本身要**看得见** —— 它是契约的一部分，人报障时会说「码是 xxx」。
@@ -1611,9 +1801,11 @@ function renderOneRefusal(r, where) {
           Object.assign({ ids: stashIds }, locBody(where)),
         );
         if (res.ok && res.body?.ok) {
-          closeModal();
+          closeTodoDetail();
           showBanner('notice ok', `✅ ${res.body.reason || '已暂存挡路的改动。'}`);
           await render(currentView);
+          // 预览里的一键修：暂存完**直接重算预览**，别让人再点一遍。
+          if (typeof onFixed === 'function') onFixed();
           return;
         }
         const msg = (res.body && (res.body.error || res.body.reason)) || `HTTP ${res.status}`;
@@ -1715,7 +1907,7 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
   var body = el('div');
   body.appendChild(el('p', 'modal-lead', '正在算交付预览…'));
 
-  openModal('交付预览', body, null);
+  openTodoDetail('交付预览', body, null);
 
   var payload = Object.assign({ version: versionLabel }, locBody(where));
   if (planId) payload.plan = planId;
@@ -1748,7 +1940,7 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
   var foot = el('div', 'modal-btns');
   var cancel = el('button', 'btn', '取消');
   cancel.type = 'button';
-  cancel.addEventListener('click', closeModal);
+  cancel.addEventListener('click', closeTodoDetail);
   var ok = el('button', 'btn ok', '⚡ 确认交付');
   ok.type = 'button';
   foot.appendChild(cancel);
@@ -1759,7 +1951,7 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
     ok.textContent = '交付中…（可能要一会儿）';
     var run = await apiPost('/api/version/ship', payload);
     if (run.ok && run.body?.ok) {
-      closeModal();
+      closeTodoDetail();
       showBanner('notice ok', `✅ ${run.body.reason || '交付完成。'}`);
       if (run.body.tag) showBanner('notice', `tag：${run.body.tag}`);
       await render(currentView);
@@ -1781,12 +1973,15 @@ async function openShipPreviewModal(versionLabel, planId, title, _btn, loc) {
     ok.textContent = '⚡ 确认交付';
   });
 
-  var overlay = activeModal;
-  var oldFoot = overlay.querySelector('.modal-foot');
-  if (oldFoot) overlay.removeChild(oldFoot);
-  var f = el('div', 'modal-foot');
-  f.appendChild(foot);
-  overlay.querySelector('.modal').appendChild(f);
+  // 预览是异步补位的（先开详情、后拿数据）—— 底部按钮要在数据到了之后再挂上。
+  // 就地详情没有遮罩层可找，直接挂进当前详情容器。
+  if (activeDetail) {
+    const oldFoot = activeDetail.querySelector('.modal-foot');
+    if (oldFoot) oldFoot.parentNode.removeChild(oldFoot);
+    const f = el('div', 'modal-foot');
+    f.appendChild(foot);
+    activeDetail.appendChild(f);
+  }
 }
 
 /** 预览弹层里的一行事实。 */
@@ -1999,13 +2194,13 @@ function renderWorktreeMap(target, map) {
     slice: '切片执行目录',
     extra: '额外工作区',
   };
-  // 折叠（2026-11-30）：这是「盘上有几份检出」的**逐条**明细 ——
-  // 实测本仓 5 条战线，占 293px。属清单，折起来。
+  // 折叠（2026-11-30）：这是「盘上有几份检出」的**逐条**明细。
   //
-  // 但**默认展开**：它回答的是「这场仗分成几条战线」——
-  // 那是**结构**，不是逐条流水账；而且条数不多（通常个位数）。
+  // 2026-12-11：改为**默认收起**（原来是默认展开）。
+  // 理由：条目会长（实测 11 条），默认展开时它把首屏挤下去一大截；
+  // 而它回答的是「有哪几条战线」这类**按需**问题，不是「现在出没出事」。
+  // 标题自带条数（「执行目录脉络（11）」），不展开也知道规模。
   const fold = collapsible(`执行目录脉络（${map.entries.length}）`, '点开看逐条战线');
-  fold.open = true;
   fold.foldBody.appendChild(
     el(
       'p',
@@ -2093,6 +2288,58 @@ function renderWorktreeMap(target, map) {
   target.appendChild(fold);
 }
 
+// ── 慢聚合的「记忆槽」──────────────────────────────────────────────
+//
+// 病灶（2026-12-14）：总览页的「版本计划」「执行目录脉络」每 5 秒闪一次。
+//
+// 成因是两件事撞在一起：
+//   ① 这两节是**异步补位**的（plan-coverage 实测 4–42s、worktrees 同量级），
+//      首画时它们只是空 div；
+//   ② 轮询每 5 秒整块重建 main，重建前用 textContent 比较「内容变没变」。
+//      而新画出来的那一份**永远缺这两节**（接口还没回来），与 main 里
+//      上一轮已经填好的文本**永远不相等** → 判定「变了」→ 重建 →
+//      两节变空 → 几秒后接口回来再填上。于是每轮都「先空后满」。
+//
+// 而且这个循环**自我维持**：只要接口比一轮轮询慢，签名比较就永远不命中，
+// 哪怕别的数据一个字都没变。
+//
+// 修法：把慢聚合的**上一份成功结果**记在这里。下次渲染先用它**同步**画出
+// 完整的一节；新结果到了，只在**文本真的变了**时换掉这一节自己的 DOM。
+// 于是：首画不再空白、慢接口回来不会触发整页重建、签名比较也不会再被骗。
+const slowMemory = new Map();
+
+/**
+ * 建一个慢聚合的槽位，返回「收到新结果时调用」的函数。
+ *
+ * @param target 落在哪个容器里
+ * @param key    记忆键（同一接口在不同视图间共用）
+ * @param draw   `(容器, 数据) => void`，只负责画，不判定
+ */
+function slowSlot(target, key, draw) {
+  const slot = el('div');
+  target.appendChild(slot);
+  /** 画一份，但**内容没变就不碰 DOM**（与待办栏 updateTodoPanel 同一手法）。 */
+  function paint(value) {
+    const next = document.createElement('div');
+    draw(next, value);
+    if (next.textContent === slot.textContent) return;
+    // 折叠展开状态活在 DOM 节点上，换内容会把它重置成默认值 ——
+    // 人刚展开的「版本计划」不该因为接口又回了一份而自己合上。
+    const restoreOpen = preserveOpenWithin(slot);
+    clear(slot);
+    while (next.firstChild) slot.appendChild(next.firstChild);
+    restoreOpen();
+  }
+  const remembered = slowMemory.get(key);
+  if (remembered !== undefined) paint(remembered);
+  return function update(value) {
+    // 拿不到就不编 —— 保持上一份（与整页刷新时「失败保留旧内容」同一条纪律）
+    if (value === null || value === undefined) return;
+    slowMemory.set(key, value);
+    paint(value);
+  };
+}
+
 async function viewOverview(target) {
   // 三个请求**并发**发出去，不是串行等。
   //
@@ -2109,11 +2356,14 @@ async function viewOverview(target) {
   //
   // 注意：`plan-coverage` 与 `pending-actions` 各自 catch ——
   // 拿不到就整节不显示（不编一份计划出来），不影响其它两块。
-  const [s, coverage, pending] = await Promise.all([
-    getSummary(false),
-    apiGet('/api/plan-coverage').catch(() => null),
-    apiGet('/api/pending-actions').catch(() => null),
-  ]);
+  // 渐进渲染：只先等 summary（快路径）。pending-actions / plan-coverage /
+  // worktrees 是最慢的三个聚合（实测 4–42s），改成先画占位、到了再补位，
+  // 不再让整页等最慢接口。占位用空 div，补位时整块替换，不重排、不闪烁。
+  const myToken = renderToken;
+  const pendingP = apiGet('/api/pending-actions').catch(() => null);
+  const coverageP = apiGet('/api/plan-coverage').catch(() => null);
+  const worktreesP = apiGet('/api/worktrees').catch(() => null);
+  const s = await getSummary(false);
   clear(target);
 
   // ══ 总览的排版原则（2026-11-30）══════════════════════════════════
@@ -2155,8 +2405,10 @@ async function viewOverview(target) {
   // 不是来读仪表的。但状态必须**紧跟其后**，不能被 47 条待办埋掉。
   //
   const cards = el('div', 'cards');
-  const card = (n, l, title) => {
-    const c = el('div', 'card');
+  // tone：ok / warn / bad / 空 —— 只给**语义上要紧**的卡片上色
+  // （要人管的用暖/红，在跑用绿）。数字为 0 的卡不上色。
+  const card = (n, l, title, tone) => {
+    const c = el('div', `card${tone ? ` card-${tone}` : ''}`);
     c.appendChild(el('div', 'n', n));
     c.appendChild(el('div', 'l', l));
     if (title) c.title = title;
@@ -2176,11 +2428,81 @@ async function viewOverview(target) {
   const dev = s.development || { total: 0, byState: {}, completed: 0 };
   const base = s.baseline || { total: 0, ids: [] };
 
-  cards.appendChild(card(dev.total, '开发切片'));
-  cards.appendChild(card(s.pendingSignCount, '待签字'));
-  cards.appendChild(card(s.stalledCount, '停机'));
+  // ── 卡片：语义配色 + 中文标签 + 按「该人管」排序（2026-12-11）──
+  //
+  // 病灶（实测）：7 张卡权重完全一样、状态名是英文原词
+  // （completed / frozen / abandoned），与界面其余中文部分不一致；
+  // 而「待签字 / 停机」这种**要人管**的卡片混在统计卡里，毫不显眼。
+  //
+  // 改法：
+  //   · 状态名改成中文（STATE_LABEL，与列表页徽标同一张表）；
+  //   · 要人管的（待签字 / 停机 / 需人收 / 已死）排最前，并用状态色描边；
+  //   · 「0」不该被误读成告警 —— 只有**非零**的告警卡才上色。
+  //
+  // 排序是**呈现**顺序，不改任何数字的来源（数字全由服务端给）。
+  //
+  // 2026-12-12：告警卡可点 → 直达对应视图（停机 → 停机视图、
+  // 待签字 → 待签字视图、需人收/已死 → 切片视图）。
+  // 这是「异常汇总入口」：原来停机/已死分散在总览折叠清单与停机视图里，
+  // 没有一处统一的面。只有**非零**的告警卡才可点（0 没有什么可看的）。
+  const alertCards = [];
+  const statCards = [];
+  const go = (c, view) => {
+    c.tabIndex = 0;
+    c.setAttribute('role', 'link');
+    c.style.cursor = 'pointer';
+    c.addEventListener('click', () => {
+      render(view);
+    });
+    c.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        render(view);
+      }
+    });
+    return c;
+  };
+  if (s.pendingSignCount > 0) {
+    alertCards.push(
+      go(
+        card(s.pendingSignCount, '待签字', '门禁已过、等人签字的切片 —— 点开去签字', 'warn'),
+        'signs',
+      ),
+    );
+  }
+  if (s.stalledCount > 0) {
+    alertCards.push(
+      go(
+        card(s.stalledCount, '停机', '上次运行停机的切片（要人看现场）—— 点开看现场', 'bad'),
+        'stalls',
+      ),
+    );
+  }
+  const liveForCards = s.live || {};
+  const gaveUpCount = (liveForCards.gaveUp || []).length;
+  const deadCount = (liveForCards.dead || []).length;
+  const staleCount = (liveForCards.stale || []).length;
+  const runningNow = (liveForCards.active || []).length + staleCount - gaveUpCount;
+  if (gaveUpCount > 0) {
+    alertCards.push(
+      go(
+        card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理', 'bad'),
+        'slices',
+      ),
+    );
+  }
+  if (deadCount > 0) {
+    alertCards.push(go(card(deadCount, '已死', '进程没了的片', 'bad'), 'slices'));
+  }
+  if (runningNow > 0) {
+    statCards.push(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）', 'ok'));
+  }
+
+  statCards.push(card(dev.total, '开发切片', '这轮开发的切片（不含基线）'));
   const states = Object.keys(dev.byState || {});
-  for (const st of states) cards.appendChild(card(dev.byState[st], st));
+  for (const st of states) {
+    statCards.push(card(dev.byState[st], stateLabel(st), undefined, stateTone(st)));
+  }
 
   // 基线切片单列一张卡 —— 它是**上下文**，不是进度。
   // 数字旁带一句说明，让人知道这数字是什么、为什么单列。
@@ -2188,38 +2510,24 @@ async function viewOverview(target) {
   baseCard.appendChild(el('div', 'n', base.total));
   baseCard.appendChild(el('div', 'l', '基线切片'));
   baseCard.title = '描述现状、不改代码的切片（接管既有项目时登记）—— 不计入开发进度';
-  cards.appendChild(baseCard);
+  statCards.push(baseCard);
 
-  // ── 在跑 / 需人收 —— 也提到卡片里（2026-11-30）──────────────────
-  //
-  // 为什么在跑数要占一张卡：它是「这轮有没有在推进」的直接证据。
-  // 原来它在页面**中部**（「正在运行」那一节），而那一节现在折叠了 ——
-  // 如果不提到卡片里，「在跑 2」这个事实就没人第一眼看到。
-  const liveForCards = s.live || {};
-  const gaveUpCount = (liveForCards.gaveUp || []).length;
-  const deadCount = (liveForCards.dead || []).length;
-  const staleCount = (liveForCards.stale || []).length;
-  const runningNow = (liveForCards.active || []).length + staleCount - gaveUpCount;
-  if (runningNow > 0) {
-    cards.appendChild(card(runningNow, '在跑', '状态为 running 的切片（看门狗没放弃的那些）'));
-  }
-  if (gaveUpCount > 0) {
-    cards.appendChild(
-      card(gaveUpCount, '需人收', '看门狗已停救、状态却停在 running 的片 —— 需要人处理'),
-    );
-  }
-  if (deadCount > 0) {
-    cards.appendChild(card(deadCount, '已死', '进程没了的片'));
-  }
+  for (const c of alertCards) cards.appendChild(c);
+  for (const c of statCards) cards.appendChild(c);
 
   // ── 眼下该做什么（首屏第一块）─────────────────────────────────
   //
-  // 为什么放最上面：驾驶舱首屏要回答的是「**现在该干什么**」，
-  // 不是「工程长什么样」。状态（计数、成本）紧跟其后。
-  //
   // 排序是服务端给的（core/pending/rank.ts）—— 与终端里 `zelto next`
   // 看到的完全一致。这里只渲染，不重排（重排 = 两处结论可能不同）。
-  renderNextActions(target, pending);
+  //
+  // 2026-12-11：待办搬去了**固定栏**（#todo-panel，在 main 之外）——
+  // 它原来是 main 里一块异步补位的 div，而 main 每 5 秒整块重建，
+  // 于是每轮都「先空约 1 秒再填满」，看起来在闪（实测 MutationObserver）。
+  // 固定栏只由 updateTodoPanel 更新，且**内容没变就不碰 DOM**。
+  pendingP.then((p) => {
+    if (myToken !== renderToken) return;
+    updateTodoPanel(p);
+  });
 
   // 状态卡片紧跟其后（第二块）——
   // 「该干什么」是**动作**，状态是**背景**；但状态不能被 47 条待办埋掉，
@@ -2298,7 +2606,10 @@ async function viewOverview(target) {
     abnormal.appendChild(sum);
     const abBody = el('div', 'fold-body');
     abnormal.appendChild(abBody);
-    abnormal.open = true; // 异常默认展开 —— 它就是要人看的
+    // 2026-12-11：改为**默认收起**（原为展开）—— 与其余清单一致，
+    // 展开与否完全由用户决定。标题已带条数（「需要人管（N）」），
+    // 不展开也知道有几件事；暖色边框让它在一列折叠段落里仍然显眼。
+    // 用户的展开状态由 preserveOpenWithin 跨轮询保住。
     target.appendChild(abnormal);
 
     // 看门狗上报（D-30）：超 3 次不再自救的，等人看
@@ -2388,14 +2699,12 @@ async function viewOverview(target) {
   // 「同一个仓库在盘上有几份检出、每份各在哪、各承担什么」——
   // 之前列表里只有「仓库根 / 版本目录」，人在 D:/_wt_v14_code 这种
   // 手工并行工作区里签过的字，驾驶舱一个字也不会提。
-  // 拿不到就整节不显示（不编）。
-  var worktreeMap = null;
-  try {
-    worktreeMap = await apiGet('/api/worktrees');
-  } catch (_err) {
-    worktreeMap = null;
-  }
-  renderWorktreeMap(target, worktreeMap);
+  // 拿不到就整节不显示（不编）—— 但上一份成功的会先画出来（见 slowSlot）。
+  const updateWorktrees = slowSlot(target, 'worktrees', renderWorktreeMap);
+  worktreesP.then((m) => {
+    if (myToken !== renderToken) return;
+    updateWorktrees(m);
+  });
 
   // ── 扫了哪些根（ADR-112）─────────────────────────────────────────
   //
@@ -2434,7 +2743,14 @@ async function viewOverview(target) {
   // 实测（nimrtc-v14，2026-11-25）三者的差是：计划 16 项全 draft、
   // 盘上 15 片全 completed、版本分支只跟踪 3 片 —— 只看其中一个都会误判。
   // 这里只呈现计数，不给「完成度」这种合成结论（合成会抹掉差别）。
-  renderPlanCoverage(target, coverage);
+  //
+  // 2026-12-14：改用 slowSlot 记忆上一份结果 —— 否则这一节每 5 秒
+  // 「先空后满」地闪一次（成因见 slowSlot 上方的注释）。
+  const updateCoverage = slowSlot(target, 'plan-coverage', renderPlanCoverage);
+  coverageP.then((c) => {
+    if (myToken !== renderToken) return;
+    updateCoverage(c);
+  });
 
   // ── 基线切片的清单 ──
   //
@@ -2463,64 +2779,61 @@ async function viewOverview(target) {
     target.appendChild(baseFold);
   }
 
-  // ── 正在运行（D-30 补）：不只说「活着」，要说「在干什么」 ──
+  // ── 运行 / 待签字 / 停机（清单）──────────────────────────────────
   //
-  // 这一节回答的是人打开驾驶舱的第一问题：「agent 现在在干活吗」。
-  // 活性徽标 + 已跑时长 + 最后一条输出，三者都在每轮轮询里更新。
+  // 三者的条数都已经在**卡片**里（「在跑 N」「待签字 N」「停机 N」）——
+  // 这里只是逐片明细，所以折叠。
   //
-  // 折叠（2026-11-30）：在跑数已经提到**卡片**里（「在跑 N」），
-  // 所以这一节的**逐片明细**是清单 —— 折起来，
-  // 但默认**展开**：有人专门来看「在跑什么」时，多点一次不值当，
-  // 而「没有在跑」时它会显示成一行空提示。
+  // 2026-12-12：空的节不再各占一整个折叠条，而是收成**一行汇总**。
+  // 病灶（实测）：没有在跑的片、也没有待签字时，两块「（0）」折叠条
+  // 和其余清单一样高（各 46px），占着首屏却不含任何信息。
+  // 有内容的节照旧单独折叠（标题带条数）。
+  const runningRows = [];
   try {
     const all = await apiGet('/api/slices');
-    const runningRows = all.filter((x) => x.state === 'running');
-    const runFold = collapsible(
-      `正在运行（${runningRows.length}）`,
-      runningRows.length === 0 ? '没有正在跑的切片' : '点开看逐片进度',
-    );
-    if (runningRows.length === 0) {
-      runFold.foldBody.appendChild(el('p', 'muted', '没有正在运行的切片。'));
-    } else {
-      runFold.open = true;
-      runFold.foldBody.appendChild(
-        table(
-          ['切片', '活性', '进度', '最后活动'],
-          runningRows.map((x) => {
-            var last = `${formatIdleMs(x.idleMs)}没动静`;
-            if (x.lastActivityAt)
-              last = `${new Date(x.lastActivityAt).toLocaleTimeString()} · ${last}`;
-            return {
-              onClick: () => {
-                showSliceDetail(x.id, false, { scope: x.scope, label: x.label });
-              },
-              cells: [x.id, liveBadge(x), progressCell(x), last],
-            };
-          }),
-        ),
-      );
-    }
-    target.appendChild(runFold);
+    for (const x of all) if (x.state === 'running') runningRows.push(x);
   } catch (err) {
     // 运行列表拿不到不影响概况本身 —— 但要记一笔连接失败
     if (isConnectionError(err)) noteDisconnected(err);
   }
+  const signRows = s.pendingSigns || [];
+  const stallRows = s.stalledSlices || [];
 
-  // ── 待签字（清单）────────────────────────────────────────────────
-  //
-  // 待签字数已经提到**卡片**里（「待签字 N」），这里只是逐片清单 → 折叠。
-  const signFold = collapsible(
-    `待签字（${s.pendingSigns?.length || 0}）`,
-    s.pendingSigns?.length ? '点开看逐片' : '没有待签字的切片',
-  );
-  if (!s.pendingSigns || s.pendingSigns.length === 0) {
-    signFold.foldBody.appendChild(el('p', 'muted', '没有待签字的切片。'));
-  } else {
-    signFold.open = true; // 待签字是**要人管的** —— 默认展开
+  const emptyNotes = [];
+  if (runningRows.length === 0) emptyNotes.push('没有在跑的切片');
+  if (signRows.length === 0) emptyNotes.push('没有待签字');
+  if (stallRows.length === 0) emptyNotes.push('没有停机');
+  if (emptyNotes.length > 0) {
+    target.appendChild(el('p', 'muted small empty-notes', `${emptyNotes.join(' · ')}。`));
+  }
+
+  if (runningRows.length > 0) {
+    const runFold = collapsible(`正在运行（${runningRows.length}）`, '点开看逐片进度');
+    runFold.foldBody.appendChild(
+      table(
+        ['切片', '活性', '进度', '最后活动'],
+        runningRows.map((x) => {
+          var last = `${formatIdleMs(x.idleMs)}没动静`;
+          if (x.lastActivityAt)
+            last = `${new Date(x.lastActivityAt).toLocaleTimeString()} · ${last}`;
+          return {
+            onClick: () => {
+              showSliceDetail(x.id, false, { scope: x.scope, label: x.label });
+            },
+            cells: [x.id, liveBadge(x), progressCell(x), last],
+          };
+        }),
+      ),
+    );
+    target.appendChild(runFold);
+  }
+
+  if (signRows.length > 0) {
+    const signFold = collapsible(`待签字（${signRows.length}）`, '点开看逐片');
     signFold.foldBody.appendChild(
       table(
         ['切片', '根', '请求时间'],
-        s.pendingSigns.map((p) => ({
+        signRows.map((p) => ({
           onClick: () => {
             showSliceDetail(p.sliceId, true, { scope: p.scope, label: p.label });
           },
@@ -2528,25 +2841,19 @@ async function viewOverview(target) {
         })),
       ),
     );
+    target.appendChild(signFold);
   }
-  target.appendChild(signFold);
 
-  // ── 停机（清单）──────────────────────────────────────────────────
-  //
-  // 停机数已经提到**卡片**里（「停机 N」）—— 同样是清单，折起来。
-  // 但停机是**人已被交还控制权**那刻最该看见的（core/pending 优先级 10），
-  // 所以默认展开。
-  if (s.stalledSlices && s.stalledSlices.length > 0) {
-    const stallFold = collapsible(`停机（${s.stalledSlices.length}）`, '点开看逐片');
-    stallFold.open = true;
+  if (stallRows.length > 0) {
+    const stallFold = collapsible(`停机（${stallRows.length}）`, '点开看逐片');
     stallFold.foldBody.appendChild(
       table(
-        ['切片', '分类'],
-        s.stalledSlices.map((x) => ({
+        ['切片', '分类', '原因'],
+        stallRows.map((x) => ({
           onClick: () => {
             showSliceDetail(x.id);
           },
-          cells: [x.id, x.stallClass],
+          cells: [x.id, x.stallLabel || x.stallClass || '未分类', x.stallSummary || '—'],
         })),
       ),
     );
@@ -2621,7 +2928,7 @@ function sliceMatches(s) {
   return hay.includes(sliceFilter.text);
 }
 
-async function viewSlices(target) {
+async function viewSlices(target, planReady) {
   // ── 三个接口并发取（2026-11-28）────────────────────────────────────
   //
   // 原来这里是**串行**的：`slices` → `plan-coverage` → `worktrees`，
@@ -2635,30 +2942,82 @@ async function viewSlices(target) {
   //
   // 注意「失败就当没有」的语义保持不变 —— 计划索引拿不到就不出「计划」列，
   // 工作区脉络拿不到就整节不显示（不编）。
-  const [slices, planCoverage, worktrees] = await Promise.all([
-    apiGet('/api/slices'),
-    // ADR-114：计划索引（id → {version, plannedState, ...}）—— 拿不到就不出「计划」列
-    apiGet('/api/plan-coverage').catch(() => null),
-    apiGet('/api/worktrees').catch(() => null),
-  ]);
-  var planIndex = planCoverage ? buildPlanIndex(planCoverage) : null;
+  // 渐进渲染：先画列表（slices 快），plan-coverage 到了再补「计划」列与产物证据。
+  // 先以无计划索引画出表格（产物证据格暂为「—」），补位时重建表格节点——
+  // 表格不大，重建比逐格找节点简单且不会错位。
+  const myToken = renderToken;
+  const planCoverageP = apiGet('/api/plan-coverage').catch(() => null);
+  const worktreesP = apiGet('/api/worktrees').catch(() => null);
+  const slices = await apiGet('/api/slices');
+  // 计划索引优先用**记忆里的上一份**（与总览页同一个 slowMemory）。
+  //
+  // 为什么不能每轮都从空开始（2026-12-14）：plan-coverage 要 4–42 秒，
+  // 首画时它必然还没回来 → 表格少了「计划」「产物证据」两列 →
+  // 与 main 里上一轮的内容不同 → 轮询判定「变了」→ 整块重建 →
+  // 两列消失 → 接口回来再画上去。每 5 秒一轮，看起来就是一直在闪。
+  const rememberedCoverage = slowMemory.get('plan-coverage');
+  let planIndex = rememberedCoverage ? buildPlanIndex(rememberedCoverage) : null;
+  if (planReady && !planIndex) {
+    // 「补位那一轮」—— 只在记忆里确实没有时才真的等一次。
+    const pc = await planCoverageP;
+    if (pc) {
+      slowMemory.set('plan-coverage', pc);
+      planIndex = buildPlanIndex(pc);
+    }
+  }
+  if (!planReady && !planIndex) {
+    // 首画：不让慢接口拖住列表 —— 到了再**补画一次**。
+    planCoverageP.then((pc) => {
+      if (!pc) return; // 拿不到就不编（不出「计划」列）
+      slowMemory.set('plan-coverage', pc);
+      // 补画走与轮询**同一条**离屏替换路径（requestRedraw）。
+      //
+      // 不能直接把重画落到 `target`（2026-12-14 顺带发现的旧 bug）：
+      // `target` 是这一轮的离屏容器，`render()` / `refreshSilently()` 在
+      // 视图函数返回后就把它搬进 main 并清空了 —— 对着它重画等于画进一个
+      // 已经不在文档里的节点，「计划」列要等到下一轮轮询才碰巧出现。
+      if (myToken === renderToken) requestRedraw('slices');
+    });
+  }
   clear(target);
   target.appendChild(el('h2', null, `全部切片（${slices.length}）`));
-  const filter = sliceFilterBar(slices.length, () => viewSlices(target));
-  target.appendChild(filter.bar);
-
-  // ── 过滤只影响「显示哪些行」—— 分组口径仍与服务端一致 ──────────
+  // ── 筛选：**原地重画表格**，不重新取数、不重画整页 ────────────────
+  //
+  // 2026-12-14 修（两个叠在一起的旧 bug）：
+  //   ① 原来写的是 `() => viewSlices(target, ...)` —— `target` 是这一轮的
+  //      **离屏容器**，视图函数一返回，它的子节点就被搬进 main 并清空了。
+  //      那个闭包捕获的是一个**已经脱离文档的空节点**：人在搜索框里打字，
+  //      表格照算，却画进了谁也看不见的地方 —— 屏幕上一个字都不变。
+  //   ② 就算改对容器，每次按键重跑整个视图也要重新取一次 `/api/slices`
+  //      （几百毫秒），人打字就是一顿一顿的。
+  //
+  // 所以：筛选只重画**表格那一段**（`listSlot` 常驻 main 里），
+  // 数据是已经在内存里的那一份（服务端已返回全量，见 sliceFilterBar 说明）。
+  // 输入框在 `listSlot` 之外 —— 重画表格不会碰到它，焦点与光标位置都保住。
+  const listSlot = el('div');
+  /** 命中的行 —— 过滤只改「显示什么」，不改任何事实。 */
   const shown = slices.filter(sliceMatches);
-  filter.count.textContent = `${shown.length} / ${slices.length} 片`;
+  const filter = sliceFilterBar(slices.length, () => {
+    // 重新筛一遍（用内存里那一份，服务端已返回全量）——
+    // 计数与表格必须来自**同一次**判定，否则「显示 12 / 15 片」
+    // 与表格里的行数会在极端情况下对不上。
+    const rows = slices.filter(sliceMatches);
+    drawList(listSlot, rows);
+    filter.count.textContent = `${rows.length} / ${slices.length} 片`;
+  });
+  target.appendChild(filter.bar);
 
   // ── 执行目录脉络（多工作区进展）─────────────────────────────────
   //
   // 切片表只分「仓库根 / 版本目录」两类根；同一仓库在盘上还有别的工作区
   // （zelto run 建的执行目录、git 额外工作区）。先把「几条战线」摆出来，
   // 每条战线附上它名下的切片与分支/HEAD —— 再往下才是逐片明细。
-  // 拿不到就整节不显示（不编）。
-  var worktreeMap = worktrees;
-  renderWorktreeMap(target, worktreeMap);
+  // 拿不到就整节不显示（不编）—— 但上一份成功的会先画出来（见 slowSlot）。
+  const updateWorktrees = slowSlot(target, 'worktrees', renderWorktreeMap);
+  worktreesP.then((m) => {
+    if (myToken !== renderToken) return;
+    updateWorktrees(m);
+  });
 
   // ── ADR-112：按「根」分组 ────────────────────────────────────────
   //
@@ -2667,114 +3026,129 @@ async function viewSlices(target) {
   // 「哪片在哪个根」是一个要人去做决定的事实（签字/门禁去哪个目录）。
   //
   // 分组判据是列表行上的 scope + label（服务端给的归属），不按 id 猜。
-  var byRoot = {};
-  var rootOrder = [];
-  for (const s of shown) {
-    const key = `${s.scope || 'root'}/${s.label || ''}`;
-    if (!byRoot[key]) {
-      byRoot[key] = { scope: s.scope || 'root', label: s.label || null, rows: [] };
-      rootOrder.push(key);
+  target.appendChild(listSlot);
+  drawList(listSlot, shown);
+  filter.count.textContent = `${shown.length} / ${slices.length} 片`;
+
+  /**
+   * 把「按根分组 → 开发切片 / 基线切片」两张表画进 `into`。
+   *
+   * 抽成函数是为了筛选能**原地重画**（见上面 listSlot 的说明）——
+   * 这样按键时不再重新取数，也不会把输入框连同焦点一起重建掉。
+   */
+  function drawList(into, rows) {
+    clear(into);
+    var byRoot = {};
+    var rootOrder = [];
+    for (const s of rows) {
+      const key = `${s.scope || 'root'}/${s.label || ''}`;
+      if (!byRoot[key]) {
+        byRoot[key] = { scope: s.scope || 'root', label: s.label || null, rows: [] };
+        rootOrder.push(key);
+      }
+      byRoot[key].rows.push(s);
     }
-    byRoot[key].rows.push(s);
-  }
-  // 仓库根排第一，版本目录按 label 排 —— 与服务端根发现顺序一致
-  rootOrder.sort((a, b) => {
-    var A = byRoot[a];
-    var B = byRoot[b];
-    if (A.scope !== B.scope) return A.scope === 'root' ? -1 : 1;
-    return String(A.label || '') < String(B.label || '')
-      ? -1
-      : String(A.label || '') > String(B.label || '')
-        ? 1
-        : 0;
-  });
+    // 仓库根排第一，版本目录按 label 排 —— 与服务端根发现顺序一致
+    rootOrder.sort((a, b) => {
+      var A = byRoot[a];
+      var B = byRoot[b];
+      if (A.scope !== B.scope) return A.scope === 'root' ? -1 : 1;
+      return String(A.label || '') < String(B.label || '')
+        ? -1
+        : String(A.label || '') > String(B.label || '')
+          ? 1
+          : 0;
+    });
 
-  for (const key of rootOrder) {
-    const group = byRoot[key];
-    // 这一组里的开发 / 基线分开 —— 与全量口径同一套理由（基线不算进度）
-    const devSlices = group.rows.filter((s) => s.kind !== 'baseline');
-    const baseSlices = group.rows.filter((s) => s.kind === 'baseline');
+    for (const key of rootOrder) {
+      const group = byRoot[key];
+      // 这一组里的开发 / 基线分开 —— 与全量口径同一套理由（基线不算进度）
+      const devSlices = group.rows.filter((s) => s.kind !== 'baseline');
+      const baseSlices = group.rows.filter((s) => s.kind === 'baseline');
 
-    target.appendChild(
-      el('h2', null, `${rootName(group.scope, group.label)}（${group.rows.length}）`),
-    );
-    if (group.scope === 'version') {
-      target.appendChild(
-        el(
-          'p',
-          'muted small',
-          '这个版本集成目录里有自己独立的 .zelto 状态 —— 在这里冻结、过门禁、签字的切片，都落在这个目录里。',
-        ),
+      into.appendChild(
+        el('h2', null, `${rootName(group.scope, group.label)}（${group.rows.length}）`),
       );
-    }
+      if (group.scope === 'version') {
+        into.appendChild(
+          el(
+            'p',
+            'muted small',
+            '这个版本集成目录里有自己独立的 .zelto 状态 —— 在这里冻结、过门禁、签字的切片，都落在这个目录里。',
+          ),
+        );
+      }
 
-    if (devSlices.length > 0) {
-      target.appendChild(el('h3', null, `开发切片（${devSlices.length}）`));
-      const devHeaders = ['切片', '标题', '状态'];
-      if (planIndex) devHeaders.push('计划');
-      devHeaders.push(
-        '分支证据',
-        '产物证据',
-        '活性 / 进度',
-        '追溯(需/契/测)',
-        '写集',
-        '运行',
-        '花费',
-        '更新',
-      );
-      target.appendChild(
-        table(
-          devHeaders,
-          devSlices.map((s) => {
-            var wd = '';
-            if (s.escalated) wd = ' 🚨已上报';
-            else if (s.recoveries > 0) wd = ` 自愈${s.recoveries}次`;
-            var cells = [s.id, s.title, stateBadge(s.state, s)];
-            if (planIndex) cells.push(planCell(planIndex, s.id));
-            cells.push(
-              branchCell(s),
-              artifactCell(planIndex, s.id),
-              livenessCell(s),
-              traceCounts(s.trace),
-              String(s.writeCount),
-              s.runCount === 0 ? '—' : (s.lastRunOk ? `✅ ${s.runCount}` : `❌ ${s.runCount}`) + wd,
-              costCell(s),
-              new Date(s.updatedAt).toLocaleString(),
-            );
-            return {
+      if (devSlices.length > 0) {
+        into.appendChild(el('h3', null, `开发切片（${devSlices.length}）`));
+        const devHeaders = ['切片', '标题', '状态'];
+        if (planIndex) devHeaders.push('计划');
+        devHeaders.push(
+          '分支证据',
+          '产物证据',
+          '活性 / 进度',
+          '追溯(需/契/测)',
+          '写集',
+          '运行',
+          '花费',
+          '更新',
+        );
+        into.appendChild(
+          table(
+            devHeaders,
+            devSlices.map((s) => {
+              var wd = '';
+              if (s.escalated) wd = ' 🚨已上报';
+              else if (s.recoveries > 0) wd = ` 自愈${s.recoveries}次`;
+              var cells = [s.id, s.title, stateBadge(s.state, s)];
+              if (planIndex) cells.push(planCell(planIndex, s.id));
+              cells.push(
+                branchCell(s),
+                artifactCell(planIndex, s.id),
+                livenessCell(s),
+                traceCounts(s.trace),
+                String(s.writeCount),
+                s.runCount === 0
+                  ? '—'
+                  : (s.lastRunOk ? `✅ ${s.runCount}` : `❌ ${s.runCount}`) + wd,
+                costCell(s),
+                new Date(s.updatedAt).toLocaleString(),
+              );
+              return {
+                onClick: () => {
+                  showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+                },
+                cells: cells,
+              };
+            }),
+          ),
+        );
+      }
+
+      if (baseSlices.length > 0) {
+        into.appendChild(el('h3', null, `基线切片（${baseSlices.length}）`));
+        into.appendChild(
+          el('p', 'muted', '描述接管项目时已有的现状，不改代码 —— 不计入开发进度。'),
+        );
+        into.appendChild(
+          table(
+            ['切片', '标题', '状态', '追溯(需/契/测)', '写集', '更新'],
+            baseSlices.map((s) => ({
               onClick: () => {
                 showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
               },
-              cells: cells,
-            };
-          }),
-        ),
-      );
-    }
-
-    if (baseSlices.length > 0) {
-      target.appendChild(el('h3', null, `基线切片（${baseSlices.length}）`));
-      target.appendChild(
-        el('p', 'muted', '描述接管项目时已有的现状，不改代码 —— 不计入开发进度。'),
-      );
-      target.appendChild(
-        table(
-          ['切片', '标题', '状态', '追溯(需/契/测)', '写集', '更新'],
-          baseSlices.map((s) => ({
-            onClick: () => {
-              showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
-            },
-            cells: [
-              s.id,
-              s.title,
-              stateBadge(s.state, s),
-              traceCounts(s.trace),
-              String(s.writeCount),
-              new Date(s.updatedAt).toLocaleString(),
-            ],
-          })),
-        ),
-      );
+              cells: [
+                s.id,
+                s.title,
+                stateBadge(s.state, s),
+                traceCounts(s.trace),
+                String(s.writeCount),
+                new Date(s.updatedAt).toLocaleString(),
+              ],
+            })),
+          ),
+        );
+      }
     }
   }
 }
@@ -2795,7 +3169,10 @@ function livenessCell(s) {
     // 只显示「—」会让人误以为这片还没跑过（实测 2026-11-26）。
     if (s.stalled) {
       const warn = el('span', 'badge live-stale', '停机');
-      warn.title = `${s.stallClass || '原因未分类'} —— 可重跑 / 续跑`;
+      warn.title =
+        (s.stallLabel || s.stallClass || '原因未分类') +
+        (s.stallSummary ? `：${s.stallSummary}` : '') +
+        ' —— 可重跑 / 续跑';
       box.appendChild(warn);
       if (s.lastRunOk === false && typeof s.runCount === 'number') {
         box.appendChild(el('div', 'muted small', `上次运行失败（共 ${s.runCount} 次）`));
@@ -2904,19 +3281,28 @@ async function viewMetrics(target) {
     byName[x.name].push(x);
   }
   for (const name of Object.keys(byName)) {
-    target.appendChild(el('h2', null, name));
+    // 按切片排序：与切片列表同一个顺序，长列表才扫得动。
+    const rows = byName[name]
+      .slice()
+      .sort((a, b) => (a.sliceId < b.sliceId ? -1 : a.sliceId > b.sliceId ? 1 : 0));
+    target.appendChild(el('h2', null, `${name}（${rows.length}）`));
+    const summary = metricSummary(name, rows);
+    if (summary) target.appendChild(el('p', 'muted', summary));
+    // 不再有单独的「单位」列：值列已经带了单位（`50.0%` / `12 分 30 秒`），
+    // 两列并排只会互相矛盾（ADR-179）。
     target.appendChild(
       table(
-        ['切片', '值', '单位', '时间'],
-        byName[name].map((x) => ({
+        ['切片', '值', '时间'],
+        rows.map((x) => ({
           onClick: () => {
             showSliceDetail(x.sliceId);
           },
           cells: [
             x.sliceId,
             formatMetricValue(x.value, x.unit),
-            x.unit || '—',
-            new Date(x.timestamp).toLocaleString(),
+            // 时间列是**指标自身**的时间（如 cycle_time 的结束时刻），
+            // 读不出来就留空 —— 不拿报告生成时刻冒充（ADR-179）。
+            x.timestamp ? new Date(x.timestamp).toLocaleString() : '—',
           ],
         })),
       ),
@@ -2924,11 +3310,32 @@ async function viewMetrics(target) {
   }
 }
 
+/** 每组指标的一行汇总 —— 长列表不必一行行心算。 */
+function metricSummary(name, rows) {
+  const vals = rows.map((x) => x.value).filter((v) => typeof v === 'number');
+  if (vals.length === 0) return '';
+  if (name === 'cycle_time') {
+    const total = vals.reduce((a, b) => a + b, 0);
+    const max = Math.max.apply(null, vals);
+    return `合计 ${formatDuration(total)} · 平均 ${formatDuration(total / vals.length)} · 最长 ${formatDuration(max)}`;
+  }
+  if (name === 'rework_rate') {
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    return `平均返工率 ${(avg * 100).toFixed(1)}%`;
+  }
+  if (name === 'stall_counts') {
+    const total = vals.reduce((a, b) => a + b, 0);
+    return `停机合计 ${total} 次`;
+  }
+  return '';
+}
+
 /** 度量值的显示 —— 比率转百分比，时间转可读时长。 */
 function formatMetricValue(value, unit) {
   if (typeof value !== 'number') return String(value);
   if (unit === 'ratio') return `${(value * 100).toFixed(1)}%`;
   if (unit === 'seconds') return formatDuration(value);
+  if (unit === 'count') return `${value} 次`;
   return String(value);
 }
 
@@ -2943,6 +3350,286 @@ function formatDuration(seconds) {
   return `${h} 小时 ${m} 分`;
 }
 
+// ── 复盘（ADR-175 D13 = B：**只读**）───────────────────────────────────
+//
+// 驾驶舱在这里做两件事：**列出来**、**点开看证据**。
+// 采纳与拒绝**不在这里做** —— 它们要求人认真读过完整证据，
+// 而按钮会让「认真读过」变成「点了一下」（ADR-175 §9 的建议 B）。
+// 每一处可采纳的提示都把终端命令写出来，人的动线是「看网页 → 去终端做决定」。
+//
+// 证据**默认展开、不折叠**：若折叠，人只会看到一句「建议改 X」就去做决定，
+// 那正是 `accept` 想防的事（ADR-175 §9 末段）。
+
+async function viewDebriefs(target) {
+  const data = await apiGet('/api/debriefs');
+  clear(target);
+  const scopes = data.scopes || [];
+  target.appendChild(el('h2', null, '复盘'));
+
+  target.appendChild(
+    el(
+      'p',
+      'muted',
+      '每份 scope 取最新一份草稿。这里**只读** —— 采纳与拒绝在终端做，' +
+        '因为那要求人先读过证据。',
+    ),
+  );
+
+  if (scopes.length === 0) {
+    target.appendChild(el('p', 'muted', '还没有复盘草稿。'));
+    target.appendChild(
+      el(
+        'p',
+        'muted small',
+        '生成一份：zelto debrief <slice-id> 或 zelto debrief --version <label>',
+      ),
+    );
+    return;
+  }
+
+  target.appendChild(
+    table(
+      ['报告', '范围', '生成时刻', '建议', '已决', '切片数'],
+      scopes.map((s) => ({
+        onClick: () => {
+          showDebriefDetail(s.debriefId);
+        },
+        cells: [
+          s.debriefId,
+          describeScopePath(s.scope),
+          new Date(s.generatedAt).toLocaleString(),
+          s.insightCount > 0
+            ? el('span', 'badge live-stale', `${s.insightCount} 条`)
+            : el('span', 'muted', '0 条'),
+          s.decisionCount > 0 ? `${s.decisionCount} 条` : el('span', 'muted', '0 条'),
+          String(s.sliceCount),
+        ],
+      })),
+    ),
+  );
+
+  // 待办提示（T3 的落点）—— 它「只影响呈现」，所以照实标出来。
+  const hints = data.hints || [];
+  if (hints.length > 0) {
+    const fold = collapsible(`已采纳的待办提示（${hints.length}）`, '只影响呈现，不影响任何判定');
+    fold.foldBody.appendChild(
+      table(
+        ['提示', '归属切片', '来源报告', '采纳时刻'],
+        hints.map((h) => ({
+          cells: [h.text, h.sliceId || '—', h.debriefId, new Date(h.at).toLocaleString()],
+        })),
+      ),
+    );
+    target.appendChild(fold);
+  }
+}
+
+/** scope 的人话描述（报告里的 scope 是 `{kind, id|label}`）。 */
+function describeScopePath(scope) {
+  if (!scope) return '—';
+  if (scope.kind === 'slice') return `切片 ${scope.id}`;
+  if (scope.kind === 'version') return `版本 ${scope.label}`;
+  if (scope.kind === 'plan') return `计划 ${scope.id}`;
+  return '—';
+}
+
+/**
+ * 一份复盘草稿的详情 —— 建议 + **完整证据**（不折叠）。
+ *
+ * 与切片详情同一条纪律：领渲染代号，慢的那一轮不许盖掉新的；
+ * 进详情页时停掉全局轮询（见 `inDetail`）。
+ */
+async function showDebriefDetail(debriefId) {
+  const myToken = ++renderToken;
+  const isCurrent = () => myToken === renderToken;
+
+  clear(main);
+  inDetail = true;
+  currentSliceId = null;
+  currentDebriefId = debriefId;
+  writeHash();
+  const back = el('button', 'back', '← 返回');
+  back.addEventListener('click', () => {
+    // 离开详情页必须停掉详情页轮询 —— 否则每进一次就多一个计时器。
+    // 复盘页本身不轮询（它是静态草稿），但别的详情页可能留下过计时器。
+    stopDetailPolling();
+    inDetail = false;
+    currentDebriefId = null;
+    render(currentView);
+  });
+  main.appendChild(back);
+
+  let data;
+  try {
+    data = await apiGet(`/api/debriefs/${encodeURIComponent(debriefId)}`);
+  } catch (err) {
+    if (!isCurrent()) return;
+    main.appendChild(el('p', 'notice bad', `加载失败：${friendlyError(err)}`));
+    if (isConnectionError(err)) noteDisconnected(err);
+    return;
+  }
+  if (!isCurrent()) return;
+
+  const report = data.report || {};
+  const labels = data.kindLabels || {};
+  main.appendChild(el('h2', null, `复盘：${describeScopePath(report.scope)}`));
+
+  const dl = el('dl', 'kv');
+  const kv = (k, v) => {
+    dl.appendChild(el('dt', null, k));
+    const dd = el('dd');
+    setValue(dd, v);
+    dl.appendChild(dd);
+  };
+  kv('报告 id', report.id || debriefId);
+  kv('生成时刻', report.generatedAt ? new Date(report.generatedAt).toLocaleString() : '—');
+  kv('参与切片', `${report.sliceCount || 0} 片`);
+  kv('事实摘要', report.factsDigest || '—');
+  if (report.window) kv('时间窗', `${report.window.from} ~ ${report.window.to}`);
+  main.appendChild(dl);
+
+  // 采纳 / 拒绝的命令 —— 只列出来，**不**提供按钮（D13=B）。
+  const insightIds = (report.insights || []).map((i) => i.id);
+  if (insightIds.length > 0) {
+    main.appendChild(
+      el(
+        'p',
+        'muted small',
+        '采纳与拒绝在终端做（本页只读）。看完整证据之后再决定 —— ' +
+          '采纳只写三类位置：计划备注 / 规格片段 / 待办提示。',
+      ),
+    );
+    const cmdBox = el('div', 'kv');
+    for (const cmd of [
+      `zelto debrief show ${report.id}`,
+      `zelto debrief accept ${report.id} <insight-id>`,
+      `zelto debrief reject ${report.id} <insight-id> --reason "为什么不采纳"`,
+    ]) {
+      const row = el('div');
+      const btn = el('button', 'linklike', cmd);
+      btn.addEventListener('click', () => copyText(cmd));
+      row.appendChild(btn);
+      cmdBox.appendChild(row);
+    }
+    main.appendChild(cmdBox);
+  }
+
+  // ── 建议（每条**证据全展开**）────────────────────────────────────
+  const insights = report.insights || [];
+  const decisions = {};
+  for (const d of report.decisions || []) decisions[d.insightId] = d;
+
+  main.appendChild(el('h2', null, `建议（${insights.length}）`));
+  if (insights.length === 0) {
+    main.appendChild(el('p', 'muted', '本轮没有命中的归因类别 —— 空报告是合法结果，不凑数。'));
+  }
+
+  for (const insight of insights) {
+    const card = el('div', 'insight-card');
+    const head = el('div', 'stall-head');
+    head.appendChild(el('span', 'badge live-stale', labels[insight.kind] || insight.kind));
+    const decided = decisions[insight.id];
+    if (decided) {
+      head.appendChild(
+        el(
+          'span',
+          decided.decision === 'accepted' ? 'badge state-completed' : 'badge state-abandoned',
+          decided.decision === 'accepted' ? '✅ 已采纳' : '❌ 已拒绝',
+        ),
+      );
+    }
+    card.appendChild(head);
+    card.appendChild(el('p', 'stall-reason', insight.title));
+
+    const facts = el('dl', 'stall-details');
+    facts.appendChild(el('dt', null, 'id'));
+    facts.appendChild(el('dd', null, insight.id));
+    if (insight.sliceId) {
+      facts.appendChild(el('dt', null, '切片'));
+      const dd = el('dd');
+      const link = el('button', 'linklike', insight.sliceId);
+      link.addEventListener('click', () => showSliceDetail(insight.sliceId));
+      dd.appendChild(link);
+      facts.appendChild(dd);
+    }
+    facts.appendChild(el('dt', null, '采纳落点'));
+    facts.appendChild(el('dd', null, insight.target));
+    card.appendChild(facts);
+
+    // 证据：来源 / 条数 / 时间窗 / 样本 —— 四要素一样不缺（D4）
+    card.appendChild(el('h3', null, '证据'));
+    for (const ev of insight.evidence || []) {
+      const evBox = el('div', 'insight-evidence');
+      evBox.appendChild(
+        el(
+          'p',
+          'muted small',
+          `来源 ${ev.source} · 命中 ${ev.count} 条` +
+            (ev.window ? ` · ${ev.window.from} ~ ${ev.window.to}` : ''),
+        ),
+      );
+      if (Array.isArray(ev.sample) && ev.sample.length > 0) {
+        const ul = el('ul');
+        for (const s of ev.sample) ul.appendChild(el('li', null, s));
+        evBox.appendChild(ul);
+      }
+      card.appendChild(evBox);
+    }
+
+    card.appendChild(el('h3', null, '建议内容'));
+    const pre = el('pre', 'spec-body', insight.proposal || '');
+    card.appendChild(pre);
+
+    // LLM 补的说明（C7：不参与判定）—— 有才显示，且标明它不参与判定
+    const narration = report.narration?.[insight.id];
+    if (narration) {
+      card.appendChild(el('p', 'muted small', '补一段说明（LLM 生成，不参与判定）：'));
+      card.appendChild(el('pre', 'spec-body', narration));
+    }
+
+    if (decided?.reason) {
+      card.appendChild(el('p', 'stall-next', `拒绝理由：${decided.reason}`));
+    }
+    if (decided?.writtenTo) {
+      card.appendChild(el('p', 'stall-next', `写到了：${decided.writtenTo}`));
+    }
+    main.appendChild(card);
+  }
+
+  // ── 判不了的事实（不是「没问题」）────────────────────────────────
+  const advisories = report.advisories || [];
+  if (advisories.length > 0) {
+    main.appendChild(el('h2', null, `判不了的事实（${advisories.length}）`));
+    main.appendChild(el('p', 'muted small', '这不是「没问题」，是「测不出」—— 不要把它读成通过。'));
+    const ul = el('ul');
+    for (const a of advisories) ul.appendChild(el('li', null, a));
+    main.appendChild(ul);
+  }
+
+  // ── 已做的决定（追溯）─────────────────────────────────────────────
+  if ((report.decisions || []).length > 0) {
+    main.appendChild(el('h2', null, `已做的决定（${report.decisions.length}）`));
+    main.appendChild(
+      table(
+        ['建议', '决定', '时刻', '操作者', '理由 / 写入'],
+        report.decisions.map((d) => ({
+          cells: [
+            d.insightId,
+            d.decision === 'accepted' ? '采纳' : '拒绝',
+            new Date(d.at).toLocaleString(),
+            d.actor,
+            d.reason || d.writtenTo || '—',
+          ],
+        })),
+      ),
+    );
+  }
+
+  main.appendChild(el('p', 'muted small', `落盘：${data.paths?.json || '—'}（另有同名 .md）`));
+}
+
+// ── 复盘视图结束 ──────────────────────────────────────────────────────
+
 async function viewStalls(target) {
   const stalls = await apiGet('/api/stalls');
   clear(target);
@@ -2951,23 +3638,30 @@ async function viewStalls(target) {
     target.appendChild(el('p', 'muted', '没有停机的切片。'));
     return;
   }
-  target.appendChild(
-    table(
-      ['切片', '标题', '分类', '状态', '更新'],
-      stalls.map((x) => ({
-        onClick: () => {
-          showSliceDetail(x.id);
-        },
-        cells: [
-          x.id,
-          x.title,
-          x.stallClass || '—',
-          stateBadge(x.state),
-          new Date(x.updatedAt).toLocaleString(),
-        ],
-      })),
-    ),
-  );
+  // 每片一张卡片：分类（中文）+ 原因 + 细节 + 下一步。
+  // 之前只有一行原始英文串，人看不出「为什么停」。
+  for (const x of stalls) {
+    const box = el('div', 'stall-card');
+    const head = el('div', 'stall-head');
+    const link = el('button', 'linklike', x.id);
+    link.addEventListener('click', () => showSliceDetail(x.id));
+    head.appendChild(link);
+    head.appendChild(el('span', 'badge live-stale', x.stallLabel || x.stallClass || '未分类'));
+    if (x.state) head.appendChild(stateBadge(x.state));
+    box.appendChild(head);
+    box.appendChild(el('p', 'stall-reason', x.stallSummary || '原因未分类'));
+    if (Array.isArray(x.stallDetails) && x.stallDetails.length > 0) {
+      const dl = el('dl', 'stall-details');
+      for (const d of x.stallDetails) {
+        dl.appendChild(el('dt', null, d.key));
+        dl.appendChild(el('dd', null, d.value));
+      }
+      box.appendChild(dl);
+    }
+    if (x.nextStep) box.appendChild(el('p', 'stall-next', `下一步：${x.nextStep}`));
+    box.appendChild(el('p', 'muted small', `更新：${new Date(x.updatedAt).toLocaleString()}`));
+    target.appendChild(box);
+  }
 }
 
 async function viewPolicy(target) {
@@ -3184,17 +3878,13 @@ async function showSliceDetail(id, forSign, loc) {
 
   let d;
   let planIndexForDetail = null;
-  // 切片详情与计划索引**互不依赖** —— 并发取（实测各约 200ms / 539ms）。
-  // 口径与 viewSlices / viewOverview 一致：能并发就并发。
-  //
-  // 计划索引拿不到就**不显示那一行**（不编）—— 与原来的 try/catch 同语义。
-  const [detailResult, planCoverage, specResult] = await Promise.all([
+  // 渐进渲染：详情与规格先画，plan-coverage（最慢）到位后补产物证据行。
+  // 计划索引拿不到就不显示那一行（不编）—— 与原来的 try/catch 同语义。
+  const planCoverageP = apiGet('/api/plan-coverage').catch(() => null);
+  const [detailResult, specResult] = await Promise.all([
     apiGet(`/api/slices/${encodeURIComponent(id)}${locQuery(currentLocation)}`)
       .then((v) => ({ ok: true, v: v }))
       .catch((err) => ({ ok: false, err: err })),
-    apiGet('/api/plan-coverage')
-      .then((v) => v)
-      .catch(() => null),
     apiGet(`/api/slices/${encodeURIComponent(id)}/spec${locQuery(currentLocation)}`)
       .then((v) => v)
       .catch(() => null),
@@ -3212,10 +3902,33 @@ async function showSliceDetail(id, forSign, loc) {
   main.appendChild(el('h2', null, `${id} — ${slice.title}`));
 
   // ADR-126：产物证据需要计划索引（所属版本分支从计划来）——
-  // 拿不到就不显示这一行（不编）。
-  if (planCoverage) {
-    planIndexForDetail = buildPlanIndex(planCoverage);
-  }
+  // 渐进补位：先留空槽，plan-coverage 到位后填；拿不到就不显示（不编）。
+  //
+  // 2026-12-11：这段原来写了两遍（这里一个槽 + 下面又同步画一遍）——
+  // 同步那遍执行时计划索引还没回来，恒为 null，是死代码；
+  // 而且槽排在「所在根 / 分支证据」之前，顺序也不对。
+  // 现在只有这一处，槽挪到分支证据之后。
+  //
+  // 2026-12-14：先用**记忆里的上一份**同步画出这一行（见 slowSlot 上方）——
+  // 否则每次进详情页这一段都要空白等 4–42 秒，看起来像"内容后来才冒出来"。
+  const artifactSlot = el('div');
+  const paintArtifact = (pc) => {
+    planIndexForDetail = pc ? buildPlanIndex(pc) : null;
+    const next = document.createElement('div');
+    if (planIndexForDetail?.[id]) {
+      next.appendChild(artifactEvidenceLine(planIndexForDetail, id));
+    }
+    if (next.textContent === artifactSlot.textContent) return;
+    clear(artifactSlot);
+    while (next.firstChild) artifactSlot.appendChild(next.firstChild);
+  };
+  const rememberedCoverage = slowMemory.get('plan-coverage');
+  if (rememberedCoverage) paintArtifact(rememberedCoverage);
+  planCoverageP.then((pc) => {
+    if (!isCurrent() || !pc) return;
+    slowMemory.set('plan-coverage', pc);
+    paintArtifact(pc);
+  });
   // ADR-112：说清这片看的是哪个根 —— 同一个 id 可能在好几个根里都有副本
   if (d.summary?.scope) {
     const roots = (d.summary.roots || [])
@@ -3251,39 +3964,8 @@ async function showSliceDetail(id, forSign, loc) {
     }
     main.appendChild(bLine);
   }
-
-  // ADR-126：产物证据 —— 这一片的产物在所属版本分支上吗
-  if (planIndexForDetail?.[id]) {
-    const aLine = el('p', 'small');
-    aLine.appendChild(el('span', null, '产物证据：'));
-    aLine.appendChild(artifactCell(planIndexForDetail, id));
-    const pa = planIndexForDetail[id];
-    if (pa.artifactOnBranch === false) {
-      aLine.appendChild(
-        el(
-          'span',
-          'muted small',
-          pa.artifactOnAncestor === true
-            ? ' 本版分支上没有它自己的 Refs-Slice 提交，但产物在**祖先版本分支**上' +
-                (pa.artifactAncestorCommit ? `（提交 ${pa.artifactAncestorCommit}）` : '') +
-                ' —— 已随栈进入本版。'
-            : ' 所属版本分支（' +
-                (pa.versionBranch || '?') +
-                '）和它的祖先分支上都没有这一片的 Refs-Slice 提交' +
-                ' —— 可能合到了别的分支（归属错位），也可能还没合。',
-        ),
-      );
-    } else if (pa.artifactOnBranch === true && pa.artifactCommit) {
-      aLine.appendChild(
-        el(
-          'span',
-          'muted small',
-          ` ${pa.artifactCommit}${pa.artifactSubject ? ` ${pa.artifactSubject}` : ''}`,
-        ),
-      );
-    }
-    main.appendChild(aLine);
-  }
+  // ADR-126：产物证据的落点（由上面的 planCoverageP 补位）
+  main.appendChild(artifactSlot);
 
   // ── ADR-086：油门 ────────────────────────────────────────────────────
   //
@@ -3873,7 +4555,20 @@ function renderThrottleButtons(row, sliceId, slice, summary) {
  * liveness / progressLine / elapsedMs 全是服务端读的现场。
  */
 function renderLiveBox(box, summary) {
+  // 先画到离屏容器，内容没变就不换 DOM（2026-12-14）。
+  //
+  // 病灶：详情页每 3 秒轮询一次，这里无条件 clear + 重建。
+  // 重建会丢掉文本选择、让正在看的数字闪一下 —— 而绝大多数轮询是「没变」的。
+  // 与 main 的轮询（refreshSilently）、待办栏（updateTodoPanel）同一条判据：
+  // 同样的数据就该是同样的文本，文本一样就什么都不做。
+  const next = document.createElement('div');
+  paintLiveBox(next, summary);
+  if (next.textContent === box.textContent) return;
   clear(box);
+  while (next.firstChild) box.appendChild(next.firstChild);
+}
+
+function paintLiveBox(box, summary) {
   if (!summary) return;
   const row = el('div', 'check');
   row.appendChild(el('span', 'label', '状态'));
@@ -4084,7 +4779,7 @@ async function doResume(sliceId, btn, loc) {
  */
 async function doHalt(btn) {
   // 拉闸理由要能写长（ADR-147 决策五的同一理由）—— 用现成的
-  // openModal + textarea，不再用只能收一行的 window.prompt。
+  // 就地详情 + textarea，不再用只能收一行的 window.prompt。
   const body = el('div');
   body.appendChild(
     el('p', 'modal-lead', '拉闸会暂停当前批次，把控制权交回给你。理由会记进事件流，事后能查。'),
@@ -4104,26 +4799,19 @@ async function doHalt(btn) {
 
   await new Promise((resolve) => {
     const finish = (value) => {
-      closeModal();
+      document.removeEventListener('keydown', onEsc);
+      closeTodoDetail();
       resolve(value);
     };
-    // 取消按钮、点 X、点遮罩、Esc 都走 closeModal —— 靠一个
-    // 「弹层还在不在」的巡查来兜住所有取消路径。
+    // 取消按钮、点 X 都走 closeTodoDetail；Esc 是键盘用户的「取消」
+    // （全局 Esc 处理器会关面板，但这里还要把 promise 收尾，否则一直悬着）。
+    const onEsc = (ev) => {
+      if (ev.key === 'Escape') finish(null);
+    };
+    document.addEventListener('keydown', onEsc);
     cancel.addEventListener('click', () => finish(null));
     confirm.addEventListener('click', () => finish(input.value.trim() || '人工拉闸'));
-    openModal('拉闸', body, foot);
-    const wasOpen = () => activeModal !== null;
-    // closeModal 会把 activeModal 清掉；这里只监听一次点击事件即可区分：
-    // 若 confirm 被点，finish 已被调用，后续巡查不会再 resolve（Promise 只 resolve 一次）。
-    // 取消的其它路径（X / 遮罩 / Esc）没有 finish 调用，巡查负责 resolve(null)。
-    const checkCancel = () => {
-      if (!wasOpen()) {
-        resolve(null);
-        return;
-      }
-      setTimeout(checkCancel, 100);
-    };
-    setTimeout(checkCancel, 100);
+    openTodoDetail('拉闸', body, foot);
   }).then((reason) => {
     if (reason === null) return;
     return performHalt(btn, reason);
@@ -4158,12 +4846,24 @@ async function performHalt(btn, reason) {
 function showBanner(className, text) {
   const banner = document.getElementById('banner');
   banner.appendChild(el('p', className, text));
+  // 固定定位的横幅一直在屏幕上，不清掉就会永远挂着旧结果：
+  // 失败/提醒留 10 秒（要读得完），成功留 6 秒。
+  // 之后再出现新提示会重新计时；切视图（clearBanner）也会立即清掉。
+  clearTimeout(bannerTimer);
+  const ms = /bad|warn/.test(className) ? 10_000 : 6_000;
+  bannerTimer = setTimeout(() => {
+    while (banner.firstChild) banner.removeChild(banner.firstChild);
+  }, ms);
 }
 
 /** 清空横幅 —— 用户主动切换视图时调用（轮询刷新不清，否则提示活不过一轮）。 */
 function clearBanner() {
+  clearTimeout(bannerTimer);
   clear(document.getElementById('banner'));
 }
+
+/** 动作结果横幅自动消失的计时器。 */
+let bannerTimer = null;
 
 // ── 路由与轮询 ──────────────────────────────────────────────────────────
 
@@ -4173,6 +4873,7 @@ const VIEWS = {
   signs: viewSigns,
   events: viewEvents,
   metrics: viewMetrics,
+  debriefs: viewDebriefs,
   stalls: viewStalls,
   policy: viewPolicy,
   budget: viewBudget,
@@ -4212,6 +4913,7 @@ async function render(view) {
   writeHash();
   // 回到列表视图 —— 详情页的状态不再成立
   inDetail = false;
+  currentDebriefId = null;
   // 详情页自己的小轮询也要停 —— 离开详情页后它还在往一个已被清空的
   // DOM 节点里写，那只会白费一次请求（而且可能把连接状态误判为断了）。
   stopDetailPolling();
@@ -4224,6 +4926,17 @@ async function render(view) {
   for (const b of document.querySelectorAll('#nav-list button[data-view]')) {
     b.className = b.getAttribute('data-view') === view ? 'active' : '';
   }
+  // 「更多」按钮：当前视图收在菜单里时给它一个标记 ——
+  // 否则人在「度量」视图里，导航上没有任何按钮是亮的，像断线。
+  if (navMoreBtn && navMoreMenu) {
+    const inMenu =
+      typeof navMoreMenu.querySelector === 'function'
+        ? navMoreMenu.querySelector(`button[data-view="${CSS.escape(view)}"]`)
+        : null;
+    navMoreBtn.classList.toggle('active', !!inMenu);
+    navMoreBtn.textContent = inMenu ? `${inMenu.textContent} ▾` : '更多 ▾';
+  }
+  if (navMoreMenu) closeNavMore();
   // 窄屏折叠态的「当前视图名」—— 人得知道自己站在哪个视图，
   // 否则展开菜单之前是盲的。
   //
@@ -4389,12 +5102,56 @@ async function refreshSilently(view) {
   // 过期就**什么都不做**：main 里已经是新视图的内容了，
   // 这一轮的内容不该再覆盖上去。
   if (myToken !== renderToken) return;
+  // ── 内容没变就不碰 DOM（2026-12-11）────────────────────────────────
+  //
+  // 病灶：每 5 秒整块 clear + 重建，哪怕数据一个字都没变。
+  // 重建会丢文本选择、重置滚动、闪一下 —— 而绝大多数轮询是「没变」的。
+  //
+  // 判据用 textContent（与待办栏 updateTodoPanel 同一手法）：
+  // 同一次轮询里同样的数据就该是同样的文本；比较整块文本而不是逐节点，
+  // 是因为逐节点比较只会多出一份容易漂的判定。
+  //
+  // 注意比较的是**新的离屏内容**与**当前的 main**：
+  // 两者都被 preserveOpenWithin 折叠过也不会影响文本，
+  // 因为 <details> 收起时正文仍在 textContent 里。
+  const nextText = holder.textContent;
+  if (nextText === main.textContent) {
+    noteConnected();
+    await refreshSummary();
+    return;
+  }
   const restoreFocus = preserveFocus();
+  // 折叠状态也要保住：轮询重建整块内容，<details> 的展开状态会跟着旧节点丢掉。
+  const restoreOpen = preserveOpenWithin(main);
   clear(main);
   while (holder.firstChild) main.appendChild(holder.firstChild);
+  restoreOpen();
   restoreFocus();
   noteConnected();
   await refreshSummary();
+}
+
+// ── 慢聚合到达后的「补画一次」──────────────────────────────────────
+//
+// 病灶（2026-12-14）：`viewSlices` 本来在 plan-coverage 到位后直接
+// `void viewSlices(target, true)` 重画 —— 但 `target` 是**这一轮的离屏
+// 容器**，`render()` / `refreshSilently()` 在视图函数返回后就把它搬进 main
+// 并清空了。于是那次重画画进了一个已经不在文档里的节点：
+// 「计划」列要等到下一轮轮询才碰巧出现，人看到的是它「一会儿有一会儿没有」。
+//
+// 所以补画必须走与轮询**同一条**路径（离屏构建 + 内容签名 + 保住焦点与折叠）。
+// 顺带做两件防抖：
+//   · **合并**：一轮里有好几个慢接口同时到达时，只补画一次；
+//   · **推迟到微任务之后**：别在某个视图函数的执行过程中就地重入渲染。
+let redrawTimer = null;
+function requestRedraw(view) {
+  if (view !== currentView || redrawTimer) return;
+  redrawTimer = setTimeout(() => {
+    redrawTimer = null;
+    // 排队期间人可能已经切走 / 进了详情页 —— 那时不该重画
+    if (view !== currentView || inDetail) return;
+    void refreshSilently(view);
+  }, 0);
 }
 
 // ── 连接状态 ───────────────────────────────────────────────────────────
@@ -4531,17 +5288,20 @@ async function refreshSummary() {
     const gaveUp = (live.gaveUp || []).length;
     // 「在跑」只算看门狗没放弃的 —— gaveUp 那批进程都没了，算进在跑就是说谎
     const runningNow = (live.active || []).length + (live.stale || []).length - gaveUp;
-    let line =
-      s.totalSlices +
-      ' 切片 · ' +
-      s.pendingSignCount +
-      ' 待签字 · ' +
-      s.stalledCount +
-      ' 停机' +
-      (runningNow > 0 ? ` · ${runningNow} 在跑` : '');
-    if ((live.dead || []).length > 0) line += ` · ${live.dead.length} 已死`;
-    if (gaveUp > 0) line += ` · ${gaveUp} 需人收（看门狗已停救）`;
-    summaryLine.textContent = line;
+    // 口径与卡片一致：开发切片数（不含基线，s.development.total），
+    // 不是 totalSlices —— 后者混着 27 片基线，会让人以为这轮做了 168 片。
+    // 括号里的数是**全部**切片（含基线、含其它根），用来交代「盘上共多少」。
+    const devTotal = s.development?.total ?? s.totalSlices;
+    const parts = [
+      `${devTotal} 片开发切片`,
+      s.pendingSignCount > 0 ? `${s.pendingSignCount} 待签字` : '无待签字',
+      s.stalledCount > 0 ? `${s.stalledCount} 停机` : '无停机',
+    ];
+    if (runningNow > 0) parts.push(`${runningNow} 在跑`);
+    if ((live.dead || []).length > 0) parts.push(`${live.dead.length} 已死`);
+    if (gaveUp > 0) parts.push(`${gaveUp} 需人收（看门狗已停救）`);
+    if (s.totalSlices > devTotal) parts.push(`共 ${s.totalSlices} 片（含基线）`);
+    summaryLine.textContent = parts.join(' · ');
     noteConnected();
   } catch (err) {
     // 概况拿不到不影响主视图 —— 但要记一笔，连续失败会判定为「断了」
@@ -4692,6 +5452,30 @@ const nav = document.getElementById('nav');
 const navToggle = document.getElementById('nav-toggle');
 const navCurrent = document.getElementById('nav-current');
 
+// ── 顶栏高度 → CSS 变量（2026-12-11）──────────────────────────────────
+//
+// #todo-panel 是 sticky 的，必须停在顶栏**下面**。顶栏高度不是常数：
+// 桌面实测 119px，窄屏导航折叠/换行后更高，窗口缩放也会变。
+// 写死一个数字必然在某个视口下错位（原来写死 84px，实测差了 35px）。
+//
+// 所以由 JS 量实际高度写进 --header-h，CSS 只引用变量。
+// ResizeObserver 跟着顶栏的尺寸变化走（不只是 window.resize）——
+// 字体加载、导航换行都会改变它。
+const headerEl = document.querySelector('header');
+function syncHeaderHeight() {
+  if (!headerEl) return;
+  document.documentElement.style.setProperty(
+    '--header-h',
+    `${Math.round(headerEl.getBoundingClientRect().height)}px`,
+  );
+}
+syncHeaderHeight();
+if (headerEl && typeof ResizeObserver === 'function') {
+  new ResizeObserver(syncHeaderHeight).observe(headerEl);
+} else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('resize', syncHeaderHeight);
+}
+
 function closeNavMenu() {
   if (!nav) return;
   nav.classList.remove('open');
@@ -4699,6 +5483,42 @@ function closeNavMenu() {
     navToggle.setAttribute('aria-expanded', 'false');
     navToggle.setAttribute('aria-label', '展开视图菜单');
   }
+  closeNavMore();
+}
+
+// ── 「更多 ▾」菜单（低频视图，2026-12-12）────────────────────────────────
+//
+// 为什么不用 <details>：它的 <summary> 会出现在
+// `#nav-list button[data-view]` 之外，却又要参与高亮/绑定约定，
+// 容易混淆。一个按钮 + 一个菜单，状态最少。
+const navMore = document.getElementById('nav-more');
+const navMoreBtn = document.getElementById('nav-more-btn');
+const navMoreMenu = document.getElementById('nav-more-menu');
+
+function closeNavMore() {
+  if (!navMoreMenu || !navMoreBtn) return;
+  navMoreMenu.hidden = true;
+  navMoreBtn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleNavMore() {
+  if (!navMoreMenu || !navMoreBtn) return;
+  const open = navMoreMenu.hidden;
+  navMoreMenu.hidden = !open;
+  navMoreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+if (navMoreBtn && navMoreMenu) {
+  navMoreBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    toggleNavMore();
+  });
+  // 点菜单外面就收起
+  document.addEventListener('click', (ev) => {
+    if (!navMore || navMoreMenu.hidden) return;
+    if (navMore.contains(ev.target)) return;
+    closeNavMore();
+  });
 }
 
 if (navToggle && nav) {
@@ -4714,8 +5534,15 @@ if (navToggle && nav) {
     closeNavMenu();
   });
   // Esc 也收起 —— 键盘用户的惯例。
+  // 同时关掉待办栏里的就地详情（草稿理由 / 合并预览 / 拉闸理由）：
+  // 它没有遮罩、没有弹层语义，Esc 是它唯一的「取消而不确认」的键盘出口。
+  // 先关详情再收菜单：菜单在窄屏时才展开，两者互不影响。
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') closeNavMenu();
+    if (ev.key === 'Escape') {
+      if (activeDetail) closeTodoDetail();
+      closeNavMore();
+      closeNavMenu();
+    }
   });
 }
 
@@ -4735,6 +5562,8 @@ loadProjectInfo();
 const restored = readHash();
 if (restored?.kind === 'slice') {
   void showSliceDetail(restored.id, false, restored.loc);
+} else if (restored?.kind === 'debrief') {
+  void showDebriefDetail(restored.id);
 } else {
   void render(restored?.kind === 'view' ? restored.view : 'overview');
 }
@@ -4745,6 +5574,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     const r = readHash();
     if (r?.kind === 'slice') {
       void showSliceDetail(r.id, false, r.loc);
+    } else if (r?.kind === 'debrief') {
+      void showDebriefDetail(r.id);
     } else {
       void render(r?.kind === 'view' ? r.view : 'overview');
     }

@@ -8,7 +8,7 @@
 // agent 运行期间，hook 读这份预约来判定某次写入是否越界（ADR-014 §3）。
 // 没有预约就没有写集约束，因此预约缺失时一律拒绝（fail closed）。
 
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -30,12 +30,23 @@ export interface WriteReservation {
   releasedAt: string | null;
   /** 持有预约的进程 pid —— 用于识别上次崩溃遗留的僵尸预约 */
   pid: number;
+  /**
+   * 真正的 agent 进程 pid（P0：预约回收必须看它，不能只看包装 pid）。
+   *
+   * Windows 上 `pid` 是外层 `cmd.exe`，包装进程先退但 agent 还活着时，
+   * 只看 `pid` 会把活着 agent 的预约误释放 —— 下一个 agent 就能抢同一
+   * worktree。agent 启动后由 supervisor 回填（`setAgentPid`/`attachAgentPid`）；
+   * 老预约没有此字段时从会话/任务记录反查（见 `agentProcessAliveFor`）。
+   */
+  agentPid?: number;
 }
 
 export interface AcquireOptions {
   writes: string[];
   worktree?: string | null;
   projectRoot?: string;
+  /** 真 agent pid（起跑时已经知道才填；通常由 supervisor 启动后回填） */
+  agentPid?: number | null;
   /** 覆盖已存在的预约（重新运行同一切片时） */
   replace?: boolean;
 }
@@ -72,6 +83,9 @@ export class ReservationStore {
       acquiredAt: new Date().toISOString(),
       releasedAt: null,
       pid: process.pid,
+      ...(typeof options.agentPid === 'number' && options.agentPid > 0
+        ? { agentPid: options.agentPid }
+        : {}),
     };
 
     await mkdir(this.baseDir, { recursive: true });
@@ -84,6 +98,38 @@ export class ReservationStore {
     const existing = await this.read(sliceId);
     if (!existing) return false;
     existing.releasedAt = new Date().toISOString();
+    await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
+    return true;
+  }
+
+  /**
+   * 回填真 agent pid（agent 启动后才拿得到）。
+   *
+   * 预约在 agent 起跑**前**就已落盘（装守卫时），那时只有包装 pid。
+   * agent 起来后 supervisor 把真 pid 写回来 —— 之后回收判定以
+   * 「agentPid 或 pid 任一活着」为准（见文件头病灶说明）。
+   * 写失败不抛给运行主路径（回填是增强，不是判据本身）。
+   */
+  async setAgentPid(sliceId: string, agentPid: number): Promise<boolean> {
+    if (!Number.isInteger(agentPid) || agentPid <= 0) return false;
+    const existing = await this.read(sliceId);
+    if (!existing || existing.releasedAt) return false;
+    existing.agentPid = agentPid;
+    await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
+    return true;
+  }
+
+  /**
+   * 同步写集到既有预约（P0：人批准扩写集后，正在跑的 agent 的钩子
+   * 读的就是这份文件 —— 不同步它，agent 会反复撞同一道墙）。
+   *
+   * 只改 `writes`，不动 pid/acquiredAt —— 预约身份不变。
+   * 返回 false 表示没有生效中的预约（无可同步，不是错误）。
+   */
+  async updateWrites(sliceId: string, writes: string[]): Promise<boolean> {
+    const existing = await this.read(sliceId);
+    if (!existing || existing.releasedAt) return false;
+    existing.writes = [...writes];
     await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
     return true;
   }
@@ -124,6 +170,24 @@ export class ReservationStore {
   async active(): Promise<WriteReservation[]> {
     return (await this.list()).filter((r) => r.releasedAt === null);
   }
+
+  /**
+   * 回填真正的 agent pid（agent 起跑后，此时才知道）。
+   *
+   * 预约在 agent 起跑**之前**取得，取时只有 zelto 自己的 pid；
+   * Windows 上那是外层包装（cmd.exe），agent 是孙进程 —— 按它判死活
+   * 会误放仍在工作的 agent 的预约。起跑后把 agentPid 写进预约文件，
+   * 回收判据改认 agent 本人（与 liveness 的 `agentPid ?? pid` 同口径）。
+   * 预约已释放 → 不回填（返回 false），不复活已释放的预约。
+   */
+  async attachAgentPid(sliceId: string, agentPid: number): Promise<boolean> {
+    if (!Number.isInteger(agentPid) || agentPid <= 0) return false;
+    const existing = await this.read(sliceId);
+    if (!existing || existing.releasedAt !== null) return false;
+    existing.agentPid = agentPid;
+    await writeFile(this.pathFor(sliceId), JSON.stringify(existing, null, 2), 'utf-8');
+    return true;
+  }
 }
 
 /**
@@ -145,14 +209,113 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 /**
- * 清理僵尸预约：预约的持有进程已经不在了，就把释放时间补上。
- * 返回被清理的切片 id 列表。
+ * 预约持有者是否还活着 —— **唯一判据**（回收与 `reservation list` 共用）。
+ *
+ * 优先认 `agentPid`（agent 本人）；老预约没有它，再去项目根的会话/任务
+ * 记录里按 sliceId 反查 `agentPid ?? pid`（记录由适配器/主管持续写入，
+ * 是当时真 pid 的落盘）。两者都没有才退回预约的 `pid`。
+ *
+ * 为什么不能只看预约 `pid`：Windows 上它是外层包装（cmd.exe），
+ * agent 还在烧 token 时它先退了 → 误判 STALE → 回收掉仍在工作的
+ * agent 的预约，另一切片可抢同一 worktree。
+ *
+ * @returns true=确认活着；false=确认不在了；undefined=无任何 pid 可查（不猜）
  */
-export async function reapStaleReservations(store: ReservationStore): Promise<string[]> {
+export function agentProcessAliveFor(
+  reservation: Pick<WriteReservation, 'sliceId' | 'pid' | 'agentPid' | 'projectRoot'>,
+  isAliveFn: (pid: number) => boolean = isProcessAlive,
+  projectRootOverride?: string,
+): boolean | undefined {
+  const direct = reservation.agentPid ?? reservation.pid;
+  if (typeof direct === 'number' && Number.isInteger(direct) && direct > 0) {
+    // 有 agentPid 就以它为准（它才是 agent 本人）；没有才查记录补正包装 pid。
+    if (typeof reservation.agentPid === 'number') return isAliveFn(reservation.agentPid);
+    const fromRecord = lookupRecordAgentPid(
+      projectRootOverride ?? reservation.projectRoot,
+      reservation.sliceId,
+    );
+    if (fromRecord !== null) return isAliveFn(fromRecord);
+    return isAliveFn(direct);
+  }
+  const fromRecord = lookupRecordAgentPid(
+    projectRootOverride ?? reservation.projectRoot,
+    reservation.sliceId,
+  );
+  return fromRecord === null ? undefined : isAliveFn(fromRecord);
+}
+
+/** 在 `.zelto/sessions|tasks` 里按 sliceId 反查最近一条 running 记录的 `agentPid ?? pid`。 */
+function lookupRecordAgentPid(projectRoot: string, sliceId: string): number | null {
+  let best: { pid: number; at: number } | null = null;
+  for (const dirRel of [join('.zelto', 'sessions'), join('.zelto', 'tasks')]) {
+    const dir = join(projectRoot, dirRel);
+    if (!existsSync(dir)) continue;
+    let files: string[];
+    try {
+      files = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      if (!f.endsWith('.json')) continue;
+      try {
+        const raw = readFileSync(join(dir, f), 'utf-8').replace(/^\uFEFF/, '');
+        const rec = JSON.parse(raw) as Record<string, unknown>;
+        if (rec.sliceId !== sliceId) continue;
+        if (rec.status !== undefined && rec.status !== 'running') continue;
+        const pid =
+          typeof rec.agentPid === 'number'
+            ? rec.agentPid
+            : typeof rec.pid === 'number'
+              ? rec.pid
+              : null;
+        if (pid === null) continue;
+        const at = Date.parse(typeof rec.lastActivityAt === 'string' ? rec.lastActivityAt : '');
+        const ts = Number.isFinite(at) ? at : 0;
+        if (best === null || ts >= best.at) best = { pid, at: ts };
+      } catch {
+        /* 单份坏文件不影响其它候选 */
+      }
+    }
+  }
+  return best?.pid ?? null;
+}
+
+/**
+ * 清理僵尸预约：持有者已经不在了，就把释放时间补上。
+ * 返回被清理的切片 id 列表。
+ *
+ * 判据（P0 + Issue 2 合并口径）：
+ * - `agentProcessAliveFor` 确认活着 → 不放；
+ * - 进程树里还有活着的后代 → 不放；
+ * - 判据读不出来（undefined）→ 不动手（宁可留可疑预约，不放行第二切片抢 worktree）；
+ * - 确认已死 → 释放。
+ */
+export async function reapStaleReservations(
+  store: ReservationStore,
+  options: {
+    isProcessAlive?: (pid: number) => boolean;
+    /** 整棵进程树判定（同步版；异步进程表版本在 CLI 层传入前先解析好） */
+    isProcessTreeAlive?: (pid: number) => boolean;
+  } = {},
+): Promise<string[]> {
+  const isAliveFn = options.isProcessAlive ?? isProcessAlive;
   const reaped: string[] = [];
   for (const reservation of await store.active()) {
-    if (reservation.pid === process.pid) continue;
-    if (isProcessAlive(reservation.pid)) continue;
+    if (reservation.pid === process.pid || reservation.agentPid === process.pid) continue;
+    const alive = agentProcessAliveFor(reservation, isAliveFn, reservation.projectRoot);
+    if (alive === true) continue;
+    if (alive === undefined) continue;
+    // alive === false：再看整棵进程树（包装进程的后代可能还活着）
+    const treeFn = options.isProcessTreeAlive;
+    if (treeFn) {
+      const pids = [
+        reservation.agentPid,
+        reservation.pid,
+        lookupRecordAgentPid(reservation.projectRoot, reservation.sliceId),
+      ].filter((p): p is number => typeof p === 'number' && p > 0);
+      if (pids.some((p) => treeFn(p))) continue;
+    }
     await store.release(reservation.sliceId);
     reaped.push(reservation.sliceId);
   }

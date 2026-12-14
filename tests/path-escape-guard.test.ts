@@ -296,6 +296,39 @@ test('pathFor：逃逸的切片 id 抛错', () => {
   }
 });
 
+test('versionExists：空壳目录（无 .git）不算版本工作目录（2026-12-10 v1-halt 误判回归）', () => {
+  // 病灶：.zelto/version-worktrees/v1 只剩空壳，原 existsSync 回答 true，
+  // 合并守卫在里面跑 git status 时向上找到主仓，把主仓未跟踪文件误报成
+  // 「目标工作区脏」。此判据必须同时要求 .git 证据 + toplevel 自身一致。
+  const repo = mkdtempSync(join(tmpdir(), 'zelto-escape-'));
+  const sh = (args: string[]) =>
+    execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    sh(['init', '-q', '-b', 'main']);
+    sh(['config', 'user.email', 'test@zelto.local']);
+    sh(['config', 'user.name', 'zelto test']);
+    writeFileSync(join(repo, 'keep.txt'), 'keep\n');
+    sh(['add', '-A']);
+    sh(['commit', '-q', '-m', 'init']);
+
+    const shellDir = join(repo, '.zelto', 'version-worktrees', 'v1');
+    mkdirSync(shellDir, { recursive: true });
+    writeFileSync(join(shellDir, 'stale.txt'), 'stale\n');
+
+    const manager = new WorktreeManager(repo);
+    assert.equal(manager.versionExists('v1'), false, '空壳目录不能算版本工作目录存在');
+
+    // 真 worktree 则应为 true
+    sh(['branch', 'version/v2']);
+    const realDir = join(repo, '.zelto', 'version-worktrees', 'v2');
+    sh(['worktree', 'add', '-q', realDir, 'version/v2']);
+    assert.equal(manager.versionExists('v2'), true, '真 worktree 应判存在');
+    sh(['worktree', 'remove', '--force', realDir]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test('谓词方法不抛错：非法 id → 不存在（false）', () => {
   // `exists` 是**判据** —— 「在不在」。抛错会让遍布 CLI 的调用方
   // 都得包 try/catch，而它们要的只是「不在」。
