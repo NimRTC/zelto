@@ -527,3 +527,13 @@ D-64 整批回退、预算闸门与拉闸分开记。
   不动、创建失败原因带回、`prepareVersionDependencies` 的 dryRun / 共享成功 /
   退回不抛 / install 策略不建 junction）。真实安装仍属验收测试领域，单元层
   只测判定与文件操作。
+
+### 2026-12-14 · 合入主干（切片 A–E 收口）
+
+五个切片（A 阶段吞吐、B 批次预算、C 计划期信号、D 长项目成本、E 依赖 junction）
+均已合入 `main`。合并时与同期合入的 `v3-hook-cache` 在 `src/hook/pretool.ts` 冲突：
+保留 v3 的多目标预检路径（`precheckTargets`），本 ADR 的「CI 全量」改为
+经 `useCache: cache !== undefined` 接线（CI 下不建缓存对象 → 不读缓存），
+两边的缓存都不改变判定结果。合并后 `tests/adr-174-cost.test.ts` 的一条源码断言
+同步改为检查该接线点。合入后快测 4872 例通过；`dev-worktree verify` 在隔离环境
+对 `98215e6` 验证通过（构建 + 快测）。
