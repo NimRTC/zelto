@@ -20,6 +20,8 @@ import {
   splitPhaseByAffinity,
 } from '../../core/sched/batch.js';
 import { resolveConflictJudgeMode } from '../../core/sched/conflict-mode.js';
+import type { CrossVersionConflict } from '../../core/sched/cross-version.js';
+import { formatCrossVersionWarningLines } from '../../core/sched/cross-version.js';
 import { readDependencies, readEffectiveWriteSet, readModuleMap } from './batch-facts.js';
 
 export interface ExecutionPlan {
@@ -121,8 +123,14 @@ export async function buildExecutionPlan(
  *
  * 为什么要让人看见：并行度是 zelto 最核心的价值主张，
  * 但「哪些切片被串行化了、为什么」必须摊开——否则「高速」变成了不可解释的黑箱。
+ *
+ * @param crossVersionConflicts 可选的跨版本冲突（ADR-174 §3.7）——
+ *   非空时在计划后追加警告块（不阻断，与 D5-B 一致）。调用方负责检出。
  */
-export function printExecutionPlan(plan: ExecutionPlan): void {
+export function printExecutionPlan(
+  plan: ExecutionPlan,
+  crossVersionConflicts?: CrossVersionConflict[],
+): void {
   console.log('执行计划：');
 
   if (plan.cycle) {
@@ -151,6 +159,14 @@ export function printExecutionPlan(plan: ExecutionPlan): void {
       console.log(
         `  🧲 亲和组 ${g.groupId}（${reasonLabel[g.reason] ?? g.reason}）：${g.members.join(' → ')} —— 组内写集重叠才串行`,
       );
+    }
+  }
+
+  // ADR-174 §3.7：跨版本冲突以**警告**形式进计划输出（不阻断）。
+  if (crossVersionConflicts && crossVersionConflicts.length > 0) {
+    console.log('');
+    for (const line of formatCrossVersionWarningLines(crossVersionConflicts)) {
+      console.log(line);
     }
   }
 }

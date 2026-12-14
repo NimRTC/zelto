@@ -4,7 +4,10 @@
 - §2.1（门禁②流水线化）：**已落地**（`gate-pipeline-parallel` 切片，`parallel-executor.ts` 的 `createFinishPipelines`；拉闸判定在门禁之前）
 - §3.3（重试路径丢 `projectRoot`）：**已落地**
 - §3.4（批次级预算上限 + 起跑前预检）：**已落地**（`adr-174-batch-budget` 切片：`batch.budget` 配置 + 起跑前预检，见 §7）
-- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.5–§3.8：**提案，未实现**
+- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.5：**提案，未实现**
+- §3.6–§3.8（计划期信号）：**部分落地**（`adr-174-plan-signals` 切片：合并序预演 +
+  跨版本警告呈现 + 接口摘要提取；`buildAffinityContext` 接线与 `plan confirm` 页呈现
+  为文档接线点，见 §7）
 - §2.3 的 `maxConcurrency`：**代码中零实现**（只在 `specs/slices/gate-pipeline-parallel.md` 的风险段被引用）；本 ADR 不声称它已存在。
 
 **日期**：2026-12-12（初稿）/ 2026-12-14（状态对齐）
@@ -435,3 +438,37 @@ D-64 整批回退、预算闸门与拉闸分开记。
 - **测试**：`tests/adr-174-budget.test.ts`（配置解析、上限聚合、已用聚合、
   预检判定、一次性告警锁、消息渲染、`readBatchBudgetLimit`、接线源码断言）。
   无新事件类型（预检只告知，不写事件）。
+
+### 2026-12-14 · §3.6–§3.8 计划期信号（切片 adr-174-plan-signals）
+
+计划期的三路「把风险提前暴露」信号，全部只读、不改准入：
+预演排序（纯计算在 `core/sched`，git 接线在 `cli`）、
+跨版本冲突呈现（core 可复用层）、接口摘要提取（core 纯函数，接线点留给 engine.ts）。
+
+- **§3.6 合并序预演**：`core/sched/merge-plan.ts` 提供纯函数
+  `rehearsalPairsFor`（选对：全量两两；对总数超过 16 对上限退回相邻对并注明
+  「部分预演」）、`sumRehearsalConflicts`（只累计**可判定**的对 —— 判不了的不计，
+  不是 0）、`optimizeMergeOrder`（按冲突数升序**稳定**重排同阶段切片，阶段划分不动）、
+  `buildRehearsalSummary` / `formatRehearsalPreview`（预览的「预估冲突」段，
+  全部判不了时不输出，不把判不了当 0）。`cli/commands/merge.ts` 在**预览路径**
+  （`merge plan` / `--dry-run`）且 ≥2 片时用 `git merge-tree --write-tree`
+  （`mergeTreePreview`）两两实测冲突文件数，重排结果写回阶段，并把 `rehearsal`
+  载荷写进 `merge.planned` 事件 —— **不新增事件类型**，只加载荷字段
+  （event-contract-parity 不变）。默认计划路径不跑预演（O(n²) 风险控制）；
+  预演发生在 `commitPendingWorktrees` 之前，只读不碰 git 状态。
+  `MergeResult`（merge-output.ts，本切片写集外）用类型扩展接上 `rehearsal` 预览载荷。
+- **§3.7 跨版本冲突进计划输出**：`core/sched/cross-version.ts` 新增可复用呈现
+  `formatCrossVersionWarningLines`（error 级「高风险重叠」块 + 非 error「较低风险」块 +
+  启发式声明），与 `version-runtime.ts` 既有 `formatCrossVersionConflicts` 同一口径；
+  `printExecutionPlan` 增可选参数 `crossVersionConflicts`，非空时在计划后追加警告块。
+  只改呈现、不改准入（D5-B）；`--strict` 阻断由既有调用方负责。
+  `plan confirm` 确认页的接线点不在本切片写集内，落地记录于文档。
+- **§3.8 前序片对外接口摘要**：`core/sched/affinity-context.ts` 提供确定性提取
+  `extractInterfaceSummary` / `interfaceSummaryBlock` —— 从冻结规格的接口小节
+  （`接口` / `Interfaces` / `API` 标题；子标题如 `### CLI` 不退出小节）与已合入 diff
+  的新增 `export` 行提取，稳定去重、限量截断；两边都没有 → 明说「无摘要」，不猜。
+  摘要仍只读建议（C7）。`buildAffinityContext` 的接线点在 engine.ts（本切片写集外），
+  本切片交付函数 + 测试 + 文档接线点。
+- **测试**：`tests/adr-174-plan-signals.test.ts`（33 例：预演对选择、冲突聚合、
+  稳定重排、预览渲染、真实 git merge-tree 预演、跨版本呈现、执行计划打印接警告、
+  接口摘要提取、源接线断言）。既有相关回归保持全绿。
