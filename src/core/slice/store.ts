@@ -64,6 +64,61 @@ export function checkSliceId(id: string): SliceIdCheck {
   return { valid: true, reason: null };
 }
 
+/**
+ * 规格快照 —— 切片开始时对规格文件做的完整快照（v1-slice-state）。
+ *
+ * 为什么要有它：`frozenHash` 只记了冻结时刻的**哈希**，执行完成后要回答
+ * 「规格在切片执行期间被改了什么」，需要快照时刻的完整内容做逐行对比。
+ */
+export interface SpecSnapshotRecord {
+  /** 快照时刻规格文件的完整内容 */
+  content: string;
+  /** 内容哈希（`sha256:<hex>`，与 `frozenHash` 同一哈希函数） */
+  hash: string;
+  /** 快照时刻（ISO 8601） */
+  capturedAt: string;
+  /** 谁触发的快照（actor） */
+  capturedBy: string;
+  /** 快照时的规格路径（相对仓库根，与 `SliceSpec.path` 同口径） */
+  path: string;
+}
+
+/** 规格逐行差异中的一行（v1-slice-state）。 */
+export interface SpecDiffLine {
+  /** 行的性质：context 上下文 / add 新增 / del 删除 */
+  type: 'context' | 'add' | 'del';
+  /** 行号（在对应一侧，1 起） */
+  line: number;
+  /** 行内容 */
+  text: string;
+}
+
+/**
+ * 规格差异 —— 执行完成后与实际提交规格的对比结果（v1-slice-state）。
+ */
+export interface SpecDiffRecord {
+  /** 快照与当前实际规格是否一致 */
+  changed: boolean;
+  /**
+   * 差异性质：
+   * - `unchanged` —— 规格未变
+   * - `modified` —— 规格内容与快照不同（执行期间被改过）
+   * - `missing` —— 规格文件在对比时不存在
+   * - `no-snapshot` —— 切片开始时没有捕获快照，无从对比
+   */
+  kind: 'unchanged' | 'modified' | 'missing' | 'no-snapshot';
+  /** 快照哈希（没有快照时为 null） */
+  oldHash: string | null;
+  /** 当前实际规格哈希（规格文件缺失时为 null） */
+  newHash: string | null;
+  /** 逐行差异（未变 / 缺失 / 无快照时为空数组） */
+  lines: SpecDiffLine[];
+  /** 对比时刻（ISO 8601） */
+  comparedAt: string;
+  /** 给人看的说明（无快照 / 规格缺失等）；没有要说明的为 null */
+  note: string | null;
+}
+
 export interface SliceSpec {
   path: string;
   frozenHash: string | null;
@@ -126,6 +181,20 @@ export interface SliceSpec {
    * 「这份验收摘要是什么时候、由谁、在什么依据下锚定的」。
    */
   acceptanceDigestAt?: string | null;
+  /**
+   * 切片开始时对规格做的快照（v1-slice-state）。
+   *
+   * 由 `core/spec-snapshot` 的 `captureSpecSnapshot` 写入，
+   * 是执行完成后对比的基准。老切片没有这个字段 —— 读时归一化成 `null`。
+   */
+  snapshot?: SpecSnapshotRecord | null;
+  /**
+   * 执行完成后与实际提交规格的对比结果（v1-slice-state）。
+   *
+   * 由 `core/spec-snapshot` 的 `applySpecDiff` 写入；差异同时追加为
+   * `spec.diff` 事件并提醒人工复核。老切片没有这个字段 —— 读时归一化成 `null`。
+   */
+  diff?: SpecDiffRecord | null;
 }
 
 export interface SliceAcceptance {
@@ -335,6 +404,14 @@ export class SliceStore {
       if (slice.spec.acceptanceDigestAt === undefined || slice.spec.acceptanceDigestAt === null) {
         slice.spec.acceptanceDigestAt = null;
       }
+      // v1-slice-state：老切片没有 spec.snapshot / spec.diff —— 读时补 `null`，
+      // 不伪造（无快照就如实说「无快照」，而不是编一个空的）。
+      if (slice.spec.snapshot === undefined || slice.spec.snapshot === null) {
+        slice.spec.snapshot = null;
+      }
+      if (slice.spec.diff === undefined || slice.spec.diff === null) {
+        slice.spec.diff = null;
+      }
     }
     // `acceptance.frozenHash`（ADR-156 决策 2）：**死字段**，全仓库无任何读取者。
     // 老切片的状态文件里还留着它 —— 读时摘掉，不让它再落回磁盘。
@@ -473,6 +550,8 @@ export class SliceStore {
         boundaryHash: null,
         acceptanceDigest: null,
         acceptanceDigestAt: null,
+        snapshot: null,
+        diff: null,
       },
       acceptance: { dir: `tests/acceptance/${id}/`, oracleSrc: null },
       baseCommit: opts?.baseCommit ?? null,
