@@ -2902,6 +2902,8 @@ register('run', async (args) => {
       if (attempt < maxRetries) {
         const result = await handleAgentFailure(id, exitCode, {
           maxRetries,
+          // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+          attempts: attempt,
           // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
           //（退出码说不了这件事）。不传就识别不了 = 配额错误照样被重试。
           agentOutput: safeGetOutput(adapter, sessionId),
@@ -3057,8 +3059,22 @@ register('run', async (args) => {
  * 保证版本层的并行与单切片并行的隔离、守卫、门禁行为完全一致。
  */
 async function runParallel(args: string[]): Promise<number> {
-  // Collect slice IDs: all non-flag args, regardless of --parallel position
-  const ids = args.filter((a) => !a.startsWith('--') && a !== '--parallel');
+  // Collect slice IDs: all non-flag args, regardless of --parallel position.
+  //
+  // 病灶（实测 2026-12-14）：原来只按「不以 -- 开头」筛，`--agent claude` 的
+  // `claude` 也落进了 ids → 调度器去读 `.zelto/slices/claude.json`，ENOENT 崩溃。
+  // 带值选项的值不是切片 id，必须跳过。
+  const VALUE_OPTIONS = ['--agent', '--adapter'];
+  const ids: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (VALUE_OPTIONS.includes(a)) {
+      i++; // 跳过它的值
+      continue;
+    }
+    if (a === '--parallel' || a.startsWith('--')) continue;
+    ids.push(a);
+  }
 
   if (ids.length < 2) {
     console.error(
@@ -3644,6 +3660,8 @@ register('start', async (args) => {
       if (attempt < maxRetries) {
         const result = await handleAgentFailure(id, exitCode, {
           maxRetries,
+          // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+          attempts: attempt,
           // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里。
           agentOutput: safeGetOutput(adapter, sessionId),
         });

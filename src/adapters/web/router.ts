@@ -457,10 +457,21 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 409, { error: result.reason, reason: result.reason });
       return;
     }
+    // 续跑放到后台：起一个脱离本进程的 `zelto answer ...`（detached）。
+    //
+    // 之前 UI 只记答案，人还得切回终端敲命令再切回来 —— 来回切。
+    // 续跑本来就在 CLI 里（同一份判定，C3），这里只是**替人敲那条命令**，
+    // 不是重写一份续跑逻辑；HTTP 请求不等它，也就不存在长挂 + 孤儿问题。
+    const resumed = result.resumable
+      ? await api.resumeAnswerInBackground(result.questionId, body.answer)
+      : { started: false as const, reason: '该问题没有可恢复的会话 —— 答案已记录，需重新起跑切片' };
     sendJson(res, 200, {
       ok: true,
       questionId: result.questionId,
-      nextStep: result.nextStep,
+      nextStep: resumed.started
+        ? '答案已记录，已在后台续跑该切片。进度在切片详情页看。'
+        : `答案已记录，但未自动续跑：${resumed.reason}。可手动续跑：zelto run ${id}`,
+      resume: resumed,
     });
     return;
   }

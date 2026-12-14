@@ -11,6 +11,7 @@
 // 不在这里做任何**新的判定**（C3）：能读的事实就读，
 // 需要的判定调 core 里已经存在的纯函数。
 
+import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -114,7 +115,7 @@ import { WorktreeManager } from '../../core/worktree/manager.js';
 // 与写集守卫（`src/hook/pretool.ts`）**同一份实现**，不另写一套。
 import { canonicalContainment } from '../../hook/paths.js';
 // ADR-147 决策一：merge / ship 拉起 CLI 进程 —— 判定不分叉（C3）。
-import { runCli } from './cli-actions.js';
+import { locateCliEntry, runCli } from './cli-actions.js';
 import { launchRun } from './throttle.js';
 
 /**
@@ -2112,7 +2113,10 @@ export class WebApi {
     sliceId: string,
     answer: string,
     loc: SliceLocation = {},
-  ): Promise<{ ok: true; questionId: string; nextStep: string } | { ok: false; reason: string }> {
+  ): Promise<
+    | { ok: true; questionId: string; resumable: boolean; nextStep: string }
+    | { ok: false; reason: string }
+  > {
     const text = (answer ?? '').trim();
     if (!text) {
       return { ok: false, reason: '答案为空' };
@@ -2166,8 +2170,43 @@ export class WebApi {
     return {
       ok: true,
       questionId: question.id,
+      // 续跑能不能真接上，取决于会话 id 在不在（answer 命令同一条判据）。
+      resumable: Boolean(question.zeltoSessionId),
       nextStep: `答案已记录。续跑请在终端执行：zelto answer ${question.id} "${text}"`,
     };
+  }
+
+  /**
+   * 在后台续跑「刚回答的那个问题」。
+   *
+   * 起一个**脱离本进程**的 `zelto answer <qid> "<answer>"`（同 CLI 的续跑路径，
+   * 判定不分叉，C3）。HTTP 请求不等它 —— 与 `run --detach` 同一纪律：
+   * 续跑是长任务，挂在一个请求上会把驾驶舱拖死，也可能留孤儿。
+   *
+   * 为什么用 detached + unref：驾驶舱进程退出后 agent 还得接着跑；
+   * stdout/stderr 落日志文件，切片详情页从事件流看进度。
+   */
+  async resumeAnswerInBackground(
+    questionId: string,
+    answer: string,
+  ): Promise<{ started: true; pid: number | null } | { started: false; reason: string }> {
+    const cli = locateCliEntry(this.rootWs.root.dir);
+    if (!cli) {
+      return { started: false, reason: '找不到 zelto CLI 入口' };
+    }
+    try {
+      const child = spawn(process.execPath, [cli, 'answer', questionId, answer], {
+        cwd: this.rootWs.root.dir,
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      return { started: true, pid: child.pid ?? null };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { started: false, reason: `拉起续跑进程失败：${message}` };
+    }
   }
 
   /**

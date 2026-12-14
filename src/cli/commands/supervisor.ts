@@ -574,7 +574,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
             ? 'build_failure'
             : 'test_failure',
         message: `Agent exited with code ${exitCode ?? 'signal'}`,
-        attempts: 1,
+        // 真实轮次（不是写死的 1）：第二轮起同因失败 → cognitive_stuck → 不再重试。
+        attempts: attempt + 1,
       });
 
       if (attempt >= maxRetries || !isAutoResolvable(stallClass)) {
@@ -585,6 +586,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       attempt += 1;
       const failure = await handleAgentFailure(args.sliceId, exitCode, {
         maxRetries,
+        // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+        attempts: attempt,
         // ADR-142：把 agent 的输出给判定层。
         agentOutput,
       });

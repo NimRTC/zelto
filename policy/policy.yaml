@@ -103,3 +103,9 @@ rules:
     match: { path: "README.zh-CN.md", operation: "write" }
     action: allow
     basis: "v2-contract-evolution：新增事件类型后 parity 测试要求 README 的事件计数同步"
+
+arch:
+  - kind: missing_dependency
+    action: ask
+    basis: "policy.yaml#arch-relax: 原型期历史偏离（core/gate 经 core/pathspec 间接用 policy）先 ask，core/gate 直接 import 后收紧回 deny"
+    guidance: "missing_dependency 只报告不拦；收紧条件：core/gate 对 core/policy 出现直接 import 或设计去掉该依赖声明"

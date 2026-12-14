@@ -1130,6 +1130,8 @@ export async function executeSlicesParallel(
           });
           const result = await handleAgentFailure(st.id, exitCode.exitCode, {
             maxRetries,
+            // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+            attempts: attempt,
             // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
             //（退出码说不了这件事）。不传就识别不了 = 配额错误照样被重试。
             agentOutput: safeGetOutput(adapters[i], st.sessionId),

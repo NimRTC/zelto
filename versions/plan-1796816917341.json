@@ -158,10 +158,63 @@
           ],
           "specPath": "specs/slices/v4-cold-start-adr.md",
           "state": "draft"
+        },
+        {
+          "id": "mcp-server-entry",
+          "module": "MCP Server（对外）",
+          "title": "MCP Server 对外入口",
+          "writes": [
+            "src/adapters/mcp/**",
+            "src/cli/commands/mcp.ts",
+            "src/cli/commands/catalog.ts",
+            "tests/acceptance/mcp-server-entry/acceptance.test.cjs"
+          ],
+          "specPath": "specs/slices/mcp-server-entry.md",
+          "state": "draft"
+        },
+        {
+          "id": "audit-export",
+          "module": "审计导出",
+          "title": "审计导出",
+          "writes": [
+            "src/core/audit/**",
+            "src/cli/commands/audit.ts",
+            "src/cli/commands/catalog.ts",
+            "tests/acceptance/audit-export/acceptance.test.cjs"
+          ],
+          "specPath": "specs/slices/audit-export.md",
+          "state": "draft"
+        },
+        {
+          "id": "notify-webhook",
+          "module": "通知适配",
+          "title": "通知适配",
+          "writes": [
+            "src/adapters/notify/**",
+            "src/cli/commands/notify.ts",
+            "src/cli/commands/catalog.ts",
+            "tests/acceptance/notify-webhook/acceptance.test.cjs"
+          ],
+          "specPath": "specs/slices/notify-webhook.md",
+          "state": "draft"
+        },
+        {
+          "id": "policy-pack-templates",
+          "module": "策略模板包",
+          "title": "策略模板包",
+          "writes": [
+            "src/core/policy/templates/**",
+            "src/core/policy/**",
+            "src/cli/commands/policy-pack.ts",
+            "src/cli/commands/catalog.ts",
+            "tests/acceptance/policy-pack-templates/acceptance.test.cjs"
+          ],
+          "specPath": "specs/slices/policy-pack-templates.md",
+          "state": "draft"
         }
       ],
       "integrationTestDir": "tests/acceptance/v1/",
-      "status": "in_progress",
+      "status": "integrated",
       "baseCommit": "3dcac84bc257ea811b79adc8ab29751ae89c94b7",
       "adopted": true,
       "adoptedAt": "2026-12-11T06:18:41.958Z"
