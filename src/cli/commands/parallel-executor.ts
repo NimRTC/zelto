@@ -17,6 +17,10 @@ import { budgetGateUnavailableMessage } from '../../core/budget/gate-availabilit
 import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
 import { budgetWarningMessage } from '../../core/budget/runtime-guard.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
+import { readPhaseConfig } from '../../core/parallel/config.js';
+import { downstreamClosure } from '../../core/parallel/downstream.js';
+import { PollHub } from '../../core/parallel/poll-hub.js';
+import { Semaphore } from '../../core/parallel/semaphore.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
@@ -282,6 +286,11 @@ export interface ExitOrHalt {
  * 「每条路径都接上了」不等于「每条路径都接全了」。
  * 两条路都在真实项目上跑一遍才看见的。
  *
+ * ── ADR-174 §2.7：轮询合并 ────────────────────────────────────────────
+ * 传了 `hub` 时，进展/预算/拉闸的轮询全部挂到**单个共享定时器**上，
+ * 不再每片各开一个 1s setInterval。没传（单片调用等）则退回每调用一个
+ * 定时器。
+ *
  * C3：只读文件、比对作用域，没有模型参与。
  */
 export async function waitForExitOrHalt(
@@ -305,6 +314,8 @@ export async function waitForExitOrHalt(
    * 传了就每轮询查一次，超了当场叫停 agent。
    */
   budgetGuard?: RuntimeBudgetGuard,
+  /** ADR-174 §2.7：共享轮询枢纽 —— 传了就把轮询挂到它上面 */
+  hub?: PollHub,
 ): Promise<ExitOrHalt> {
   let finished = false;
   let halted = false;
@@ -314,13 +325,13 @@ export async function waitForExitOrHalt(
   let limitUsd: number | undefined;
   // ZD-068 软阈值：告警**只发一次**（每轮轮询喊一遍会把终端刷爆）。
   let budgetWarned = false;
+  // 防止共享 tick 重入（一次 tick 还没查完，下一个 tick 又来了）。
+  let ticking = false;
 
-  // 轮询器：看到暂停请求就停掉 agent；agent 先退出就自己收摊
-  const watcher = (async () => {
-    while (!finished) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      if (finished) return;
-
+  const tick = async (): Promise<void> => {
+    if (finished || ticking) return;
+    ticking = true;
+    try {
       // ── D-66：进展探针先行 ──────────────────────────────────────────
       // 事件流变长了 = agent 又动了一次 = 空转倒计时重新开始。
       // 探针只读文件大小，失败不阻断拉闸判定。
@@ -373,7 +384,7 @@ export async function waitForExitOrHalt(
       }
 
       const req = await haltStore.isHalted(scope);
-      if (!req) continue;
+      if (!req) return;
       halted = true;
       reason = req.reason;
       try {
@@ -381,13 +392,29 @@ export async function waitForExitOrHalt(
       } catch {
         // agent 已经退出了 —— 停不到也没关系
       }
-      return;
+    } finally {
+      ticking = false;
     }
-  })();
+  };
+
+  let unsubscribe: (() => void) | null = null;
+  if (hub) {
+    // 共享轮询枢纽：tick 由批次唯一定时器驱动（ADR-174 §2.7）
+    unsubscribe = hub.subscribe(() => {
+      void tick();
+    });
+  } else {
+    // 没有枢纽（单片调用）：每调用一个 1s 定时器
+    const timer = setInterval(() => {
+      void tick();
+    }, 1000);
+    if (typeof timer.unref === 'function') timer.unref();
+    unsubscribe = () => clearInterval(timer);
+  }
 
   const exitCode = await adapter.waitForExit(sessionId);
   finished = true;
-  await watcher;
+  unsubscribe?.();
 
   return { exitCode, halted, reason, budgetExceeded, spentUsd, limitUsd };
 }
@@ -395,7 +422,7 @@ export async function waitForExitOrHalt(
 // ─── 内部状态 ────────────────────────────────────────────────────────────────
 interface SliceState {
   id: string;
-  status: 'admitted' | 'running' | 'completed' | 'failed';
+  status: 'admitted' | 'queued' | 'running' | 'completed' | 'failed';
   exitCode: number | null;
   sessionId: string | null;
   branchName: string;
@@ -545,19 +572,19 @@ export async function executeSlicesParallel(
 
   const slices = await Promise.all(ids.map((id) => store.read(id)));
 
-  // 跨切片冲突：并行执行的切片不允许写同一批文件
+  // 跨切片冲突：**不再整批 abort**（ADR-174 §2.5）。
+  //
+  // 冲突在**阶段规划**（execution-plan.ts 的 planExecutionPhases）已经降级拆开；
+  // 执行器若在准入期二次硬拦，会把「规划说能并行」的切片整批打死，
+  // 也让直接 `run --parallel`（不分阶段）的调用在 git 新版本上卡死。
+  // 这里只留诊断输出；真冲突由合并期 `merge-tree` 实测判定（ADR-157 §3.1）。
   const conflicts = scheduler.checkConflicts(slices.map((s) => s.writes));
   if (conflicts.length > 0) {
     for (const [i, j] of conflicts) {
-      console.error(`  ❌ Write-set conflict: ${ids[i]} ↔ ${ids[j]}`);
-      console.error(`     "${ids[i]}" writes: ${slices[i].writes.join(', ')}`);
-      console.error(`     "${ids[j]}" writes: ${slices[j].writes.join(', ')}`);
+      console.warn(
+        `  ⚠️  Write-set overlap: ${ids[i]} ↔ ${ids[j]}（已由执行计划降级，不再整批 abort）`,
+      );
     }
-    return {
-      ...empty(),
-      abortReason: `写集冲突：${conflicts.map(([i, j]) => `${ids[i]} ↔ ${ids[j]}`).join('，')}`,
-      aborted: true,
-    };
   }
 
   for (const id of ids) {
@@ -613,114 +640,135 @@ export async function executeSlicesParallel(
     /* ignore */
   }
 
-  // ADR-129：每片这一轮的起跑时刻 —— 第 i 片的事件流里 runId 用它算
+  // ADR-174 §2.2：准备阶段并行化。
+  //
+  // `startRun` 有状态迁移（frozen → running），保持串行；它之后的无状态准备
+  // （约束包构建/写入、ensureWorktree、装守卫、run.started 事件）互不依赖，
+  // 只读写各自切片自己的文件，并发执行。
+  //
+  // 中止语义不变（D-64）：并发准备里任何一片失败，已 startRun 的整轮一起退回
+  // frozen，已装好的守卫一并释放 —— revertStartedRound 覆盖全部 startedThisRound。
   const runStartedAts: string[] = new Array(ids.length).fill('');
   for (let i = 0; i < ids.length; i++) {
     const st = states[i];
-    const slice = slices[i];
-
     await scheduler.startRun(st.id);
     // ADR-129：起跑时刻 —— 必须在 agent 起跑**之前**取（与单片 D-49 同理）
     runStartedAts[i] = new Date().toISOString();
     // 记下「这一轮已经 startRun 过」—— 中止时要把它连同后面几片一起退回 frozen。
     //
-    // 为什么不能只退失败的那一片（D-64）：并行批次里，第 2 片装守卫失败时，
-    // 第 1 片已经被 startRun 推到 `running`、守卫也装了，但**agent 一次都没起**
-    // （Phase 3 在整个循环之后才拉 agent）。整批 abort 时，第 1 片同样卡在
-    // running —— 而且它的守卫会被 releaseGuards 摘掉，剩下一个
+    // 为什么不能只退失败的那一片（D-64）：并行批次里，某片装守卫失败时，
+    // 其它片已经被 startRun 推到 `running`、守卫也装了，但**agent 一次都没起**
+    // （agent 在准备阶段全部完成之后才拉）。整批 abort 时，那些片同样卡在
+    // running —— 而且它们的守卫会被 releaseGuards 摘掉，剩下一个
     // 「running 但没人管」的壳子。
     startedThisRound.push(st.id);
-
-    // 约束包：规格路径 + 写集 + 保护域 + 相关策略规则 + 亲和上下文（只读建议）
-    const affinityGroup = options.affinity?.get(st.id) ?? null;
-    const affinityPrev = options.affinityPrevious?.get(st.id) ?? [];
-    const affinityCtx =
-      affinityGroup !== null
-        ? await scheduler.buildAffinityContext(st.id, affinityGroup, affinityPrev)
-        : null;
-    const bundle = scheduler.buildConstraints(
-      slice,
-      affinityCtx,
-      gateCommandsForSlice(slice),
-      await scheduler.readFeedbackFor(st.id),
-      await scheduler.readHumanFeedbackFor(st.id),
-      gateScopeForSlice(slice) ?? undefined,
-    );
-    const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
-    writeFileSync(bundlePath, JSON.stringify(bundle, null, 2), 'utf-8');
-
-    // 隔离 worktree —— 主仓分支全程不动
-    // 不在 git 仓库里 → 无法隔离，退化为当前目录（与隔离功能出现之前的行为一致）
-    let baseCommit: string | null = null;
-    try {
-      const wt: WorktreeInfo | null = await ensureWorktree(st.id, {
-        baseCommitOverride: options.baseCommitOverride ?? null,
-      });
-      if (wt) {
-        st.worktreePath = wt.path;
-        baseCommit = wt.baseCommit;
-        const wtBundleDir = join(wt.path, ZELTO_DIR);
-        if (!existsSync(wtBundleDir)) mkdirSync(wtBundleDir, { recursive: true });
-        writeFileSync(
-          join(wtBundleDir, `${st.id}-bundle.json`),
-          JSON.stringify(bundle, null, 2),
-          'utf-8',
-        );
-      } else {
-        console.warn(`  ⚠️  ${st.id}: 不在 git 仓库中，无法隔离 worktree，将在当前目录执行`);
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`  ❌ ${st.id}: 无法创建隔离 worktree: ${msg}`);
-      // 切片已经被 startRun 推到 `running` 了 —— 退回去（D-64）。
-      // 不退的话这片卡在 running，而「没开跑过的 running」连
-      // `stall --reap` 都看不见（没有会话记录 → 活性判定不是 stale/dead）。
-      await revertStartedRound(startedThisRound, `无法创建隔离 worktree: ${msg}`);
-      await releaseGuards(guards);
-      return { ...empty(), abortReason: `${st.id}: 无法创建隔离 worktree: ${msg}`, aborted: true };
-    }
-
-    // 写集预约 + PreToolUse 钩子（C9）
-    try {
-      const g = await installRuntimeGuard({
-        sliceId: st.id,
-        writes: bundle.writes,
-        worktree: st.worktreePath,
-        projectRoot,
-        baseCommit,
-        managedPaths: zeltoOwnedPaths(st.worktreePath, slice),
-        // ADR-106 §2：规格在写集里 → 不托管，但「冻结需求仍在」是硬约束。
-        specIntegrity: buildSpecIntegrity(st.worktreePath, slice),
-        // 装哪种 harness 的钩子（ADR-083）—— adapter 决定跑的是谁。
-        harness: harnessForAdapter(options.adapterType),
-        // ADR-133：C9 的主判定点。ACP 路线**不装钩子**。
-        writeGuard: writeGuardForAdapter(options.adapterType),
-      });
-      guards.set(st.id, g);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`  ❌ ${st.id}: 无法取得写集预约: ${msg}`);
-      // 同上：agent 还没起（拿不到预约就 fail closed），切片必须退回 frozen（D-64）。
-      await revertStartedRound(startedThisRound, `无法取得写集预约: ${msg}`);
-      await releaseGuards(guards);
-      return { ...empty(), abortReason: `${st.id}: 无法取得写集预约: ${msg}`, aborted: true };
-    }
-
-    await events.append(st.id, 'run.started', 'zelto', {
-      sliceId: st.id,
-      agent: agentName,
-      bundlePath,
-      writes: slice.writes,
-      worktree: st.worktreePath ? worktreeManager().relativePathFor(st.id) : null,
-      affinityGroup,
-      previousSlices: affinityPrev,
-      // ADR-129 一：并行路径与单片用同一口径算 runId
-      runId: makeRunId(st.id, runStartedAts[i], 0),
-      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
-      ...runStartedIdentity(),
-    });
   }
 
+  const prepResults = await Promise.allSettled(
+    states.map(async (st, i) => {
+      const slice = slices[i];
+
+      // 约束包：规格路径 + 写集 + 保护域 + 相关策略规则 + 亲和上下文（只读建议）
+      const affinityGroup = options.affinity?.get(st.id) ?? null;
+      const affinityPrev = options.affinityPrevious?.get(st.id) ?? [];
+      const affinityCtx =
+        affinityGroup !== null
+          ? await scheduler.buildAffinityContext(st.id, affinityGroup, affinityPrev)
+          : null;
+      const bundle = scheduler.buildConstraints(
+        slice,
+        affinityCtx,
+        gateCommandsForSlice(slice),
+        await scheduler.readFeedbackFor(st.id),
+        await scheduler.readHumanFeedbackFor(st.id),
+        gateScopeForSlice(slice) ?? undefined,
+      );
+      const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
+      writeFileSync(bundlePath, JSON.stringify(bundle, null, 2), 'utf-8');
+
+      // 隔离 worktree —— 主仓分支全程不动
+      // 不在 git 仓库里 → 无法隔离，退化为当前目录（与隔离功能出现之前的行为一致）
+      let baseCommit: string | null = null;
+      try {
+        const wt: WorktreeInfo | null = await ensureWorktree(st.id, {
+          baseCommitOverride: options.baseCommitOverride ?? null,
+        });
+        if (wt) {
+          st.worktreePath = wt.path;
+          baseCommit = wt.baseCommit;
+          const wtBundleDir = join(wt.path, ZELTO_DIR);
+          if (!existsSync(wtBundleDir)) mkdirSync(wtBundleDir, { recursive: true });
+          writeFileSync(
+            join(wtBundleDir, `${st.id}-bundle.json`),
+            JSON.stringify(bundle, null, 2),
+            'utf-8',
+          );
+        } else {
+          console.warn(`  ⚠️  ${st.id}: 不在 git 仓库中，无法隔离 worktree，将在当前目录执行`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // 切片已经被 startRun 推到 `running` 了。先把**这一片**当场退回 frozen
+        // （D-64）—— 并发准备阶段别的片还在跑，不能在这里整轮回退；
+        // 整轮由 aggregate 统一收尾。这一片自己的退回是安全的：它只动自己的文件。
+        await revertRunAbortedBeforeStart(st.id, {
+          reason: `无法创建隔离 worktree: ${msg}`,
+        });
+        throw new Error(`${st.id}: 无法创建隔离 worktree: ${msg}`);
+      }
+
+      // 写集预约 + PreToolUse 钩子（C9）
+      try {
+        const g = await installRuntimeGuard({
+          sliceId: st.id,
+          writes: bundle.writes,
+          worktree: st.worktreePath,
+          projectRoot,
+          baseCommit,
+          managedPaths: zeltoOwnedPaths(st.worktreePath, slice),
+          // ADR-106 §2：规格在写集里 → 不托管，但「冻结需求仍在」是硬约束。
+          specIntegrity: buildSpecIntegrity(st.worktreePath, slice),
+          // 装哪种 harness 的钩子（ADR-083）—— adapter 决定跑的是谁。
+          harness: harnessForAdapter(options.adapterType),
+          // ADR-133：C9 的主判定点。ACP 路线**不装钩子**。
+          writeGuard: writeGuardForAdapter(options.adapterType),
+        });
+        guards.set(st.id, g);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // 同上：agent 还没起（拿不到预约就 fail closed）。先退回这一片（D-64），
+        // 整轮由 aggregate 收尾。
+        await revertRunAbortedBeforeStart(st.id, { reason: `无法取得写集预约: ${msg}` });
+        throw new Error(`${st.id}: 无法取得写集预约: ${msg}`);
+      }
+
+      await events.append(st.id, 'run.started', 'zelto', {
+        sliceId: st.id,
+        agent: agentName,
+        bundlePath,
+        writes: slice.writes,
+        worktree: st.worktreePath ? worktreeManager().relativePathFor(st.id) : null,
+        affinityGroup,
+        previousSlices: affinityPrev,
+        // ADR-129 一：并行路径与单片用同一口径算 runId
+        runId: makeRunId(st.id, runStartedAts[i], 0),
+        // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+        ...runStartedIdentity(),
+      });
+    }),
+  );
+
+  const failedPrep = prepResults.find((r) => r.status === 'rejected');
+  if (failedPrep) {
+    const reason =
+      failedPrep.reason instanceof Error ? failedPrep.reason.message : String(failedPrep.reason);
+    console.error(`  ❌ ${reason}`);
+    // 整批退回：已 startRun 但还没起 agent 的切片一起回 frozen（D-64），
+    // 并发阶段已装好的守卫一并释放。
+    await revertStartedRound(startedThisRound, reason);
+    await releaseGuards(guards);
+    return { ...empty(), abortReason: reason, aborted: true };
+  }
   // ── Phase 3: 拉起 agent ────────────────────────────────────────────
   // 显式标注为接口类型（而不是让每个具体适配器各自推断）——
   // 调用点用的 `start({ runId })` / `continueSession(…, { runId })`（ADR-130）
@@ -768,51 +816,27 @@ export async function executeSlicesParallel(
     });
   }
 
-  for (let i = 0; i < states.length; i++) {
-    const st = states[i];
-    const adapter = adapters[i];
-    const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
+  // ── 并发上限（ADR-174 §2.3）──────────────────────────────────────
+  //
+  // 配置 `maxConcurrency: N` → 批次内最多 N 个 agent 同时跑，其余排队（显示「排队」）；
+  // 未配置 = 不限（与现状一致）。
+  //
+  // agent 的拉起改到 Phase 5 的每片任务里、拿到许可之后再做 ——
+  // 不再有独立的串行拉起循环。排队中的片不占许可、不响应过期拉闸，
+  // 但响应新鲜拉闸（ZD-023：isBlockingNewWork）。
+  const maxConcurrency = readPhaseConfig().maxConcurrency;
+  const semaphore = Number.isFinite(maxConcurrency) ? new Semaphore(maxConcurrency) : null;
 
-    // 安全点 ①（逐片）：批次跑到一半人才喊停的，后面的 agent 不再开
-    if (haltBeforeStart || (await haltStore.isBlockingNewWork(haltScope))) {
-      st.status = 'failed';
-      st.exitCode = null;
-      haltedIds.add(st.id);
-      continue;
-    }
-
-    try {
-      // `sessionId` 只被赋值一次 —— 用 `const`（不是 `let`）。
-      const { sessionId } = await adapter.start({
-        sliceId: st.id,
-        prompt: bundlePath,
-        // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
-        runId: makeRunId(st.id, runStartedAts[i], 0),
-      });
-      st.sessionId = sessionId;
-      st.status = 'running';
-      // Issue 2：回填真 agentPid 到预约，回收判据认 agent 本人。
-      await guards
-        .get(st.id)
-        ?.attachAgentForSession(sessionId)
-        .catch(() => false);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`  ❌ ${st.id}: failed to start agent: ${msg}`);
-      st.status = 'failed';
-    }
-  }
-
-  // ── Phase 4: 进度显示 ──────────────────────────────────────────────
+  // ── Phase 4: 进度显示（ADR-174 §2.7：渲染挂到共享轮询枢纽上）────────
   const statusLineCount = states.length + 2; // 表头 + N 个切片 + 空行
-  let progressTimer: ReturnType<typeof setInterval> | null = null;
 
   function renderProgress(): void {
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
     const lines: string[] = [];
     const running = states.filter((s) => s.status === 'running').length;
+    const queued = states.filter((s) => s.status === 'queued').length;
     const done = states.filter((s) => s.status === 'completed' || s.status === 'failed').length;
-    lines.push(`  ⏱️  ${elapsed}s elapsed — ${running} running, ${done} done`);
+    lines.push(`  ⏱️  ${elapsed}s elapsed — ${running} running, ${queued} queued, ${done} done`);
     for (const st of states) {
       const icon =
         st.status === 'completed'
@@ -825,18 +849,15 @@ export async function executeSlicesParallel(
       const elapsedStr =
         st.elapsedSec > 0
           ? `${st.elapsedSec}s`
-          : st.status !== 'admitted'
-            ? `${Math.floor((Date.now() - startTime) / 1000)}s`
-            : '—';
+          : st.status === 'queued'
+            ? '排队'
+            : st.status !== 'admitted'
+              ? `${Math.floor((Date.now() - startTime) / 1000)}s`
+              : '—';
       const exitStr = st.exitCode !== null ? ` exit=${st.exitCode}` : '';
       lines.push(`    ${icon} ${st.id.padEnd(22)} ${elapsedStr.padEnd(6)}${exitStr}`);
     }
     process.stdout.write(`\x1b[${statusLineCount}A${lines.join('\n')}\n`);
-
-    if (done === states.length && progressTimer) {
-      clearInterval(progressTimer);
-      progressTimer = null;
-    }
   }
 
   {
@@ -848,7 +869,16 @@ export async function executeSlicesParallel(
     console.log(lines.join('\n'));
   }
 
-  progressTimer = setInterval(renderProgress, 2000);
+  // 单一轮询定时器：每片的等待轮询 + 渲染合并成一个 tick（ADR-174 §2.7）。
+  // 渲染按 2s 节流；渲染订阅不撤，批次结束由 Promise.allSettled 之后显式 stop。
+  const pollHub = new PollHub(1000);
+  let lastRender = 0;
+  pollHub.subscribe(() => {
+    const now = Date.now();
+    if (now - lastRender < 2000) return;
+    lastRender = now;
+    renderProgress();
+  });
 
   // ── Phase 5: 等待全部结束（逐片重试）──────────────────────────────
   const config = loadConfig();
@@ -1022,219 +1052,290 @@ export async function executeSlicesParallel(
       if (haltedIds.has(st.id)) {
         return { ...st, exitCode: null, status: 'halted' as const };
       }
-      if (st.sessionId === null) return { ...st, exitCode: -1, status: 'failed' as const };
 
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        // 安全点 ②：等 agent 的时候也在听拉闸
-        // 喊停 → 停掉这个 agent → 现场保留（worktree / 预约都还在）
-        //
-        // ZD-007：同一处也在听**预算闸门** —— 并行路径同样会烧钱，
-        // 而且并行时烧得更快（一批 agent 同时跑）。
-        //
-        // ADR-163 决策 7：sessionId **现取** —— 重试会换会话，
-        // 守卫读的是「这个会话累计花了多少」，跨会话读不到。
-        const budgetGuard =
-          budgetLimitUsd !== null && budgetAvailability?.available
-            ? createRuntimeBudgetGuard({
-                adapter: adapters[i],
-                sessionId: st.sessionId,
-                limitUsd: budgetLimitUsd,
-                hasPricing: budgetHasPricing,
-                streamJson: budgetStreamJson,
-                currentSessionId: () => st.sessionId ?? '',
-                // ZD-068 软阈值：配置里配了就用，没配就用默认 0.8。
-                ...(config.budgetWarnThreshold !== undefined
-                  ? { warnThreshold: config.budgetWarnThreshold }
-                  : {}),
-              })
-            : null;
-        const exitCode = await waitForExitOrHalt(
-          adapters[i],
-          st.sessionId,
-          haltStore,
-          haltScope,
-          progressProbes.get(st.id),
-          budgetGuard ?? undefined,
-        );
-        st.exitCode = exitCode.exitCode;
-        st.elapsedSec = Math.floor((Date.now() - startTime) / 1000);
-
-        // 记账（ADR-041 §3.1 / ADR-092）：每次 agent 进程结束 = 一条运行记录。
-        // 重试会另起一个 agent，所以重试一次就多一条 —— 记录的是「跑过几次」，
-        // 不是「这一轮批次的最终结论」。口径与前台单片一致（ADR-092）。
-        await store.recordRun(st.id, {
-          ok: exitCode.exitCode === 0,
-          exitCode: exitCode.exitCode,
-          phase: 'parallel',
-          attempt: attempt + 1,
-        });
-
-        if (exitCode.budgetExceeded) {
-          // 与「拉闸」**分开**处理（ZD-007）：
-          // 不是人喊停，是闸门拦下的 —— 记成 failed 会让人以为「跑砸了」，
-          // 于是重跑 → 再烧一遍钱。
-          st.status = 'failed';
-          budgetExhaustedIds.add(st.id);
-          budgetSpent.set(st.id, {
-            spentUsd: exitCode.spentUsd ?? 0,
-            limitUsd: exitCode.limitUsd ?? 0,
-          });
-
-          // ADR-163 决策 4/5：**记账** —— 与单片路径同一口径。
-          // 被闸门叫停的那一轮花在账本上必须**认账**
-          // （`settleRunCost` 不走这条路，而它是 `budget.spent` 的唯一入口）。
-          await recordBudgetGateSpend(
-            st.id,
-            adapters[i],
-            st.sessionId,
-            exitCode.spentUsd ?? 0,
-            exitCode.limitUsd ?? 0,
-          );
-
-          await events.append(st.id, 'run.aborted', 'zelto', {
-            sliceId: st.id,
-            exitCode: null,
-            reason: 'budget_exhausted',
-            budgetExceeded: true,
-            spentUsd: exitCode.spentUsd,
-            limitUsd: exitCode.limitUsd,
-          });
-          await events.append(st.id, 'stall.classified', 'zelto', {
-            sliceId: st.id,
-            class: 'budget_exhausted',
-            spent: exitCode.spentUsd,
-            limit: exitCode.limitUsd,
-          });
-          return { ...st, exitCode: null, status: 'halted' as const };
-        }
-
-        if (exitCode.halted) {
-          st.status = 'failed';
-          haltedIds.add(st.id);
-          haltReason = exitCode.reason ?? haltReason;
-          await events.append(st.id, 'batch.halted', 'human', {
-            scope: haltScope,
-            reason: exitCode.reason ?? '',
-            sliceId: st.id,
-          });
-          return { ...st, exitCode: null, status: 'halted' as const };
-        }
-
-        if (exitCode.exitCode === 0) {
-          st.status = 'completed';
-          // ADR-174 §2.1：成功的片立刻进入收尾流水线（审计 → 门禁 → 签名），
-          // 与其它片的等待 / 收尾并发，而不是等批次末尾逐片串行。
-          return await finishSharedOnce(st);
-        }
-
-        // 失败 —— 按配置在 CLI 层自动重试
-        let stalled = false;
-        if (attempt < maxRetries) {
-          await events.append(st.id, 'run.aborted', 'zelto', {
-            sliceId: st.id,
-            exitCode: exitCode.exitCode,
-          });
-          const result = await handleAgentFailure(st.id, exitCode.exitCode, {
-            maxRetries,
-            // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
-            attempts: attempt,
-            // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
-            //（退出码说不了这件事）。不传就识别不了 = 配额错误照样被重试。
-            agentOutput: safeGetOutput(adapters[i], st.sessionId),
-          });
-          if (result.action === 'retry') {
-            const timeout = slices[i]?.agentTimeout;
-            adapters[i] = createExecutorAdapter(
-              adapterType,
-              agentName,
-              timeout,
-              st.worktreePath ?? process.cwd(),
-              // ADR-161：重试也要落回**同一个项目根**（与 Phase 3 首轮创建同值）。
-              // 漏传时它缺省成 process.cwd() = worktree → 会话文件写进 worktree，
-              // status / 看门狗 / doctor 在项目根下找不到它，worktree 清理时证据一起没了。
-              projectRoot,
-            );
-            const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
-            // ADR-129 一 + ADR-130：重试是新的一轮 —— 与 run.aborted 写回的
-            // `attempt+1` 同一个 runId，并交给适配器注入 agent 环境。
-            const retryRunId = makeRunId(st.id, runStartedAts[i], attempt + 1);
-            try {
-              // 超时重试接着上一次跑，不从头再来（ADR-055）
-              const previousSessionId: string | null = st.sessionId;
-              let resumedSessionId: string | null = null;
-              if (previousSessionId && typeof adapters[i].continueSession === 'function') {
-                try {
-                  const resumed = await adapters[i].continueSession(
-                    previousSessionId,
-                    '继续完成这个切片。上一次运行超时被中止了，' +
-                      '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
-                      '补完没做完的部分，不要从头重做已经做完的事。',
-                    { runId: retryRunId },
-                  );
-                  resumedSessionId = resumed.sessionId;
-                } catch {
-                  resumedSessionId = null;
-                }
-              }
-              const sessionId: string =
-                resumedSessionId ??
-                (
-                  await adapters[i].start({
-                    sliceId: st.id,
-                    prompt: bundlePath,
-                    runId: retryRunId,
-                  })
-                ).sessionId;
-              st.sessionId = sessionId;
-              st.status = 'running';
-              continue; // 重试
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              console.error(`  ❌ ${st.id}: retry start failed: ${msg}`);
-            }
-          }
-          // handleAgentFailure 返回 'stall' 时，它**已经**把切片停机了
-          // （退 frozen + 写分类 + 留痕）—— 不再重复一遍。
-          stalled = result.action === 'stall';
-        }
-
-        // 不再重试 —— 最终失败
-        if (!stalled) {
-          await events.append(st.id, 'run.aborted', 'zelto', {
-            sliceId: st.id,
-            runId: makeRunId(st.id, runStartedAts[i], attempt + 1),
-            exitCode: exitCode.exitCode,
-          });
-          // 停机标记（ADR-047）：并行路径原本**完全不写停机** ——
-          // 只有单片路径写。于是并行批次里失败的切片既没有停机分类，
-          // 也没有退回 frozen：人看不见它卡住了，而它还占着写集，
-          // 继续阻塞别的切片（准入只认 frozen / completed）。
-          // 走「停机的唯一落点」：退 frozen + 写分类 + 留痕。
-          await markSliceStalled(
-            st.id,
-            classifyStall({
-              type: exitCode.exitCode === null ? 'build_failure' : 'test_failure',
-              message: `Agent exited with code ${exitCode.exitCode ?? 'signal'}`,
-              attempts: 1,
-            }),
-            {
-              exitCode: exitCode.exitCode,
-              reason: `agent failed: ${exitCode.exitCode ?? 'signal'}`,
-            },
-          );
-        }
+      // 安全点 ①：批次拉起前就已拉闸 —— 直接收手，不排队、不起 agent
+      if (haltBeforeStart) {
         st.status = 'failed';
-        return st;
+        st.exitCode = null;
+        haltedIds.add(st.id);
+        return { ...st, exitCode: null, status: 'halted' as const };
       }
 
-      st.status = 'failed';
-      return st;
+      // 并发上限（ADR-174 §2.3）：排队等许可；未配置 = 不限。
+      // 许可只罩「agent 在跑」的时间段 —— agent 退出（无论成败）就释放，
+      // 让排队中的片能尽快起跑。
+      if (semaphore) {
+        st.status = 'queued';
+        await semaphore.acquire();
+      }
+      let permitHeld = semaphore !== null;
+      const releasePermit = (): void => {
+        if (permitHeld && semaphore) {
+          permitHeld = false;
+          semaphore.release();
+        }
+      };
+
+      try {
+        // 安全点 ①（逐片）：拿到许可后才看新鲜拉闸 —— 排队中的片不响应过期
+        // 请求，但响应新鲜请求（ZD-023：isBlockingNewWork）。
+        if (await haltStore.isBlockingNewWork(haltScope)) {
+          st.status = 'failed';
+          st.exitCode = null;
+          haltedIds.add(st.id);
+          return { ...st, exitCode: null, status: 'halted' as const };
+        }
+
+        // 起 agent（原 Phase 3 循环内联进本任务 —— 同一份隔离/守卫/门禁语义）
+        if (st.sessionId === null) {
+          const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
+          try {
+            // `sessionId` 只被赋值一次 —— 用 `const`（不是 `let`）。
+            const { sessionId } = await adapters[i].start({
+              sliceId: st.id,
+              prompt: bundlePath,
+              // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
+              runId: makeRunId(st.id, runStartedAts[i], 0),
+            });
+            st.sessionId = sessionId;
+            st.status = 'running';
+            // Issue 2：回填真 agentPid 到预约，回收判据认 agent 本人。
+            await guards
+              .get(st.id)
+              ?.attachAgentForSession(sessionId)
+              .catch(() => false);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error(`  ❌ ${st.id}: failed to start agent: ${msg}`);
+            st.status = 'failed';
+          }
+        }
+
+        if (st.sessionId === null) return { ...st, exitCode: -1, status: 'failed' as const };
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          // 安全点 ②：等 agent 的时候也在听拉闸
+          // 喊停 → 停掉这个 agent → 现场保留（worktree / 预约都还在）
+          //
+          // ZD-007：同一处也在听**预算闸门** —— 并行路径同样会烧钱，
+          // 而且并行时烧得更快（一批 agent 同时跑）。
+          //
+          // ADR-163 决策 7：sessionId **现取** —— 重试会换会话，
+          // 守卫读的是「这个会话累计花了多少」，跨会话读不到。
+          const budgetGuard =
+            budgetLimitUsd !== null && budgetAvailability?.available
+              ? createRuntimeBudgetGuard({
+                  adapter: adapters[i],
+                  sessionId: st.sessionId,
+                  limitUsd: budgetLimitUsd,
+                  hasPricing: budgetHasPricing,
+                  streamJson: budgetStreamJson,
+                  currentSessionId: () => st.sessionId ?? '',
+                  // ZD-068 软阈值：配置里配了就用，没配就用默认 0.8。
+                  ...(config.budgetWarnThreshold !== undefined
+                    ? { warnThreshold: config.budgetWarnThreshold }
+                    : {}),
+                })
+              : null;
+          const exitCode = await waitForExitOrHalt(
+            adapters[i],
+            st.sessionId,
+            haltStore,
+            haltScope,
+            progressProbes.get(st.id),
+            budgetGuard ?? undefined,
+            // ADR-174 §2.7：等待轮询挂到共享枢纽
+            pollHub,
+          );
+          st.exitCode = exitCode.exitCode;
+          st.elapsedSec = Math.floor((Date.now() - startTime) / 1000);
+
+          // 记账（ADR-041 §3.1 / ADR-092）：每次 agent 进程结束 = 一条运行记录。
+          // 重试会另起一个 agent，所以重试一次就多一条 —— 记录的是「跑过几次」，
+          // 不是「这一轮批次的最终结论」。口径与前台单片一致（ADR-092）。
+          await store.recordRun(st.id, {
+            ok: exitCode.exitCode === 0,
+            exitCode: exitCode.exitCode,
+            phase: 'parallel',
+            attempt: attempt + 1,
+          });
+
+          if (exitCode.budgetExceeded) {
+            // 与「拉闸」**分开**处理（ZD-007）：
+            // 不是人喊停，是闸门拦下的 —— 记成 failed 会让人以为「跑砸了」，
+            // 于是重跑 → 再烧一遍钱。
+            st.status = 'failed';
+            budgetExhaustedIds.add(st.id);
+            budgetSpent.set(st.id, {
+              spentUsd: exitCode.spentUsd ?? 0,
+              limitUsd: exitCode.limitUsd ?? 0,
+            });
+
+            // ADR-163 决策 4/5：**记账** —— 与单片路径同一口径。
+            // 被闸门叫停的那一轮花在账本上必须**认账**
+            // （`settleRunCost` 不走这条路，而它是 `budget.spent` 的唯一入口）。
+            await recordBudgetGateSpend(
+              st.id,
+              adapters[i],
+              st.sessionId,
+              exitCode.spentUsd ?? 0,
+              exitCode.limitUsd ?? 0,
+            );
+
+            await events.append(st.id, 'run.aborted', 'zelto', {
+              sliceId: st.id,
+              exitCode: null,
+              reason: 'budget_exhausted',
+              budgetExceeded: true,
+              spentUsd: exitCode.spentUsd,
+              limitUsd: exitCode.limitUsd,
+            });
+            await events.append(st.id, 'stall.classified', 'zelto', {
+              sliceId: st.id,
+              class: 'budget_exhausted',
+              spent: exitCode.spentUsd,
+              limit: exitCode.limitUsd,
+            });
+            // agent 已停 —— 许可让给排队中的片
+            releasePermit();
+            return { ...st, exitCode: null, status: 'halted' as const };
+          }
+
+          if (exitCode.halted) {
+            st.status = 'failed';
+            haltedIds.add(st.id);
+            haltReason = exitCode.reason ?? haltReason;
+            await events.append(st.id, 'batch.halted', 'human', {
+              scope: haltScope,
+              reason: exitCode.reason ?? '',
+              sliceId: st.id,
+            });
+            // agent 已停 —— 许可让给排队中的片
+            releasePermit();
+            return { ...st, exitCode: null, status: 'halted' as const };
+          }
+
+          if (exitCode.exitCode === 0) {
+            // ADR-174 §2.1：成功的片立刻进入收尾流水线（审计 → 门禁 → 签名），
+            // 与其它片的等待 / 收尾并发，而不是等批次末尾逐片串行。
+            st.status = 'completed';
+            // agent 正常退出 → 许可让给排队中的片，收尾并发跑（§2.1 + §2.3）
+            releasePermit();
+            return await finishSharedOnce(st);
+          }
+
+          // 失败 —— 按配置在 CLI 层自动重试
+          let stalled = false;
+          if (attempt < maxRetries) {
+            await events.append(st.id, 'run.aborted', 'zelto', {
+              sliceId: st.id,
+              exitCode: exitCode.exitCode,
+            });
+            const result = await handleAgentFailure(st.id, exitCode.exitCode, {
+              maxRetries,
+              // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+              attempts: attempt,
+              // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
+              //（退出码说不了这件事）。不传就识别不了 = 配额错误照样被重试。
+              agentOutput: safeGetOutput(adapters[i], st.sessionId),
+            });
+            if (result.action === 'retry') {
+              const timeout = slices[i]?.agentTimeout;
+              adapters[i] = createExecutorAdapter(
+                adapterType,
+                agentName,
+                timeout,
+                st.worktreePath ?? process.cwd(),
+                // ADR-161：重试也要落回**同一个项目根**（与 Phase 3 首轮创建同值）。
+                // 漏传时它缺省成 process.cwd() = worktree → 会话文件写进 worktree，
+                // status / 看门狗 / doctor 在项目根下找不到它，worktree 清理时证据一起没了。
+                projectRoot,
+              );
+              const bundlePath = join(ZELTO_DIR, `${st.id}-bundle.json`);
+              // ADR-129 一 + ADR-130：重试是新的一轮 —— 与 run.aborted 写回的
+              // `attempt+1` 同一个 runId，并交给适配器注入 agent 环境。
+              const retryRunId = makeRunId(st.id, runStartedAts[i], attempt + 1);
+              try {
+                // 超时重试接着上一次跑，不从头再来（ADR-055）
+                const previousSessionId: string | null = st.sessionId;
+                let resumedSessionId: string | null = null;
+                if (previousSessionId && typeof adapters[i].continueSession === 'function') {
+                  try {
+                    const resumed = await adapters[i].continueSession(
+                      previousSessionId,
+                      '继续完成这个切片。上一次运行超时被中止了，' +
+                        '工作区里已经有你之前做出的改动 —— 先检查当前状态，' +
+                        '补完没做完的部分，不要从头重做已经做完的事。',
+                      { runId: retryRunId },
+                    );
+                    resumedSessionId = resumed.sessionId;
+                  } catch {
+                    resumedSessionId = null;
+                  }
+                }
+                const sessionId: string =
+                  resumedSessionId ??
+                  (
+                    await adapters[i].start({
+                      sliceId: st.id,
+                      prompt: bundlePath,
+                      runId: retryRunId,
+                    })
+                  ).sessionId;
+                st.sessionId = sessionId;
+                st.status = 'running';
+                continue; // 重试
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                console.error(`  ❌ ${st.id}: retry start failed: ${msg}`);
+              }
+            }
+            // handleAgentFailure 返回 'stall' 时，它**已经**把切片停机了
+            // （退 frozen + 写分类 + 留痕）—— 不再重复一遍。
+            stalled = result.action === 'stall';
+          }
+
+          // 不再重试 —— 最终失败
+          if (!stalled) {
+            await events.append(st.id, 'run.aborted', 'zelto', {
+              sliceId: st.id,
+              runId: makeRunId(st.id, runStartedAts[i], attempt + 1),
+              exitCode: exitCode.exitCode,
+            });
+            // 停机标记（ADR-047）：并行路径原本**完全不写停机** ——
+            // 只有单片路径写。于是并行批次里失败的切片既没有停机分类，
+            // 也没有退回 frozen：人看不见它卡住了，而它还占着写集，
+            // 继续阻塞别的切片（准入只认 frozen / completed）。
+            // 走「停机的唯一落点」：退 frozen + 写分类 + 留痕。
+            await markSliceStalled(
+              st.id,
+              classifyStall({
+                type: exitCode.exitCode === null ? 'build_failure' : 'test_failure',
+                message: `Agent exited with code ${exitCode.exitCode ?? 'signal'}`,
+                attempts: 1,
+              }),
+              {
+                exitCode: exitCode.exitCode,
+                reason: `agent failed: ${exitCode.exitCode ?? 'signal'}`,
+              },
+            );
+          }
+          st.status = 'failed';
+          releasePermit();
+          return st;
+        }
+
+        st.status = 'failed';
+        releasePermit();
+        return st;
+      } finally {
+        releasePermit();
+      }
     }),
   );
 
-  if (progressTimer) {
-    clearInterval(progressTimer);
-  }
+  // 批次跑完：停掉共享轮询枢纽，清掉进度显示
+  pollHub.stop();
   process.stdout.write(`\x1b[${statusLineCount}A${' '.repeat(80)}\n`);
 
   // ── Phase 6: 逐片收尾（写集审计 → 门禁 → 签名请求）─────────────────
@@ -1430,6 +1531,14 @@ export interface PhasedExecutionOptions extends ParallelExecutionOptions {
    * 不给就不写记录（老调用方与测试不受影响）。
    */
   batchId?: string;
+  /**
+   * 依赖图（sliceId → 依赖的切片列表，ADR-174 §2.4）。
+   *
+   * 给了 → 阶段失败时只跳过**失败片的下游闭包**，无关分支继续跑；
+   * 不给 → 回退旧行为（阶段失败即整批停）。调用方应把
+   * `buildExecutionPlan()` 返回的 `plan.deps` 原样传进来。
+   */
+  deps?: Map<string, string[]>;
 }
 
 /**
@@ -1440,8 +1549,10 @@ export interface PhasedExecutionOptions extends ParallelExecutionOptions {
  * 区别只在于「阶段之间串行」——依赖要求后面的切片看到前面切片的产物，
  * 写集冲突要求同一批文件不能被两个 agent 同时改。
  *
- * 某个阶段没过（失败 / 停机 / 提问）就停在这里，不启动后面的阶段：
- * 依赖没满足就跑下去，跑出来的多半也是错的，不如把控制权交回给人。
+ * 某个阶段没过（失败 / 停机 / 提问）怎么办（ADR-174 §2.4）：
+ * - 传了 `options.deps` → 只跳过**失败片的下游闭包**（依赖它的切片），
+ *   无关分支在后续阶段继续跑；
+ * - 没传 `options.deps` → 回退旧行为：后续阶段一律不启动，控制权交回给人。
  */
 export async function executeSlicesByPhase(
   options: PhasedExecutionOptions,
@@ -1488,8 +1599,28 @@ export async function executeSlicesByPhase(
     };
   }
 
+  // ADR-174 §2.4：阶段失败只跳过**失败片的下游闭包**，无关分支继续跑。
+  // 需要 deps 才算得出闭包；没传 deps 时回退旧行为（阶段失败即整批停）。
+  const deps = options.deps;
+  const skippedIds = new Set<string>();
+  const recordSkipped = (ids: string[]): void => {
+    for (const id of ids) {
+      if (!skippedIds.has(id)) {
+        skippedIds.add(id);
+        skipped.push(id);
+      }
+    }
+  };
+
   for (let p = 0; p < phases.length; p++) {
-    const phaseIds = phases[p];
+    const allPhaseIds = phases[p];
+    const phaseIds = allPhaseIds.filter((id) => !skippedIds.has(id));
+
+    if (phaseIds.length === 0) {
+      markPhase(p, 'skipped');
+      continue;
+    }
+
     const parallel = phaseIds.length > 1 ? `（${phaseIds.length} 个并行）` : '';
 
     // 安全点 ③：阶段之间检查拉闸
@@ -1507,7 +1638,7 @@ export async function executeSlicesByPhase(
           phase: p,
           slices: phases.slice(p).flat(),
         });
-        skipped.push(...phases.slice(p).flat());
+        recordSkipped(phases.slice(p).flat());
         markSlices(phases.slice(p).flat(), 'skipped');
         ok = false;
         break;
@@ -1547,7 +1678,9 @@ export async function executeSlicesByPhase(
       outcomes.push(...result.outcomes);
       markOutcomes(result.outcomes);
       markPhase(p, 'failed');
-      skipped.push(...phases.slice(p + 1).flat());
+      // 准入级中止：本阶段一片没跑 —— 后续阶段可能依赖本阶段产物，
+      // 保守起见一律不启动（与 deps 无关）。
+      recordSkipped(phases.slice(p + 1).flat());
       markSlices(phases.slice(p + 1).flat(), 'skipped');
       return {
         outcomes,
@@ -1576,13 +1709,43 @@ export async function executeSlicesByPhase(
 
     if (!result.ok) {
       ok = false;
-      skipped.push(...phases.slice(p + 1).flat());
-      markSlices(phases.slice(p + 1).flat(), 'skipped');
-      if (phases.length > p + 1) {
+      const failedIds = result.outcomes
+        .filter(
+          (o) =>
+            o.status === 'failed' ||
+            o.status === 'stalled' ||
+            o.status === 'asked' ||
+            o.status === 'halted',
+        )
+        .map((o) => o.id);
+      // 有 deps → 只跳过失败片的下游闭包；没有 → 整批停（旧行为）
+      const closure = deps ? downstreamClosure(deps, failedIds) : null;
+      const toSkip = closure
+        ? phases
+            .slice(p + 1)
+            .flat()
+            .filter((id) => closure.has(id))
+        : phases.slice(p + 1).flat();
+      recordSkipped(toSkip);
+      markSlices(toSkip, 'skipped');
+
+      if (toSkip.length > 0) {
         console.log('');
-        console.log(`⏸️  阶段 ${p + 1} 未全部通过 —— 后续 ${phases.length - p - 1} 个阶段不再启动`);
+        console.log(
+          deps
+            ? `⏸️  阶段 ${p + 1} 有失败 —— 跳过受影响的下游：${toSkip.join(', ')}（无关分支继续）`
+            : `⏸️  阶段 ${p + 1} 未全部通过 —— 后续 ${phases.length - p - 1} 个阶段不再启动`,
+        );
       }
-      break;
+
+      // 剩余阶段全部被跳过 → 不用再跑
+      if (
+        phases
+          .slice(p + 1)
+          .flat()
+          .every((id) => skippedIds.has(id))
+      )
+        break;
     }
   }
 

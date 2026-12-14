@@ -287,6 +287,8 @@ D-64 整批回退、预算闸门与拉闸分开记。
    还是执行器也降级留痕？两条都对，但改的测试面不同。
 2. **§2.3 并发上限的默认值**：默认不限（与现状一致）还是默认 `N`？
    默认值会改变所有人的行为。
+   *已定（2026-12-14）*：默认**不限**（与现状一致）。需要的人配
+   `maxConcurrency: N`。默认值改变所有人的行为，所以不给默认上限。
 3. **§3.1 批次监督的形态**：复用现有 `supervisor.ts` 框架的批次模式，
    还是新建一个批次入口？
    *已定（2026-12-14）*：新建批次入口（`batch-supervisor.ts` + `batch-supervisor-entry.ts`），
@@ -302,6 +304,10 @@ D-64 整批回退、预算闸门与拉闸分开记。
 6. **§3.5 worktree 依赖共享**：软链 / junction / 每次重装
    （并行自治计划 §6 第 4 问，至今未决）。
 7. **§2.6 亲和串行的收窄**：默认收窄，还是提供开关保持现行为？
+   *已定（2026-12-14）*：**默认收窄**（同组只对写集重叠的成员串行），
+   配置 `affinityStrictSerial: true` 退回「整组串行」。默认收窄是为了让
+   ADR-157 §1.2 抱怨过的并行度塌缩不再由亲和单独造成；想回到旧行为的人
+   有一个显式开关，而不是反过来。
 
 ---
 
@@ -339,3 +345,46 @@ D-64 整批回退、预算闸门与拉闸分开记。
   快测 2688 例、验收 295 例全绿。
 - **事件与文档对账**：新增 `batch.resumed`，事件类型 78 → 79；
   命令目录新增 `batches`，70 → 71；README 与五份文档计数同步更新。
+
+### 2026-12-14 · §2.2–§2.7 阶段编排吞吐（切片 adr-174-phase-throughput）
+
+一个批次串行执行准备、全开 agent、集中跑门禁、失败整批 skip、冲突整批 abort、
+亲和硬串行、几十个定时器 —— 这些吞吐瓶颈一次收口。判定本身（依赖分层、
+写集冲突、拉闸、预算闸门）一律不动。
+
+- **§2.2 准备阶段并行化**：`startRun`（状态迁移 frozen → running）保持逐片串行；
+  它之后的准备（约束包构建/写盘、`ensureWorktree`、装运行时守卫、
+  `run.started` 事件）互不依赖，只读写各自切片自己的文件，改为
+  `Promise.allSettled` 并发执行。并发准备里任何一片失败，中止路径的
+  `revertStartedRound(startedThisRound, reason)` 仍覆盖**全部**已 `startRun` 的片
+  （D-64 语义不变），已装好的守卫一并释放。
+- **§2.3 并发上限**：新增 `core/parallel/semaphore.ts`（进程内计数信号量，
+  C1 例外：批次运行期的调度瞬时状态，不落盘）。配置键 `maxConcurrency: N`
+  由 `core/parallel/config.ts` 从 `.zelto/config.yaml` 读取（行前缀解析，
+  不扩展 ZeltoConfig 类型），默认**不限**（对应 §6 第 2 问已定项）。
+  排队中的片状态为 `queued`、渲染显示「排队」；许可只罩「agent 在跑」的时间段，
+  agent 退出即释放。排队中的片**不响应过期拉闸、响应新鲜拉闸**
+  （`isBlockingNewWork`，ZD-023 口径）。
+- **§2.4 阶段失败只跳下游闭包**：新增 `core/parallel/downstream.ts`
+  `downstreamClosure(deps, failedIds)` —— 纯图运算（反向邻接 BFS，C3）。
+  `executeSlicesByPhase` 增加可选 `deps`；传了 → 阶段失败只跳过失败片的下游闭包，
+  无关分支继续跑；没传 → 回退旧行为（阶段失败即整批停）。失败与跳过分开
+  呈现（`result.skipped`），最终 `ok` 仍为 false。
+- **§2.5 准入冲突不再整批 abort**：`executeSlicesParallel` 的
+  `scheduler.checkConflicts` 冲突只 `console.warn`（提示「已由执行计划降级」），
+  不再 `return { aborted: true }`。冲突片的拆分以 `execution-plan` 的阶段降级
+  为唯一口径。
+- **§2.6 亲和收窄**：`splitPhaseByAffinity` 增加可选 `{ writesBySlice, strictSerial, judgeMode }`。
+  缺省（`narrowing`）= 同组只对写集**重叠/软重叠**的成员分轮串行，写集不相交的
+  组内成员仍并行；普通代码路径重叠（ADR-157 的 `deferred`）与阶段规划同一判据
+  放行，合并期 `merge-tree` 实测兜底。没传写集数据 → 保守整组串行（fail closed）。
+  配置 `affinityStrictSerial: true` 退回「整组串行」（对应 §6 第 7 问已定项）。
+  组内前序上下文（`affinityPrevious`）在并行时仍以只读建议方式提供（C7）。
+- **§2.7 轮询合并**：新增 `core/parallel/poll-hub.ts` `PollHub` —— 单一
+  `setInterval` tick 驱动所有订阅者（等待轮询 / 进展探针 / 预算闸门 / 拉闸判定 /
+  渲染），第一个订阅者出现自动启动、最后一个退订自动停止、`unref()` 不阻塞进程。
+  每片的 `waitForExitOrHalt` 等待轮询与渲染定时器都挂到同一个枢纽；渲染按 2s
+  节流。行为语义不变（拉闸、空转超时判据不动）。
+- **测试**：`tests/adr-174-phase.test.ts`（26 例：下游闭包、信号量、轮询枢纽、
+  亲和收窄、阶段配置解析、接线源码断言）。既有 47 例相关回归（halt-wait /
+  d66 源码断言 / affinity-groups / ZD-007）保持全绿。
