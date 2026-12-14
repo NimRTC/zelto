@@ -3,7 +3,8 @@
 **状态**：**部分落地（Accepted-in-part）**（2026-12-14 更新）
 - §2.1（门禁②流水线化）：**已落地**（`gate-pipeline-parallel` 切片，`parallel-executor.ts` 的 `createFinishPipelines`；拉闸判定在门禁之前）
 - §3.3（重试路径丢 `projectRoot`）：**已落地**
-- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.4–§3.8：**提案，未实现**
+- §3.4（批次级预算上限 + 起跑前预检）：**已落地**（`adr-174-batch-budget` 切片：`batch.budget` 配置 + 起跑前预检，见 §7）
+- §2.2、§2.3、§2.4–§2.7、§3.1、§3.2、§3.5–§3.8：**提案，未实现**
 - §2.3 的 `maxConcurrency`：**代码中零实现**（只在 `specs/slices/gate-pipeline-parallel.md` 的风险段被引用）；本 ADR 不声称它已存在。
 
 **日期**：2026-12-12（初稿）/ 2026-12-14（状态对齐）
@@ -315,6 +316,10 @@ D-64 整批回退、预算闸门与拉闸分开记。
    （`failed`/`stalled`/`asked`/`halted`）都重跑，`running` 视为中断也重跑
    （重跑前仍走写集预约，C9 不变）。
 5. **§3.4 批次级预算键名与默认值**，以及与片级上限的叠加方式。
+   *已定（2026-12-14，切片 `adr-174-batch-budget`）*：键名 `batch.budget`，
+   默认（未配置）= 各片上限之和（沿用片级口径，语义不变）；`0` = 不限（与片级同义）。
+   叠加方式：与片级 `budgetLimitUsd` 并存，两者都配时批次花不过更严的那个 ——
+   片级闸门各自拦到片级上限，批次预检按批次上限告知、只告知不阻断。
 6. **§3.5 worktree 依赖共享**：软链 / junction / 每次重装
    （并行自治计划 §6 第 4 问，至今未决）。
 7. **§2.6 亲和串行的收窄**：默认收窄，还是提供开关保持现行为？
@@ -402,3 +407,31 @@ D-64 整批回退、预算闸门与拉闸分开记。
 - **测试**：`tests/adr-174-phase.test.ts`（26 例：下游闭包、信号量、轮询枢纽、
   亲和收窄、阶段配置解析、接线源码断言）。既有 47 例相关回归（halt-wait /
   d66 源码断言 / affinity-groups / ZD-007）保持全绿。
+
+### 2026-12-14 · §3.4 批次级预算上限 + 起跑前预检（切片 adr-174-batch-budget）
+
+批次这一档的预算上限与起跑前配额预检。判定链路（聚合与判定是纯计算，C3）：
+配置读取在 `core/config`，上限聚合在 `core/budget`，预检判定在 `core/parallel`，
+接线在 `cli/`。
+
+- **配置**：`batch: { budget: N }` —— 批次上限就是 N 美元，与片级 `budgetLimitUsd`
+  **并存**（互不覆盖）。没配 → 批次上限 = 各片上限之和（默认沿用片级口径，语义不变）；
+  `0` = 不限（`Infinity`，与片级同义）。负数 / 解析不出数 → 当作没配。
+- **上限聚合**：`core/budget/batch-cap.ts` `resolveBatchCap({ configured, sliceLimits })` ——
+  纯函数（C3）。配置优先；未配置 = 各片上限之和。与片级 `budgetLimitUsd` 并存，
+  两者都配时批次花不过更严的那个（片级闸门各自拦到片级上限，批次预检按批次上限告知）。
+- **读上限**：`run-support.ts` `readBatchBudgetLimit(ids)` —— 复用 `BudgetCollector.getLimit`
+  的片级口径与 `loadConfig`。返回 `null` = 读不到上限 → **不判定**（不得当作 0 或当作无限）。
+- **起跑前预检**（`parallel-executor.ts`，agents 拉起之前）：
+  1. 读批次上限；读不到 / 不限 → 跳过判定；
+  2. 配额测不测得到用与片级同一套 `diagnoseRuntimeBudgetGate`（pricing / stream-json /
+     适配器 live usage）；
+  3. 测不到 → `markBatchUnmeasurableWarned()` 进程内布尔锁**告警一次**，说清
+     「测不到 ≠ 判为 0」，不静默照跑；
+  4. 测得到 → `BudgetCollector.getSpentDetail` 读各片已用 →
+     `aggregateBatchSpend` 聚合 → `evaluateBatchPreflight` 判「余额不足」
+     （已用 `unmeasured` / `unavailable` 不参与超限判定）→ 打印告知
+     （含上限、已用、原因），**只告知、不阻断**（退出码不受影响）。
+- **测试**：`tests/adr-174-budget.test.ts`（配置解析、上限聚合、已用聚合、
+  预检判定、一次性告警锁、消息渲染、`readBatchBudgetLimit`、接线源码断言）。
+  无新事件类型（预检只告知，不写事件）。

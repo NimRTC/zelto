@@ -14,9 +14,15 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { budgetGateUnavailableMessage } from '../../core/budget/gate-availability.js';
-import type { RuntimeBudgetGuard } from '../../core/budget/index.js';
+import { BudgetCollector, type RuntimeBudgetGuard } from '../../core/budget/index.js';
 import { budgetWarningMessage } from '../../core/budget/runtime-guard.js';
 import { HaltStore, rollbackHaltedSlice } from '../../core/halt/index.js';
+import {
+  batchPreflightInsufficientMessage,
+  batchUnmeasurableMessage,
+  evaluateBatchPreflight,
+  markBatchUnmeasurableWarned,
+} from '../../core/parallel/batch-budget.js';
 import { readPhaseConfig } from '../../core/parallel/config.js';
 import { downstreamClosure } from '../../core/parallel/downstream.js';
 import { PollHub } from '../../core/parallel/poll-hub.js';
@@ -53,6 +59,7 @@ import {
   gateScopeForSlice,
   handleAgentFailure,
   markSliceStalled,
+  readBatchBudgetLimit,
   readBudgetLimit,
   recordBudgetGateSpend,
   resolveWriteSet,
@@ -993,6 +1000,59 @@ export async function executeSlicesParallel(
       console.error(line);
     }
     console.error('');
+  }
+
+  // ── ADR-174 §3.4：批次级预算与起跑前配额预检 ─────────────────────────
+  //
+  // 与上面的「运行中闸门」告警分开：这里查的是**批次这一档**的上限与已用。
+  // 片级 `checkBudget`（Phase 1）超支会整批 abort；批次预检**只告知、不阻断**
+  // （退出码不受影响）。
+  //
+  // 判定链条（纯计算 / 只读文件，C3，ADR-174 §3.4）：
+  //   1. 读批次上限 —— `batch.budget` 配了用它；没配 = 各片上限之和。
+  //      读不到 → null → 不判定（测不到 ≠ 判为 0，也不当作无限）。
+  //   2. 上限有限时，查「配额测不测得到」（与片级同一套 diagnoseBudgetGate）：
+  //      - 测不到（无 pricing / 无 stream-json / 适配器无 live usage）
+  //        → 显式告警**一次**：测不到 ≠ 判为 0（进程内布尔锁）。
+  //      - 测得到 → 读各片已用、聚合；已用 ≥ 上限 → 打印「余额不足」，不阻断。
+  const batchCapUsd = await readBatchBudgetLimit(ids);
+  if (batchCapUsd !== null && Number.isFinite(batchCapUsd)) {
+    const batchAvailability = diagnoseRuntimeBudgetGate({
+      adapter: adapters[0],
+      limitUsd: batchCapUsd,
+      hasPricing: budgetHasPricing,
+      streamJson: budgetStreamJson,
+    });
+    if (!batchAvailability.available && batchAvailability.reason === 'not_measurable') {
+      if (markBatchUnmeasurableWarned()) {
+        for (const line of batchUnmeasurableMessage({
+          capUsd: batchCapUsd,
+          cause: batchAvailability.cause,
+          ...(adapterType ? { adapterType } : {}),
+        })) {
+          console.error(line);
+        }
+        console.error('');
+      }
+    } else if (batchAvailability.available) {
+      const collector = new BudgetCollector(events, ZELTO_DIR);
+      const spends = await Promise.all(ids.map((id) => collector.getSpentDetail(id)));
+      const verdict = evaluateBatchPreflight({
+        capUsd: batchCapUsd,
+        perSliceSpend: spends.map((s) => ({ spent: s.spent, measurement: s.measurement })),
+      });
+      if (verdict.insufficient) {
+        for (const line of batchPreflightInsufficientMessage({
+          capUsd: batchCapUsd,
+          spentUsd: verdict.spentUsd,
+          sliceCount: ids.length,
+          reason: '累计已用达到/超过批次上限',
+        })) {
+          console.log(line);
+        }
+        console.log('');
+      }
+    }
   }
 
   // 每片一条完整流水线：等 agent → 写集审计 → 状态回写 → 门禁② → 签名请求。
