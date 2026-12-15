@@ -23,6 +23,8 @@ export const EVENT_TYPES = [
   'slice.baseline_registered',
   'slice.drift_detected',
   'slice.hotfix',
+  // ADR-181: ownership assignment/change trail (append-only)
+  'slice.ownership_declared',
   'project.policy_migrated',
   'spec.drafted',
   'spec.checked',

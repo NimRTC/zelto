@@ -2,11 +2,13 @@
 // Usage: zelto slice <id> [--json]
 
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, join as pathJoinAssign } from 'node:path';
 import { atomicWriteText } from '../../core/io/atomic-write.js';
 import { computeBoundaryHash } from '../../core/lifecycle/freeze.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
+import { type SliceDelivery, validateDelivery } from '../../core/slice/ownership.js';
 import { checkSliceId } from '../../core/slice/store.js';
+import { VersionStore } from '../../core/version/store.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, hashSpecFile, register, resolveSpecDir, store } from './shared.js';
 import { syncWriteSet } from './write-set-sync.js';
@@ -27,6 +29,9 @@ register('slice', async (args) => {
   if (subcommandOrId === 'version') {
     return handleSliceVersion(rest, f);
   }
+  if (subcommandOrId === 'assign') {
+    return handleSliceAssign(rest, f);
+  }
 
   // Default: show slice detail
   const id = subcommandOrId;
@@ -35,6 +40,9 @@ register('slice', async (args) => {
     f.out('       zelto slice create <id> [--title <title>]');
     f.out('       zelto slice validate <id>');
     f.out('       zelto slice version <id>');
+    f.out(
+      '       zelto slice assign <id> --plan <plan-id> --version <v> | --hotfix --fixes <ref> --reason "..." | --standalone --reason "..."',
+    );
     return 1;
   }
 
@@ -143,6 +151,107 @@ register('slice', async (args) => {
   }
   return 0;
 });
+
+// ─── slice assign (ADR-181 ownership assignment) ──────────────────────────
+async function handleSliceAssign(
+  args: string[],
+  f: ReturnType<typeof getDefaultFormatter>,
+): Promise<number> {
+  const id = args[0];
+  const flag = (name: string) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  if (!id || id.startsWith('--')) {
+    f.error(
+      'USAGE',
+      'Usage: zelto slice assign <id> --plan <plan-id> --version <v> | --hotfix --fixes <ref> --reason "..." | --standalone --reason "..."',
+    );
+    return 1;
+  }
+  const slice = await store.read(id);
+  if (slice.state === 'frozen' || slice.state === 'running') {
+    f.error('NEEDS_REFREEZE', `切片 "${id}" 已冻结/运行中，改归属须先 refreeze — 拒绝直接改`);
+    return 1;
+  }
+  const planId = flag('--plan');
+  if (planId) {
+    const versionLabel = flag('--version');
+    if (!versionLabel) {
+      f.error('USAGE', '--plan requires --version <v>');
+      return 1;
+    }
+    const vs = new VersionStore(pathJoinAssign(resolveRepoRoot(), '.zelto'));
+    const plan = await vs.read(planId);
+    const ver = plan.versions.find((v) => v.version === versionLabel);
+    if (!ver) {
+      f.error('NOT_FOUND', `计划 "${planId}" 里没有版本 "${versionLabel}"`);
+      return 1;
+    }
+    if (!ver.slices.some((s) => s.id === id)) {
+      ver.slices.push({
+        id,
+        module: '',
+        title: slice.title,
+        writes: slice.writes,
+        specPath: slice.spec.path,
+        state: slice.state,
+      });
+      await vs.save(plan);
+    }
+    slice.delivery = undefined;
+    await store.write(slice);
+    await events.append(id, 'slice.ownership_declared', 'cli', {
+      sliceId: id,
+      category: 'planned',
+      planId,
+      version: versionLabel,
+      branch: ver.branch ?? `version/${versionLabel}`,
+      reason: 'slice assign --plan',
+    });
+    f.out(`已归属计划 ${planId} / ${versionLabel}`);
+    return 0;
+  }
+  let delivery: SliceDelivery | undefined;
+  if (args.includes('--hotfix')) {
+    delivery = {
+      kind: 'hotfix',
+      targetBranch: flag('--target') ?? 'main',
+      fixesRef: flag('--fixes') ?? flag('--fixes-ref') ?? '',
+      reason: flag('--reason') ?? '',
+    };
+    const bp: string[] = [];
+    for (let i = 0; i < args.length; i++)
+      if (args[i] === '--backport' && args[i + 1]) bp.push(args[i + 1]);
+    if (bp.length) delivery.backportTo = bp;
+  } else if (args.includes('--standalone')) {
+    delivery = {
+      kind: 'standalone',
+      targetBranch: flag('--target') ?? 'main',
+      reason: flag('--reason') ?? '',
+    };
+  }
+  if (!delivery) {
+    f.error('USAGE', 'assign 需要 --plan/--version 或 --hotfix 或 --standalone');
+    return 1;
+  }
+  const errs = validateDelivery(delivery);
+  if (errs.length) {
+    f.error('INVALID', `交付声明不合法：${errs.join('；')}`);
+    return 1;
+  }
+  slice.delivery = delivery;
+  await store.write(slice);
+  await events.append(id, 'slice.ownership_declared', 'cli', {
+    sliceId: id,
+    category: delivery.kind,
+    branch: delivery.targetBranch,
+    delivery,
+    reason: delivery.reason,
+  });
+  f.out(`已声明 ${delivery.kind} -> ${delivery.targetBranch}`);
+  return 0;
+}
 
 // ─── slice set (edit slice fields) ─────────────────────────────────────────
 

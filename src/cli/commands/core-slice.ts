@@ -1,4 +1,4 @@
-﻿// Core slice lifecycle commands: slices, create, check, clarify, abandon, freeze, run, admit
+// Core slice lifecycle commands: slices, create, check, clarify, abandon, freeze, run, admit
 
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -82,6 +82,7 @@ import {
   makeRunId,
   type RunWatchdogAction,
 } from '../../core/sched/index.js';
+import { type SliceDelivery, validateDelivery } from '../../core/slice/ownership.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { validateDeterministic } from '../../core/spec/deterministic/validator.js';
 import {
@@ -905,6 +906,39 @@ register('create', async (args) => {
 
   const isJson = args.includes('--json');
   const fromSpec = args.includes('--from-spec');
+  // ADR-181 delivery declaration on create (optional; freeze enforces)
+  const parseDelivery = (): SliceDelivery | undefined => {
+    if (args.includes('--hotfix')) {
+      const fixes =
+        extractFlagValue(args, '--fixes') ?? extractFlagValue(args, '--fixes-ref') ?? '';
+      const reason = extractFlagValue(args, '--reason') ?? '';
+      const target = extractFlagValue(args, '--target') ?? 'main';
+      const backportRaw = extractFlagValues(args, '--backport');
+      return {
+        kind: 'hotfix',
+        targetBranch: target,
+        fixesRef: fixes || undefined,
+        backportTo: backportRaw.length ? backportRaw : undefined,
+        reason,
+      };
+    }
+    if (args.includes('--standalone')) {
+      return {
+        kind: 'standalone',
+        targetBranch: extractFlagValue(args, '--target') ?? 'main',
+        reason: extractFlagValue(args, '--reason') ?? '',
+      };
+    }
+    return undefined;
+  };
+  const delivery = parseDelivery();
+  if (delivery) {
+    const errs = validateDelivery(delivery);
+    if (errs.length) {
+      console.error(`交付声明不合法：${errs.join('；')}`);
+      return 1;
+    }
+  }
   // 需求追溯引用（人批准的出处）：可以给多条。
   // 没有规格可解析时，这是人唯一能声明「这段代码为什么存在」的入口（ADR-032 §3.3）。
   const declaredRequirements = extractFlagValues(args, '--requirement');
@@ -937,10 +971,19 @@ register('create', async (args) => {
 
   const slice = store.create(id, title, {
     writes,
+    delivery,
     trace: { requirements: declaredRequirements, contracts: [], tests: [] },
   });
   await store.write(slice);
   await events.append(id, 'spec.drafted', 'cli', { sliceId: id, title, specPath: slice.spec.path });
+  if (delivery)
+    await events.append(id, 'slice.ownership_declared', 'cli', {
+      sliceId: id,
+      category: delivery.kind,
+      branch: delivery.targetBranch,
+      delivery,
+      reason: delivery.reason,
+    });
 
   if (isJson) {
     console.log(

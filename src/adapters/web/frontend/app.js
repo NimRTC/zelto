@@ -752,6 +752,7 @@ function progressCell(s) {
  */
 function buildPlanIndex(coverage) {
   var idx = {};
+  var __groups = [];
   var plans = coverage?.plans || [];
   for (let i = 0; i < plans.length; i++) {
     const plan = plans[i];
@@ -777,10 +778,38 @@ function buildPlanIndex(coverage) {
           // Fix 2：查不到的原因（'not-merged-yet' / 'branch-missing' / 'misplaced' / 'unknown'）
           artifactMissReason: row.artifactMissReason,
           versionBranch: v.branch,
+          anchorTag: v.anchorTag || null,
+          releaseTag: v.releaseTag || null,
         };
       }
     }
   }
+  // ADR-181: preserve server array order (plan -> version -> slices) for grouping.
+  var plans2 = coverage?.plans || [];
+  for (let i = 0; i < plans2.length; i++) {
+    const plan = plans2[i];
+    const g = { planId: plan.id, title: plan.title, status: plan.status, versions: [] };
+    for (let j = 0; j < (plan.versions || []).length; j++) {
+      const v = plan.versions[j];
+      g.versions.push({
+        version: v.version,
+        status: v.status,
+        branch: v.branch,
+        dependsOn: v.dependsOn || [],
+        anchorTag: v.anchorTag || null,
+        releaseTag: v.releaseTag || null,
+        counts: v.counts || {},
+        slices: (v.slices || []).map((r) => ({
+          id: r.id,
+          title: r.title,
+          plannedState: r.plannedState,
+          onDisk: r.onDisk,
+        })),
+      });
+    }
+    __groups.push(g);
+  }
+  idx.__groups = __groups;
   return idx;
 }
 
@@ -815,7 +844,10 @@ function renderPlanCoverage(target, coverage) {
   // 平铺占 **1563px**。这是「逐份逐版」的结构性明细，属清单。
   //
   // 标题带结论（份数）—— 人不用展开就知道该不该展开。
-  const fold = collapsible(`版本计划（${plans.length} 份）`, '点开看逐版对照');
+  const fold = collapsible(
+    `迭代计划（${plans.length} 份）—— 计划内的 v1 / v2 ≠ 正式发布 semver`,
+    '点开看逐版对照',
+  );
   fold.foldBody.appendChild(
     el(
       'p',
@@ -844,6 +876,8 @@ function renderPlanCoverage(target, coverage) {
         String(c.onBranch || 0),
         (v.dependsOn || []).join(', ') || '—',
         v.branch || '—',
+        v.anchorTag || '—',
+        v.releaseTag || '—',
       ];
       return { cells: cells };
     });
@@ -860,6 +894,8 @@ function renderPlanCoverage(target, coverage) {
           '状态文件进分支',
           '依赖',
           '分支',
+          '交付锚点',
+          '正式发布 tag',
         ],
         rows,
       ),
@@ -2881,7 +2917,7 @@ async function viewOverview(target) {
   }
 }
 
-var sliceFilter = { text: '', state: 'all' };
+var sliceFilter = { text: '', state: 'all', category: 'all', dimension: 'ownership' };
 
 /**
  * 切片列表的检索控件 —— 不分页、不虚拟滚动（ADR-145 明确否决），
@@ -2923,13 +2959,62 @@ function sliceFilterBar(total, onchange) {
     onchange();
   });
   bar.appendChild(state);
+  const dim = el('select', 'filter-dimension');
+  dim.setAttribute('aria-label', '分组维度');
+  for (const [v, label] of [
+    ['ownership', '按归属分组'],
+    ['root', '按所在根分组'],
+    ['flat', '平铺（更新时间）'],
+  ]) {
+    const opt = el('option', null, label);
+    opt.value = v;
+    if (sliceFilter.dimension === v) opt.selected = true;
+    dim.appendChild(opt);
+  }
+  dim.addEventListener('change', () => {
+    sliceFilter.dimension = dim.value;
+    onchange();
+  });
+  bar.appendChild(dim);
+  const cat = el('select', 'filter-category');
+  cat.setAttribute('aria-label', '按归属类别筛选');
+  for (const [v, label] of [
+    ['all', '全部归属'],
+    ['planned', '计划内'],
+    ['hotfix', 'Hotfix'],
+    ['standalone', '独立主干'],
+    ['baseline', '基线'],
+    ['unassigned', '未归属'],
+  ]) {
+    const opt = el('option', null, label);
+    opt.value = v;
+    if (sliceFilter.category === v) opt.selected = true;
+    cat.appendChild(opt);
+  }
+  cat.addEventListener('change', () => {
+    sliceFilter.category = cat.value;
+    onchange();
+  });
+  bar.appendChild(cat);
   const count = el('span', 'filter-count', `${total} 片`);
   bar.appendChild(count);
   return { bar, count };
 }
 
 /** 一条切片是否命中当前的文本 + 状态筛选。 */
+function ownershipCategoryOf(s) {
+  if (s.ownership?.category) return s.ownership.category;
+  if (s.kind === 'baseline') return 'baseline';
+  if (s.delivery?.kind) return s.delivery.kind;
+  return 'unassigned';
+}
 function sliceMatches(s) {
+  if (
+    sliceFilter.category &&
+    sliceFilter.category !== 'all' &&
+    ownershipCategoryOf(s) !== sliceFilter.category
+  )
+    return false;
   if (sliceFilter.state === 'stalled') {
     if (!s.stalled) return false;
   } else if (sliceFilter.state !== 'all' && s.state !== sliceFilter.state) {
@@ -2939,6 +3024,11 @@ function sliceMatches(s) {
   const hay = [
     s.id,
     s.title,
+    s.ownership?.planId || '',
+    s.ownership?.version || '',
+    s.delivery?.fixesRef || '',
+    s.delivery?.reason || '',
+    ownershipCategoryOf(s),
     ...(s.trace?.requirements || []),
     ...(s.trace?.contracts || []),
     ...(s.trace?.tests || []),
@@ -3056,8 +3146,236 @@ async function viewSlices(target, planReady) {
    * 抽成函数是为了筛选能**原地重画**（见上面 listSlot 的说明）——
    * 这样按键时不再重新取数，也不会把输入框连同焦点一起重建掉。
    */
+  function drawByOwnership(into, rows) {
+    if (!planIndex) {
+      into.appendChild(
+        el('p', 'muted', '正在按归属分组…（计划索引加载中，先按开发/基线 + 更新时间显示）'),
+      );
+    }
+    const byId = new Map(rows.map((s) => [s.id, s]));
+    // Filter respects category/text/state already applied in rows; but ghost/planned ordering comes from plan groups.
+    const catFilter =
+      sliceFilter.category && sliceFilter.category !== 'all' ? sliceFilter.category : null;
+    var rendered = new Set();
+    function headers(withPlan) {
+      const h = ['切片', '标题', '状态', '所在根'];
+      if (withPlan) h.push('计划');
+      h.push(
+        '分支证据',
+        '产物证据',
+        '活性 / 进度',
+        '追溯(需/契/测)',
+        '写集',
+        '运行',
+        '花费',
+        '更新',
+      );
+      return h;
+    }
+    function renderRows(list) {
+      return list.map((s) => devRow(s, !!planIndex));
+    }
+    // Planned groups in server order
+    if (
+      planIndex?.__groups &&
+      (!catFilter || catFilter === 'planned' || catFilter === 'baseline')
+    ) {
+      into.appendChild(el('h2', null, '计划内'));
+      for (const plan of planIndex.__groups) {
+        const planVersions = [];
+        for (const ver of plan.versions) {
+          const dev = [];
+          const base = [];
+          const ghosts = [];
+          for (const ps of ver.slices) {
+            const s = byId.get(ps.id);
+            if (s) {
+              rendered.add(s.id);
+              if (ownershipCategoryOf(s) === 'baseline') base.push(s);
+              else dev.push(s);
+            } else if (ps.onDisk === false) ghosts.push(ps);
+          }
+          if (dev.length || base.length || ghosts.length)
+            planVersions.push({ ver, dev, base, ghosts });
+        }
+        if (!planVersions.length) continue;
+        into.appendChild(el('h3', null, `计划：${plan.title}（${plan.planId}，${plan.status}）`));
+        for (const pv of planVersions) {
+          const v = pv.ver;
+          into.appendChild(
+            el(
+              'h4',
+              null,
+              `${v.version} · ${v.status} · ${v.branch || ''} · 可见 ${pv.dev.length + pv.base.length} 片 / 计划共 ${(v.slices || []).length} 片 · 分支有产物 ${v.counts?.artifactOnBranch ?? '—'} · 盘上完成 ${v.counts?.completed ?? '—'}`,
+            ),
+          );
+          if (pv.dev.length) {
+            into.appendChild(el('p', 'small', `开发切片（${pv.dev.length}）`));
+            into.appendChild(table(headers(!!planIndex), renderRows(pv.dev)));
+          }
+          if (pv.base.length) {
+            into.appendChild(
+              el(
+                'p',
+                'small muted',
+                `基线切片（${pv.base.length}）（现状登记，不计进度，ADR-111）`,
+              ),
+            );
+            into.appendChild(table(headers(!!planIndex), renderRows(pv.base)));
+          }
+          if (pv.ghosts.length && !sliceFilter.text && !catFilter) {
+            const grow = pv.ghosts.map((ps) => ({
+              cells: [ps.id, ps.title, el('span', 'muted', '未落盘')],
+            }));
+            into.appendChild(el('p', 'small muted', `未落盘（${pv.ghosts.length}）`));
+            into.appendChild(table(['切片', '标题', '状态'], grow));
+          }
+        }
+      }
+    } else if (!planIndex) {
+      into.appendChild(el('h2', null, '开发切片（临时排序）'));
+      const dev = rows.filter(
+        (s) => s.kind !== 'baseline' && ownershipCategoryOf(s) !== 'baseline',
+      );
+      if (dev.length) into.appendChild(table(headers(false), renderRows(dev)));
+      // mark planned as rendered so they do not duplicate below (they still appear in their category sections if not marked)
+      // Instead: when no planIndex, fall through to category sections for all.
+    }
+    function section(title, list, note) {
+      if (
+        catFilter &&
+        title.indexOf(catFilter) === -1 &&
+        !(catFilter === 'unassigned' && title.indexOf('待处理') >= 0)
+      ) {
+        /* allow below checks */
+      }
+      const rest = list.filter((s) => !rendered.has(s.id));
+      if (!rest.length) return;
+      rest.forEach((s) => {
+        rendered.add(s.id);
+      });
+      into.appendChild(el('h2', null, `${title}（${rest.length}）`));
+      if (note) into.appendChild(el('p', 'muted small', note));
+      into.appendChild(
+        table(
+          headers(!!planIndex && title !== '基线（未入计划）'),
+          rest.map((s) => {
+            const r = devRow(s, !!planIndex);
+            // append ownership/delivery note into title cell via badge in status? keep simple: title already; add root badge already present
+            return r;
+          }),
+        ),
+      );
+    }
+    // Only sections matching catFilter (or all)
+    const all = rows;
+    const hotfix = all.filter((s) => ownershipCategoryOf(s) === 'hotfix');
+    const standalone = all.filter((s) => ownershipCategoryOf(s) === 'standalone');
+    const baselineUnplanned = all.filter((s) => ownershipCategoryOf(s) === 'baseline');
+    const plannedRest = all.filter((s) => ownershipCategoryOf(s) === 'planned');
+    const unassigned = all.filter((s) => ownershipCategoryOf(s) === 'unassigned');
+    if (!catFilter || catFilter === 'planned') section('计划内（未分组）', plannedRest);
+    if (!catFilter || catFilter === 'hotfix')
+      section(
+        'Hotfix',
+        hotfix,
+        hotfix.length
+          ? `修复对象 ${hotfix.map((s) => s.delivery?.fixesRef || '?').join(', ')} · 目标 ${hotfix.map((s) => s.delivery?.targetBranch || 'main').join(', ')}`
+          : '',
+      );
+    if (!catFilter || catFilter === 'standalone')
+      section(
+        '独立主干',
+        standalone,
+        standalone.length
+          ? standalone
+              .map((s) => s.delivery?.reason || '')
+              .filter(Boolean)
+              .join('；')
+          : '',
+      );
+    if (!catFilter || catFilter === 'baseline')
+      section('基线（未入计划）', baselineUnplanned, '描述现状，不计进度（ADR-111）');
+    if (!catFilter || catFilter === 'unassigned') {
+      // sub-counts by reason
+      const counts = {};
+      unassigned.forEach((s) => {
+        const r = s.ownership?.reason || 'draft';
+        counts[r] = (counts[r] || 0) + 1;
+      });
+      const summary = Object.entries(counts)
+        .map(([k, v]) => `${k} ${v}`)
+        .join(' · ');
+      section('待处理', unassigned, summary ? `按原因：${summary}` : '');
+    }
+    // If planIndex absent, planned section above already rendered; baseline dev split in temporary view may duplicate — rendered set prevents.
+    if (!planIndex) {
+      const rest = rows.filter((s) => !rendered.has(s.id));
+      if (rest.length) {
+        into.appendChild(el('h2', null, `其余（${rest.length}）`));
+        into.appendChild(table(headers(false), renderRows(rest)));
+      }
+    }
+  }
+  function rootBadgeCell(s) {
+    var b = el('span', 'badge', rootName(s.scope, s.label));
+    b.title = '状态所在根（物理位置）；归属分组看计划/类别';
+    return b;
+  }
+  function devRow(s, withPlan) {
+    var wd = '';
+    if (s.escalated) wd = ' 🚨已上报';
+    else if (s.recoveries > 0) wd = ` 自愈${s.recoveries}次`;
+    var cells = [s.id, s.title, stateBadge(s.state, s)];
+    cells.push(rootBadgeCell(s));
+    if (withPlan) cells.push(planCell(planIndex, s.id));
+    cells.push(
+      branchCell(s),
+      artifactCell(planIndex, s.id),
+      livenessCell(s),
+      traceCounts(s.trace),
+      String(s.writeCount),
+      s.runCount === 0 ? '—' : (s.lastRunOk ? `✅ ${s.runCount}` : `❌ ${s.runCount}`) + wd,
+      costCell(s),
+      new Date(s.updatedAt).toLocaleString(),
+    );
+    return {
+      onClick: () => {
+        showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+      },
+      cells: cells,
+    };
+  }
   function drawList(into, rows) {
     clear(into);
+    // ACLLEXISTS
+    if ((sliceFilter.dimension || 'ownership') === 'ownership') {
+      drawByOwnership(into, rows);
+      return;
+    }
+    if ((sliceFilter.dimension || 'ownership') === 'flat') {
+      into.appendChild(el('h2', null, `全部切片（${rows.length}）`));
+      const headers = ['切片', '标题', '状态', '所在根'];
+      if (planIndex) headers.push('计划');
+      headers.push(
+        '分支证据',
+        '产物证据',
+        '活性 / 进度',
+        '追溯(需/契/测)',
+        '写集',
+        '运行',
+        '花费',
+        '更新',
+      );
+      into.appendChild(
+        table(
+          headers,
+          rows.map((s) => devRow(s, !!planIndex)),
+        ),
+      );
+      return;
+    }
+
     var byRoot = {};
     var rootOrder = [];
     for (const s of rows) {

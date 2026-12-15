@@ -24,11 +24,13 @@
 
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, join as pathJoin, relative, resolve } from 'node:path';
 import { hashContent, hashFileContent } from '../io/atomic-write.js';
 import { loadPolicy } from '../policy/data-access.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import { resolveRepoRoot } from '../project/repo-root.js';
+// ADR-181: freeze-time ownership gate (single classifier, no guessing)
+import { classifySliceOwnership, ownershipFreezeBlock } from '../slice/ownership.js';
 import type { SliceData } from '../slice/store.js';
 import { evaluateFixtureConsistency, parseFixtureDeclarations } from '../spec/fixtures.js';
 import { parseReferencedPaths } from '../spec/reference.js';
@@ -36,6 +38,7 @@ import { parseMentionedPaths, parseScopePaths, parseScopePathsWithDrops } from '
 import { evaluateFreezeTrace } from '../spec/trace-extract.js';
 import { evaluateWriteSetCoverage } from '../spec/write-set.js';
 import { evaluateWriteSetAgainstPolicy } from '../spec/write-set-policy.js';
+import { branchOfVersion, readVersionFromSpec, readVersionPlans } from '../version/branch.js';
 import { attributeSpecDrift, describeSpecDrift } from './spec-drift-attribution.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
@@ -148,6 +151,55 @@ export async function freezeSlice(
     specContent = await readFile(specPath, 'utf-8');
   } catch {
     specContent = '';
+  }
+  // ADR-181: ownership gate at freeze (not create). Drafts may be unassigned;
+  // freezing requires confirmed plan membership or a valid delivery declaration.
+  // Baseline slices are exempt (they describe current state, ADR-111).
+  {
+    const plans = readVersionPlans(pathJoin(ctx.repoRoot, '.zelto', 'versions'));
+    let evts: import('../events/stream.js').EventEnvelope[] | null = null;
+    try {
+      evts = await ctx.events.read(sliceId);
+    } catch {
+      evts = null;
+    }
+    const cls = classifySliceOwnership({
+      slice,
+      events: evts,
+      plans,
+      specVersion: slice.spec.path
+        ? readVersionFromSpec(resolveSpecPath(ctx.repoRoot, slice.spec.path))
+        : null,
+      branchOfVersionFn: branchOfVersion,
+    });
+    // Governance opt-in: only enforce when project uses version plans. No-plan projects keep legacy freeze behavior (ADR-181 compat).
+    const block = plans.length > 0 ? ownershipFreezeBlock(cls) : null;
+    if (block) {
+      await events.append(sliceId, 'spec.checked', actor, {
+        sliceId,
+        issues: 1,
+        passed: false,
+        details: [block],
+        phase: 'freeze',
+        ownership: {
+          category: cls.category,
+          reason: cls.reason,
+          planId: cls.planId,
+          version: cls.version,
+        },
+        via,
+      });
+      return fail(
+        '切片归属未声明，拒绝冻结',
+        [block],
+        [
+          `zelto slice assign ${sliceId} --plan <plan-id> --version <v>`,
+          `zelto slice assign ${sliceId} --hotfix --fixes <ref> --reason "..."`,
+          `zelto slice assign ${sliceId} --standalone --reason "..."`,
+        ],
+      );
+    }
+    (slice as unknown as Record<string, unknown>).__ownership = cls;
   }
   const traceGate = evaluateFreezeTrace(slice, specContent);
   const materialized = traceGate.requirements.length !== slice.trace.requirements.length;
@@ -376,6 +428,7 @@ export async function freezeSlice(
   await store.transit(sliceId, 'FREEZE', actor);
   await events.append(sliceId, 'spec.frozen', actor, {
     sliceId,
+    ownership: (slice as unknown as Record<string, unknown>).__ownership ?? undefined,
     frozenHash: slice.spec.frozenHash,
     boundaryHash: slice.spec.boundaryHash,
     frozenAt: slice.spec.frozenAt,

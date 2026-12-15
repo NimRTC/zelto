@@ -99,12 +99,17 @@ import { collectSignReviewFacts } from '../../core/sign-review/collect.js';
 import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
 import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js';
 import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
+import {
+  classifySliceOwnership,
+  type SliceOwnershipClassification,
+} from '../../core/slice/ownership.js';
 import { SliceStore } from '../../core/slice/store.js';
 import { isSliceStalled } from '../../core/stall/classifier.js';
 import { stallClassLabel, stallFacts } from '../../core/stall/facts.js';
 import {
   branchOfVersion,
   planVersionTagName,
+  readVersionFromSpec,
   readVersionPlans,
   resolveSliceOwnership,
 } from '../../core/version/branch.js';
@@ -150,6 +155,9 @@ export interface SliceSummary {
    * 判定在 `core/slice/baseline-kind.ts`（C3：纯判定，读文件不触网）。
    */
   kind: SliceKind;
+  /** ADR-181 ownership classification */
+  ownership?: SliceOwnershipClassification;
+  delivery?: import('../../core/slice/ownership.js').SliceDelivery | null;
   /**
    * 追溯三元组 —— **条目 + 明细**（ADR-072 §6：「切片总览（… 追溯 …）」）。
    *
@@ -687,7 +695,13 @@ export class WebApi {
         try {
           const slice = await ws.store.read(id);
           return await withRoot(
-            await toSummary(slice, ws.budget, this.repoRoot, () => ws.events.read(id)),
+            await toSummary(
+              slice,
+              ws.budget,
+              this.repoRoot,
+              () => ws.events.read(id),
+              this.repoRoot,
+            ),
             ws.root,
           );
         } catch {
@@ -713,7 +727,7 @@ export class WebApi {
     const facts = await this.collectFacts(ws, id);
     const checks = evaluateSignChecks(facts);
     const summaryBase = withRoot(
-      await toSummary(slice, ws.budget, this.repoRoot, () => ws.events.read(id)),
+      await toSummary(slice, ws.budget, this.repoRoot, () => ws.events.read(id), this.repoRoot),
       ws.root,
     );
     // 走与列表同一个证据缓存 —— 详情页不该再去 spawn 一遍 git
@@ -1788,6 +1802,10 @@ export class WebApi {
             dependsOn: v.dependsOn,
             status: v.status,
             branch: branchOfVersion(v),
+            anchorTag: v.tag ?? planVersionTagName(plan.id, v.version),
+            releaseTag: /^v\d+\.\d+\.\d+$/.test(v.tag ?? planVersionTagName(plan.id, v.version))
+              ? (v.tag ?? planVersionTagName(plan.id, v.version))
+              : null,
             baseCommit: v.baseCommit ?? null,
             slices: rows,
             /**
@@ -3203,6 +3221,7 @@ function readProjectName(repoRoot: string): string | null {
  */
 async function toSummary(
   slice: {
+    delivery?: import('../../core/slice/ownership.js').SliceDelivery;
     id: string;
     title: string;
     state: string;
@@ -3233,6 +3252,7 @@ async function toSummary(
   budget: BudgetCollector,
   repoRoot: string,
   loadEvents: () => Promise<EventEnvelope[]>,
+  repoRootForOwnership?: string,
 ): Promise<Omit<SliceSummary, 'scope' | 'label' | 'roots' | 'onBranch' | 'committedState'>> {
   const runs = slice.runs ?? [];
   const lastRun = runs.length > 0 ? runs[runs.length - 1] : null;
@@ -3268,6 +3288,33 @@ async function toSummary(
     { id: slice.id, state: slice.state, baseline: slice.baseline },
     async () => events,
   );
+  const ownership = (() => {
+    try {
+      const base = repoRootForOwnership ?? repoRoot;
+      const plans = readVersionPlans(join(base, '.zelto', 'versions'));
+      let specVersion: string | null = null;
+      try {
+        specVersion = readVersionFromSpec(
+          join(base, (slice as { spec?: { path?: string } }).spec?.path ?? ''),
+        );
+      } catch {}
+      return classifySliceOwnership({
+        slice: {
+          id: slice.id,
+          state: slice.state,
+          baseline: slice.baseline,
+          delivery: (slice as { delivery?: import('../../core/slice/ownership.js').SliceDelivery })
+            .delivery,
+        },
+        events,
+        plans,
+        specVersion,
+        branchOfVersionFn: branchOfVersion,
+      });
+    } catch {
+      return null;
+    }
+  })();
 
   const requirements = toStringList(slice.trace?.requirements);
   const contracts = toStringList(slice.trace?.contracts);
@@ -3332,6 +3379,10 @@ async function toSummary(
     state: slice.state,
     type: slice.type ?? null,
     kind,
+    ownership: ownership ?? undefined,
+    delivery:
+      (slice as { delivery?: import('../../core/slice/ownership.js').SliceDelivery }).delivery ??
+      null,
     updatedAt: slice.updatedAt,
     createdAt: slice.createdAt,
     trace: {

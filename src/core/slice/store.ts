@@ -7,6 +7,7 @@ import { atomicWriteText } from '../io/atomic-write.js';
 import { resolveWithin } from '../io/path-safe.js';
 import type { StallInfo } from '../stall/types.js';
 import type { SliceType } from './kind.js';
+import { normalizeDelivery, type SliceDelivery } from './ownership.js';
 import { isTerminalState, type SliceEvent, type SliceState, transitionSlice } from './state.js';
 
 /**
@@ -264,6 +265,8 @@ export interface SliceData {
   trace: SliceTrace;
   traceWaiver: string | null;
   baseline: boolean;
+  /** ADR-181 delivery declaration (hotfix/standalone). Missing = undeclared. */
+  delivery?: SliceDelivery;
   type?: SliceType;
   writes: string[];
   /** 运行记录 —— 每次 agent 运行结束追加一条（ADR-041 §3.1） */
@@ -380,6 +383,7 @@ export class SliceStore {
     // 归一化：老状态文件里 `runs` 从未被写入过（永远是空数组），
     // `clarifyRounds` 也不存在。读的时候补齐，避免各处散着做兜底。
     slice.runs = normalizeRuns(slice.runs);
+    slice.delivery = normalizeDelivery(slice.delivery);
     // `stall` 同样归一化 —— 老文件里它是 `null`（停机分类落地之前的写法）。
     // 不归一化的话，下面的 `slice.stall.class` 会抛，而调用方的 try/catch
     // 会把这一片**静默吞掉**：文件在、切片已交付，但列表里查不到。
@@ -553,6 +557,7 @@ export class SliceStore {
       trace: opts?.trace ?? { requirements: [], contracts: [], tests: [] },
       traceWaiver: opts?.traceWaiver ?? null,
       baseline: opts?.baseline ?? false,
+      delivery: opts?.delivery ? normalizeDelivery(opts.delivery) : undefined,
       type: opts?.type,
       writes: opts?.writes ?? [],
       runs: opts?.runs ?? [],

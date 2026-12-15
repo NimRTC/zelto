@@ -58,6 +58,18 @@
     },
     "traceWaiver": { "type": ["string", "null"] },
     "baseline": { "type": "boolean" },
+    "delivery": {
+      "type": "object",
+      "description": "ADR-181 delivery declaration for hotfix/standalone. Planned ownership source of truth remains plan membership.",
+      "required": ["kind", "targetBranch", "reason"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["hotfix", "standalone"] },
+        "targetBranch": { "type": "string" },
+        "fixesRef": { "type": "string" },
+        "backportTo": { "type": "array", "items": { "type": "string" } },
+        "reason": { "type": "string" }
+      }
+    },
     "writes": { "type": "array", "items": { "type": "string" } },
     "runs": {
       "type": "array",

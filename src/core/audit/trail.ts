@@ -39,6 +39,8 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   'slice.drift_detected': (e) => `Drift detected: ${String(e.payload?.reason ?? 'unknown reason')}`,
   'slice.hotfix': (e) =>
     `Hotfix applied (gate skipped, auto-approved) in ${String(e.payload?.elapsed ?? '?')}s: ${String(e.payload?.note ?? '')}`,
+  'slice.ownership_declared': (e) =>
+    `Ownership declared: ${String(e.payload?.category ?? '?')} -> ${String(e.payload?.branch ?? '?')} (${String(e.payload?.reason ?? '')})`,
   'project.policy_migrated': (e) => {
     const migrations = Array.isArray(e.payload?.migrations)
       ? (e.payload.migrations as Array<Record<string, unknown>>)

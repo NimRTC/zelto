@@ -1,4 +1,4 @@
-﻿// zelto merge — 显式合并：签字之后的唯一归并路径
+// zelto merge — 显式合并：签字之后的唯一归并路径
 //
 // ADR-018：签字只改状态，合并必须显式执行。
 // 这里承接原先住在签字路径里的全部合并职责——提交 worktree 产物、
@@ -45,8 +45,13 @@ import {
   type RehearsalSummary,
   rehearsalPairsFor,
 } from '../../core/sched/merge-plan.js';
+// ADR-181 ownership routing
+import { classifySliceOwnership } from '../../core/slice/ownership.js';
 import {
   AmbiguousOwnershipError,
+  branchOfVersion,
+  readVersionFromSpec,
+  readVersionPlans,
   resolveSliceOwnership,
   type SliceOwnership,
   UnresolvedOwnershipError,
@@ -497,6 +502,23 @@ register('merge', async (args) => {
     return 1;
   }
 
+  // Validate strategy after sign check, before ownership (ADR-158 order: not-signed wins)
+  if (strategyOverride) {
+    const validStrategies = ['sequential_ff', 'merge_commit', 'rebase_onto', 'manual'];
+    if (!validStrategies.includes(strategyOverride)) {
+      const msg = `Invalid strategy: "${strategyOverride}". Valid: ${validStrategies.join(', ')}`;
+      await refuse('invalid-strategy', { sliceId: ids[0], strategy: strategyOverride });
+      out.result.error = msg;
+      if (asJson) {
+        out.err(msg);
+        printMergeJson(out.result);
+      } else {
+        printRefusals([msg]);
+      }
+      return 1;
+    }
+  }
+
   // ── 合并目标解析（ADR-056 §3.2）────────────────────────────────
   //
   // 每个切片要合进哪里？四级回退：
@@ -560,6 +582,56 @@ register('merge', async (args) => {
         return 1;
       }
       throw err;
+    }
+    // ADR-181 §4.5: unassigned non-terminal slices must not merge by silent fallback.
+    // Explicit --target main is the human-confirmed path for legacy-terminal slices.
+    if (!targetOverride) {
+      const sl = slices.get(id);
+      if (sl) {
+        let evts: import('../../core/events/stream.js').EventEnvelope[] | null = null;
+        try {
+          evts = await events.read(id);
+        } catch {
+          evts = null;
+        }
+        const cls = classifySliceOwnership({
+          slice: { id: sl.id, state: sl.state, baseline: sl.baseline, delivery: sl.delivery },
+          events: evts,
+          plans: readVersionPlans(join(ZELTO_DIR, 'versions')),
+          specVersion: sl.spec.path ? readVersionFromSpec(join(process.cwd(), sl.spec.path)) : null,
+          branchOfVersionFn: branchOfVersion,
+        });
+        const terminal = sl.state === 'completed' || sl.state === 'abandoned';
+        if (cls.category === 'unassigned' && !terminal) {
+          const msg = `切片 "${id}" 尚未声明归属（${cls.reason ?? 'unassigned'}），拒绝合并。三条出路：登记计划 / 转 hotfix / 转 standalone，或显式 zelto merge ${id} --target main（仅终态存量）。`;
+          await refuse('ownership-unresolved', { sliceId: id });
+          out.result.error = msg;
+          if (asJson) {
+            out.err(`❌ ${msg}`);
+            printMergeJson(out.result);
+          } else {
+            printRefusals([`❌ ${msg}`]);
+          }
+          return 1;
+        }
+        if (
+          (cls.category === 'hotfix' || cls.category === 'standalone') &&
+          cls.branch &&
+          cls.branch !== 'main'
+        ) {
+          ownership = {
+            kind: 'version',
+            version: cls.branch.replace(/^version\//, ''),
+            planId: '',
+            branch: cls.branch,
+          } as SliceOwnership;
+        } else if (
+          (cls.category === 'hotfix' || cls.category === 'standalone') &&
+          cls.branch === 'main'
+        ) {
+          ownership = { kind: 'main', branch: null } as SliceOwnership;
+        }
+      }
     }
     ownerships.push(ownership);
   }
