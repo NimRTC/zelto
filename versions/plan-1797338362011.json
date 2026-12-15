@@ -1,0 +1,276 @@
+{
+  "id": "plan-1797338362011",
+  "designId": "dsg-1797338168330",
+  "title": "Zelto 首个正式对外版本发布就绪——版本计划",
+  "versions": [
+    {
+      "version": "v1",
+      "dependsOn": [],
+      "description": "核心功能：数据契约、基础引擎、适配器探测与 Hook 检查，为系统运行奠定核心基础。",
+      "slices": [
+        {
+          "id": "v1-contracts-schemas",
+          "module": "contracts/schemas（数据契约）",
+          "title": "新增数据契约 schema（snapshot、release-status）",
+          "writes": [
+            "contracts/schemas/**"
+          ],
+          "specPath": "specs/slices/v1-contracts-schemas.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-src-hook",
+          "module": "src/hook（hook 安装状态与 failClosed 检查）",
+          "title": "Hook 检查：安装状态、Cursor failClosed、无 git 降级形态判定",
+          "writes": [
+            "src/hook/**"
+          ],
+          "specPath": "specs/slices/v1-src-hook.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-prepare-parallel",
+          "module": "src/cli parallel executor + core worktree",
+          "title": "Prepare phase parallelization: stateless worktree/bundle prep concurrently, stateful startRun serial, whole-batch rollback preserved (ADR-174)",
+          "writes": [
+            "src/cli/commands/parallel-executor.ts",
+            "src/core/worktree/**"
+          ],
+          "specPath": "specs/slices/v1-prepare-parallel.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-phase-failure-closure",
+          "module": "core sched batch planning",
+          "title": "Phase failure skips only downstream dependency closure; independent branches keep running (pure graph judgment)",
+          "writes": [
+            "src/core/sched/batch.ts",
+            "src/core/sched/depgraph.ts",
+            "src/cli/commands/batch-run.ts",
+            "src/cli/commands/batch-supervisor.ts"
+          ],
+          "specPath": "specs/slices/v1-phase-failure-closure.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-halt-snapshot-core",
+          "module": "core halt + lifecycle resume",
+          "title": "Halt snapshot core: execution position, session, stdout/stderr tail evidence; resume from snapshot when safe, explicit full rerun otherwise",
+          "writes": [
+            "src/core/halt/**",
+            "src/core/lifecycle/resume.ts",
+            "src/core/lifecycle/index.ts"
+          ],
+          "specPath": "specs/slices/v1-halt-snapshot-core.md",
+          "state": "draft"
+        },
+        {
+          "id": "v1-executor-probes",
+          "module": "adapters executor probes",
+          "title": "Executor availability probes for doctor preflight (claude-agent, claude-agent-sdk, cursor-agent, acp) + landed-capability read-only probes (mcp/notify/llm key masked)",
+          "writes": [
+            "src/adapters/agent-command.ts",
+            "src/adapters/index.ts",
+            "src/adapters/process-tree.ts",
+            "src/adapters/claude-agent/**",
+            "src/adapters/claude-agent-sdk/**",
+            "src/adapters/cursor-agent/**",
+            "src/adapters/acp/**",
+            "src/adapters/llm/**",
+            "src/adapters/mcp/**",
+            "src/adapters/notify/**"
+          ],
+          "specPath": "specs/slices/v1-executor-probes.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v1/",
+      "status": "in_progress",
+      "baseCommit": "cf2f6f44ddf83b2f37bf9b51d42319fa89c691c5"
+    },
+    {
+      "version": "v2",
+      "dependsOn": [
+        "v1"
+      ],
+      "description": "命令层与入口：驾驶舱 token 守卫、CLI 命令（doctor/halt/resume/state）及 zelto 启动入口，CLI 可运行。",
+      "slices": [
+        {
+          "id": "v2-src-adapters-web",
+          "module": "src/adapters/web（驾驶舱 token 守卫）",
+          "title": "驾驶舱 token 暴露风险检测与启动守卫提示",
+          "writes": [
+            "src/adapters/web/**"
+          ],
+          "specPath": "specs/slices/v2-src-adapters-web.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-bin",
+          "module": "bin（命令入口与启动声明）",
+          "title": "zelto shell 启动入口，透传子命令退出码",
+          "writes": [
+            "bin/zelto.sh"
+          ],
+          "specPath": "specs/slices/v2-bin.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-doctor-core",
+          "module": "core health doctor",
+          "title": "Doctor preflight core in core/health: Node/git versions, executor probes aggregation, hook failClosed, LLM key masked, .zelto readability, web token risk; deterministic findings with fix commands and exit codes",
+          "writes": [
+            "src/core/health/**"
+          ],
+          "specPath": "specs/slices/v2-doctor-core.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-doctor-cli",
+          "module": "cli doctor command",
+          "title": "Doctor CLI wiring: zelto doctor runs preflight, --json stable, no-git degraded mode stated, catalog registration",
+          "writes": [
+            "src/cli/commands/doctor.ts",
+            "src/cli/commands/catalog.ts"
+          ],
+          "specPath": "specs/slices/v2-doctor-cli.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-halt-resume-cli",
+          "module": "cli halt + resume",
+          "title": "Halt/resume CLI: halt writes snapshot, resume prefers snapshot continuation, explicit fallback to full rerun",
+          "writes": [
+            "src/cli/commands/halt.ts",
+            "src/cli/commands/resume-guard.ts"
+          ],
+          "specPath": "specs/slices/v2-halt-resume-cli.md",
+          "state": "draft"
+        },
+        {
+          "id": "v2-state-backup",
+          "module": "cli state backup command",
+          "title": "State backup/restore/relocate: export .zelto bundle, restore with verification, path-independence check",
+          "writes": [
+            "src/cli/commands/state-backup.ts",
+            "src/cli/commands/catalog.ts"
+          ],
+          "specPath": "specs/slices/v2-state-backup.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v2/",
+      "status": "planned"
+    },
+    {
+      "version": "v3",
+      "dependsOn": [
+        "v2"
+      ],
+      "description": "策略与版本管理：统一准入冲突口径与发布状态真源。",
+      "slices": [
+        {
+          "id": "v3-src-cli-policy",
+          "module": "src/cli/policy（准入冲突口径统一）",
+          "title": "Single-source conflict judgment: phase planning owns conflict splitting (ADR-174 decision), admission and executor share same pure function, degradation traced in events",
+          "writes": [
+            "src/core/sched/engine.ts",
+            "src/core/sched/batch.ts",
+            "src/core/sched/conflict-mode.ts",
+            "src/core/sched/merge-plan.ts",
+            "src/cli/commands/execution-plan.ts",
+            "src/cli/commands/parallel-executor.ts",
+            "docs/adr/adr-174-parallel-and-long-run-throughput.md"
+          ],
+          "specPath": "specs/slices/v3-src-cli-policy.md",
+          "state": "draft"
+        },
+        {
+          "id": "v3-versions",
+          "module": "versions（版本与发布状态真源）",
+          "title": "版本号/tag 命名空间校验与 release-status.json 读写",
+          "writes": [
+            "versions/**",
+            "release-status.json"
+          ],
+          "specPath": "specs/slices/v3-versions.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v3/",
+      "status": "planned"
+    },
+    {
+      "version": "v4",
+      "dependsOn": [
+        "v3"
+      ],
+      "description": "发布就绪：版本管理脚本、文档与示例、发布链运维编排及全量测试守门。",
+      "slices": [
+        {
+          "id": "v4-examples-from-scratch",
+          "module": "examples/from-scratch（从零示例项目）",
+          "title": "从零示例项目：完整流程可执行载体",
+          "writes": [
+            "examples/from-scratch/**"
+          ],
+          "specPath": "specs/slices/v4-examples-from-scratch.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-scripts",
+          "module": "scripts（发布链、冒烟与运维编排）",
+          "title": "发布链闭合、三平台冒烟、预发布闸门与状态运维脚本",
+          "writes": [
+            "scripts/**"
+          ],
+          "specPath": "specs/slices/v4-scripts.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-tests",
+          "module": "tests（验证与一致性守门）",
+          "title": "端到端验收、文档一致性用例与长期运行验证",
+          "writes": [
+            "tests/**"
+          ],
+          "specPath": "specs/slices/v4-tests.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-security-docs",
+          "module": "docs security",
+          "title": "Security surface: SECURITY.md, cockpit token threat model, ZD-081 single-user boundary ADR, non-OS-sandbox declarations consistent in README first screen and init output",
+          "writes": [
+            "SECURITY.md",
+            "docs/security/**",
+            "docs/adr/**"
+          ],
+          "specPath": "specs/slices/v4-security-docs.md",
+          "state": "draft"
+        },
+        {
+          "id": "v4-onboarding-docs",
+          "module": "docs onboarding",
+          "title": "Onboarding docs: npm Quick start (post-publish), 5-minute tutorial, takeover-existing-project guide, 0.6.0-to-0.8.0 migration notes, policy-pack tutorial",
+          "writes": [
+            "README.md",
+            "README.zh-CN.md",
+            "CHANGELOG.md",
+            "docs/onboarding/**",
+            "docs/migration/**"
+          ],
+          "specPath": "specs/slices/v4-onboarding-docs.md",
+          "state": "draft"
+        }
+      ],
+      "integrationTestDir": "tests/acceptance/v4/",
+      "status": "planned"
+    }
+  ],
+  "status": "confirmed",
+  "createdAt": "2026-12-15T12:39:22.011Z",
+  "confirmedAt": "2026-12-15T12:42:07.340Z",
+  "discardReason": null,
+  "discardedAt": null
+}
