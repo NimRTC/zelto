@@ -103,6 +103,11 @@ rules:
     match: { path: "README.zh-CN.md", operation: "write" }
     action: allow
     basis: "v2-contract-evolution：新增事件类型后 parity 测试要求 README 的事件计数同步"
+  - id: allow-bin-sh
+    match: { path: "bin/zelto.sh", operation: "write" }
+    action: allow
+    basis: "specs/slices/v2-bin.md"
+
 
 arch:
   - kind: missing_dependency

@@ -85,7 +85,7 @@
         }
       ],
       "integrationTestDir": "tests/acceptance/v1/",
-      "status": "in_progress",
+      "status": "integrated",
       "baseCommit": "cf2f6f44ddf83b2f37bf9b51d42319fa89c691c5"
     },
     {
@@ -160,7 +160,8 @@
         }
       ],
       "integrationTestDir": "tests/acceptance/v2/",
-      "status": "planned"
+      "status": "in_progress",
+      "baseCommit": "6f10f644cb919d4b493988aebd2944f921dc9ee6"
     },
     {
       "version": "v3",
