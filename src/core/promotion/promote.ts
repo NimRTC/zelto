@@ -33,6 +33,7 @@ import {
 import type { SliceData } from '../slice/store.js';
 import { buildPromoteMessage, eventRef } from './commit-message.js';
 import { verifyPromoteEvidence } from './evidence.js';
+import { gitIdentityEnv } from './git.js';
 import type { PromoteContext, PromoteFacts, PromoteOptions } from './types.js';
 
 /** 切片的隔离 worktree 目录（`.zelto/worktrees/<id>`，与仓库惯例一致）。 */
@@ -91,7 +92,7 @@ function createPromoteCommit(input: {
 }): { ok: true; commit: string } | { ok: false; error: string } {
   const tmpDir = mkdtempSync(join(tmpdir(), 'zelto-promote-'));
   const indexFile = join(tmpDir, 'index');
-  const env = { ...process.env, GIT_INDEX_FILE: indexFile };
+  const env = { ...process.env, ...gitIdentityEnv(), GIT_INDEX_FILE: indexFile };
   const run = (args: string[]): string => {
     const out = execFileSync('git', args, {
       cwd: input.repoRoot,

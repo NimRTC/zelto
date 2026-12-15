@@ -88,7 +88,13 @@ function makeFakeCli(dir, name, body, { mode = 0o755 } = {}) {
     return file;
   }
   const file = path.join(dir, name);
-  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, 'utf-8');
+  // 调用点传的是 cmd 形态正文（exit /b N、set /p）；POSIX 上 sh 不认，
+  // 会把整行当命令报错并以 127 退出。落盘前转成 sh 等价写法。
+  const shBody = body
+    .replace(/exit\s+\/b\s+(\d+)/g, 'exit $1')
+    .replace(/set\s+\/p\s+(\w+)=/g, 'read $1')
+    .replace(/%(\w+)%/g, '$$$1');
+  fs.writeFileSync(file, `#!/bin/sh\n${shBody}\n`, 'utf-8');
   fs.chmodSync(file, mode);
   return file;
 }

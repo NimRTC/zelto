@@ -32,6 +32,21 @@ export interface GitResult {
   stderr: string;
 }
 
+/**
+ * commit-tree 等造提交命令需要 author/committer 身份。
+ * 调用方环境或仓库配置没给时（如干净 CI runner），git 直接失败。
+ * 只在缺失时补缺省身份，已配置的（env / git config）一律不覆盖。
+ */
+export function gitIdentityEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const missing: Record<string, string> = {};
+  if (!env.GIT_AUTHOR_NAME) missing.GIT_AUTHOR_NAME = 'Zelto';
+  if (!env.GIT_AUTHOR_EMAIL) missing.GIT_AUTHOR_EMAIL = 'zelto@localhost';
+  if (!env.GIT_COMMITTER_NAME) missing.GIT_COMMITTER_NAME = env.GIT_AUTHOR_NAME ?? 'Zelto';
+  if (!env.GIT_COMMITTER_EMAIL)
+    missing.GIT_COMMITTER_EMAIL = env.GIT_AUTHOR_EMAIL ?? 'zelto@localhost';
+  return missing;
+}
+
 /** 执行 git 命令。退出码非 0 时不抛异常，返回 ok=false。 */
 export function git(args: string[], cwd: string, env: Record<string, string> = {}): GitResult {
   try {
@@ -40,7 +55,7 @@ export function git(args: string[], cwd: string, env: Record<string, string> = {
       encoding: 'utf-8',
       timeout: 60_000,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, ...env },
+      env: { ...process.env, ...gitIdentityEnv(), ...env },
     });
     return { ok: true, stdout, stderr: '' };
   } catch (err) {

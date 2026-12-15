@@ -12,7 +12,14 @@
 // C2: 只用 Node 内置模块
 
 import { execSync, spawn } from 'node:child_process';
-import { accessSync, constants as fsConstants, mkdtempSync, rmSync, statSync } from 'node:fs';
+import {
+  accessSync,
+  existsSync,
+  constants as fsConstants,
+  mkdtempSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { platform, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { killProcessTree } from './process-tree.js';
@@ -206,6 +213,20 @@ function locateCommand(executable: string): { path: string | null; builtin: bool
     // `command -v` 对内置命令返回名字本身，对文件返回路径。
     return out.includes('/') ? { path: out, builtin: false } : { path: null, builtin: true };
   } catch {
+    // `command -v` 只认可执行文件：PATH 上存在但无执行位时返回失败，
+    // 会被误报成「不存在」。兜底直接扫 PATH 目录，存在即算找到
+    // （可执行与否由 canExecute 单独判定并给出权限原因）。
+    for (const dir of (process.env.PATH ?? '').split(':')) {
+      if (!dir) continue;
+      const candidate = join(dir, executable);
+      try {
+        if (existsSync(candidate) && statSync(candidate).isFile()) {
+          return { path: candidate, builtin: false };
+        }
+      } catch {
+        /* 继续扫下一个 PATH 条目 */
+      }
+    }
     return null;
   }
 }
