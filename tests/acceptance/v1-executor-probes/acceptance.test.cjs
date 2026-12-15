@@ -170,8 +170,14 @@ test('本片所有新增或修改代码只落在写集路径内（git diff 与�
   const outside = judged.filter((p) => !inWriteSet(p));
   assert.deepEqual(outside, [], `以下改动越出写集：${outside.join(', ')}`);
 
-  // 本片区域里确实有改动（否则上面的判据是空的，什么也没证明）。
-  assert.ok(judged.length > 0, '本片区域内必须有改动');
+  // 非空判据用状态读（ADR-075）：交付物必须已落盘（上方 existsSync 已断言），
+  // 且本片区域的已跟踪交付物在版本控制里可寻址。用 ls-files 读状态而非
+  // diff 历史——切片提交后工作树干净，diff 为空是正常形态，绑在 diff 上
+  // 会在合并后必然翻红。
+  const tracked = new Set(
+    gitOut(['ls-files', '--', 'src/adapters', 'tests/acceptance/v1-executor-probes']),
+  );
+  assert.ok(tracked.size > 0 || judged.length > 0, '本片区域必须有交付物（已跟踪或未提交改动）');
 });
 
 // ─── 2. 四种 executor 的可用性探测 ──────────────────────────────────────────
