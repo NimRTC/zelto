@@ -22,12 +22,15 @@ import { terminateProcessTree } from '../../adapters/process-tree.js';
 import { type PersistentSessionData, SessionStore } from '../../adapters/session-store.js';
 import { loadConfig } from '../../core/config/loader.js';
 import type {
+  CaptureHaltSnapshotOptions,
   HaltAbortOutcome,
   HaltAbortTarget,
+  HaltLiveRun,
   HaltRollbackResult,
 } from '../../core/halt/index.js';
 import {
   abortHaltedRuns,
+  captureHaltSnapshot,
   findStuckRunningSlices,
   HaltStore,
   rollbackHaltedSlices,
@@ -137,6 +140,93 @@ function livePidOf(session: PersistentSessionData): number | null {
   return null;
 }
 
+/** 一次拉闸快照的采集结果（给人看 / 给 --json 用）。 */
+export interface HaltSnapshotReport {
+  sliceId: string;
+  /** 快照 id；没采到时为 null */
+  snapshotId: string | null;
+  /** 快照落盘的绝对路径；没采到时为 null */
+  path: string | null;
+  /** 没采到时说明为什么（采到时为 null） */
+  reason: string | null;
+}
+
+/** 采集快照的入参：快照本身的选项 + 落点 + 可注入的只读依赖（测试用）。 */
+export interface HaltSnapshotCaptureOptions extends CaptureHaltSnapshotOptions {
+  /** `.zelto` 目录（绝对路径） */
+  zeltoDir: string;
+  /** 读会话文件；缺省读 `<repoRoot>/.zelto/sessions` */
+  loadSession?: (sessionId: string) => PersistentSessionData | null;
+  /** 会话里没有 cwd 时的回退（切片 worktree 路径） */
+  worktreePathOf?: (sliceId: string) => string | null;
+}
+
+/**
+ * 为**被拉闸处置过**的活运行逐片采集快照（v2-halt-resume-cli）。
+ *
+ * 只对 `liveRuns` 里的切片采（那是「拉闸时真有一个 run 在跑」的事实），
+ * 且只在该片确实有处置结果时采 —— 没有活运行就没有现场，
+ * **不伪造**一份空快照（否则续跑会把它当成「有现场」）。
+ *
+ * 尽力而为：单片失败只记录原因，绝不抛错阻断拉闸。
+ * 原子落盘由 core 的 `captureHaltSnapshot` 负责（C1：状态只在文件里）。
+ */
+export async function captureSnapshotsForAborted(
+  liveRuns: HaltAbortTarget[],
+  outcomes: HaltAbortOutcome[],
+  options: HaltSnapshotCaptureOptions,
+): Promise<HaltSnapshotReport[]> {
+  const outcomeBySlice = new Map(outcomes.map((o) => [o.sliceId, o]));
+  const loadSession =
+    options.loadSession ??
+    ((sessionId: string) => new SessionStore(options.repoRoot).load(sessionId));
+  const seen = new Set<string>();
+  const reports: HaltSnapshotReport[] = [];
+
+  for (const target of liveRuns) {
+    if (seen.has(target.sliceId)) continue;
+    seen.add(target.sliceId);
+
+    // 没有被处置过 = 这一片没有可记录的拉闸现场。
+    if (!outcomeBySlice.has(target.sliceId)) continue;
+
+    const session = target.sessionId ? loadSession(target.sessionId) : null;
+    const run: HaltLiveRun = {
+      sliceId: target.sliceId,
+      sessionId: target.sessionId ?? session?.sessionId ?? null,
+      runId: target.runId ?? session?.runId ?? null,
+      agentSessionId: session?.agentSessionId ?? null,
+      cwd: session?.cwd ?? options.worktreePathOf?.(target.sliceId) ?? null,
+      startupPhase: session?.startupPhase ?? null,
+      lastActivityAt: session?.lastActivityAt ?? null,
+      lastOutputAt: session?.lastOutputAt ?? null,
+      output: session?.output ?? [],
+      // 会话文件里没有分流的 stderr → 如实为 null（不伪造）
+      stderr: null,
+    };
+
+    try {
+      const captured = await captureHaltSnapshot(options.zeltoDir, run, options);
+      reports.push({
+        sliceId: target.sliceId,
+        snapshotId: captured.snapshot?.id ?? null,
+        path: captured.path,
+        reason: captured.reason,
+      });
+    } catch (err) {
+      // 快照失败不阻断拉闸：现场留不下，刹车也得先踩住。
+      reports.push({
+        sliceId: target.sliceId,
+        snapshotId: null,
+        path: null,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return reports;
+}
+
 /** 打印终止 + 回退的结果（给人看现场交回得干不干净）。 */
 function printAbortOutcomes(outcomes: HaltAbortOutcome[]): void {
   if (outcomes.length === 0) return;
@@ -150,6 +240,20 @@ function printAbortOutcomes(outcomes: HaltAbortOutcome[]): void {
           : '终止信号已发但仍在存活'
         : '无存活进程';
     console.log(`  ${o.sliceId}: ${o.from} → ${o.to}（${killed}）`);
+  }
+}
+
+/** 打印快照采集结果：落点要可复制、失败要说原因（不静默）。 */
+function printSnapshotReports(reports: HaltSnapshotReport[]): void {
+  if (reports.length === 0) return;
+  console.log('');
+  console.log('拉闸快照：');
+  for (const r of reports) {
+    if (r.path) {
+      console.log(`  ${r.sliceId}: ${r.path}`);
+    } else {
+      console.log(`  ${r.sliceId}: 未采集（${r.reason ?? '未知原因'}）`);
+    }
   }
 }
 
@@ -402,16 +506,42 @@ register('halt', async (args) => {
   //
   // 幂等：重复拉闸时，已死的进程不会二次终止，已回退的切片不再迁移，
   // 也不会重复写 run.aborted。
+  const liveRuns = await discoverLiveAgentRuns();
   const abortOutcomes = await abortHaltedRuns(
     store,
     events,
-    await discoverLiveAgentRuns(),
+    liveRuns,
     { reason, scope, actor: 'human' },
     terminateProcessTree,
   );
 
+  // ── 拉闸快照（v2-halt-resume-cli）：现场要能被续跑读回 ────────────────
+  //
+  // 只对被**真正处置过**的切片采快照（有终止结果或确实回退过的）：
+  // 没有存活 run 就没有现场可存 —— 空场景下不伪造一份空快照，
+  // 否则续跑会把它当成「有现场」而误以为可以续。
+  const snapshotResults = await captureSnapshotsForAborted(liveRuns, abortOutcomes, {
+    zeltoDir: ZELTO_DIR,
+    repoRoot: process.cwd(),
+    reason,
+    scope,
+    haltId: req.id,
+    worktreePathOf: existingWorktreePath,
+  });
+
   if (isJson) {
-    console.log(JSON.stringify({ halted: true, aborted: abortOutcomes, ...req }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          halted: true,
+          aborted: abortOutcomes,
+          snapshots: snapshotResults,
+          ...req,
+        },
+        null,
+        2,
+      ),
+    );
     return 0;
   }
 
@@ -435,6 +565,8 @@ register('halt', async (args) => {
       '正在跑的批次会在下一个安全点停下来（不再启动新的 agent，已跑的 agent 会被停掉）。',
     );
   }
+  // 拉闸快照：现场落点要说清楚，续跑/事后复现都靠它（v2-halt-resume-cli）
+  printSnapshotReports(snapshotResults);
   console.log(`处理完之后：zelto halt --clear${scope === 'all' ? '' : ` --scope ${scope}`}`);
 
   // 顺带留一份快照：现场要能被事后回看（C4）

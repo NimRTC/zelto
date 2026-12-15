@@ -31,9 +31,18 @@
 // 本模块只负责「装守卫」这一层；释放由调用方在 `finally` 里做
 // （释放的时机有讲究 —— 见 `question.ts` 里的注释）。
 
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadConfigAt } from '../../core/config/loader.js';
+import { EventStream } from '../../core/events/stream.js';
+import type { SessionContinuation } from '../../core/halt/safe-resume.js';
+import { planResume, type ResumePlan } from '../../core/lifecycle/resume.js';
+import { agentProcessAliveFor, isProcessAlive, ReservationStore } from '../../core/sched/index.js';
+import { SliceStore } from '../../core/slice/store.js';
 import { installRuntimeGuard, type RuntimeGuard } from './runtime-guard.js';
 import {
   buildSpecIntegrity,
+  createExecutorAdapter,
   harnessForAdapter,
   store,
   worktreeManager,
@@ -95,4 +104,167 @@ export async function installResumeGuard(options: ResumeGuardOptions): Promise<R
     // ADR-133：C9 的主判定点。ACP 路线**不装钩子**（判定在 permission 回调里）。
     writeGuard: writeGuardForAdapter(options.adapterType),
   });
+}
+
+// ─── 续跑规划（v2-halt-resume-cli）────────────────────────────────────────
+//
+// `planResume`（core/lifecycle）做的是**判定**：有快照且安全就续，否则全量重跑。
+// 它需要的全是**事实**（进程死活、会话能否真续、工作目录在不在），
+// 而事实只能在 CLI 层读出来（进程表、适配器能力声明、文件系统）。
+//
+// 这个函数就是「读事实 → 交给 core 判」的那一层，**只读**：
+// 不启动 agent、不改切片状态、不写事件。
+//
+// ── 不可证的事实一律按「未知」传，让判定 fail closed ──────────────────
+//
+// `judgeResume` 对 `processAlive: undefined` / `sessionContinuation: 'unknown'`
+// 的默认结论是**全量重跑**。所以这里宁可传「不知道」，也不猜一个乐观值：
+// 猜错的代价是从错误位置续跑，与活着的 agent 抢同一个工作目录。
+
+/** 规划续跑的入参。 */
+export interface PlanResumeForSliceOptions extends PlanResumeFactsOverride {
+  /** 切片 id */
+  sliceId: string;
+  /** `.zelto` 目录（相对仓库根或绝对） */
+  zeltoDir?: string;
+  /** 仓库根（默认进程 cwd） */
+  projectRoot?: string;
+}
+
+/**
+ * 可注入的事实（测试 / 上层已经知道时直接给）。
+ *
+ * **给什么用什么**，不给的才去读盘 / 进程表：
+ * 上层若已经从自己的运行上下文里知道「进程已死」，就不该让这里
+ * 再猜一次（两次判定不一致时，人看到的结论会自相矛盾）。
+ */
+export interface PlanResumeFactsOverride {
+  /** agent 进程是否还活着；`undefined` = 不知道 */
+  processAlive?: boolean;
+  /** 会话续接能力；缺省按适配器能力声明读，读不到就是 'unknown' */
+  sessionContinuation?: SessionContinuation;
+  /** 快照里的工作目录是否存在 */
+  worktreeExists?: boolean;
+}
+
+/**
+ * 只读地规划一次续跑：从快照续，还是全量重跑（含逐条理由）。
+ *
+ * 事实的收集方式（全部只读）：
+ * - **进程死活**：切片有写集预约时按预约持有者判（`agentProcessAliveFor`，
+ *   与预约回收同一判据）；没有预约时退回该片最近的 running 会话记录。
+ *   两处都没有 pid 可查 → `undefined`（不知道）；
+ * - **会话续接能力**：适配器的静态能力声明（`metadata.capabilities`）。
+ *   建不出适配器 → `'unknown'`；
+ * - **工作目录**：交给 `planResume` 按快照里的 cwd 判（`existsSync`）。
+ */
+export async function planResumeForSlice(options: PlanResumeForSliceOptions): Promise<ResumePlan> {
+  const projectRoot = options.projectRoot ?? process.cwd();
+  const zeltoDir = options.zeltoDir ?? join(projectRoot, '.zelto');
+
+  const sliceStore = new SliceStore(join(zeltoDir, 'slices'));
+  const eventStream = new EventStream(join(zeltoDir, 'events'));
+
+  const processAlive =
+    options.processAlive ?? (await collectProcessAlive(projectRoot, options.sliceId));
+  const sessionContinuation =
+    options.sessionContinuation ?? collectSessionContinuation(projectRoot);
+
+  return planResume(options.sliceId, {
+    zeltoDir,
+    store: sliceStore,
+    events: eventStream,
+    ...(processAlive !== undefined ? { processAlive } : {}),
+    sessionContinuation,
+    ...(options.worktreeExists !== undefined ? { worktreeExists: options.worktreeExists } : {}),
+  });
+}
+
+/**
+ * agent 进程是否还活着 —— 只读，查不到就返回 `undefined`（不猜）。
+ *
+ * 判据顺序：
+ * 1. 写集预约（`.zelto/locks/<id>.json`）的持有者 —— 与预约回收同一判据；
+ * 2. 该片最近的 `running` 会话 / 任务记录里的 `agentPid ?? pid`；
+ * 3. 都没有 → `undefined`。
+ */
+export async function collectProcessAlive(
+  projectRoot: string,
+  sliceId: string,
+): Promise<boolean | undefined> {
+  try {
+    const reservations = new ReservationStore(join(projectRoot, '.zelto', 'locks'));
+    const active = await reservations.active();
+    const held = active.find((r) => r.sliceId === sliceId);
+    if (held) {
+      const alive = agentProcessAliveFor(held, isProcessAlive, projectRoot);
+      if (alive !== undefined) return alive;
+    }
+  } catch {
+    // 预约读不出来 → 继续看会话记录（仍然只读）
+  }
+
+  const pid = latestRunningPid(projectRoot, sliceId);
+  if (pid === null) return undefined;
+  return isProcessAlive(pid);
+}
+
+/** 在 `.zelto/sessions|tasks` 里找该片最近一条 running 记录的 `agentPid ?? pid`。 */
+function latestRunningPid(projectRoot: string, sliceId: string): number | null {
+  let best: { pid: number; at: number } | null = null;
+  for (const dirRel of ['sessions', 'tasks']) {
+    const dir = join(projectRoot, '.zelto', dirRel);
+    if (!existsSync(dir)) continue;
+    let files: string[];
+    try {
+      files = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      if (!f.endsWith('.json')) continue;
+      try {
+        const rec = JSON.parse(
+          readFileSync(join(dir, f), 'utf-8').replace(/^\uFEFF/, ''),
+        ) as Record<string, unknown>;
+        if (rec.sliceId !== sliceId) continue;
+        if (rec.status !== undefined && rec.status !== 'running') continue;
+        const pid =
+          typeof rec.agentPid === 'number'
+            ? rec.agentPid
+            : typeof rec.pid === 'number'
+              ? rec.pid
+              : null;
+        if (pid === null) continue;
+        const at = Date.parse(typeof rec.lastActivityAt === 'string' ? rec.lastActivityAt : '');
+        const ts = Number.isFinite(at) ? at : 0;
+        if (best === null || ts >= best.at) best = { pid, at: ts };
+      } catch {
+        // 单份坏文件不影响其它候选
+      }
+    }
+  }
+  return best?.pid ?? null;
+}
+
+/**
+ * 会话续接能力 —— 读适配器的**静态**能力声明。
+ *
+ * 建不出适配器（没配置、依赖缺失…）就返回 `'unknown'`：
+ * 「不知道」会让判定回退全量重跑，而猜 `'load-resume'` 可能静默丢上下文。
+ */
+export function collectSessionContinuation(projectRoot: string): SessionContinuation {
+  try {
+    const cfg = loadConfigAt(projectRoot);
+    const adapter = createExecutorAdapter(
+      cfg.agent.adapter,
+      undefined,
+      undefined,
+      projectRoot,
+      projectRoot,
+    );
+    return adapter.metadata.capabilities.sessionContinuation;
+  } catch {
+    return 'unknown';
+  }
 }
