@@ -412,11 +412,18 @@ export async function waitForExitOrHalt(
     });
   } else {
     // 没有枢纽（单片调用）：每调用一个 1s 定时器
+    //
+    // 不 unref：等待期间这个定时器是拉闸/预算判定的唯一驱动。
+    // unref 后，waitForExit 只剩纯 Promise 挂起时，事件循环会先排空，
+    // 进程被判「无事可做」提前退出（node:test 报 cancelledByParent）。
+    // 定时器在 waitForExit 返回时统一 clearInterval，不会泄漏。
     const timer = setInterval(() => {
       void tick();
     }, 1000);
-    if (typeof timer.unref === 'function') timer.unref();
     unsubscribe = () => clearInterval(timer);
+    // 等待开始时先查一次：开始等待前已经拉闸的，应立刻叫停，
+    // 不必干等第一轮 1s 轮询（也让判定与「边等边听」语义一致）。
+    void tick();
   }
 
   const exitCode = await adapter.waitForExit(sessionId);
