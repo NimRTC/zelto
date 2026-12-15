@@ -19,10 +19,14 @@ import {
   planExecutionPhases,
   splitPhaseByAffinity,
 } from '../../core/sched/batch.js';
-import { resolveConflictJudgeMode } from '../../core/sched/conflict-mode.js';
+import {
+  conflictDegradationPayloads,
+  resolveConflictJudgeMode,
+} from '../../core/sched/conflict-mode.js';
 import type { CrossVersionConflict } from '../../core/sched/cross-version.js';
 import { formatCrossVersionWarningLines } from '../../core/sched/cross-version.js';
 import { readDependencies, readEffectiveWriteSet, readModuleMap } from './batch-facts.js';
+import { events } from './shared.js';
 
 export interface ExecutionPlan {
   /** 阶段序列：阶段内可并行，阶段之间串行（已含亲和串行切分） */
@@ -71,8 +75,20 @@ export async function buildExecutionPlan(
   );
 
   // 判据模式按 git 事实解析（ADR-157 §6.1）：git < 2.38 → 退回路径级硬拦。
-  const judgeMode = resolveConflictJudgeMode().mode;
+  const resolution = resolveConflictJudgeMode();
+  const judgeMode = resolution.mode;
   const plan = planExecutionPhases(members, deps, judgeMode);
+
+  // ADR-174 §2.5 / v3-src-cli-policy AC4：降级必留痕。复用既有事件类型
+  // `coord.phase_ready`，载荷 `kind: conflict-degradation` 区分，写入降级片
+  // 自己的事件流。不新增事件类型（避免契约漂移）。无降级零写入。
+  if (plan.downgrades.length > 0) {
+    const payloads = conflictDegradationPayloads(plan.downgrades, resolution);
+    for (const payload of payloads) {
+      const sliceId = String(payload.sliceId);
+      await events.append(sliceId, 'coord.phase_ready', 'zelto', { ...payload, phase: 'degraded' });
+    }
+  }
 
   if (plan.cycle) {
     return {

@@ -29,6 +29,10 @@ import { PollHub } from '../../core/parallel/poll-hub.js';
 import { Semaphore } from '../../core/parallel/semaphore.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
+import {
+  gradeWriteSetsConflict,
+  resolveConflictJudgeMode,
+} from '../../core/sched/conflict-mode.js';
 import { Scheduler } from '../../core/sched/engine.js';
 import { makeRunId } from '../../core/sched/run-id.js';
 import { classifyStall } from '../../core/stall/classifier.js';
@@ -828,15 +832,23 @@ export async function executeSlicesParallel(
   // 执行器若在准入期二次硬拦，会把「规划说能并行」的切片整批打死，
   // 也让直接 `run --parallel`（不分阶段）的调用在 git 新版本上卡死。
   // 这里只留诊断输出；真冲突由合并期 `merge-tree` 实测判定（ADR-157 §3.1）。
-  const conflicts = scheduler.checkConflicts(slices.map((s) => s.writes));
-  if (conflicts.length > 0) {
-    for (const [i, j] of conflicts) {
-      console.warn(
-        `  ⚠️  Write-set overlap: ${ids[i]} ↔ ${ids[j]}（已由执行计划降级，不再整批 abort）`,
+  // v3-src-cli-policy：执行器直接用 conflict-mode 纯判定分组冲突（不再经
+  // Scheduler.checkConflicts 转手），与阶段规划/准入共用同一导出——两条路径判定必然一致。
+  const judgeResolution = resolveConflictJudgeMode(projectRoot);
+  for (let i = 0; i < slices.length; i++) {
+    for (let j = i + 1; j < slices.length; j++) {
+      const graded = gradeWriteSetsConflict(
+        judgeResolution.mode,
+        slices[i].writes,
+        slices[j].writes,
       );
+      if (graded.blocking.length > 0) {
+        console.warn(
+          `  ⚠️  Write-set overlap: ${ids[i]} ↔ ${ids[j]}（阻塞路径: ${graded.blocking.join(', ')}；已由执行计划降级，不再整批 abort）`,
+        );
+      }
     }
   }
-
   for (const id of ids) {
     const ok = await checkBudget(id);
     if (!ok) {

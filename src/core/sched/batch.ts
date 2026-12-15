@@ -12,7 +12,6 @@
 import { judgeTrace, severityOf } from '../trace/index.js';
 import { detectArtifactConflicts } from './artifact.js';
 import {
-  blocksParallel,
   type ConflictJudgeMode,
   gradeWriteSetsConflict,
   resolveConflictJudgeMode,
@@ -192,6 +191,12 @@ export interface PhaseDowngrade {
   sliceId: string;
   /** 与它写集重叠、因此它必须让路的切片 */
   conflictsWith: string[];
+  /** 判定时的判据模式（ADR-157 §6.1）—— 留痕与对账用 */
+  judgeMode?: ConflictJudgeMode;
+  /** 与冲突对方重叠且挡路的路径（去重保序） */
+  blockingPaths?: string[];
+  /** 降级原因（人话，含模式降级说明时由 conflict-mode 补齐） */
+  reason?: string;
 }
 
 /** 执行阶段计划（依赖分层 + 写集冲突降级） */
@@ -544,18 +549,21 @@ export function planExecutionPhases(
 
       let placed = false;
       for (let g = 0; g < groups.length; g++) {
-        const conflicting = groups[g].filter((otherId) => {
+        const conflicting: string[] = [];
+        const blockingPaths: string[] = [];
+        for (const otherId of groups[g]) {
           const other = byId.get(otherId);
-          // ADR-107 + ADR-157 §3.2 + §6.1：
-          //   · ADR-107：只追加文档不算硬冲突；
-          //   · ADR-157：普通代码路径也不算（合并期 `merge-tree` 实测兜底）；
-          //   · §6.1：但**git < 2.38 时不收窄** —— 退回路径级硬拦（fail closed）。
-          //
-          // 收窄的理由（ADR-157 §1.2）：公共文件（types.ts / index.ts）
-          // 在中大型项目里几乎必然存在，一律硬拦会让**整个阶段的并行度塌成 1**，
-          // 越是值得并行的项目越是被它卡住。
-          return other ? blocksParallel(judgeMode, writes, other.writes) : false;
-        });
+          if (!other) continue;
+          // ADR-107 + ADR-157 §3.2 + §6.1（与准入/执行器共用 conflict-mode 纯判定，
+          // 见 v3-src-cli-policy：阶段规划拥有拆分，命令层不得另写一份）。
+          const graded = gradeWriteSetsConflict(judgeMode, writes, other.writes);
+          if (graded.blocking.length > 0) {
+            conflicting.push(otherId);
+            for (const p of graded.blocking) {
+              if (!blockingPaths.includes(p)) blockingPaths.push(p);
+            }
+          }
+        }
 
         if (conflicting.length === 0) {
           groups[g].push(id);
@@ -563,14 +571,33 @@ export function planExecutionPhases(
           break;
         }
 
-        // 放不进这一组 —— 记下降级（与这一组里冲突的切片）
+        // 放不进这一组 —— 记下降级（与这一组里冲突的切片），并带判据/阻塞路径供留痕对账。
+        const reason =
+          judgeMode === 'path-level'
+            ? `写集与 ${conflicting.join(', ')} 重叠（${blockingPaths.join(', ')}），` +
+              '路径级判据下已降级为串行（ADR-157 §6.1）'
+            : `写集与 ${conflicting.join(', ')} 重叠（${blockingPaths.join(', ')}），阶段规划已降级为串行`;
         const existing = downgrades.find((d) => d.sliceId === id);
         if (existing) {
           for (const c of conflicting) {
             if (!existing.conflictsWith.includes(c)) existing.conflictsWith.push(c);
           }
+          if (!existing.blockingPaths) existing.blockingPaths = [];
+          for (const p of blockingPaths) {
+            if (!existing.blockingPaths.includes(p)) {
+              existing.blockingPaths.push(p);
+            }
+          }
+          existing.judgeMode = judgeMode;
+          existing.reason = reason;
         } else {
-          downgrades.push({ sliceId: id, conflictsWith: [...conflicting] });
+          downgrades.push({
+            sliceId: id,
+            conflictsWith: [...conflicting],
+            judgeMode,
+            blockingPaths: [...blockingPaths],
+            reason,
+          });
         }
       }
 

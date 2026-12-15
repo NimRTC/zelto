@@ -14,6 +14,7 @@ import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js
 import {
   blocksParallel,
   type ConflictJudgeMode,
+  conflictDegradationPayloads,
   gradeWriteSetsConflict,
   resolveConflictJudgeMode,
 } from './conflict-mode.js';
@@ -235,12 +236,35 @@ export class Scheduler {
         reason: `Write-set conflicts with: ${blockedBy.join(', ')}`,
       };
 
-      await this.appendEvent(
-        sliceId,
-        'sched.blocked',
-        actor,
-        block as unknown as Record<string, unknown>,
+      // v3-src-cli-policy：准入 blocked 事件补判据字段，与准入降级留痕同一形状，
+      // 使评审路径与执行路径可对账（同为 conflict-mode 单一判定）。
+      const conflictPayloads = conflictDegradationPayloads(
+        blockedBy.map((otherId) => ({
+          sliceId,
+          conflictsWith: [otherId],
+          blockingPaths: gradeWriteSetsConflict(
+            judgeMode,
+            slice.writes,
+            runningWrites.get(otherId) ?? [],
+          ).blocking,
+        })),
+        resolution,
       );
+
+      await this.appendEvent(sliceId, 'sched.blocked', actor, {
+        ...(block as unknown as Record<string, unknown>),
+        kind: 'conflict-degradation',
+        decision: 'blocked',
+        conflictsWith: conflictPayloads.flatMap((p) => p.conflictsWith as string[]),
+        blockingPaths: conflictPayloads.flatMap((p) => p.blockingPaths as string[]),
+        fromMode: 'parallel',
+        toMode: 'blocked',
+        judgeMode,
+        degraded: resolution.degraded,
+        conflictJudgeMode: judgeMode,
+        conflictJudgeDegraded: resolution.degraded,
+        conflictJudgeReason: resolution.reason,
+      } as Record<string, unknown>);
 
       return {
         sliceId,

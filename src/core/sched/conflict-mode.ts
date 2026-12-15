@@ -175,3 +175,41 @@ export function gradeWriteSetsConflict(
 export function blocksParallel(mode: ConflictJudgeMode, a: string[], b: string[]): boolean {
   return gradeWriteSetsConflict(mode, a, b).blocking.length > 0;
 }
+
+/** 降级留痕需要的一条阶段降级事实（结构上与 batch.PhaseDowngrade 对齐，避免循环依赖）。 */
+export interface ConflictDegradationInput {
+  sliceId: string;
+  conflictsWith: string[];
+  blockingPaths?: string[];
+  reason?: string;
+}
+
+/**
+ * 阶段降级 → 事件载荷（纯函数，C3/C4）。
+ *
+ * ADR-174 §2.5 / v3-src-cli-policy AC4：降级必须留痕。载荷含原模式
+ * （parallel）、目标模式（serial）、判据模式与是否模式降级、阻塞路径与原因。
+ * 调用方（execution-plan）只负责把载荷写进事件流，不再自行拼字段——
+ * 两条路径共用这一份形状，评审与执行才能对账。
+ */
+export function conflictDegradationPayloads(
+  downgrades: ConflictDegradationInput[],
+  resolution: ConflictJudgeResolution,
+): Array<Record<string, unknown>> {
+  return downgrades.map((d) => ({
+    kind: 'conflict-degradation',
+    decision: 'degrade-parallel-to-serial',
+    sliceId: d.sliceId,
+    conflictsWith: [...d.conflictsWith],
+    blockingPaths: [...(d.blockingPaths ?? [])],
+    fromMode: 'parallel',
+    toMode: 'serial',
+    judgeMode: resolution.mode,
+    degraded: resolution.degraded,
+    reason:
+      d.reason ??
+      (resolution.degraded
+        ? (resolution.reason ?? '判据模式降级为路径级硬拦')
+        : `写集与 ${d.conflictsWith.join(', ')} 重叠，阶段规划降级为串行`),
+  }));
+}

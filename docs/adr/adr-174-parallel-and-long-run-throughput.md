@@ -537,3 +537,21 @@ D-64 整批回退、预算闸门与拉闸分开记。
 两边的缓存都不改变判定结果。合并后 `tests/adr-174-cost.test.ts` 的一条源码断言
 同步改为检查该接线点。合入后快测 4872 例通过；`dev-worktree verify` 在隔离环境
 对 `98215e6` 验证通过（构建 + 快测）。
+
+### 2026-12-15 · §2.5 冲突判定单一真源与降级留痕（切片 v3-src-cli-policy）
+
+§2.5 定项收口，三项决策：
+
+1. **阶段规划拥有冲突拆分**：冲突拆分/降级决策只由阶段规划
+   `src/core/sched/batch.ts` 的 `planExecutionPhases` 产出（`phases` + `downgrades`）；
+   命令层（`execution-plan.ts`、`parallel-executor.ts`）只调用不另写分批逻辑，
+   执行器不再二次整批 abort。
+2. **两条路径共享同一纯判定**：准入（评审路径）与执行（命令路径）直接共享
+   `src/core/sched/conflict-mode.ts` 的纯判定导出
+   （`gradeWriteSetsConflict` / `blocksParallel` / `resolveConflictJudgeMode`）；
+   `PhaseDowngrade` 携带 `judgeMode`、`blockingPaths` 与 `reason`。
+3. **降级在事件中留痕**：每次阶段降级经 `conflictDegradationPayloads`
+   构造 `kind: conflict-degradation` 载荷写入事件流（复用既有事件类型
+   `coord.phase_ready`，不新增类型）；准入 `sched.blocked` 同步补齐判据字段
+   （`judgeMode`、`degraded`、`blockingPaths`）。模式降级（git < 2.38 →
+   `path-level`）时 `degraded: true` 且 `reason` 说明原因。无降级零写入。
