@@ -49,6 +49,8 @@ function makeRepo(dir: string): void {
     mkdirSync(pkg, { recursive: true });
     writeFileSync(join(pkg, 'package.json'), `{"name":"${name}"}`, 'utf-8');
   }
+  // doctor CLI 的预检项要求 .zelto/ 可读（不可读 = error），干净仓库夹具须带最小状态目录
+  mkdirSync(join(dir, '.zelto', 'events'), { recursive: true });
   writeFileSync(join(dir, 'keep.txt'), 'keep\n', 'utf-8');
   git(['add', '-A'], dir);
   git(['commit', '-q', '-m', 'init'], dir);

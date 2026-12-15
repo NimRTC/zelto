@@ -196,7 +196,7 @@ describe('发布产物装出来能用', () => {
     const content = readFileSync(script, 'utf-8');
     // 实际执行的那行必须往上一级找 dist/。dist/ 与 bin/ 平级，
     // 直接拼 bin/dist 是找不到入口的（脚本从落地那天起就坏着）。
-    const execLine = content.split('\n').find((line) => line.trim().startsWith('node '));
+    const execLine = content.split('\n').find((line) => /^(exec\s+)?node\s/.test(line.trim()));
     assert.ok(execLine, 'zelto.sh 里没有执行 node 的那行');
     assert.match(execLine, /\.\.\/dist\/cli\/index\.js/);
     assert.ok(
