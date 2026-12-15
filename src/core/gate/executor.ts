@@ -48,6 +48,7 @@ import type {
   AcceptanceOutcome,
   GateCommand,
   GateConfig,
+  GateFailureSummary,
   GateReport,
   GateResult,
   GateScopeFacts,
@@ -288,6 +289,32 @@ function enrichFailureDiagnostics(result: GateResult): GateResult {
   };
 }
 
+/**
+ * 把各失败命令的失败用例名聚合成顶层清单（ADR-180 阶段一）。
+ *
+ * - 只取 `failures[].test` 里**非空**的名字：抽不出名字时 diagnostics 给的是空串，
+ *   这里跳过而不是造一个假名字。
+ * - 去重但**保持首次出现顺序**：事件是人读的，顺序稳定才便于对照。
+ * - 不改变 passed / exitCode 等任何判定字段 —— 纯派生（C3）。
+ *
+ * 返回空数组表示「没有可聚合的失败用例」；调用方据此决定写不写字段。
+ */
+export function aggregateFailedTests(
+  results: Array<{ failures?: GateFailureSummary[] }>,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of results) {
+    for (const f of r.failures ?? []) {
+      const name = typeof f.test === 'string' ? f.test.trim() : '';
+      if (name.length === 0 || seen.has(name)) continue;
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  return out;
+}
+
 export class GateExecutor {
   private readonly store: SliceStore;
   private readonly events: EventStream;
@@ -485,6 +512,9 @@ export class GateExecutor {
 
     const totalDurationMs = performance.now() - totalStart;
 
+    // ADR-180 阶段一：失败时把失败用例名聚合到顶层（只派生，不改判定）。
+    const failedTests = passed ? [] : aggregateFailedTests(results);
+
     await this.appendEvent(sliceId, 'gate.result', actor, {
       sliceId,
       passed,
@@ -522,6 +552,7 @@ export class GateExecutor {
           }),
       ...(scoped.testCount !== null ? { scopeTestCount: scoped.testCount } : {}),
       ...(scoped.totalTestCount !== null ? { scopeTotalTestCount: scoped.totalTestCount } : {}),
+      ...(failedTests.length > 0 ? { failedTests } : {}),
       ...(via ? { via } : {}),
     });
 

@@ -35,7 +35,7 @@ import {
   sanitizeForFilename,
   writeCtestManifestFile,
 } from '../gate/diagnostics.js';
-import { GateExecutor } from '../gate/executor.js';
+import { aggregateFailedTests, GateExecutor } from '../gate/executor.js';
 import { resolveScope } from '../gate/scope.js';
 import { SignManager } from '../gate/sign.js';
 import type { GateCommand, GateConfig } from '../gate/types.js';
@@ -506,9 +506,12 @@ async function runGateCommands(
   const allAdvisories = scopeAdvisory ? [...advisories, scopeAdvisory] : advisories;
 
   if (!report.passed) {
+    // ADR-180 阶段一：与 gate.result 同一份聚合清单（同一口径，不另算一份）。
+    const failedTests = aggregateFailedTests(report.results);
     return fail('门禁未通过', failedCommandDetails(report.results), allAdvisories, {
       sliceId,
       passed: false,
+      ...(failedTests.length > 0 ? { failedTests } : {}),
       results: report.results.map((r) => ({
         command: r.command,
         passed: r.passed,
