@@ -13,6 +13,7 @@
 //   - `freeze.ts` —— 冻结编排（追溯物化 → 写集×策略 → D-4 覆盖 → 追溯合格 → FREEZE）
 //   - `gate.ts`   —— 门禁编排（状态 → 架构护栏 → 拼配置 → 调 GateExecutor）
 //   - `resume.ts` —— 续跑编排（薄封装 Scheduler.resume + 结果分类）
+//   - `resume-plan.ts` —— 从快照续跑还是全量重跑（v1-halt-snapshot-core）
 //
 // **`run` 不在这里** —— 它必须用 executor adapter，
 // 而 `core/` 不许 import `adapters/`（C2）。
@@ -46,7 +47,7 @@ export type { GateConfigSource, GateOptions } from './gate.js';
 export { checkFrozenBaseline, runGate } from './gate.js';
 export type { RunPreflightContext, RunPreflightResult } from './preflight.js';
 export { runPreflight } from './preflight.js';
-export type { ResumeOptions } from './resume.js';
-export { resumeSlice } from './resume.js';
+export type { PlanResumeOptions, ResumeOptions, ResumePlan } from './resume.js';
+export { planResume, resumeSlice } from './resume.js';
 export type { LifecycleContext, LifecycleOutcome } from './types.js';
 export { fail, ok } from './types.js';

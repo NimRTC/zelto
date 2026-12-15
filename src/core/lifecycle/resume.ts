@@ -9,11 +9,16 @@
 //
 // C3: 判定确定性 —— 委托给 Scheduler，本模块不另立判据。
 
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { SignManager } from '../gate/sign.js';
+import { judgeResume, type ResumeJudgment, type SessionContinuation } from '../halt/safe-resume.js';
+import { readHaltSnapshot } from '../halt/snapshot.js';
+import type { HaltSnapshot } from '../halt/snapshot-types.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
 import type { ArchGuardRule, PolicyConfig, PolicyRule } from '../policy/types.js';
 import { Scheduler } from '../sched/engine.js';
+import { findRunConclusion } from '../sched/run-conclusion.js';
 import type { LifecycleContext, LifecycleOutcome } from './types.js';
 import { fail, ok } from './types.js';
 
@@ -267,4 +272,120 @@ async function readMaxRetries(repoRoot: string): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+// ─── 从快照续跑还是全量重跑（v1-halt-snapshot-core）────────────────────────
+//
+// ── 这一层做什么 ────────────────────────────────────────────────────────
+// `resumeSlice` 管的是**状态机**（停机分类、状态迁移、预算）。
+// `planResume` 管的是另一件事：**从哪儿接着跑**。
+//
+//   - 有可用的拉闸快照、且判定安全 → 续跑（续同一个会话，ADR-140）；
+//   - 否则 → **显式**全量重跑，并把「为什么不续」逐条说出来。
+//
+// ── 为什么不自动开始跑 ──────────────────────────────────────────────────
+// `core/` 不许 import `adapters/`（C2），所以这里不做真正的 agent 启动。
+// 这里产出的是**判定结论**（续哪个会话 / 重跑），由 CLI 层
+// （v2-halt-resume-cli）照它执行。判定在 core，执行在边界。
+//
+// ── 为什么住在 resume.ts 而不是新文件 ───────────────────────────────────
+// 与 `resumeSlice` 是同一件事的两半（状态怎么走 + 从哪儿跑），
+// 调用方总是两个一起用；分开文件反而让人以为可以只用一半。
+//
+// C1: 只读文件 + 返回结论，不写状态（快照由 halt 一侧写）
+// C3: 判定确定性 —— 读文件、纯计算，不调模型、不触网
+
+/** 规划续跑所需的入参。 */
+export interface PlanResumeOptions {
+  /** `.zelto` 目录 */
+  zeltoDir: string;
+  /** 切片状态存储 */
+  store: import('../slice/store.js').SliceStore;
+  /** 事件流（读结论与最新 runId） */
+  events: import('../events/stream.js').EventStream;
+  /**
+   * agent 进程是否还活着。
+   *
+   * `undefined` = 不知道。CLI 层从预约 / 会话 pid 查出来传进来；
+   * core 自己不查进程表（那是平台相关的，且判定要可复现）。
+   */
+  processAlive?: boolean;
+  /** 会话续接能力（CLI 层从适配器能力声明读；不知道就是 'unknown'） */
+  sessionContinuation?: SessionContinuation;
+  /** 工作目录是否存在（不传则按快照里的 cwd 用 existsSync 判断） */
+  worktreeExists?: boolean;
+}
+
+/** 规划结论 —— 给 CLI 层执行用。 */
+export interface ResumePlan {
+  sliceId: string;
+  judgment: ResumeJudgment;
+  /** 续跑时要续的会话（全量重跑时为 null） */
+  sessionId: string | null;
+  /** 续跑时的工作目录（全量重跑时也为 null） */
+  cwd: string | null;
+  /** 人话总结（CLI 直接打印） */
+  summary: string;
+  /** 快照本身（人要看 stdout/stderr 尾部证据时用） */
+  snapshot: HaltSnapshot | null;
+}
+
+/** 事件流里出现过的最大的 runId（按出现顺序取最后一个非空的）。 */
+function latestRunIdOf(events: ReadonlyArray<{ payload?: unknown }>): string | null {
+  let latest: string | null = null;
+  for (const e of events) {
+    const payload = e.payload as Record<string, unknown> | undefined;
+    const runId = payload?.runId;
+    if (typeof runId === 'string' && runId.length > 0) latest = runId;
+  }
+  return latest;
+}
+
+/**
+ * 规划一次续跑：从快照续，还是全量重跑。
+ *
+ * 只做判定，不做执行 —— 也**不改任何状态**。
+ */
+export async function planResume(sliceId: string, options: PlanResumeOptions): Promise<ResumePlan> {
+  const snapshot = await readHaltSnapshot(options.zeltoDir, sliceId);
+  const slice = await options.store.read(sliceId).catch(() => null);
+  const events = await options.events.read(sliceId).catch(() => []);
+
+  const runConclusion = findRunConclusion(events, snapshot?.position.runId ?? null);
+
+  const cwd = snapshot?.position.cwd ?? null;
+  const worktreeExists = options.worktreeExists ?? (cwd === null ? null : existsSync(cwd));
+
+  const judgment = judgeResume({
+    snapshot,
+    sliceState: slice?.state ?? 'unknown',
+    processAlive: options.processAlive,
+    sessionContinuation: options.sessionContinuation ?? 'unknown',
+    worktreeExists,
+    runConclusion: runConclusion ? { type: runConclusion.type, at: runConclusion.at } : null,
+    latestRunId: latestRunIdOf(events),
+  });
+
+  if (judgment.decision === 'resume-from-snapshot' && snapshot) {
+    return {
+      sliceId,
+      judgment,
+      sessionId: snapshot.position.sessionId,
+      cwd: snapshot.position.cwd,
+      summary:
+        `从快照续跑：续会话 ${snapshot.position.sessionId}` +
+        (snapshot.position.runId ? `（运行 ${snapshot.position.runId}）` : ''),
+      snapshot,
+    };
+  }
+
+  const why = judgment.reasons.length > 0 ? judgment.reasons.join('；') : '没有可用快照';
+  return {
+    sliceId,
+    judgment,
+    sessionId: null,
+    cwd: null,
+    summary: `全量重跑：${why}`,
+    snapshot,
+  };
 }
