@@ -354,7 +354,7 @@ function extractReasonArg(args: string[]): string | null {
  */
 async function runVersionAcceptance(
   _versionLabel: string,
-  commands: Array<{ name: string; run: string }>,
+  commands: Array<{ name: string; run: string; timeoutSec?: number }>,
   timeoutSec: number,
   codeRoot: string = process.cwd(),
 ): Promise<{
@@ -366,12 +366,16 @@ async function runVersionAcceptance(
 
   for (const cmd of commands) {
     process.stdout.write(`  ▸ ${cmd.name}: ${cmd.run}\n`);
+    // 命令级 timeoutSec 优先（config.yaml 里 test 给了 1200s）；丢弃它会用全局
+    // 120s 把全量测试误杀——direct run 时全量约 650s/exit 0，版本验收却必红，
+    // 这正是 2026-12-15 实测到的行为（与 gate executor 同一处教训）。
+    const effectiveTimeoutSec = cmd.timeoutSec ?? timeoutSec;
     const outcome = await new Promise<{ code: number | null; output: string }>((resolve) => {
       exec(
         cmd.run,
         {
           cwd: codeRoot,
-          timeout: timeoutSec * 1000,
+          timeout: effectiveTimeoutSec * 1000,
           maxBuffer: 10 * 1024 * 1024,
           windowsHide: true,
         },
