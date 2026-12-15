@@ -3,6 +3,9 @@
 
 import type { LlmAdapter, LlmRequest, LlmResponse } from './types.js';
 
+// 只读探测 + 机密掩码（doctor preflight 用）—— 从同一入口暴露，不改变任何状态。
+export { type LlmKeyProbe, maskSecret, probeLlmKey, redactSecrets } from './probe.js';
+
 export interface DeepSeekConfig {
   apiKey: string;
   baseUrl?: string;

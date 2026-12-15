@@ -14,6 +14,8 @@ export {
   triggerMatches,
 } from './dispatch.js';
 export { installNotifyHook } from './hook.js';
+// notify 能力的只读探测（doctor preflight 用）—— 不发请求、不写状态。
+export { maskWebhookUrl, type NotifyChannelProbe, type NotifyProbe, probeNotify } from './probe.js';
 export {
   bodyForChannel,
   HTTP_TIMEOUT_MS,
