@@ -112,6 +112,11 @@ rules:
     match: { path: "bin/zelto.sh", operation: "write" }
     action: allow
     basis: "specs/slices/v2-bin.md"
+  - id: allow-security-md
+    match: { path: "SECURITY.md" }
+    action: allow
+    basis: "plan-1797338362011#v4-security-docs"
+
 
 
 arch:
