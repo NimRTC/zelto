@@ -179,7 +179,7 @@ test('AC6 catalog 与帮助列出 doctor 且含 --json', () => {
   );
   const catalog = fs.readFileSync(path.join(ROOT, 'src', 'cli', 'commands', 'catalog.ts'), 'utf8');
   const m = /name:\s*'doctor'[\s\S]{0,400}?detail:\s*'([^']*)'/.exec(catalog);
-  assert.ok(m && m[1].includes('--json'), 'catalog doctor detail 须含 --json');
+  assert.ok(m?.[1].includes('--json'), 'catalog doctor detail 须含 --json');
 });
 
 test('AC7 doctor 只读：运行前后 .zelto 哈希不变', () => {
