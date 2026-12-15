@@ -5,7 +5,7 @@
 // | 事实 | 判据 | 为什么是待办 |
 // |---|---|---|
 // | 版本级 | 一版的片全完成了 → 交付；这版有停机 → 看状态 | 整版的进度人看不到 |
-// | 自动恢复过 | `stall.autoResolved > 0` 且没停机 | 已经自愈了，但**反复出问题**说明这片不稳 |
+// | 自动恢复过 | `stall.autoResolved >= maxRetries` 且没停机 | 重试预算耗尽，下次失败就停机 |
 // | 长跑 | running 超过 10 分钟 | 可能卡住了 —— 只在没别的事时才浮上来 |
 //
 // 为什么搬进 core：以前这些判据写在 CLI 层，Web 驾驶舱看不到它们。
@@ -14,6 +14,7 @@
 //
 // C3：只读文件，不调模型、不触网。
 
+import { isTerminalState } from '../slice/state.js';
 import type { SliceData } from '../slice/store.js';
 import { branchOfVersion, readVersionPlans } from '../version/branch.js';
 import type { PendingFact } from './types.js';
@@ -153,22 +154,31 @@ export async function collectVersionTodos(
   return out;
 }
 /**
- * 自动恢复过的片 —— 有自愈历史，但没人看过。
+ * 自动恢复过的片 —— 有自愈历史，**且重试预算已耗尽**，值得人瞄一眼。
  *
- * 它们不是异常（已经自愈了），但值得瞄一眼：自愈过多次说明
- * 这片**反复出问题**，只是暂时还活着。
+ * 为什么不是「自愈过就报」：`stall.autoResolved` 不会自动清零
+ * （只有人显式 `zelto resume --reset-retry` 才归零），于是「自愈过一次」
+ * 会在待办里挂到天荒地老 —— 切片合并了它还挂着，且这一行没有任何可做的动作。
+ *
+ * 只在预算耗尽（`autoResolved >= maxRetries`）时报：
+ * 此时下一次失败就会直接停机，人确实需要看一眼。
+ * 预算没耗尽的自愈历史在 `zelto stall <id>` 详情里可见，不必占待办。
  */
-export function collectAutoResolved(slices: Iterable<SliceData>): PendingFact[] {
+export function collectAutoResolved(
+  slices: Iterable<SliceData>,
+  maxRetries: number = 2,
+): PendingFact[] {
   const out: PendingFact[] = [];
   for (const slice of slices) {
-    if (slice.stall.autoResolved <= 0) continue;
+    if (slice.stall.autoResolved < maxRetries) continue;
     if (slice.stall.class !== null) continue; // 已经停机 → 走「停机」那条
+    if (isTerminalState(slice.state)) continue; // 已经做完/放弃 → 没活可做
     out.push({
       id: slice.id,
       title: slice.title,
-      prepare: '瞄一眼（自动恢复过）',
-      action: 'zelto stall --auto-resolved',
-      reason: `自动恢复 ${slice.stall.autoResolved} 次`,
+      prepare: '重试预算耗尽（自愈过多次）',
+      action: `zelto resume ${slice.id} --reset-retry`,
+      reason: `自动恢复 ${slice.stall.autoResolved}/${maxRetries} 次 —— 重跑后第一次失败就会停机`,
       at: slice.updatedAt,
     });
   }

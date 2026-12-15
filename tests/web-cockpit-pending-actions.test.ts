@@ -312,13 +312,14 @@ describe('驾驶舱的待办网页可操作（ADR-147）', () => {
     assert.ok(html.includes("'confirm'") && html.includes("'discard'"), '确认与作废都要在');
   });
 
-  it('前端不给只读类待办配「执行」按钮（ADR-147 决策六）', async () => {
+  it('前端只给「可处置」的待办配按钮（ADR-147 决策六）', async () => {
     const html = await (await fetch(`${baseUrl}/`)).text();
-    // 「自动恢复过」是**查看**不是**处置** —— 配执行按钮是骗人。
-    // 判据：`autoResolved` 与 `longRunning` 不在 pendingActions 的分派里。
+    // 「自动恢复过」在**重试预算耗尽**时是待处置的 —— 它配「重置重试预算」。
+    // 「长跑」永远是只读的 —— 配执行按钮是骗人。
     const fn = html.slice(html.indexOf('function pendingActions'));
     const slice = fn.slice(0, fn.indexOf('function draftKindLabel'));
-    assert.ok(!slice.includes("case 'autoResolved'"), 'autoResolved 不该有按钮');
+    assert.ok(slice.includes("case 'autoResolved'"), 'autoResolved 要有处置入口');
+    assert.ok(slice.includes('doResetRetry'), 'autoResolved 的动作是重置重试预算');
     assert.ok(!slice.includes("case 'longRunning'"), 'longRunning 不该有按钮');
     // 而且要落到 default（无按钮）
     assert.ok(slice.includes('default:'), '只读类要落到 default（不配按钮）');

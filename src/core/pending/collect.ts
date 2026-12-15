@@ -35,6 +35,13 @@ export interface PendingSource extends MergeCandidateSource {
   /** 列出签字请求（全部状态） */
   listSignRequests(): Promise<SignRequest[]>;
   /**
+   * agent 自动重试上限（`config.yaml` 的 `agent.maxRetries`）。
+   *
+   * 「自动恢复过」待办只在预算耗尽时报（见 `collectAutoResolved`）——
+   * 阈值必须与真正消耗预算的那段代码同源，不能在前端或 core 里写死。
+   */
+  maxRetries?(): Promise<number>;
+  /**
    * 一次问清全部分支事实 —— 存在哪些分支、哪些已合入 HEAD。
    *
    * **为什么不给「一个分支一个问」的接口**：
@@ -242,7 +249,9 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       (branch) => branchIndex.branches.has(branch) || branchIndex.remoteBranches.has(branch),
     )),
   );
-  facts.autoResolved.push(...collectAutoResolved(slices.values()));
+  facts.autoResolved.push(
+    ...collectAutoResolved(slices.values(), source.maxRetries ? await source.maxRetries() : 2),
+  );
   facts.longRunning.push(...collectLongRunning(slices.values()));
 
   // ── 还没开始的活（按切片状态兜底）────────────────────────────────────

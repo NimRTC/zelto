@@ -1373,8 +1373,28 @@ function pendingActions(it) {
       return [];
     }
 
+    case 'autoResolved': {
+      // 重试预算耗尽（自愈过多次）—— 下一步失败就会直接停机。
+      // 唯一有意义的动作是**重置预算**（与 `zelto resume --reset-retry` 同一份编排）。
+      //
+      // 为什么配按钮而不是像以前那样什么都没有：预算耗尽时这一行
+      // 是「需要人做一件事」，不是「看一眼」；而计数器只在人显式重置时清零，
+      // 没有按钮它就永远挂在待办里（ADR-147 决策六的语义判据）。
+      const arid = it.id;
+      return [
+        {
+          label: '↻ 重置重试预算',
+          tone: 'warn',
+          hint: '清零自动重试计数，让这片能再次自动重试（不重跑，只重置预算）',
+          run: (btn) => {
+            doResetRetry(arid, btn, loc);
+          },
+        },
+      ];
+    }
+
     default:
-      // 自动恢复过 / 长跑 / 停机 —— 只读类，**不配按钮**（决策六）。
+      // 长跑 / 停机 —— 只读类，**不配按钮**（决策六）。
       return [];
   }
 }
@@ -4803,6 +4823,30 @@ async function doResume(sliceId, btn, loc) {
   showBanner('notice bad', `❌ 续跑失败：${msg}`);
   btn.disabled = false;
   btn.textContent = '↻ 续跑';
+}
+
+/**
+ * **重置重试预算** —— 对应 `zelto resume <id> --reset-retry`。
+ *
+ * 只清 `stall.autoResolved`，不重跑、不推进状态。
+ * 预算清零后「自动恢复过」这条待办自然消失（它的判据就是预算耗尽）。
+ */
+async function doResetRetry(sliceId, btn, loc) {
+  btn.disabled = true;
+  const res = await apiPost(
+    `/api/slices/${encodeURIComponent(sliceId)}/resume`,
+    Object.assign({ resetRetry: true }, locBody(loc || currentLocation)),
+  );
+  if (res.ok && res.body?.ok) {
+    showBanner('notice ok', `✅ ${res.body.reason || '重试预算已重置'}`);
+    if (inDetail) await showSliceDetail(sliceId);
+    else await render(currentView);
+    return;
+  }
+  const body = res.body || {};
+  const msg = body.error || body.reason || `HTTP ${res.status}`;
+  showBanner('notice bad', `❌ 重置失败：${msg}`);
+  btn.disabled = false;
 }
 
 /**

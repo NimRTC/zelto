@@ -10,6 +10,7 @@
 // C3：只读文件与 git，不调模型、不触网。
 
 import { join } from 'node:path';
+import { loadConfig } from '../../core/config/index.js';
 import { SignManager, type SignRequest } from '../../core/gate/sign.js';
 import { buildBranchIndex } from '../../core/git/facts.js';
 import {
@@ -53,6 +54,8 @@ export async function collectPendingFactsCli(): Promise<PendingSource> {
     listSliceIds: () => store.list(),
     readSlice: (id: string) => store.read(id),
     listSignRequests: (): Promise<SignRequest[]> => signManager.list(),
+    // 「自动恢复过」待办的阈值与真正消耗重试预算的代码同源（ADR-052）。
+    maxRetries: async () => loadConfig().agent.maxRetries ?? 2,
 
     // 分支事实**批量**问一次 —— 逐片问 git 在真实仓库里要跑 60 多秒。
     branchFacts: async () => buildBranchIndex(repoRoot),

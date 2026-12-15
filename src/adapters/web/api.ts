@@ -1374,6 +1374,8 @@ export class WebApi {
       listSliceIds: () => ws.store.list(),
       readSlice: (id: string) => ws.store.read(id),
       listSignRequests: () => ws.signs.list(),
+      // 每个根的阈值读**那个根**的 config.yaml（多根各有各的配置）。
+      maxRetries: async () => loadConfigAt(ws.root.dir).agent.maxRetries ?? 2,
       // 分支事实**批量**问一次 —— 逐片问 git 会让这个接口超时。
       branchFacts: async () => buildBranchIndex(ws.root.dir),
     };
