@@ -22,6 +22,11 @@ rules:
     match: { path: "package-lock.json" }
     action: allow
     basis: "plan-1795507341754#v1-version-align"
+  # 发布状态真源（ADR-085）——与 package.json 同口径的根目录真源文件。
+  - id: allow-release-status
+    match: { path: "release-status.json" }
+    action: allow
+    basis: "plan-1797338362011#v3-versions"
   - id: allow-scripts-mjs
     match: { path: "scripts/**/*.mjs" }
     action: allow
