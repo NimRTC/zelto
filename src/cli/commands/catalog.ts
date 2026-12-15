@@ -329,8 +329,9 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     name: 'doctor',
     group: '治理与运行时',
     args: '',
-    summary: '一条命令诊断仓库健康（只读）：构建锁/依赖/工作树/事件链',
-    detail: '--json',
+    summary:
+      '一条命令诊断仓库健康与安装预检（只读）：构建锁/依赖/工作树/事件链 + Node/git/executor/hook/LLM key/.zelto/驾驶舱暴露面',
+    detail: '--json（单个 JSON 文档：level + checks[]）',
   },
   {
     name: 'state',
