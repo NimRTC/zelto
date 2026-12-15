@@ -3854,6 +3854,36 @@ async function viewEvents(target) {
   );
 }
 
+/**
+ * `gate.result` 事件的一格：类型 + 失败用例清单（ADR-180 阶段一）。
+ *
+ * 失败时事件 payload 里有 `failedTests`（各失败命令的失败用例名聚合）。
+ * 逐条列出，抽不出名字时退回原文声明的失败总数 —— 不许把「抽不出」
+ * 显示成「没有失败」。通过的事件没有该字段，只显示类型。
+ */
+function gateResultCell(e) {
+  const p = e.payload || {};
+  const box = el('div');
+  box.appendChild(el('span', null, 'gate.result'));
+  if (p.passed === false) {
+    box.appendChild(el('span', 'badge live-stale', '失败'));
+    const failed = Array.isArray(p.failedTests) ? p.failedTests : [];
+    const reported = (p.results || []).reduce(
+      (n, r) => n + (typeof r.reportedFailureCount === 'number' ? r.reportedFailureCount : 0),
+      0,
+    );
+    if (failed.length > 0) {
+      const ul = el('ul', 'muted small');
+      for (const name of failed) ul.appendChild(el('li', null, name));
+      box.appendChild(ul);
+    }
+    if (reported > failed.length) {
+      box.appendChild(el('span', 'muted small', `另有 ${reported - failed.length} 条没抽到名字`));
+    }
+  }
+  return box;
+}
+
 async function showSliceDetail(id, forSign, loc) {
   // 详情页也是异步渲染 —— 快速点两个切片行会有同样的竞态。
   // 领一个代号，把正在飞的 render 作废（否则详情页画完了，
@@ -4155,7 +4185,13 @@ async function showSliceDetail(id, forSign, loc) {
     main.appendChild(
       table(
         ['时间', '类型', '操作者'],
-        events.map((e) => ({ cells: [new Date(e.ts).toLocaleString(), e.type, e.actor] })),
+        events.map((e) => ({
+          cells: [
+            new Date(e.ts).toLocaleString(),
+            e.type === 'gate.result' ? gateResultCell(e) : e.type,
+            e.actor,
+          ],
+        })),
       ),
     );
   } catch (err) {
