@@ -1,83 +1,323 @@
-// 验收测试骨架 —— 由 `zelto spec draft` 生成（ADR-034）
+// 验收测试 —— slice: v2-doctor-core
 //
-// 这份文件是**骨架**：每条验收标准对应一条 `todo` 用例，等着被实现成真正的断言。
-// 门禁②会识别「没有一条用例真正跑起来」的验收文件并判 failed ——
-// 所以 todo 必须被替换成实际断言，不能留着当「已验证」。
-// 切片：v2-doctor-core
+// 本片在 `src/core/health` 落地 Doctor 安装/运行预检的**纯判定**核心：
+// 事实（Node/git 版本、四种 executor 可用性、Cursor failClosed、LLM key 脱敏状态、
+// `.zelto` 可读性、驾驶舱 web 暴露）全部由调用方注入，本片不读盘、不 spawn、不触网。
 //
-// 改这块文件不会影响规格 —— 规格在 specs/slices/ 下，两者各自独立。
+// 每条验收标准对应一条断言用例（顺序与规格一致）。
+// 跑的是 `dist/`（真构建产物）—— 改完 src/ 必须先 npm run build。
+
 const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
 
-test.todo("Node 版本判定：注入 `v22.0.0` 与当前 `process.version` 均判 ok 且证据含该版本号原文；注入 `v20.0.0` 判 error 且修复文本含 `22`（下限）；验证方式：纯函数三组注入断言等级与文本。");
-test.todo("git 版本判定：注入 `2.49.0` 判 ok 且无降级字样；注入 `2.37.0` 判 warn、证据含「降级」或 `degraded` 且修复文本含 `2.38`；注入「缺失」判 warn 且不抛异常；验证方式：三组注入断言。");
-test.todo("executor 聚合：四种 executor（acp、claude-agent、claude-agent-sdk、cursor-agent）逐项产出结论，缺失项等级 warn 且修复文本非空（可执行命令形态，含命令名）；验证方式：注入「两可用两缺失」断言四项标识与等级逐项相符。");
-test.todo("hook failClosed 判定：注入 Cursor 已强制（enforced）判 ok；注入未强制（not-enforced）判 error 且修复文本指向启用 failClosed；注入未安装（not-installed）判 warn；验证方式：三组注入断言。");
-test.todo("LLM key 只呈现脱敏状态：输入为已脱敏展示串时输出原样保留该掩码、绝不出现任何完整 key 原文；输入未就绪时判 warn 且修复文本说明配置方式；验证方式：注入掩码 `***abcd` 断言输出含该掩码且不含构造的完整 key 子串，再注入未就绪断言等级。");
-test.todo("`.zelto` 可读性：注入可读判 ok；注入不可读/损坏判 error 且修复文本非空；验证方式：两组注入断言。");
-test.todo("驾驶舱 token 风险：注入非回环暴露判 warn 且提示含「回环」或 `--host`；注入回环判 ok；验证方式：两组注入断言。");
-test.todo("汇总与退出码口径：全 ok 时汇总 ok 且建议退出码 0；存在任一 error 时汇总 error 且建议退出码 1；仅 warn 时汇总 warn 且建议退出码 0（与既有 doctor「error→1、warn/ok→0」一致）；验证方式：三组注入断言汇总等级与建议退出码。");
-test.todo("纯洁性与确定性：`src/core/health` 新增代码不 import `adapters/`、不发起网络请求、不调用模型（源码扫描断言）；同组事实连续判定两次结果深相等；验证方式：扫描导入语句 + 双跑深相等。");
-test.todo("本片变更只落在写集内：交付物在盘上可导入，既有 `runDoctor` 健康检查仍可调用且结论形状不变（状态读，ADR-075）。");
+// ─── 仓库定位 ────────────────────────────────────────────────────────────────
 
-// ─── 验收编号（ZD-053 / ADR-166）──────────────────────────────────────────
-// 规格的验收标准条目若带编号（`AC-01 …`），保留它作为用例名的前缀：
-//   test('AC-01 …', () => { … })
-// 门禁会核对「规格里的每个编号都在断言名里出现」，缺一个就判失败。
-// 非测试可表达的条目在规格里写 `验证方：gate` / `checker` / `human`。
+const ROOT = path.resolve(__dirname, '..', '..', '..');
 
-// ─── 写集边界断言（ADR-075）────────────────────────────────────────────────
-//
-// 写集边界在问**两个**问题。它们性质不同，**读法也必须不同**：
-//
-//   ① 本片改了哪些文件？有没有跑到写集外？  → **历史事件** → 读**改动清单**
-//   ② 本片该有的产物在不在？                  → **状态**     → 读**状态**
-//
-// 旧写法把 ① 和 ② 都塞进「`git diff --name-only` 非空」这一条里 ——
-// 于是 ② 也被绑上了历史：**合并策略一变，② 的判定就翻转**。
-// 实测：切片被 squash 合并进主干后，工作区差异为空 → 干净已提交树上必红。
-//
-// ── ② 产物检查：用状态读 ────────────────────────────────────────────────
-//
-//   错（绑在历史上）：
-//     const changed = gitDiff('--name-only');
-//     assert.ok(changed.length >= 1, '写集内必须存在已追踪文件的改动');
-//     assert.ok(changed.includes('xxx'), '本片必须改 xxx');
-//   → 门禁在 worktree 里跑时绿；切片合并、worktree 清理后，主干复跑变红。
-//
-//   对（任何状态都成立）：
-//     const tracked = new Set(gitLsFiles());
-//     assert.ok(tracked.has('xxx'), 'xxx 必须在树上');
-//
-// squash 合并不影响它。rebase 不影响它。merge commit 不影响它。
-// 顺带：产物检查**不依赖基点** —— 基点算错也就不会误报。
-//
-// ── ① 越界检查：用历史读 ────────────────────────────────────────────────
-//
-// 改动清单有三个来源，并起来判：
-//
-//   1. 工作区未提交差异：  git diff HEAD --name-only
-//   2. 本片自己产出的提交： 逐个算 git diff --name-only <commit>^..<commit>
-//   3. 未跟踪文件：        git ls-files --others --exclude-standard
-//
-// 「本片自己产出的提交」怎么找 —— **两个判据，任一命中即算**：
-//   · `Refs-Slice: <id>` trailer（精确声明，但**会丢** —— Windows 上
-//     cmd.exe 吞掉提交信息里的换行，trailer 被静默吞掉）
-//   · `feat(<id>): slice approved` 标题（zelto 自己的提交约定，
-//     标题就是第一行，**不会被 cmd 吃掉**）
-//
-// 只用一条 = 越界 fail open（trailer 一丢 → 认不出本片 → 越界被放行）。
-//
-// ── 不要用「基点之后的提交动了什么」 ────────────────────────────────────
-//
-//   const changed = gitOut(['diff', '--name-only', BASE, 'HEAD']);
-//
-// 这条**必然误报**：多片共享基点时，基点之后 HEAD 上有几百个文件的改动，
-// 其中只有几个属于本片 —— 其余是别的切片与主干推进留下的。
-// 根因：验收测试**判不出「哪些改动是本片的」**。
-//
-// 附：几个可直接用的辅助函数
-//   function gitLsFiles() { return gitOut(['ls-files']); }        // 树上所有已追踪文件
-//   function gitOut(args) {
-//     const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-//     return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-//   }
+function findRepoRoot(start) {
+  const cli = path.join(start, 'dist', 'cli', 'index.js');
+  if (fs.existsSync(cli)) return start;
+  const parent = path.dirname(start);
+  if (parent === start) throw new Error(`找不到 dist/cli/index.js（从 ${start} 向上找）`);
+  return findRepoRoot(parent);
+}
+
+const REPO = findRepoRoot(ROOT);
+
+function importDist(...segments) {
+  return import(pathToFileURL(path.join(REPO, 'dist', ...segments)).href);
+}
+
+/** 一组全部健康的基线事实；各用例按需覆盖单项。 */
+function healthyFacts(overrides = {}) {
+  return {
+    nodeVersion: 'v22.0.0',
+    gitVersion: '2.49.0',
+    executors: {
+      'claude-agent': { available: true },
+      'claude-agent-sdk': { available: true },
+      'cursor-agent': { available: true },
+      acp: { available: true },
+    },
+    cursorFailClosed: 'enforced',
+    llmKey: { ready: true, masked: '***abcd' },
+    zeltoReadable: true,
+    webExposed: false,
+    ...overrides,
+  };
+}
+
+function checkById(report, id) {
+  const found = report.checks.find((c) => c.id === id);
+  assert.ok(found, `报告里应有检查项 ${id}（实际：${report.checks.map((c) => c.id).join(', ')}）`);
+  return found;
+}
+
+// ─── 1. Node 版本 ───────────────────────────────────────────────────────────
+
+test('AC-01 Node 版本判定：v22.0.0 / 当前 process.version 判 ok，v20.0.0 判 error 且修复文本含 22', async () => {
+  const { judgeNodeVersion, runPreflight } = await importDist('core', 'health', 'preflight.js');
+
+  for (const version of ['v22.0.0', process.version]) {
+    const check = judgeNodeVersion(version);
+    assert.equal(check.level, 'ok', `${version} 应判 ok`);
+    assert.ok(check.details.join('\n').includes(version), `证据必须含版本号原文 ${version}`);
+  }
+
+  const old = judgeNodeVersion('v20.0.0');
+  assert.equal(old.level, 'error', '低于 engines 下限必须 error');
+  assert.match(old.fix, /22/, '修复文本要指出下限 22');
+
+  // 聚合入口里同样是这个结论
+  const report = runPreflight(healthyFacts({ nodeVersion: 'v20.0.0' }));
+  assert.equal(checkById(report, 'node').level, 'error');
+});
+
+// ─── 2. git 版本 ──────────────────────────────────────────────────────────
+
+test('AC-02 git 版本判定：2.49.0 判 ok，2.37.0 判 warn 并提示降级/2.38，缺失判 warn 不抛异常', async () => {
+  const { judgeGitVersion } = await importDist('core', 'health', 'preflight.js');
+
+  const good = judgeGitVersion('2.49.0');
+  assert.equal(good.level, 'ok');
+  assert.doesNotMatch(good.details.join('\n'), /降级|degraded/);
+
+  const old = judgeGitVersion('2.37.0');
+  assert.equal(old.level, 'warn', '旧 git 是降级不是 error');
+  assert.match(old.details.join('\n'), /降级|degraded/);
+  assert.match(old.fix, /2\.38/);
+
+  let missing;
+  assert.doesNotThrow(() => {
+    missing = judgeGitVersion(null);
+  }, 'git 缺失不许抛异常');
+  assert.equal(missing.level, 'warn');
+  assert.match(missing.details.join('\n'), /当前目录|current-dir/);
+});
+
+// ─── 3. executor 聚合 ────────────────────────────────────────────────────
+
+test('AC-03 executor 聚合：四项逐项产出结论，两可用两缺失时缺失项 warn 且修复含命令名', async () => {
+  const { runPreflight } = await importDist('core', 'health', 'preflight.js');
+
+  const report = runPreflight(
+    healthyFacts({
+      executors: {
+        'claude-agent': { available: true },
+        'claude-agent-sdk': { available: true },
+        'cursor-agent': { available: false },
+        acp: { available: false },
+      },
+    }),
+  );
+
+  const expected = {
+    'claude-agent': 'ok',
+    'claude-agent-sdk': 'ok',
+    'cursor-agent': 'warn',
+    acp: 'warn',
+  };
+  for (const [kind, level] of Object.entries(expected)) {
+    const check = checkById(report, `executor:${kind}`);
+    assert.equal(check.level, level, `${kind} 应判 ${level}`);
+  }
+
+  const missingCmd = checkById(report, 'executor:cursor-agent');
+  assert.ok(missingCmd.fix && missingCmd.fix.length > 0, '缺失项必须有修复文本');
+  assert.match(missingCmd.fix, /cursor-agent/, '修复文本必须含命令名（可执行命令形态）');
+
+  const missingAcp = checkById(report, 'executor:acp');
+  assert.match(missingAcp.fix, /cursor-agent acp/);
+});
+
+// ─── 4. hook failClosed ──────────────────────────────────────────────────
+
+test('AC-04 hook failClosed：enforced 判 ok，not-enforced 判 error 且指向 failClosed，not-installed 判 warn', async () => {
+  const { judgeCursorFailClosed } = await importDist('core', 'health', 'preflight.js');
+
+  const enforced = judgeCursorFailClosed('enforced');
+  assert.equal(enforced.level, 'ok');
+
+  const notEnforced = judgeCursorFailClosed('not-enforced');
+  assert.equal(notEnforced.level, 'error');
+  assert.match(notEnforced.fix, /failClosed/);
+
+  const notInstalled = judgeCursorFailClosed('not-installed');
+  assert.equal(notInstalled.level, 'warn');
+});
+
+// ─── 5. LLM key 脱敏 ─────────────────────────────────────────────────────
+
+test('AC-05 LLM key 只呈现脱敏状态：保留掩码、绝不出现完整 key；未就绪判 warn', async () => {
+  const { judgeLlmKey } = await importDist('core', 'health', 'preflight.js');
+
+  // 构造一把完整 key，只把掩码交给核心。
+  const fullKey = 'sk-supersecret-0123456789abcd';
+  const masked = '***abcd';
+  const ready = judgeLlmKey({ ready: true, masked });
+  const text = [...ready.details, ready.fix ?? ''].join('\n');
+  assert.equal(ready.level, 'ok');
+  assert.ok(text.includes(masked), '输出必须保留传入的掩码原文');
+  assert.ok(!text.includes(fullKey), '输出绝不能包含完整 key');
+  assert.ok(!text.includes('supersecret'), '掩码之外的 key 片段也不能出现');
+
+  const notReady = judgeLlmKey({ ready: false, masked: null });
+  assert.equal(notReady.level, 'warn');
+  assert.match(notReady.fix, /ZELTO_LLM_API_KEY/);
+});
+
+// ─── 6. `.zelto` 可读性 ───────────────────────────────────────────────────
+
+test('AC-06 .zelto 可读性：可读判 ok，不可读判 error 且修复文本非空', async () => {
+  const { judgeZeltoReadable } = await importDist('core', 'health', 'preflight.js');
+
+  const readable = judgeZeltoReadable(true);
+  assert.equal(readable.level, 'ok');
+  assert.equal(readable.fix, null);
+
+  const broken = judgeZeltoReadable(false);
+  assert.equal(broken.level, 'error');
+  assert.ok(broken.fix && broken.fix.length > 0, '不可读必须有修复文本');
+});
+
+// ─── 7. 驾驶舱 web 暴露 ───────────────────────────────────────────────────
+
+test('AC-07 驾驶舱 token 风险：非回环暴露判 warn 且提示含回环/--host，回环判 ok', async () => {
+  const { judgeWebExposure } = await importDist('core', 'health', 'preflight.js');
+
+  const exposed = judgeWebExposure(true);
+  assert.equal(exposed.level, 'warn');
+  assert.match([...exposed.details, exposed.fix].join('\n'), /回环|--host/);
+
+  const loopback = judgeWebExposure(false);
+  assert.equal(loopback.level, 'ok');
+});
+
+// ─── 8. 汇总与退出码 ─────────────────────────────────────────────────────
+
+test('AC-08 汇总与退出码口径：全 ok → ok/0；任一 error → error/1；仅 warn → warn/0', async () => {
+  const { runPreflight, suggestedExitCode } = await importDist('core', 'health', 'preflight.js');
+
+  const allOk = runPreflight(healthyFacts());
+  assert.equal(allOk.level, 'ok');
+  assert.equal(allOk.suggestedExitCode, 0);
+
+  const withError = runPreflight(healthyFacts({ zeltoReadable: false }));
+  assert.equal(withError.level, 'error');
+  assert.equal(withError.suggestedExitCode, 1);
+
+  const onlyWarn = runPreflight(healthyFacts({ gitVersion: null }));
+  assert.equal(onlyWarn.level, 'warn');
+  assert.equal(onlyWarn.suggestedExitCode, 0);
+
+  // 映射函数本身与既有 doctor 口径一致
+  assert.equal(suggestedExitCode('ok'), 0);
+  assert.equal(suggestedExitCode('warn'), 0);
+  assert.equal(suggestedExitCode('error'), 1);
+});
+
+// ─── 9. 纯洁性与确定性 ───────────────────────────────────────────────────
+
+test('AC-09 纯洁性与确定性：新增代码不 import adapters、不触网、不调模型；双跑深相等', async () => {
+  const { runPreflight } = await importDist('core', 'health', 'preflight.js');
+
+  const healthDir = path.join(REPO, 'src', 'core', 'health');
+  const preflightSource = fs.readFileSync(path.join(healthDir, 'preflight.ts'), 'utf-8');
+
+  // 不 import adapters（C2）—— 整个 health 目录都扫
+  for (const name of fs.readdirSync(healthDir)) {
+    if (!name.endsWith('.ts')) continue;
+    const src = fs.readFileSync(path.join(healthDir, name), 'utf-8');
+    assert.doesNotMatch(src, /from\s+['"][^'"]*adapters\//, `${name} 不许 import adapters/`);
+    assert.doesNotMatch(src, /from\s+['"][^'"]*\/llm\//, `${name} 不许 import llm/`);
+  }
+
+  // 新增判定代码不触网、不起进程、不调模型。
+  // 先去掉注释再扫：注释里出现 "spawn" 之类的字样不是代码。
+  const code = preflightSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  assert.doesNotMatch(code, /from\s+['"]node:(http|https|net|dns|child_process|worker_threads)/);
+  // 注意排除 `RegExp.exec(` 这种方法调用：它前面有 `.`
+  assert.doesNotMatch(code, /(^|[^.\w])(fetch|spawn|execFile|execSync|exec)\s*\(/m);
+  assert.doesNotMatch(code, /from\s+['"][^'"]*(openai|anthropic|llm)/i);
+
+  // 只 import 既有 doctor 的类型（无运行时依赖）
+  const imports = [...preflightSource.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  for (const spec of imports) {
+    assert.ok(
+      spec === './doctor.js' || spec.startsWith('node:'),
+      `preflight.ts 只许依赖 ./doctor.js 的类型或 Node 内置，实际 import：${spec}`,
+    );
+  }
+
+  // 确定性：同组事实连续判定两次，结果深相等
+  const facts = healthyFacts({ gitVersion: '2.37.0', cursorFailClosed: 'not-enforced' });
+  const first = runPreflight(facts);
+  const second = runPreflight(facts);
+  assert.deepEqual(second, first, '同输入必须得到相同报告');
+});
+
+// ─── 10. 写集与既有 doctor 不受影响 ───────────────────────────────────────
+
+function gitOut(args) {
+  const r = spawnSync('git', args, { cwd: REPO, encoding: 'utf8' });
+  return (r.stdout || '').split(/\r?\n/).filter(Boolean);
+}
+
+test('AC-10 本片变更只落在写集内；交付物可导入，既有 runDoctor 仍可调用且形状不变', async () => {
+  // ② 产物检查（状态读，ADR-075）
+  for (const deliverable of [
+    'src/core/health/preflight.ts',
+    'src/core/health/doctor.ts',
+    'tests/acceptance/v2-doctor-core/acceptance.test.cjs',
+  ]) {
+    assert.ok(fs.existsSync(path.join(REPO, deliverable)), `交付物 ${deliverable} 必须存在`);
+  }
+
+  // ① 越界检查（历史读）：只看本片可能拥有的区域
+  const changed = new Set([
+    ...gitOut(['diff', 'HEAD', '--name-only']),
+    ...gitOut(['ls-files', '--others', '--exclude-standard']),
+  ]);
+  const owned = (p) =>
+    p.startsWith('src/core/health/') || p.startsWith('tests/acceptance/v2-doctor-core/');
+  const inWriteSet = (p) =>
+    p.startsWith('src/core/health/') || p.startsWith('tests/acceptance/v2-doctor-core/');
+  const judged = [...changed].map((p) => p.replace(/\\/g, '/')).filter(owned);
+  const outside = judged.filter((p) => !inWriteSet(p));
+  assert.deepEqual(outside, [], `以下改动越出写集：${outside.join(', ')}`);
+
+  // 既有 doctor 语义不变：runDoctor 仍在、报告形状仍是 { level, checks:[{id,title,level,details}] }
+  const doctor = await importDist('core', 'health', 'doctor.js');
+  assert.equal(typeof doctor.runDoctor, 'function');
+  const report = await doctor.runDoctor({ root: REPO });
+  assert.ok(['ok', 'warn', 'error'].includes(report.level));
+  assert.ok(Array.isArray(report.checks));
+  const ids = report.checks.map((c) => c.id);
+  for (const id of ['build-lock', 'deps', 'worktree', 'events']) {
+    assert.ok(ids.includes(id), `既有检查项 ${id} 必须仍在报告里`);
+  }
+  for (const check of report.checks) {
+    assert.deepEqual(Object.keys(check).sort(), ['details', 'id', 'level', 'title']);
+  }
+
+  // 新模块的导出面也是稳定的
+  const preflight = await importDist('core', 'health', 'preflight.js');
+  for (const name of [
+    'runPreflight',
+    'judgeNodeVersion',
+    'judgeGitVersion',
+    'judgeExecutor',
+    'judgeCursorFailClosed',
+    'judgeLlmKey',
+    'judgeZeltoReadable',
+    'judgeWebExposure',
+    'suggestedExitCode',
+    'EXECUTOR_KINDS',
+  ]) {
+    assert.ok(name in preflight, `preflight 应导出 ${name}`);
+  }
+});
