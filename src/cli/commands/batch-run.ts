@@ -168,9 +168,17 @@ export async function resumeBatch(batchId: string, args: string[]): Promise<numb
 
   printExecutionPlan(plan);
 
+  // ADR-174 §2.4：把依赖图交给执行器 —— 阶段失败时只跳过失败片的下游闭包，
+  // 独立分支继续跑。没有依赖数据时执行器走既有保守路径（整批停），
+  // 这里把「保守」显式说出来，不让人误以为「没有下游」。
+  if (plan.deps.size === 0) {
+    console.log('⚠️  没有依赖数据 —— 阶段失败时将按保守路径整批停下（不推测下游闭包）');
+  }
+
   const result = await executeSlicesByPhase({
     ids: todo,
     phases: plan.phases,
+    deps: plan.deps,
     ...(record.params.agentName ? { agentName: record.params.agentName } : {}),
     ...(record.params.adapterType ? { adapterType: record.params.adapterType } : {}),
     title:
@@ -191,5 +199,9 @@ export async function resumeBatch(batchId: string, args: string[]): Promise<numb
 
   console.log('');
   console.log(`续跑结束：${result.completed} 通过，${result.stalled} 停机，${result.asked} 待回答`);
+  if (result.skipped.length > 0) {
+    // 只跳过下游闭包 —— 把跳过的片列出来，与失败片分开呈现。
+    console.log(`⏸️  因上游失败而跳过的下游闭包：${result.skipped.join(', ')}`);
+  }
   return result.ok ? 0 : 1;
 }

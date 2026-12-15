@@ -5,6 +5,8 @@
 //
 // See docs/adr-012-parallel-coordination.md §3.2
 
+import { downstreamClosure } from '../parallel/downstream.js';
+
 /**
  * A node in the dependency graph.
  */
@@ -251,4 +253,44 @@ export function parseDependsOnArgs(args: string[]): Map<string, string[]> {
   }
 
   return deps;
+}
+
+/**
+ * 阶段失败后「该跳过谁」的纯图判定结论（ADR-174 §2.4）。
+ *
+ * `skip` 只含**直接或间接依赖失败片**的切片（不含失败片自身，也不含无关分支）。
+ * 没有依赖数据时**不猜**：`skip` 为空、`conservative` 为 true，
+ * 由调用方走既有保守路径（整批停）并在汇报里明示。
+ */
+export interface PhaseFailureSkipJudgement {
+  /** 应跳过的切片（失败片的下游闭包） */
+  skip: Set<string>;
+  /** 是否走了保守路径（没有依赖数据，算不出闭包） */
+  conservative: boolean;
+  /** 保守的原因（可观测，供汇报 / 事件流）；非保守时为 null */
+  reason: string | null;
+}
+
+/**
+ * 判定阶段失败后要跳过的切片集合。
+ *
+ * 纯图运算（C3）：入参只有依赖图与失败集合，不读文件、不看时钟、
+ * 不用随机数、不触网、不调模型。
+ *
+ * - 空失败集 → 空闭包（不保守，什么都不用跳）
+ * - 无依赖数据 → 保守标记（不自行扩大跳过范围，也不默默当作「没有下游」）
+ * - 有依赖数据 → 复用 `core/parallel/downstream.ts` 的闭包算法（含环安全）
+ */
+export function judgePhaseFailureSkip(
+  deps: ReadonlyMap<string, readonly string[]> | null | undefined,
+  failedIds: readonly string[],
+): PhaseFailureSkipJudgement {
+  const failed = [...new Set(failedIds.filter((id) => typeof id === 'string' && id.length > 0))];
+  if (failed.length === 0) {
+    return { skip: new Set(), conservative: false, reason: null };
+  }
+  if (!deps || deps.size === 0) {
+    return { skip: new Set(), conservative: true, reason: 'no-dependency-data' };
+  }
+  return { skip: downstreamClosure(deps, failed), conservative: false, reason: null };
 }

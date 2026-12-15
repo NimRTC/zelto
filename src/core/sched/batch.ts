@@ -17,7 +17,7 @@ import {
   gradeWriteSetsConflict,
   resolveConflictJudgeMode,
 } from './conflict-mode.js';
-import { DependencyGraph } from './depgraph.js';
+import { DependencyGraph, judgePhaseFailureSkip } from './depgraph.js';
 
 /** 问题严重程度 */
 export type BatchSeverity = 'error' | 'warning';
@@ -583,6 +583,60 @@ export function planExecutionPhases(
   }
 
   return { phases, cycle: null, downgrades };
+}
+
+/**
+ * 阶段失败后的跳过计划（ADR-174 §2.4）—— batch-run / batch-supervisor 共用。
+ *
+ * 只跳过失败片的下游闭包；独立分支原样保留在 `run` 里继续跑。
+ * 没有依赖数据时**不悄悄整批跳过**：`run` 为空、`conservative` 为 true，
+ * 调用方按既有保守路径（整批停）处理，并把 `reason` 汇报给人。
+ */
+export interface PhaseFailureSkipPlan {
+  /** 仍要继续跑的切片（保持原阶段顺序） */
+  run: string[];
+  /** 要跳过的切片（闭包成员，保持原阶段顺序） */
+  skip: string[];
+  /** 是否走了保守路径（无依赖数据） */
+  conservative: boolean;
+  /** 保守原因（可观测）；非保守为 null */
+  reason: string | null;
+}
+
+/**
+ * 把闭包判定摊到「剩余阶段」上，得出每片的去留。
+ *
+ * @param remainingPhases 失败阶段之后的阶段（按原顺序）
+ * @param deps 依赖图；null / 空表示没有依赖数据
+ * @param failedIds 本阶段失败的切片
+ */
+export function planPhaseFailureSkip(
+  remainingPhases: string[][],
+  deps: ReadonlyMap<string, readonly string[]> | null | undefined,
+  failedIds: readonly string[],
+): PhaseFailureSkipPlan {
+  const judgement = judgePhaseFailureSkip(deps, failedIds);
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+  for (const phase of remainingPhases) {
+    for (const id of phase) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+  }
+  const run: string[] = [];
+  const skip: string[] = [];
+  for (const id of ordered) {
+    if (judgement.skip.has(id)) skip.push(id);
+    else run.push(id);
+  }
+  return {
+    run,
+    skip,
+    conservative: judgement.conservative,
+    reason: judgement.reason,
+  };
 }
 
 /**

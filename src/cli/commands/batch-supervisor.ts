@@ -179,9 +179,16 @@ export async function runBatchSupervisor(args: BatchSupervisorArgs): Promise<num
     return 1;
   }
 
+  // ADR-174 §2.4：依赖图交给执行器 —— 阶段失败只跳过下游闭包，无关分支继续。
+  // 没有依赖数据时走既有保守路径（整批停），并在日志里明示。
+  if (plan.deps.size === 0) {
+    log('没有依赖数据 —— 阶段失败时按保守路径整批停下（不推测下游闭包）');
+  }
+
   const result = await executeSlicesByPhase({
     ids: record.params.ids,
     phases: plan.phases,
+    deps: plan.deps,
     agentName: record.params.agentName,
     adapterType: record.params.adapterType,
     title:
@@ -202,6 +209,9 @@ export async function runBatchSupervisor(args: BatchSupervisorArgs): Promise<num
     `批次结束：${result.completed} 通过，${result.stalled} 停机，${result.asked} 待回答，` +
       `${result.halted} 拉闸${result.aborted ? `（未开始：${result.abortReason}）` : ''}`,
   );
+  if (result.skipped.length > 0) {
+    log(`因上游失败跳过的下游闭包：${result.skipped.join(', ')}`);
+  }
   return result.ok ? 0 : 1;
 }
 
