@@ -14,7 +14,7 @@
 // C3：只读文件与 git，不调模型、不触网。
 
 import type { SignRequest } from '../gate/sign.js';
-import { type BranchIndex, branchExists } from '../git/facts.js';
+import type { BranchIndex } from '../git/facts.js';
 import type { SliceData } from '../slice/store.js';
 import { collectPlanningDrafts } from './drafts.js';
 import { collectMergeCandidates, type MergeCandidateSource } from './merge-candidates.js';
@@ -59,15 +59,21 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
   //
   // 判据：切片状态文件里的 `stall.class !== null`。
   // 人被交还控制权的那一刻，最该看见的就是它。
+  // 分支索引与切片读取互不依赖 —— 同时起（git 三次调用与读盘重叠），
+  // 不再串行等完切片才开始问 git。
+  const branchIndexPromise = source.branchFacts();
   const ids = await source.listSliceIds();
+  const readResults = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return [id, await source.readSlice(id)] as const;
+      } catch {
+        return null;
+      }
+    }),
+  );
   const slices = new Map<string, SliceData>();
-  for (const id of ids) {
-    try {
-      slices.set(id, await source.readSlice(id));
-    } catch {
-      // 读不出的切片跳过（不编）
-    }
-  }
+  for (const r of readResults) if (r) slices.set(r[0], r[1]);
 
   for (const [id, slice] of slices) {
     if (slice.stall.class === null) continue;
@@ -127,8 +133,8 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
       title: slice.title,
       prepare:
         req.status === 'revised'
-          ? 'Sent back for rework — rerun with the reviewer notes'
-          : 'Returned upstream — update the spec, then freeze and run',
+          ? '人要求修改 —— 带着评审意见重跑'
+          : '退回上游 —— 先改规格，再冻结重跑',
       action:
         req.status === 'revised'
           ? `zelto run ${req.sliceId}`
@@ -160,7 +166,7 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
     facts.sign.push({
       id: req.sliceId,
       title: slices.get(req.sliceId)?.title ?? req.sliceId,
-      prepare: 'Review and sign off',
+      prepare: '评审后签字',
       action: `zelto sign ${req.sliceId} --approve`,
       reason: '门禁过了，等人签字',
       at: req.requestedAt,
@@ -174,13 +180,13 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
   //
   // 分支索引**建一次**，合并候选与「待发签」共用 —— 两次建索引
   // 就是两次多余的 git 往返。
-  const branchIndex = await source.branchFacts();
+  const branchIndex = await branchIndexPromise;
   const candidates = await collectMergeCandidates(source, undefined, branchIndex);
   for (const cand of candidates) {
     facts.merge.push({
       id: cand.id,
       title: slices.get(cand.id)?.title ?? cand.id,
-      prepare: 'Merge into main branch',
+      prepare: '合入主干',
       action: `zelto merge ${cand.id}`,
       reason: '已签字，等着合进目标',
     });
@@ -214,7 +220,7 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
     facts.requestSign.push({
       id,
       title: slice.title,
-      prepare: req ? 'Re-request signature (previous one was revoked)' : 'Request signature',
+      prepare: req ? '重新发起签字（上一份已被撤销）' : '发起签字请求',
       action: `zelto sign ${id} --approve`,
       reason: '门禁过了，却连签字请求都没发起',
       at: slice.updatedAt,
@@ -227,9 +233,13 @@ export async function collectPendingFacts(source: PendingSource): Promise<Pendin
   const sliceStates = new Map<string, string>();
   for (const [id, slice] of slices) sliceStates.set(id, slice.state);
 
+  // 版本分支存在性用已建好的批量索引回答，不再逐版本同步 spawn git
+  // （同步 spawn 会卡住事件循环；索引里本地 + 远端两集合与原判据同口径）。
   facts.version.push(
-    ...(await collectVersionTodos(source.versionsDir, sliceStates, (branch) =>
-      branchExists(branch, source.repoRoot),
+    ...(await collectVersionTodos(
+      source.versionsDir,
+      sliceStates,
+      (branch) => branchIndex.branches.has(branch) || branchIndex.remoteBranches.has(branch),
     )),
   );
   facts.autoResolved.push(...collectAutoResolved(slices.values()));
@@ -322,10 +332,10 @@ const SLICE_STATE_ACTION_KIND: Record<string, PendingActionKind | undefined> = {
 
 /** 切片状态 → 这一步在做什么。 */
 const SLICE_STATE_PREPARE: Record<string, string | undefined> = {
-  draft: 'Check and freeze spec',
-  clarifying: 'Answer clarification questions',
-  frozen: 'Execute slice',
-  running: 'Monitor execution',
+  draft: '检查并冻结规格',
+  clarifying: '回答澄清问题',
+  frozen: '执行切片',
+  running: '盯一下执行进度',
 };
 
 /**

@@ -11,6 +11,7 @@
 // 不在这里做任何**新的判定**（C3）：能读的事实就读，
 // 需要的判定调 core 里已经存在的纯函数。
 
+import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -27,6 +28,17 @@ import {
   UNLIMITED_BUDGET,
 } from '../../core/budget/collector.js';
 import { loadConfigAt } from '../../core/config/index.js';
+// ADR-175 D13 = B：驾驶舱**只读**复盘草稿与证据 —— 采纳仍在终端。
+// 读法复用 `zelto debrief show` 同一份（不另写一套解析）。
+import {
+  DEBRIEF_ROOT,
+  type DebriefPaths,
+  type DebriefReport,
+  type DebriefScope,
+  DebriefStore,
+  KIND_LABELS,
+  renderMarkdown,
+} from '../../core/debrief/index.js';
 import { DesignStore } from '../../core/design/store.js';
 import { type EventEnvelope, EventStream } from '../../core/events/stream.js';
 import { SignManager } from '../../core/gate/sign.js';
@@ -89,6 +101,7 @@ import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js
 import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
 import { SliceStore } from '../../core/slice/store.js';
 import { isSliceStalled } from '../../core/stall/classifier.js';
+import { stallClassLabel, stallFacts } from '../../core/stall/facts.js';
 import {
   branchOfVersion,
   planVersionTagName,
@@ -102,7 +115,7 @@ import { WorktreeManager } from '../../core/worktree/manager.js';
 // 与写集守卫（`src/hook/pretool.ts`）**同一份实现**，不另写一套。
 import { canonicalContainment } from '../../hook/paths.js';
 // ADR-147 决策一：merge / ship 拉起 CLI 进程 —— 判定不分叉（C3）。
-import { runCli } from './cli-actions.js';
+import { locateCliEntry, runCli } from './cli-actions.js';
 import { launchRun } from './throttle.js';
 
 /**
@@ -160,6 +173,10 @@ export interface SliceSummary {
   stalled: boolean;
   /** 停机分类 */
   stallClass: string | null;
+  /** 停机分类的中文名（人读的） */
+  stallLabel: string | null;
+  /** 停机原因的一句话摘要（来自事件流） */
+  stallSummary: string | null;
   /** agent 运行次数 */
   runCount: number;
   /** 最近一次 agent 运行是否成功 */
@@ -376,6 +393,41 @@ export class WebApi {
   private readonly halts: HaltStore;
   /** agent 提问（ADR-084） */
   private readonly questions: QuestionStore;
+
+  /**
+   * 慢只读聚合的「在飞去重 + 短 TTL」缓存。
+   *
+   * 病灶（实测本仓，165 片）：`/api/plan-coverage` 与 `/api/pending-actions`
+   * 单次要 4–42 秒（逐版本问 git、逐根收全部切片事实），却没有任何复用 ——
+   * 总览、切片列表、详情页在同一次切换里各要一份 plan-coverage，
+   * 轮询每 5 秒又整轮重算，于是请求互相抢 git 子进程，越堵越慢。
+   *
+   * 修法与前端 summary 的在飞共享同理，只是落到服务端（多标签页/多视图受益）：
+   * - **在飞去重**：同一 key 同时只算一份，后来者等同一份结果；
+   * - **短 TTL**：TTL 内复用已算好的结果。TTL 必须短（2 秒）—— 长了会把
+   *   「刚签字/刚拉闸」的状态说成旧的（与前端 summary 只给 1 秒同一理由）。
+   *   5 秒一轮的轮询之间不会吃到缓存，只有同一次切换里的并发请求受益；
+   * - **失败不缓存**：算失败直接抛给等待者，下一次重新算，不把一次抖动钉成结果。
+   */
+  private readonly ephemeralCache = new Map<string, { at: number; value: unknown }>();
+  private readonly ephemeralInflight = new Map<string, Promise<unknown>>();
+
+  private async cached<T>(key: string, ttlMs: number, compute: () => Promise<T>): Promise<T> {
+    const hit = this.ephemeralCache.get(key);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+    const inflight = this.ephemeralInflight.get(key);
+    if (inflight) return inflight as Promise<T>;
+    const run = compute()
+      .then((value) => {
+        this.ephemeralCache.set(key, { at: Date.now(), value });
+        return value;
+      })
+      .finally(() => {
+        if (this.ephemeralInflight.get(key) === run) this.ephemeralInflight.delete(key);
+      });
+    this.ephemeralInflight.set(key, run);
+    return run;
+  }
 
   constructor(repoRoot: string) {
     this.repoRoot = repoRoot;
@@ -789,11 +841,21 @@ export class WebApi {
           // 不然类型对不上（而且 ADR-041 的终态自愈也在读时归一化了）
           const stall = slice.stall ?? { class: null, autoResolved: 0, gateRetries: 0 };
           if (!isSliceStalled({ stall: { ...stall, class: stall.class ?? null } })) continue;
+          // 原因 / 数字 / 下一步的**唯一实源**在 core/stall/facts.ts（C3）：
+          // Web 只负责把事件流读好传进去，不在这里另立分类表。
+          const facts = stallFacts(stall.class ?? null, await ws.events.read(id).catch(() => []), {
+            autoResolved: stall.autoResolved,
+            gateRetries: stall.gateRetries,
+          });
           out.push({
             id: slice.id,
             title: slice.title,
             state: slice.state,
             stallClass: stall.class ?? null,
+            stallLabel: facts.label,
+            stallSummary: facts.summary,
+            stallDetails: facts.details,
+            nextStep: facts.nextStep,
             updatedAt: slice.updatedAt,
             scope: ws.root.scope,
             label: ws.root.label,
@@ -804,6 +866,114 @@ export class WebApi {
       }
     }
     return out;
+  }
+
+  // ── 复盘草稿（ADR-175 D13 = B：驾驶舱**只读**）────────────────────
+  //
+  // 为什么只读：采纳是「人对流程定义下判断」，与签字同类但更少发生，
+  // 它的价值在于「人认真读过」—— 变成按钮会让它变成点一下的事（ADR-175 §9）。
+  // 而**看报告**进驾驶舱是净收益：驾驶舱已经在展示度量与停机，
+  // 复盘是它们的下一层。
+  //
+  // 因此这里**没有任何** POST：采纳 / 拒绝都在终端
+  // （`zelto debrief accept|reject`），与 CLI 走同一份编排。
+
+  /**
+   * 最近一批复盘草稿（每个 scope 各取最新一份）。
+   *
+   * 与 `zelto debrief list` 同一份读法：扫 `.zelto/debriefs/` 的 scope 子目录，
+   * 每个目录取名字最后一份（名字里带 ISO 时刻，排序即按时间）。
+   *
+   * 只返回**摘要**：报告 id / scope / 生成时刻 / 建议条数 / 已决条数 / 归属切片数。
+   * 完整建议与证据在 `GET /api/debriefs/:id` —— 列表页不该背着全部证据。
+   */
+  async listDebriefs(): Promise<{
+    scopes: Array<{
+      scopeDir: string;
+      debriefId: string;
+      scope: DebriefScope;
+      generatedAt: string;
+      insightCount: number;
+      advisoryCount: number;
+      decisionCount: number;
+      sliceCount: number;
+    }>;
+    hints: Array<{
+      debriefId: string;
+      insightId: string;
+      sliceId?: string;
+      text: string;
+      at: string;
+    }>;
+  }> {
+    // 复盘草稿**只在仓库根**：它是仓库这一份流程的自省产物，
+    // 版本集成目录里的切片事件已经被根的那份扫到了（ADR-112 的边界不变）。
+    const store = new DebriefStore(this.repoRoot);
+    const scopes: Array<{
+      scopeDir: string;
+      debriefId: string;
+      scope: DebriefScope;
+      generatedAt: string;
+      insightCount: number;
+      advisoryCount: number;
+      decisionCount: number;
+      sliceCount: number;
+    }> = [];
+
+    for (const scopeDir of store.listScopesSync()) {
+      const latest = store.latestSync(scopeDir);
+      if (!latest) continue;
+      const report = await store.tryReadScopeDir(scopeDir, latest);
+      // 读不出来的草稿不进列表 —— 但它不该让整个列表 500。
+      if (!report) continue;
+      scopes.push({
+        scopeDir,
+        debriefId: report.id,
+        scope: report.scope,
+        generatedAt: report.generatedAt,
+        insightCount: report.insights.length,
+        advisoryCount: report.advisories.length,
+        decisionCount: report.decisions.length,
+        sliceCount: report.sliceCount,
+      });
+    }
+    scopes.sort((a, b) => (a.generatedAt < b.generatedAt ? 1 : -1));
+
+    return { scopes, hints: store.readHintsSync() };
+  }
+
+  /**
+   * 一份复盘草稿的全文（JSON + 渲染后的 Markdown）。
+   *
+   * 报告 id 里带 scope slug，但切片 id 本身可能含 `-` —— 从 id 反推 scope
+   * 不可靠，所以扫一遍 scope 目录（与 `zelto debrief show` 同一份读法）。
+   *
+   * Markdown 从**同一份报告**重新渲染（`renderMarkdown` 是唯一实现）——
+   * 落盘的 `.md` 与这里返回的必须一致，两份手写迟早分叉。
+   */
+  async getDebrief(debriefId: string): Promise<{
+    report: DebriefReport;
+    markdown: string;
+    paths: DebriefPaths;
+    /** 归因类别的中文名（来自 `core/debrief/render.ts` 的同一份表，不另写一套） */
+    kindLabels: Record<string, string>;
+  } | null> {
+    const store = new DebriefStore(this.repoRoot);
+    const wanted = debriefId.replace(/\.json$/, '');
+    for (const scopeDir of store.listScopesSync()) {
+      const report = await store.tryReadScopeDir(scopeDir, wanted);
+      if (!report) continue;
+      return {
+        report,
+        markdown: renderMarkdown(report),
+        kindLabels: KIND_LABELS,
+        paths: {
+          json: join(DEBRIEF_ROOT, scopeDir, `${report.id}.json`).replace(/\\/g, '/'),
+          markdown: join(DEBRIEF_ROOT, scopeDir, `${report.id}.md`).replace(/\\/g, '/'),
+        },
+      };
+    }
+    return null;
   }
 
   /**
@@ -1137,6 +1307,24 @@ export class WebApi {
       items: PendingItem[];
     }>;
   }> {
+    return this.cached('pending-actions', 2000, () => this.computePendingActions());
+  }
+
+  private async computePendingActions(): Promise<{
+    top: PendingItem | null;
+    items: PendingItem[];
+    groups: Array<{
+      kind: PendingKind;
+      label: string;
+      priority: number;
+      items: PendingItem[];
+    }>;
+    byRoot: Array<{
+      scope: CockpitScope;
+      label: string | null;
+      items: PendingItem[];
+    }>;
+  }> {
     // 每个根各收一份事实 —— 合并时按「根」打标，不混在一起。
     //
     // 为什么不直接合成一份再排：版本目录里的片与根上的片是不同的活，
@@ -1296,7 +1484,14 @@ export class WebApi {
       /** 分根的切片分布 —— 合并总数之外，说清「哪片在哪个目录里」 */
       roots: byRoot,
       stalledCount: stalled.length,
-      stalledSlices: stalled.map((s) => ({ id: s.id, stallClass: s.stallClass })),
+      stalledSlices: stalled.map((s) => ({
+        id: s.id,
+        stallClass: s.stallClass,
+        // 中文分类名 + 一句话原因：概览页只列 id + 分类时，人读不懂英文串。
+        // 细节和下一步在 /api/stalls（点进停机视图看全）。
+        stallLabel: stallClassLabel(s.stallClass),
+        stallSummary: s.stallSummary ?? null,
+      })),
       // ── 被动活性（D-30）：running 里到底几个活着、几个可疑、几个死了 ──
       live: {
         active: slices.filter((s) => s.liveness === 'active').map((s) => s.id),
@@ -1373,6 +1568,10 @@ export class WebApi {
    * 只**呈现差异**，不给结论（「计划过期」「某片没做完」都是人要判的）。
    */
   async planCoverage(): Promise<unknown> {
+    return this.cached('plan-coverage', 2000, () => this.computePlanCoverage());
+  }
+
+  private async computePlanCoverage(): Promise<unknown> {
     const slices = await this.listSlices();
     const byId = new Map(slices.map((s) => [s.id, s]));
 
@@ -1468,43 +1667,47 @@ export class WebApi {
           other: Map<string, { hash: string; subject: string; fromBranch: string }> | null;
         }
       >();
-      for (const v of plan.versions) {
-        const branch = branchOfVersion(v);
-        const ids = v.slices.map((s) => s.id);
-        const own = await defaultArtifactProbe.findSliceCommits(this.repoRoot, branch, ids, memo);
-        let anc: Map<string, { hash: string; subject: string }> | null = new Map();
-        if (own !== null) {
-          const missing = ids.filter((id) => !own.has(id));
-          if (missing.length > 0) {
-            anc = await defaultArtifactProbe.findSliceCommitsOnAncestors(
-              this.repoRoot,
-              branch,
-              missing,
-              memo,
-            );
+      // 各版本彼此独立 —— 并发问 git（memo 只缓存同 (cwd,args)，并发复用同一进程结果），
+      // 原来逐版本串行是耗时叠加：版本越多越慢，与版本数无关的数据不该串行等。
+      await Promise.all(
+        plan.versions.map(async (v) => {
+          const branch = branchOfVersion(v);
+          const ids = v.slices.map((s) => s.id);
+          const [own, branchPresent] = await Promise.all([
+            defaultArtifactProbe.findSliceCommits(this.repoRoot, branch, ids, memo),
+            defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo) ??
+              Promise.resolve(null),
+          ]);
+          let anc: Map<string, { hash: string; subject: string }> | null = new Map();
+          if (own !== null) {
+            const missing = ids.filter((id) => !own.has(id));
+            if (missing.length > 0) {
+              anc = await defaultArtifactProbe.findSliceCommitsOnAncestors(
+                this.repoRoot,
+                branch,
+                missing,
+                memo,
+              );
+            }
+          } else {
+            anc = null;
           }
-        } else {
-          anc = null;
-        }
-        // Fix 2：所属版本分支存不存在 —— 用来区分「分支不存在」
-        // 与「分支在、这一片还没合并」。每个版本问一次（不是每片一次）。
-        const branchPresent =
-          (await defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo)) ?? null;
-        // `misplaced`（归属错位）：产物在**别的分支**上吗？
-        // 只问「本版查不到」的那些片（正常推进的片不需要这项判定）。
-        let other: Map<string, { hash: string; subject: string; fromBranch: string }> | null = null;
-        const stillMissing = own === null ? [] : ids.filter((id) => !own.has(id) && !anc?.has(id));
-        if (stillMissing.length > 0) {
-          other =
-            (await defaultArtifactProbe.findSliceCommitsOnOtherBranches?.(
-              this.repoRoot,
-              branch,
-              stillMissing,
-              memo,
-            )) ?? null;
-        }
-        artifactByVersion.set(v.version, { own, anc, branchPresent, other });
-      }
+          let other: Map<string, { hash: string; subject: string; fromBranch: string }> | null =
+            null;
+          const stillMissing =
+            own === null ? [] : ids.filter((id) => !own.has(id) && !anc?.has(id));
+          if (stillMissing.length > 0) {
+            other =
+              (await defaultArtifactProbe.findSliceCommitsOnOtherBranches?.(
+                this.repoRoot,
+                branch,
+                stillMissing,
+                memo,
+              )) ?? null;
+          }
+          artifactByVersion.set(v.version, { own, anc, branchPresent, other });
+        }),
+      );
 
       plans.push({
         id: plan.id,
@@ -1910,7 +2113,10 @@ export class WebApi {
     sliceId: string,
     answer: string,
     loc: SliceLocation = {},
-  ): Promise<{ ok: true; questionId: string; nextStep: string } | { ok: false; reason: string }> {
+  ): Promise<
+    | { ok: true; questionId: string; resumable: boolean; nextStep: string }
+    | { ok: false; reason: string }
+  > {
     const text = (answer ?? '').trim();
     if (!text) {
       return { ok: false, reason: '答案为空' };
@@ -1964,8 +2170,43 @@ export class WebApi {
     return {
       ok: true,
       questionId: question.id,
+      // 续跑能不能真接上，取决于会话 id 在不在（answer 命令同一条判据）。
+      resumable: Boolean(question.zeltoSessionId),
       nextStep: `答案已记录。续跑请在终端执行：zelto answer ${question.id} "${text}"`,
     };
+  }
+
+  /**
+   * 在后台续跑「刚回答的那个问题」。
+   *
+   * 起一个**脱离本进程**的 `zelto answer <qid> "<answer>"`（同 CLI 的续跑路径，
+   * 判定不分叉，C3）。HTTP 请求不等它 —— 与 `run --detach` 同一纪律：
+   * 续跑是长任务，挂在一个请求上会把驾驶舱拖死，也可能留孤儿。
+   *
+   * 为什么用 detached + unref：驾驶舱进程退出后 agent 还得接着跑；
+   * stdout/stderr 落日志文件，切片详情页从事件流看进度。
+   */
+  async resumeAnswerInBackground(
+    questionId: string,
+    answer: string,
+  ): Promise<{ started: true; pid: number | null } | { started: false; reason: string }> {
+    const cli = locateCliEntry(this.rootWs.root.dir);
+    if (!cli) {
+      return { started: false, reason: '找不到 zelto CLI 入口' };
+    }
+    try {
+      const child = spawn(process.execPath, [cli, 'answer', questionId, answer], {
+        cwd: this.rootWs.root.dir,
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      return { started: true, pid: child.pid ?? null };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { started: false, reason: `拉起续跑进程失败：${message}` };
+    }
   }
 
   /**
@@ -2968,7 +3209,22 @@ async function toSummary(
     createdAt: string;
     trace?: { requirements?: unknown[]; contracts?: unknown[]; tests?: unknown[] };
     writes?: string[];
-    stall?: { class: string | null };
+    stall?: {
+      class:
+        | 'permission_prompt'
+        | 'environment_failure'
+        | 'context_exhaustion'
+        | 'cognitive_stuck'
+        | 'plan_gate'
+        | 'budget_exhausted'
+        | 'gate_retry'
+        | 'agent_question'
+        | 'human_halt'
+        | 'usage_limit'
+        | null;
+      autoResolved?: number;
+      gateRetries?: number;
+    };
     runs?: Array<{ ok: boolean }>;
     baseline?: boolean;
   },
@@ -3089,6 +3345,14 @@ async function toSummary(
     writeCount: slice.writes?.length ?? 0,
     stalled: slice.stall?.class != null,
     stallClass: slice.stall?.class ?? null,
+    // 事件流已读好（上面），这里顺带算原因摘要 —— 不额外 IO。
+    stallLabel: stallClassLabel(slice.stall?.class ?? null),
+    stallSummary: slice.stall?.class
+      ? stallFacts(slice.stall.class, events, {
+          autoResolved: slice.stall.autoResolved ?? 0,
+          gateRetries: slice.stall.gateRetries ?? 0,
+        }).summary
+      : null,
     runCount: runs.length,
     lastRunOk: lastRun ? lastRun.ok : null,
     spentUsd,

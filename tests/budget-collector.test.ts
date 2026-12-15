@@ -11,6 +11,12 @@ const TEST_DIR = join(
   `zelto-budget-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 );
 const EVENTS_DIR = join(TEST_DIR, 'events');
+// 隔离的 zelto 目录 —— 里面**没有** config.yaml。
+//
+// 为什么不能省略这个参数：BudgetCollector 的默认值是相对 cwd 的 '.zelto'，
+// 于是测试会去读**工作目录**的真实配置（本仓库 budgetLimitUsd: 20），
+// 断言「默认上限是 1.0」就会红 —— 而功能本身没坏，是测试被环境带偏了。
+const ISOLATED_ZELTO_DIR = join(TEST_DIR, 'isolated-zelto');
 
 describe('BudgetCollector', { concurrency: false }, () => {
   let events: EventStream;
@@ -19,7 +25,7 @@ describe('BudgetCollector', { concurrency: false }, () => {
   before(async () => {
     await mkdir(EVENTS_DIR, { recursive: true });
     events = new EventStream(EVENTS_DIR);
-    budget = new BudgetCollector(events);
+    budget = new BudgetCollector(events, ISOLATED_ZELTO_DIR);
   });
 
   after(async () => {
@@ -64,8 +70,13 @@ describe('BudgetCollector', { concurrency: false }, () => {
   });
 
   it('returns default limit when no config exists', async () => {
-    // No .zelto/config.yaml in TEST_DIR, so should return default
-    const limit = await budget.getLimit('any-slice');
+    // 指向一个空目录，而不是进程 cwd —— 仓库自己的 .zelto/config.yaml
+    // 一旦设了 budgetLimitUsd（比如调高上限），从 cwd 读就会拿到那个值，
+    // 这条「无配置 → 默认 1.0」的用例就不再测它声称要测的东西。
+    const emptyDir = join(TEST_DIR, 'no-config-here');
+    await mkdir(emptyDir, { recursive: true });
+    const budgetNoConfig = new BudgetCollector(events, emptyDir);
+    const limit = await budgetNoConfig.getLimit('any-slice');
     assert.equal(limit, 1.0);
   });
 
@@ -85,14 +96,21 @@ describe('BudgetCollector', { concurrency: false }, () => {
   });
 
   it('isExhausted returns true when spent >= limit', async () => {
+    // 显式给一个 limit=5 的配置，不依赖进程 cwd 里的 .zelto/config.yaml
+    //（仓库调高预算上限后，从 cwd 读会拿到别的值）。
+    const configDir = join(TEST_DIR, 'exhaust-config');
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, 'config.yaml'), 'budgetLimitUsd: 5.0\n', 'utf-8');
+    const budgetFive = new BudgetCollector(events, configDir);
+
     // With limit 5.0 and spent 0.30 so far, should not be exhausted
-    const notExhausted = await budget.isExhausted('combined-slice');
+    const notExhausted = await budgetFive.isExhausted('combined-slice');
     assert.equal(notExhausted, false);
 
     // Add enough to exceed limit
     await events.append('combined-slice', 'budget.spent', 'system', { amount: 5.0 });
 
-    const exhausted = await budget.isExhausted('combined-slice');
+    const exhausted = await budgetFive.isExhausted('combined-slice');
     assert.equal(exhausted, true);
   });
 
@@ -139,7 +157,8 @@ describe('BudgetCollector · 成本的三态', { concurrency: false }, () => {
   before(async () => {
     await mkdir(EVENTS_DIR, { recursive: true });
     events = new EventStream(EVENTS_DIR);
-    budget = new BudgetCollector(events);
+    // 同样隔离 zelto 目录：三态判定不该被工作目录的 config.yaml 影响。
+    budget = new BudgetCollector(events, ISOLATED_ZELTO_DIR);
   });
 
   after(async () => {

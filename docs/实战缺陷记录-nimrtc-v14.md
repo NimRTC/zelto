@@ -3685,6 +3685,7 @@ ADR-150 给了三个候选（项目侧放开 / 设计侧合并模块 / 工具侧
 **任何方案落地后「层内互依」与「真分层违规」必须能分别可见**。
 
 **未决**：口径未定之前，v6 停在 `in_progress`。
+（**已不在未决** —— 2026-12-01 当天走方案一解封并交付，复核见本节末尾「收口」。）
 
 **剩余问题**：
 
@@ -3701,6 +3702,78 @@ ADR-150 给了三个候选（项目侧放开 / 设计侧合并模块 / 工具侧
 
 **回归测试**：本次**未改 zelto 代码**（只出 ADR 提案），故暂无回归测试。
 ADR-150 落地时必须补：同层互依不算环 / 跨层成环仍拦 的判据直测。
+
+### 收口（2026-12-11 复核，全部按 git 事实重查，不采信本文前面的转述）
+
+**一、方案一（项目侧放开 `cycle`）已落地，v6 当天解封并交付**
+
+| 时间（2026-12-01） | 提交 | 事实 |
+|---|---|---|
+| 17:36 | `67441cd5` `chore(policy): cycle 成环改为 ask` | `policy/policy.yaml` 加 `cycle: ask`，`basis: nimrtc-v14#stable-type-layer` |
+| 17:55 | `b4556d8d` | 重跑 `version deliver v6`：架构护栏不再拦、build exit 0、test exit 0 → `in_progress → integrated` |
+| 12-02 09:22 | `066e0afb` | `chore(version): v6 delivered status and tag` → 铸标签 `plan-1795166129234/v6` |
+
+「缺省 deny」这个机制判断**成立，不是猜的** —— 交付那一刻（`version/v6` tip = `a672607a`）
+的 policy 的 `arch:` 段逐字如下，`cycle` 确实没配：
+
+```yaml
+arch:
+  - kind: missing_dependency
+    action: ask
+  - kind: undeclared_dependency
+    action: ask
+```
+
+方案一之后 v6 的处置结果与本文原始预测一致：护栏放行后进入 build/test，
+其余偏离全都不拦（`unmapped_file` 17 条被 ADR-073 §3.2 裁掉，
+`missing_dependency` / `undeclared_dependency` 是 `ask`，`conditional_dependency` 是软偏离）。
+
+**二、方案三（ADR-151「层」概念）已落地在 zelto 侧，但 nimrtc 还没用上**
+
+`src/core/arch/report.ts` 现在的环判据是「**跨层**成环」，不是「图上成环」：
+
+| 落点 | 现状 |
+|---|---|
+| `layerEdges = crossEdges.filter((e) => !sameLayer(e.from, e.to))` | 环**只在跨层边上找** |
+| `layerPeerEdges` → `layer_peer_dependency`（软偏离） | 同层互依**永不拦人，但必须可见**（ADR-150 决策三） |
+| `ModuleSpec.layer` / `deriveModules` / `guard-wiring.ts` | 层从设计正文一路带到判定，缺了它环判据看不到层 |
+| `tests/arch-layer.test.ts` | 判据直测（本文「回归测试」那条要求的） |
+
+**但 nimrtc 侧仍是 `cycle: ask`（整类放开），设计里没有 `**层**` 声明。**
+也就是说：ADR-151 给了**精确刀**，这个项目手里还举着**方案一那把钝的**。
+现在能交付靠的是钝刀；要把「真成环仍然拦」拿回来，得走方案三。
+
+**三、方案一落地后新暴露的一件事：层声明无处可写**
+
+ADR-151 的前提是「层由**设计显式声明**」，而 nimrtc 的 `.zelto/.gitignore` 里就有 `design/**` ——
+设计文件**不在版本控制里**（`git ls-files .zelto/design` 为空，`dsg-1795166053036`
+只存在于交付那台机器上）。于是「把层写进设计」目前**无法被人 review、无法随代码演进、
+换台机器就没了**。方案三要在这个项目上真正生效，得先回答「设计文档该不该进仓库」——
+那是另一个决定，不在本条范围内。
+
+**四、剩余问题 1（「追主干」要不要管）已验成可判定，提案见 ADR-173**
+
+用 git 事实把「这条环不是这个版本做的」验成了**可判定的**：
+
+| 判据 | 命令 | 结果 |
+|---|---|---|
+| 这条 include 是谁写的 | `git blame` @ `a672607a`，定位 `plugin_registry.cpp:68` | `05896285`（2026-11-26 17:54，PR #181） |
+| 它在交付时的主干上吗 | `git merge-base --is-ancestor 05896285 866a26f5` | 是（退出码 0） |
+| 版本自己的提交碰过它吗 | `git rev-list a672607a ^866a26f5`（7 个提交） | **没有一个**碰 `plugin_registry.cpp` |
+| 对照：版本确实改过的文件 | 同一区间查 `src/engine/src/engine_media.cpp` | 命中 `4df5b30b` |
+| 两侧这份文件一样吗 | `git diff --quiet 866a26f5 a672607a -- src/core/src/plugin_registry.cpp` | 一样（退出码 0） |
+
+`866a26f5` = PR #207 的第一父（交付那一刻的主干 tip），`a672607a` = `version/v6` 的 tip。
+**「版本没碰过这个文件」是可判定的，且判据在真实数据上能分开**
+（该命中的命中、不该命中的不命中）—— 这正是 ADR-173 提案的依据。
+
+**五、仍然开放的**
+
+- **真环的存量仍未核**：ADR-151 只在有层声明时才有分辨率，nimrtc 没声明层，
+  所以「`core ↔ plugins` 之外还有没有跨层真环」这条仍然是空白。
+- **归因口径未定**：ADR-173 是**提案**，未拍板、未实施。在它落地之前，
+  版本交付门对「主干遗留的分层问题」**仍然没有分辨率** —— 这次靠钝刀绕过了，
+  下次换个项目、换个 kind，同样的事会再发生一次。
 
 ---
 
@@ -4429,6 +4502,45 @@ log 格式换成 `--format=%x1e%H%x00%B`（用 ASCII 记录分隔符 `\x1e` 隔�
 （三态判据各一组 git 事实；**「完成了一半」不许被当成「完成」** ——
 tag 在 + 已合入 + 事件没写必须落 `operation-completed-but-unrecorded`；
 反向：查不出来时**不能**说「已完成」，也不许抛异常）。
+
+---
+
+## ZD-080：hook 预检缓存 key 漏掉「git 忽略状态」→ 两个方向都给出过期判定（含 fail-open）
+
+**场景**：v3-hook-cache 的 PreToolUse 预检缓存（`src/hook/precheck.ts`）以判定输入的摘要作 key，
+命中就直接复用上次的 `PreToolUse` 判定。同一切片、同一目标文件、同一写集预约，
+**只改 `.gitignore`**，判定却不变：
+
+- **fail-open（更严重）**：文件先被 gitignore（ADR-167「运行期产物」→ 跳过写集检查 → `allow`），
+  随后把它从 `.gitignore` 移除（变回普通文件、写集是 `docs/**`、目标在 `src/` → **应当 deny**），
+  预检仍返回 `allow`。
+- **stale deny**：文件先是普通文件（写集外 → `deny`），随后加入 `.gitignore`（应当放行），
+  预检仍返回 `deny`。
+
+**怎么复现**（探针工作区，真实 git 仓库）：
+1. 造一个 worktree + `.zelto/locks/<slice>.json`（writes 设为 `docs/**`）+ `policy.yaml`；
+2. 目标 `src/o.ts` 写进 `.gitignore` → 第一次预检 `allow`；
+3. 清空 `.gitignore`（`git check-ignore -q src/o.ts` 退出码 1 = 未被忽略）→ 第二次预检**仍是 `allow`**；
+4. 删掉缓存目录再跑 → 正确返回 `deny`。
+
+**根因**：缓存 key 只含 `policyVersion / sliceId / writes / worktreeRoot / targetRel / relatedContentHash`。
+但 `judgeWriteTargets` 的判定还依赖 key 里没有的输入，至少：
+- `isGitIgnored(...)`（ADR-167：被忽略的路径 = 运行期产物，跳过写集与兜底 deny）；
+- 保护域 / 越界的 realpath 解析结果（符号链接可以改变「在不在 worktree 内」）。
+
+输入没变 → key 不变 → 命中旧结果。
+
+**后果**：缓存让**判定不再等于对当前状态的判定**，直接违反规格 R3（「缓存不改变判定」）。
+fail-open 那一支意味着：agent 把一个文件从忽略清单里拿掉之后，仍能对**写集外**的路径写入并拿到 `allow`。
+写集守卫的整条防线（C9）因此出现一个静默的旁路。
+
+**修复方向**（实现时仍受写集与规格约束）：
+1. 把判定真正依赖的全部输入纳入 key（至少 git 忽略状态 + canonical 路径解析结果）；
+   或在 key 之外加「输入指纹校验」，指纹不符即视为未命中。
+2. 更保守的替代：**只缓存 `allow`**、且只在输入可被完整枚举时缓存；任一输入无法确定 → 不缓存。
+3. 回归测试应覆盖**两个方向**（allow→应该 deny、deny→应该 allow），
+   而不仅是现在的「同输入两次一致」。
+**回归测试**：待补（`src/hook/precheck.test.ts` 目前 11/11 通过，但没有覆盖「输入变化但 key 未变」这一类）。
 
 ---
 

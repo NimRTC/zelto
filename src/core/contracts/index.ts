@@ -2,6 +2,7 @@
 
 export type { ContractBaseline } from './baseline.js';
 export { ContractBaselineStore } from './baseline.js';
+export { appendContractBreakingEvent } from './check-events.js';
 export type { BreakingDirection, SchemaChange } from './evolution.js';
 export {
   countBreaking,

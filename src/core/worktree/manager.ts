@@ -619,13 +619,56 @@ export class WorktreeManager {
    * 该版本是否已有工作目录。
    *
    * label 不合法时返回 false（而不是抛错）：这是一个**判据**。
+   *
+   * ── 判据：目录在 **且** 它本身就是一个 git worktree ──────────────────
+   *
+   * 病灶（2026-12-10 实测 `zelto merge v1-halt`）：
+   * `.zelto/version-worktrees/v1` 只剩一个**空壳目录**（没有 `.git`、
+   * git 没有登记、`version/v1` 分支根本不存在），原来的 `existsSync`
+   * 却回答「版本工作目录存在」→ 合并执行器拿它当目标工作区，在里面跑
+   * `git status` 时 git **向上找到主仓** —— 于是主仓的未跟踪文件
+   * （`docs/adr/adr-170*.md` 等）被算成了「目标工作区有未提交改动」，
+   * 拒绝信息还建议 `git -C <空壳目录> stash`（实际在动主仓）。
+   *
+   * 这与切片侧 `exists()` 的修法（ZD-075）是同一个道理：
+   * **目录在 ≠ worktree 在**。判据分两层：
+   *
+   * 1. `looksLikeWorktree()`（有 `.git` 指针文件）**或** `isRegistered()`
+   *    （git 登记着这个路径）—— 与 `exists()` 同口径；
+   * 2. 该目录自身的 `git rev-parse --show-toplevel` 等于它自己 ——
+   *    挡「没有 `.git`、git 向上找到父仓」的情形：向上找到的父仓再干净
+   *    或再脏，都不是这个版本的工作区，判定必须落空而不是借父仓作答。
+   *
+   * 只问「是不是 worktree」，不问「当前检出的是不是 `version/<label>`」：
+   * 人在版本工作目录里游离 HEAD 调试时目录仍是真的，问分支会误判成不存在。
    */
   versionExists(label: string): boolean {
     try {
-      return existsSync(this.versionPathFor(label));
+      return this.isUsableWorktreeDir(this.versionPathFor(label));
     } catch {
       return false;
     }
+  }
+
+  /**
+   * 一个目录是不是「它自己的 git 工作区」—— 有 worktree 证据，
+   * 且 `git rev-parse --show-toplevel` 回答的就是这个目录本身。
+   *
+   * `toplevel` 问不到（不在任何仓库里 / 目录没有 `.git`）时返回 false：
+   * 宁可说「不是」让上层明确报「工作目录不存在」，也不让 git 向上
+   * 找到父仓后借父仓的状态作答（本次 bug 的原样）。
+   */
+  private isUsableWorktreeDir(dir: string): boolean {
+    if (!existsSync(dir)) return false;
+    if (!this.looksLikeWorktree(dir) && !this.isRegistered(dir)) return false;
+    let top: string;
+    try {
+      top = this.git(['rev-parse', '--show-toplevel'], undefined, true, dir).trim();
+    } catch {
+      return false;
+    }
+    if (!top) return false;
+    return normalizePathForCompare(top) === normalizePathForCompare(dir);
   }
 
   /**
@@ -643,6 +686,25 @@ export class WorktreeManager {
     const branch = options.branch;
     const target = this.versionPathFor(label);
     const relativePath = this.versionRelativePathFor(label);
+
+    // ZD-075 同款自愈：目录在但不是可用 worktree（空壳残留）不能「复用」，
+    // 也不能直接 `git worktree add`（路径已存在会失败）。先删残留再走创建。
+    // 与 slice 侧 create() 的处理一致 —— 删不掉就明确报错，不静默复用。
+    if (existsSync(target) && !this.isUsableWorktreeDir(target)) {
+      const removed = this.deleteDirectoryDirectly(target);
+      if (!removed) {
+        throw new WorktreeError(
+          [
+            `版本 ${label} 的工作目录残留且无法删除：${target}`,
+            '  目录在，但它不是可用的 git worktree（没有 .git 指针或没登记，git 会从它向上找到父仓）。',
+            '  处理：确认没有进程占用该目录后删除它，再重跑：',
+            `     rmdir /s /q "${target}"`,
+          ].join('\n'),
+          'worktree add',
+          'stale version worktree directory could not be removed',
+        );
+      }
+    }
 
     if (existsSync(target)) {
       return {

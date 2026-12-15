@@ -1,4 +1,4 @@
-# ADR-167 · 自助诊断：`zelto doctor`
+# ADR-178 · 自助诊断：`zelto doctor`
 
 **状态**：**已实现**（2026-12-09）
 **日期**：2026-12-09
@@ -91,5 +91,5 @@ C1（只读状态）、C3（确定性判定）、C4（事件流只读校验）
 |---|---|
 | 所属版本号 | v0.7.3 |
 | 关联 ADR 编号 | ADR-080 / ADR-100 / ADR-105 / ADR-106 / ADR-144 / ADR-156 |
-| 提交哈希 | （实施提交，见 `git log --grep ADR-167`） |
+| 提交哈希 | （实施提交，见 `git log --grep ADR-178`） |
 | 验证方式 | `tests/zd043-doctor.test.ts` 6 个用例全绿 + `npm run test:quick` 全量通过（4468 用例）+ `npm run lint` 通过 |

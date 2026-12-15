@@ -404,14 +404,17 @@ export function planAffinityGroups(
 }
 
 /**
- * 把一个执行阶段按亲和组切成串行轮次（ADR-024 §3.2）。
+ * 把一个执行阶段按亲和组切成串行轮次（ADR-024 §3.2 + ADR-174 §2.6）。
  *
- * 输入是已经排好的一个阶段（阶段内写集互不重叠、可并行）。
+ * 输入是已经排好的一个阶段（阶段内写集互不冲突、可并行）。
  * 输出是若干轮：同组切片分散到不同轮（串行），无组切片只在第 0 轮（与其余并行）。
  *
  * 切法（确定性）：
  * - 阶段内按 id 排序，保证同输入同输出
- * - 同一非空 groupId 的成员按 id 排序，分散到轮 0..k-1
+ * - 同一非空 groupId 的成员按 id 排序，用贪心着色放进轮次：
+ *   - 旧行为（`strictSerial: true`，或没有写集数据）—— 每个成员单独一轮（整组串行）；
+ *   - ADR-174 §2.6（缺省）—— 只对**写集重叠/软重叠**的成员分轮串行，
+ *     写集不相交的组内成员可以并行（同一轮）。
  * - 无组（null）成员只进轮 0
  * - 轮内成员再按 id 排序
  *
@@ -421,6 +424,14 @@ export function planAffinityGroups(
 export function splitPhaseByAffinity(
   phaseIds: string[],
   groups: Map<string, string | null>,
+  options: {
+    /** 每片写集（id → writes）—— 供「只对写集重叠的组内成员串行」判定 */
+    writesBySlice?: Map<string, string[]>;
+    /** 整组串行（旧行为）；缺省 false = 只对写集重叠/软重叠的组内成员串行 */
+    strictSerial?: boolean;
+    /** 冲突判据模式（ADR-157 §6.1）—— 缺省按 git 事实解析 */
+    judgeMode?: ConflictJudgeMode;
+  } = {},
 ): string[][] {
   const ordered = [...phaseIds].sort((a, b) => a.localeCompare(b));
   if (ordered.length === 0) return [];
@@ -440,17 +451,45 @@ export function splitPhaseByAffinity(
 
   if (byGroup.size === 0) return [ordered];
 
-  let rounds = 1;
-  for (const list of byGroup.values()) {
-    if (list.length > rounds) rounds = list.length;
+  const judgeMode = options.judgeMode ?? resolveConflictJudgeMode().mode;
+  const narrowing = !options.strictSerial && options.writesBySlice !== undefined;
+  const serialWithinGroup = (a: string, b: string): boolean => {
+    if (!narrowing) return true; // 整组串行（旧行为）
+    const wa = options.writesBySlice?.get(a);
+    const wb = options.writesBySlice?.get(b);
+    if (!wa || !wb) return true; // 缺写集数据 → 保守串行（fail closed）
+    const graded = gradeWriteSetsConflict(judgeMode, wa, wb);
+    return graded.blocking.length > 0 || graded.soft.length > 0;
+  };
+
+  // 组内分配轮次：贪心着色 —— 按 id 序放成员，放进第一个「与已有成员都不冲突」的轮；
+  // 都冲突就新开一轮。id 序保证同输入必得同输出（确定性）。
+  const groupRounds = new Map<string, string[][]>();
+  for (const [g, members] of byGroup) {
+    const sorted = [...members].sort((a, b) => a.localeCompare(b));
+    const rounds: string[][] = [];
+    for (const m of sorted) {
+      let placed = false;
+      for (const r of rounds) {
+        const conflicting = r.some((other) => serialWithinGroup(m, other));
+        if (!conflicting) {
+          r.push(m);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) rounds.push([m]);
+    }
+    groupRounds.set(g, rounds);
   }
 
+  const roundCount = Math.max(1, ...[...groupRounds.values()].map((rs) => rs.length));
   const result: string[][] = [];
-  for (let r = 0; r < rounds; r++) {
+  for (let r = 0; r < roundCount; r++) {
     const round: string[] = [];
     if (r === 0) round.push(...ungrouped);
-    for (const list of byGroup.values()) {
-      if (r < list.length) round.push(list[r]);
+    for (const rs of groupRounds.values()) {
+      if (r < rs.length) round.push(...rs[r]);
     }
     round.sort((a, b) => a.localeCompare(b));
     if (round.length > 0) result.push(round);

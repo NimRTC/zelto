@@ -49,6 +49,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { makeRunId } from '../../core/sched/run-id.js';
+import { runStartedIdentity } from './run-identity.js';
 import { startSupervisorHeartbeat } from './supervisor-heartbeat.js';
 import { patchTask, type TaskInfo } from './task-store.js';
 
@@ -103,6 +104,12 @@ export interface SupervisorArgs {
    * 只有旧调用方 / 测试才会走这条路。
    */
   runId?: string;
+  /**
+   * 再接管模式（P0-2）：上一任监督进程已死、agent 仍活着时，新监督进程
+   * **不另起** agent，而是接管既有 sessionId 的等待与收尾。
+   * 判据在起跑方（`zelto resume` 先按 agentSessionId 反查进程表确认活着）。
+   */
+  reattach?: boolean;
 }
 
 /**
@@ -176,6 +183,7 @@ export async function spawnSupervisor(args: SupervisorArgs): Promise<SupervisorL
     runId,
   ];
   if (args.isHotfix) argv.push('--hotfix');
+  if (args.reattach) argv.push('--reattach');
   if (args.adapterType) argv.push('--adapter-type', args.adapterType);
 
   let childPid: number | null = null;
@@ -225,7 +233,7 @@ export async function spawnSupervisor(args: SupervisorArgs): Promise<SupervisorL
 }
 
 /** 读日志文件的最后几行（给「启动后立刻退出」这类场景留现场）。 */
-function readLogTail(logPath: string, lines: number): string {
+export function readLogTail(logPath: string, lines: number): string {
   try {
     const text = readFileSync(logPath, 'utf-8');
     const all = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
@@ -283,6 +291,7 @@ export function parseSupervisorArgs(argv: string[]): SupervisorArgs | null {
     workDir: resolve(workDir),
     timeoutMs: Number.isFinite(Number(timeoutMs)) ? Number(timeoutMs) : 1_800_000,
     isHotfix: argv.includes('--hotfix'),
+    reattach: argv.includes('--reattach'),
     logFile: get('--log-file'),
     adapterType: get('--adapter-type'),
     runId: get('--run-id'),
@@ -397,15 +406,22 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
     });
     log(`写集预约已取得：${(slice?.writes ?? []).join(', ') || '(空)'}`);
 
-    // 起 agent
-    const started = await adapter.start({
-      sliceId: args.sliceId,
-      prompt: bundlePath,
-      // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
-      ...(runId ? { runId } : {}),
-    });
-    sessionId = started.sessionId;
-    log(`agent 已启动 session=${sessionId}`);
+    // 再接管（P0-2）：上一任监督已死但 agent 还活着 —— 不另起 agent，
+    // 直接接管既有 session 的等待与收尾。判死重跑等于在同一 worktree
+    // 起第二个 agent 与活着的那个抢文件。
+    if (args.reattach && sessionId) {
+      log(`再接管既有 agent session=${sessionId}（不另起新 agent）`);
+    } else {
+      // 起 agent
+      const started = await adapter.start({
+        sliceId: args.sliceId,
+        prompt: bundlePath,
+        // ADR-130：本轮 runId 进 agent 环境 —— hook 判定据此归属到这一轮
+        ...(runId ? { runId } : {}),
+      });
+      sessionId = started.sessionId;
+      log(`agent 已启动 session=${sessionId}`);
+    }
     heartbeatSessionId = sessionId;
     {
       // ADR-129 三：agent 的 pid 也写进心跳 —— 日志里两行都打，
@@ -415,8 +431,19 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
         sessionId,
       );
       heartbeatAgentPid = rec?.agentPid ?? rec?.pid ?? null;
+      // Issue 2：回填真 agentPid 到预约，回收判据认 agent 本人而非主管/包装 pid。
+      if (typeof heartbeatAgentPid === 'number') {
+        await guard?.attachAgentPid(heartbeatAgentPid).catch(() => false);
+      }
       log(`supervisor pid=${supervisorPid}`);
       log(`agent pid=${heartbeatAgentPid ?? 'null'}（会话 ${sessionId}）`);
+      // P0：把真 agent pid 回填到预约 —— 回收判定时两个 pid 都要看，
+      // 只记包装 pid 会在包装先退时误释放活着 agent 的预约。
+      if (guard && heartbeatAgentPid) {
+        await guard.setAgentPid(heartbeatAgentPid).catch(() => false);
+        const { patchTask: pt } = await import('./task-store.js');
+        pt(args.taskId, { agentPid: heartbeatAgentPid, pid: rec?.pid });
+      }
     }
 
     // 把会话 id 写回任务文件 —— 界面上的「Session」这一栏要能看到真的那一个，
@@ -433,7 +460,7 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       /* 写不回去不影响运行 */
     }
 
-    await events.append(args.sliceId, 'run.started', 'zelto', {
+    await events.append(args.sliceId, args.reattach ? 'run.resumed' : 'run.started', 'zelto', {
       sliceId: args.sliceId,
       // ADR-129 一：与主进程写的 task.runId 是同一个值
       runId,
@@ -445,6 +472,9 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       writes: slice?.writes ?? [],
       worktree: args.workDir,
       supervisor: true,
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
+      ...(args.reattach ? { resolution: 'reattach_orphan', previousSupervisorDead: true } : {}),
     });
 
     // ── 2. 等 agent 退出（带重试/续跑回路，D-54）─────────────────────────
@@ -544,7 +574,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
             ? 'build_failure'
             : 'test_failure',
         message: `Agent exited with code ${exitCode ?? 'signal'}`,
-        attempts: 1,
+        // 真实轮次（不是写死的 1）：第二轮起同因失败 → cognitive_stuck → 不再重试。
+        attempts: attempt + 1,
       });
 
       if (attempt >= maxRetries || !isAutoResolvable(stallClass)) {
@@ -555,6 +586,8 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       attempt += 1;
       const failure = await handleAgentFailure(args.sliceId, exitCode, {
         maxRetries,
+        // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+        attempts: attempt,
         // ADR-142：把 agent 的输出给判定层。
         agentOutput,
       });
@@ -720,6 +753,13 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log(`监督进程异常：${message}`);
+    // ADR-170：异常路径先补一次提问恢复登记（永不抛）。
+    try {
+      const { scanAndRecoverSliceQuestions } = await import('./question.js');
+      await scanAndRecoverSliceQuestions(args.sliceId);
+    } catch {
+      /* 恢复失败不阻断异常留痕 */
+    }
     try {
       await events.append(args.sliceId, 'run.aborted', 'zelto', {
         sliceId: args.sliceId,
@@ -995,7 +1035,7 @@ async function resumeAgentSession(
 }
 
 /** 往日志文件追加一行（失败静默 —— 少了日志只是排查变难）。 */
-function makeLogger(logFile?: string): (line: string) => void {
+export function makeLogger(logFile?: string): (line: string) => void {
   return (line: string) => {
     if (!logFile) return;
     try {

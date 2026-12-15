@@ -554,6 +554,24 @@ export interface SliceCommits {
   foreign: string[];
   /** 没有任何切片声明的提交（盲区） */
   unattributed: string[];
+  /**
+   * 认不出归属、但**确实来自别处**的提交（从别的分支合进来的、或合并提交本身）。
+   *
+   * 判据是 git 事实，不是猜：这个提交同时被**本片分支之外的某个 ref** 包含
+   * —— 别处的分支上有它，说明它不是本片 agent 新造出来的东西。
+   * 合并提交（parent 数 > 1）也算在这里：它不带来新内容，
+   * 内容都在它合进来的那些提交里。
+   *
+   * 为什么必须与 `unattributed` 分开（实测 nimrtc v1.4.x，2026-12-10）：
+   * s4-svc-measurement 一轮跑完后，基点之后有 13 条无归属提交，
+   * 其中大量是别的片/主干的工作（interop 产物、别的模块）。
+   * 它们被算进审计范围后，被报成「本片越界写入」→ `run.aborted`
+   * → 这一轮的 101 分钟与门禁白跑。人只能手工再跑一遍。
+   *
+   * 保守原则不变：**只被本片分支包含**的无归属提交仍然算进审计范围
+   * （那才是真正的盲区）。
+   */
+  inherited: string[];
   /** git log 读不出来时的说明（null = 读到了） */
   error: string | null;
 }
@@ -582,6 +600,7 @@ export function sliceCommits(
       own: [],
       foreign: [],
       unattributed: [],
+      inherited: [],
       error: `读取提交历史失败: ${message}`,
     };
   }
@@ -589,6 +608,11 @@ export function sliceCommits(
   const own: string[] = [];
   const foreign: string[] = [];
   const unattributed: string[] = [];
+  const inherited: string[] = [];
+
+  // 认不出归属的提交里，哪些是**从别处来的**（见 SliceCommits.inherited）。
+  // 算一次、整批用集合查，不为每条提交多跑 git。
+  const fromElsewhere = commitsReachableFromElsewhere(repoRoot, baseCommit, headCommit);
 
   // 格式：<hash>\0<body>\0\0<hash>\0<body>\0\0 ...
   const records = log.split('\0\0');
@@ -602,7 +626,10 @@ export function sliceCommits(
 
     const ids = declaredSliceIds(body);
     if (ids.length === 0) {
-      unattributed.push(hash);
+      // 没有声明归属：先问「它是不是从别处来的」（git 事实）。
+      // 是 → 不是本片 agent 造的，不进审计范围；不是 → 真盲区，照旧纳入。
+      if (fromElsewhere.has(hash)) inherited.push(hash);
+      else unattributed.push(hash);
     } else if (ids.includes(sliceId)) {
       own.push(hash);
     } else {
@@ -613,7 +640,83 @@ export function sliceCommits(
   // git log 是从新到旧；反转成从旧到新（diff 累积时顺序不影响结果，
   // 但可读性与调试体验更好）
   const rev = (a: string[]): string[] => a.reverse();
-  return { own: rev(own), foreign: rev(foreign), unattributed: rev(unattributed), error: null };
+  return {
+    own: rev(own),
+    foreign: rev(foreign),
+    unattributed: rev(unattributed),
+    inherited: rev(inherited),
+    error: null,
+  };
+}
+
+/**
+ * 基点之后的提交里，哪些**同时也在本片分支之外**（= 从别处合进来的）。
+ *
+ * 判据全来自 git，不做归属猜测：
+ *  - 合并提交（parent 数 > 1）本身不带来新内容 → 算「从别处来的」
+ *    （内容在它合进来的那些提交里，那些提交会被单独判定）；
+ *  - 其余提交：`git for-each-ref --contains <hash>` 能列出**本片 HEAD 之外的
+ *    ref**，就说明别处也有它。
+ *
+ * 读不出来时返回空集（= 全部当成盲区，保守方向）：
+ * 拿不到证据就说「是别处的」，等于把真越界放过去。
+ *
+ * 只为**无归属**的提交付出代价：先跑一次全量 ref 包含关系，再按 hash 查表。
+ * 基点不可达等失败一律吞掉返回空集 —— 调用方还有 `sliceCommits` 的 error 兜底。
+ */
+function commitsReachableFromElsewhere(
+  repoRoot: string,
+  baseCommit: string,
+  headCommit: string,
+): Set<string> {
+  const inherited = new Set<string>();
+  try {
+    // `headCommit` 可能是一个 ref 名（调用点传的是 `'HEAD'`）——
+    // 先解析成 sha，否则下面的「排除本片自己的 ref」会拿 sha 去比字符串 'HEAD'，
+    // 永远不相等，本片自己的分支被当成「别处」，本片的提交全被判成从别处来的。
+    const headSha = git(['rev-parse', '--verify', `${headCommit}^{commit}`], repoRoot).trim();
+
+    const range = git(['rev-list', `${baseCommit}..${headCommit}`], repoRoot)
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (range.length === 0) return inherited;
+
+    // 除了本片 HEAD 之外的所有 ref tip。
+    const refTips = git(['for-each-ref', '--format=%(objectname)', 'refs/'], repoRoot)
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((sha) => sha && sha !== headSha);
+    const unique = [...new Set(refTips)];
+
+    if (unique.length > 0) {
+      // 「只在本片分支上」的提交 = 区间里的提交 **减去** 别处可达的那些。
+      // 用 --not 让 git 自己算集合差（不枚举全仓历史）：
+      //   区间 ∩ 别处 = 区间 − (区间 − 别处)
+      const onlyHere = new Set(
+        git(['rev-list', `${baseCommit}..${headCommit}`, '--not', ...unique], repoRoot)
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean),
+      );
+      for (const hash of range) if (!onlyHere.has(hash)) inherited.add(hash);
+    }
+
+    // 合并提交本身不带来新内容（内容在它合进来的那些提交里）→ 不算盲区。
+    //
+    // 实测（nimrtc v1.4.x，2026-12-10）：`Merge ...` 这类提交没有切片 trailer，
+    // 被当成「说不清 → 纳入审计」，而 `git diff <merge>^..<merge>` 是整个合入量
+    // → 别的片的工作全被报成本片越界。
+    const merges = git(['rev-list', '--merges', `${baseCommit}..${headCommit}`], repoRoot)
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const hash of merges) inherited.add(hash);
+  } catch {
+    // 判不出来 → 空集（全部按盲区处理，保守方向）
+    return new Set();
+  }
+  return inherited;
 }
 
 /**
@@ -859,6 +962,9 @@ export function auditWorktreeWrites(
       //
       // 但「说不清」这件事本身要留痕：它说明追溯链有断节
       // （提交信息里没写自己属于哪片）。这不是越界，是**追溯不全**。
+      //
+      // 从别处合进来的提交（`classified.inherited`）不算断节：
+      // 它们的归属由 git 事实判定（别处的 ref 也有它），不是「说不清」。
       if (classified.unattributed.length > 0) {
         coverageGap =
           `基点之后有 ${classified.unattributed.length} 条提交没写明归属` +

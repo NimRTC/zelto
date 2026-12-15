@@ -9,6 +9,7 @@ import {
   readRecoveries,
   readSessionLiveness,
   readSliceLivenessRecord,
+  withExternalActivity,
 } from '../../core/activity/index.js';
 import { AuditTrail } from '../../core/audit/trail.js';
 import { readGateFeedback } from '../../core/gate/feedback.js';
@@ -18,13 +19,20 @@ import { MetricsCollector } from '../../core/metrics/collector.js';
 import { PENDING_SECTION_TITLE } from '../../core/pending/index.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import { Scheduler } from '../../core/sched/engine.js';
-import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
+import {
+  findPidsByCmdlineSync,
+  isProcessAlive,
+  isProcessTreeAlive,
+  isProcessTreeAliveSync,
+  makeRunId,
+} from '../../core/sched/index.js';
 import type { SliceData } from '../../core/slice/store.js';
 import {
   findDeadSlices,
   findOrphanShells,
   isSliceStalled,
   reapDeadSlices,
+  stallFacts,
   stallNextStep,
 } from '../../core/stall/index.js';
 import { colors, formatSection, formatWarning } from '../color.js';
@@ -54,15 +62,19 @@ import {
   type PendingItem,
 } from './pending-actions.js';
 import { collectPlanningDrafts } from './planning-drafts.js';
+import { scanAndRecoverAllQuestions, scanAndRecoverSliceQuestions } from './question.js';
 import {
   EVENTS_DIR,
   events,
+  existingWorktreePath,
   loadConfig,
   loadPolicyConfig,
   register,
   store,
   ZELTO_DIR,
 } from './shared.js';
+import { spawnSupervisor } from './supervisor.js';
+import { patchTask, saveTask } from './task-store.js';
 
 // ─── next ────────────────────────────────────────────────────────────────────
 
@@ -937,7 +949,22 @@ async function reapDeadSlicesCommand(options: {
   isJson: boolean;
   dryRun: boolean;
   only?: string;
+  force?: boolean;
 }): Promise<number> {
+  // ADR-170: recovery scan before reap — recovered slices are agent_question and excluded.
+  if (options.only) await scanAndRecoverSliceQuestions(options.only).catch(() => []);
+  else await scanAndRecoverAllQuestions().catch(() => []);
+
+  // 孤儿收尾补写：agent 已自然退出、仅缺收尾记录的切片先补齐
+  // （run.finished / gate / 释放预约），补完便不再是「死切片」，不走 reap 退 frozen。
+  // --dry-run 只报告不补写。失败不阻断 reap。
+  const { recoverOrphanRuns } = await import('./orphan-recover.js');
+  const orphanRecovery = options.dryRun
+    ? null
+    : await recoverOrphanRuns({
+        ...(options.only ? { sliceIds: [options.only] } : {}),
+        write: options.isJson ? () => undefined : undefined,
+      }).catch(() => null);
   const allIds = options.only ? [options.only] : await store.list();
   const slices: SliceData[] = [];
   for (const sid of allIds) {
@@ -946,12 +973,21 @@ async function reapDeadSlicesCommand(options: {
   }
 
   const dead = findDeadSlices(slices);
-  const orphans = findOrphanShells(slices, process.cwd(), isProcessAlive);
+  const orphans = findOrphanShells(slices, process.cwd(), isProcessAlive, isProcessTreeAliveSync, {
+    includeLive: options.force ?? false,
+  });
   const allIdsToReap = [...dead.map((d) => d.sliceId), ...orphans.map((o) => o.sliceId)];
   const reapOptions = {
     actor: 'human',
-    reason: '清理死切片：agent 已停机，切片卡在 running',
-    includeOrphans: { projectRoot: process.cwd(), isProcessAlive },
+    reason: options.force
+      ? '清理死切片/空壳（含 --force 强收仍存活 agent，标记 orphaned）：切片卡在 running'
+      : '清理死切片：agent 已停机，切片卡在 running',
+    includeOrphans: {
+      projectRoot: process.cwd(),
+      isProcessAlive,
+      isProcessTreeAlive: isProcessTreeAliveSync,
+    },
+    force: options.force ?? false,
   };
 
   if (options.isJson) {
@@ -961,7 +997,7 @@ async function reapDeadSlicesCommand(options: {
     }
     const reaped = await reapDeadSlices(store, events, allIdsToReap, reapOptions);
     const tasksClosed = closeOrphanTasks(allIdsToReap);
-    console.log(JSON.stringify({ dead, orphans, reaped, tasksClosed }, null, 2));
+    console.log(JSON.stringify({ dead, orphans, reaped, tasksClosed, orphanRecovery }, null, 2));
     return 0;
   }
 
@@ -997,7 +1033,13 @@ async function reapDeadSlicesCommand(options: {
         : o.recoveries > 0
           ? `（自愈过 ${o.recoveries} 次）`
           : '';
-      console.log(`  ${o.sliceId.padEnd(20)} ${badge.padEnd(10)} ${o.liveness.reason}${wd}`);
+      const aliveNote =
+        o.liveness.processAlive === true
+          ? ' ⚠️ agent 进程仍存活：默认不收，需 --force（标记 orphaned）'
+          : '';
+      console.log(
+        `  ${o.sliceId.padEnd(20)} ${badge.padEnd(10)} ${o.liveness.reason}${wd}${aliveNote}`,
+      );
     }
   }
 
@@ -1018,8 +1060,9 @@ async function reapDeadSlicesCommand(options: {
   console.log(`↩️  已清理 ${reaped.length} 个死切片（running → frozen）`);
   for (const r of reaped) {
     if (r.reverted) {
-      const note =
-        r.stallClass === 'orphan_shell'
+      const note = r.orphaned
+        ? `（orphaned：强收时 agent 仍存活 pid=${r.agentPid ?? '?'}，非 failed）`
+        : r.stallClass === 'orphan_shell'
           ? '（原为空壳，无停机分类）'
           : `（stall: ${r.stallClass} 保留）`;
       console.log(`  ${r.sliceId}: ${r.from} → ${r.to}${note}`);
@@ -1068,11 +1111,15 @@ register('stall', async (args) => {
   const doReap = args.includes('--reap');
   const isJson = args.includes('--json');
   const dryRun = args.includes('--dry-run');
+  const force = args.includes('--force');
 
   if (args.includes('--help') || args.includes('-h')) {
     console.log('Usage: zelto stall [id] [--auto-resolved] [--json]');
-    console.log('       zelto stall --reap [--dry-run] [--json]   批量清理死切片（ADR-053）');
-    console.log('       zelto stall --reap <id>                    只清理这一片（ADR-124）');
+    console.log(
+      '       zelto stall --reap [--dry-run] [--json] [--force]   批量清理死切片（ADR-053）',
+    );
+    console.log('       zelto stall --reap <id> [--force]          只清理这一片（ADR-124）');
+    console.log('       --force 强收 agent 进程仍存活的 stale 空壳（标记 orphaned，非 failed）。');
     console.log('');
     console.log('死切片 = 状态卡在 running 且带停机分类（提问回路 agent_question 除外）。');
     console.log('空壳   = 状态卡在 running、无停机分类，但进程已死或心跳早过阈值（D-30）。');
@@ -1098,7 +1145,7 @@ register('stall', async (args) => {
   // 名下的 running 任务文件），不另立分支。
   if (doReap) {
     const only = id && !id.startsWith('--') ? id : undefined;
-    return reapDeadSlicesCommand({ isJson, dryRun, ...(only ? { only } : {}) });
+    return reapDeadSlicesCommand({ isJson, dryRun, force, ...(only ? { only } : {}) });
   }
 
   if (id && !id.startsWith('--')) {
@@ -1140,7 +1187,16 @@ register('stall', async (args) => {
         /* 不阻断展示 */
       }
       if (slice.stall.class) {
-        console.log(`Stall class:    ${slice.stall.class}`);
+        // 分类的中文名 + 原因摘要来自 core/stall/facts.ts（与 Web 同一份实源）。
+        const facts = stallFacts(slice.stall.class, await events.read(id).catch(() => []), {
+          autoResolved: slice.stall.autoResolved,
+          gateRetries: slice.stall.gateRetries,
+        });
+        console.log(`Stall class:    ${slice.stall.class}（${facts.label ?? '未分类'}）`);
+        console.log(`Reason:         ${facts.summary}`);
+        for (const d of facts.details) {
+          console.log(`  ${`${d.key}:`.padEnd(14)}${d.value}`);
+        }
         console.log(`Auto-resolved:  ${slice.stall.autoResolved}`);
         console.log(`Gate retries:   ${slice.stall.gateRetries}`);
         // 预算耗尽要在这里就说清 —— 否则人 resume 完才发现「第一次失败就停机」
@@ -1238,7 +1294,7 @@ register('stall', async (args) => {
     await Promise.all((await store.list()).map((sid) => store.read(sid).catch(() => null)))
   ).filter((s): s is SliceData => s !== null);
   const dead = findDeadSlices(loaded);
-  const orphans = findOrphanShells(loaded, process.cwd(), isProcessAlive);
+  const orphans = findOrphanShells(loaded, process.cwd(), isProcessAlive, isProcessTreeAliveSync);
 
   if (dead.length > 0) {
     console.log('');
@@ -1267,9 +1323,23 @@ register('stall', async (args) => {
 // ─── resume ──────────────────────────────────────────────────────────────────
 
 register('resume', async (args) => {
+  // ADR-174 §3.2：`zelto resume --batch <id>` 续跑一个批次。
+  // 不带 --batch 时仍是原来的单片语义（同名命令、不同作用对象）。
+  const batchIdx = args.indexOf('--batch');
+  if (batchIdx >= 0) {
+    const batchId = args[batchIdx + 1];
+    if (!batchId || batchId.startsWith('--')) {
+      console.error('Usage: zelto resume --batch <batch-id>');
+      return 1;
+    }
+    const { resumeBatch } = await import('./batch-run.js');
+    return resumeBatch(batchId, args);
+  }
+
   const [id] = args;
   if (!id || id.startsWith('--')) {
     console.error('Usage: zelto resume <slice-id> [--skip] [--abandon] [--reset-retry]');
+    console.error('       zelto resume --batch <batch-id>');
     return 1;
   }
 
@@ -1284,11 +1354,135 @@ register('resume', async (args) => {
     return 1;
   }
 
+  // ADR-170: recover any unregistered question before resuming.
+  await scanAndRecoverSliceQuestions(id).catch(() => []);
+  // agent 已退出但收尾缺失时先补写（进程仍活着则 recoverOne 自行跳过）。
+  if (!skip && !abandon && !resetRetry) {
+    const { recoverOrphanRuns } = await import('./orphan-recover.js');
+    await recoverOrphanRuns({ sliceIds: [id] }).catch(() => null);
+  }
+
   const _scheduler = new Scheduler(store, events, loadPolicyConfig());
 
   // 重置自动重试预算前，先把当前用量说清楚 —— 人得知道自己在重置什么。
   const before = await store.read(id);
   const _autoResolvedBefore = before.stall.autoResolved;
+
+  // P0-2 孤儿再接管：监督进程被杀时 agent 可能仍活着。resume 先按
+  // agentSessionId 反查进程表，找到活着的 agent 就重新挂上监督，
+  // 而不是判死重跑（那会在同一 worktree 起第二个 agent）。
+  if (!skip && !abandon && !resetRetry && before.state === 'running') {
+    try {
+      const sessionsDir = join(ZELTO_DIR, 'sessions');
+      let orphan: {
+        sessionId: string;
+        agentSessionId: string;
+        agentCommand: string;
+        cwd: string;
+        runId?: string | null;
+      } | null = null;
+      if (existsSync(sessionsDir)) {
+        for (const f of readdirSync(sessionsDir).filter((x) => x.endsWith('.json'))) {
+          try {
+            const rec = JSON.parse(readFileSync(join(sessionsDir, f), 'utf-8')) as Record<
+              string,
+              unknown
+            >;
+            if (rec.sliceId !== id || rec.status !== 'running') continue;
+            if (typeof rec.agentSessionId !== 'string' || !rec.agentSessionId) continue;
+            orphan = {
+              sessionId: typeof rec.sessionId === 'string' ? rec.sessionId : f.slice(0, -5),
+              agentSessionId: rec.agentSessionId,
+              agentCommand: typeof rec.agentCommand === 'string' ? rec.agentCommand : '',
+              cwd: typeof rec.cwd === 'string' ? rec.cwd : process.cwd(),
+              runId: typeof rec.runId === 'string' ? rec.runId : null,
+            };
+            break;
+          } catch {
+            /* 单份损坏跳过 */
+          }
+        }
+      }
+      if (orphan) {
+        const pids = [
+          ...findPidsByCmdlineSync(`--session-id ${orphan.agentSessionId}`),
+          ...findPidsByCmdlineSync(`--resume ${orphan.agentSessionId}`),
+        ];
+        if (pids.length > 0) {
+          // 若旧监督还活着，不重复接管
+          const tasksDir = join(ZELTO_DIR, 'tasks');
+          let alreadySupervised = false;
+          if (existsSync(tasksDir)) {
+            for (const f of readdirSync(tasksDir).filter((x) => x.endsWith('.json'))) {
+              try {
+                const t = JSON.parse(readFileSync(join(tasksDir, f), 'utf-8')) as Record<
+                  string,
+                  unknown
+                >;
+                if (
+                  t.sliceId === id &&
+                  t.status === 'running' &&
+                  typeof t.supervisorPid === 'number' &&
+                  isProcessAlive(t.supervisorPid)
+                ) {
+                  alreadySupervised = true;
+                  break;
+                }
+              } catch {
+                /* 跳过 */
+              }
+            }
+          }
+          if (!alreadySupervised) {
+            const taskId = `task-${id}-reattach-${Date.now()}`;
+            const startedAtIso = new Date().toISOString();
+            const runId = orphan.runId ?? makeRunId(id, startedAtIso, 0);
+            const workDir = existingWorktreePath(id) ?? (orphan.cwd || process.cwd());
+            const cfg = loadConfig();
+            saveTask({
+              taskId,
+              sliceId: id,
+              sessionId: orphan.sessionId,
+              agentName: orphan.agentCommand || cfg.agent.command,
+              startedAt: startedAtIso,
+              status: 'running',
+              runId,
+              lastActivityAt: startedAtIso,
+            });
+            const launch = await spawnSupervisor({
+              projectRoot: process.cwd(),
+              taskId,
+              sliceId: id,
+              sessionId: orphan.sessionId,
+              agentCommand: orphan.agentCommand || cfg.agent.command,
+              workDir,
+              timeoutMs: ((before.agentTimeout ?? cfg.agent.timeout ?? 1800) as number) * 1000,
+              isHotfix: false,
+              adapterType: cfg.agent.adapter,
+              runId,
+              reattach: true,
+            });
+            if (!launch.ok) {
+              console.error(`zelto resume ${id} — ❌ 无法再接管孤儿会话：${launch.reason}`);
+              return 1;
+            }
+            patchTask(taskId, { supervisorPid: launch.pid });
+            console.log(
+              `zelto resume ${id} — ✅ 已再接管孤儿 agent（session ${orphan.sessionId}, pid ${pids[0]}）`,
+            );
+            console.log(
+              `  新监督进程: pid ${launch.pid}（不另起 agent，继续等待既有会话结束并收尾）`,
+            );
+            return 0;
+          }
+          console.log(`zelto resume ${id} — agent 仍在旧监督进程下运行，无需再接管`);
+          return 0;
+        }
+      }
+    } catch {
+      // 反查失败不阻断原有 resume 路径
+    }
+  }
 
   try {
     // ADR-086：续跑编排下沉到 core/lifecycle/resume.ts ——
@@ -1347,6 +1541,11 @@ register('status', async (args) => {
   const f = getDefaultFormatter();
 
   async function showStatus(): Promise<number> {
+    // 孤儿收尾补写：agent 已退出但收尾缺失的切片先补齐再展示状态。
+    const { recoverOrphanRuns } = await import('./orphan-recover.js');
+    await recoverOrphanRuns({
+      write: isJson ? () => undefined : undefined,
+    }).catch(() => null);
     const allIds = await store.list();
     const activeSlices: Array<{
       id: string;
@@ -1425,7 +1624,12 @@ register('status', async (args) => {
         const sid = (record as { sessionId?: string }).sessionId;
         if (sid) a.sessionId = sid;
       }
-      const live = await classifyLivenessAsync(record, { isProcessAlive, isProcessTreeAlive });
+      const live = await classifyLivenessAsync(
+        withExternalActivity(record ? { ...record, sliceId: a.id } : record, {
+          projectRoot,
+        }) ?? record,
+        { isProcessAlive, isProcessTreeAlive },
+      );
       a.liveness = live.state;
       a.liveReason = live.reason;
       // 活进程看门狗（ADR-074）：进程已死 / 状态已收尾的运行记录，

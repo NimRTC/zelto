@@ -59,6 +59,8 @@ export const EVENT_TYPES = [
   'sign.rejected',
   'sign.revoked',
   'batch.halted',
+  // ADR-174 §3.2：批次续跑（人显式触发，不是自动的）
+  'batch.resumed',
   'merge.completed',
   'merge.planned',
   'merge.phase_complete',
@@ -89,6 +91,9 @@ export const EVENT_TYPES = [
   'draft.discarded',
   'contract.evolution_checked',
   'contract.baseline_updated',
+  // ADR-036 补充（v2-contract-evolution）：检出破坏性契约变化时追加，
+  // 载荷带变更清单 —— 与 evolution_checked 分开，是「有破坏」这个事实的留痕。
+  'contract.breaking',
   'version.regression_recorded',
   'version.regression_detected',
   // ADR-057：规格符合性检查（Spec 轴）与词汇表检查
@@ -105,9 +110,24 @@ export const EVENT_TYPES = [
   // **不含「验收通过」这层意思** —— 它记的是「产物在目标上，此前没记录，
   // 现在补记」。审计时不能把它读成「门禁通过了」。
   'slice.retrospected',
+  // ADR-175：复盘结论回流（debrief）—— 生成 / 采纳 / 拒绝都留痕。
+  //
+  // 草稿可被重新生成覆盖（不是 append-only），**事件才是**：
+  // 哪份草稿生成过、哪条建议被采纳/拒绝过，全靠这三条。
+  'debrief.generated',
+  'debrief.accepted',
+  'debrief.rejected',
 ] as const;
 
-import { appendChainedEvent, canonicalEventContent, sha256Hex, stableStringify } from './chain.js';
+import { DEFAULT_EVENT_ARCHIVE_THRESHOLD_BYTES, planArchiveSplit } from '../archive/split.js';
+import {
+  appendChainedEvent,
+  canonicalEventContent,
+  eventFilePath,
+  sha256Hex,
+  stableStringify,
+} from './chain.js';
+import { acquireEventLock } from './lock.js';
 
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -228,10 +248,13 @@ function stripBom(line: string): string {
 
 export class EventStream {
   private readonly baseDir: string;
+  private readonly archiveThresholdBytes: number;
   private seq: number = 0;
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, options: { archiveThresholdBytes?: number } = {}) {
     this.baseDir = baseDir;
+    this.archiveThresholdBytes =
+      options.archiveThresholdBytes ?? DEFAULT_EVENT_ARCHIVE_THRESHOLD_BYTES;
     // Restore last sequence number from existing files to survive restarts
     this.restoreSeq().catch(() => {
       /* non-fatal */
@@ -308,6 +331,10 @@ export class EventStream {
 
     // 内存计数器同步跟上（它只用于观测，不参与发号判定）。
     this.seq = Math.max(this.seq, envelope.runSeq);
+
+    // 事件归档（ADR-174 §3.5）：活动文件超过阈值时把旧段搬进归档文件。
+    // 追加后检查 —— 归档失败不阻断写入（下一次追加再试）。
+    await this.maybeArchive(sliceId);
 
     return envelope as EventEnvelope;
   }
@@ -422,12 +449,17 @@ export class EventStream {
     const { readFile } = await import('node:fs/promises');
     const { join } = await import('node:path');
 
-    try {
-      const content = await readFile(join(this.baseDir, sliceId, 'events.jsonl'), 'utf-8');
-      return content
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => {
+    // 读取跨「归档文件 + 活动文件」（ADR-174 §3.5）：
+    // 归档先（旧事件），活动文件后（新事件），拼接回逻辑上的整条流。
+    const dir = join(this.baseDir, sliceId);
+    const files = [join(dir, 'archive', 'events.jsonl'), join(dir, 'events.jsonl')];
+
+    const out: EventEnvelope[] = [];
+    for (const file of files) {
+      try {
+        const content = await readFile(file, 'utf-8');
+        for (const line of content.split('\n')) {
+          if (!line.trim()) continue;
           try {
             // Windows 编辑器可能带 BOM —— 去掉再解析。
             //
@@ -439,12 +471,106 @@ export class EventStream {
             // 仓库惯例是「读时容错、写时不动」（core/design/store.ts、
             // core/version/branch.ts 等 8 处都是这个写法）：
             // 工具没资格改文件的编码标记。
-            return JSON.parse(stripBom(line)) as EventEnvelope;
+            out.push(JSON.parse(stripBom(line)) as EventEnvelope);
+          } catch {
+            // 单行解析失败 —— 跳过（与归档/活动文件都不存在时的空结果一致）
+          }
+        }
+      } catch {
+        // 文件不存在（无归档 / 无事件）—— 跳过
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 活动事件文件超过阈值时，把旧段搬进归档文件（ADR-174 §3.5）。
+   *
+   * 归档不删事件（C4）：先**追加**归档段，再**收尾**活动文件 ——
+   * 崩溃在任意一步的最坏结果是事件重复（可被 verifyChain 检出），
+   * 绝不是删除。
+   *
+   * 在事件锁内进行：归档与追加都改 `events.jsonl`，
+   * 与「读链尾 → 算 hash → 写」同一个临界区语义，串行不打架。
+   */
+  private async maybeArchive(sliceId: string): Promise<void> {
+    const { appendFile, mkdir, readFile, rename, stat, writeFile } = await import(
+      'node:fs/promises'
+    );
+    const { dirname, join } = await import('node:path');
+
+    const eventFile = eventFilePath(this.baseDir, sliceId);
+
+    // 锁外先看大小 —— 大概率不需要归档，省一次锁。
+    try {
+      const st = await stat(eventFile);
+      if (!st.isFile() || st.size <= this.archiveThresholdBytes) return;
+    } catch {
+      return;
+    }
+
+    const handle = acquireEventLock(eventFile, { timeoutMs: 5_000 });
+    if (!handle) return;
+
+    try {
+      // 锁内重读：归档临界区 = 读活动 → 追加归档 → 收尾活动。
+      const content = await readFile(eventFile, 'utf-8');
+      const plan = planArchiveSplit(content, this.archiveThresholdBytes);
+      if (!plan) return;
+
+      const archiveFile = join(this.baseDir, sliceId, 'archive', 'events.jsonl');
+      await mkdir(dirname(archiveFile), { recursive: true });
+      await appendFile(archiveFile, plan.archive, 'utf-8');
+
+      // 用临时文件 + rename 收尾活动文件 —— rename 原子替换，
+      // 读者不会看到半截文件。
+      const tmp = `${eventFile}.arch-tmp`;
+      await writeFile(tmp, plan.active, 'utf-8');
+      await rename(tmp, eventFile);
+    } catch {
+      // 归档失败不阻断事件写入 —— 下一次 append 再试。
+      // 归档是纯优化（收住活动文件大小），失败只损失优化，不伤追溯。
+    } finally {
+      handle.release();
+    }
+  }
+
+  /**
+   * 列出**所有**事件归属键（事件目录名）。
+   *
+   * 为什么需要它：`gate-slow` 的基线是「该命令的跨切片历史」（ADR-175 D12）。
+   * 基线若只从 scope 内取，scope 只选出一片时样本必然 < 5 —— 判据永不触发。
+   * `tests/debrief-insights.test.ts` 有一条专门断言「基线必须跨切片取」，
+   * 但它把 scope 外的事实**直接喂给**纯函数，因而抓不到「生产路径只读了
+   * scope 内」这个偏差。这个方法就是修复那条偏差用的：
+   * 调用方据此读全量事实来算基线。
+   *
+   * 目录名即归属键（C1：状态只在文件里，不另建索引）。
+   *
+   * ── 只返回**真的有事件流**的目录 ────────────────────────────────
+   *
+   * `.zelto/events/` 下还住着 `locks/`、`snapshots/`、`test-run/` 这类
+   * 非切片目录（实测本仓 254 个目录里 5 个是这种）。它们没有
+   * `events.jsonl`，把它们当成归属键去 `read()` 只会得到空数组 ——
+   * 代价是多读一轮盘，而收益为零。基线本来也只关心有门禁事件的流。
+   */
+  async listStreamIds(): Promise<string[]> {
+    const { readdir, stat } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    try {
+      const entries = await readdir(this.baseDir, { withFileTypes: true });
+      const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      const present = await Promise.all(
+        dirs.map(async (name) => {
+          try {
+            const s = await stat(join(this.baseDir, name, 'events.jsonl'));
+            return s.isFile() ? name : null;
           } catch {
             return null;
           }
-        })
-        .filter((e): e is EventEnvelope => e !== null);
+        }),
+      );
+      return present.filter((n): n is string => n !== null).sort();
     } catch {
       return [];
     }

@@ -8,6 +8,14 @@
 // help 与补全自动跟上；`tests/cli-catalog.test.ts` 守着「注册了的命令
 // 必须在目录里、目录里不能有没实现的命令」这条不变式。
 
+// mcp / notify / policy-pack 命令在此注册：index.ts 不在写集内（改不动命令
+// 导入清单），而 catalog.ts 被 info-help / completion 加载 —— 副作用 import
+// 就能把 `zelto mcp` / `zelto notify` / `zelto policy-pack` 登记进 commands 表，
+// 目录测试照常守得住。
+import './mcp.js';
+import './notify.js';
+import './policy-pack.js';
+
 /** 一个命令的元信息 */
 export interface CommandInfo {
   /** 命令名（不含 `zelto ` 前缀） */
@@ -71,7 +79,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '执行切片',
-    detail: '--dry-run, --agent, --adapter, --hotfix --yes, --json',
+    detail: '--dry-run, --agent, --adapter, --hotfix --yes, --json, --no-web, --detach',
   },
   {
     name: 'start',
@@ -120,7 +128,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '恢复停机切片',
-    detail: '--skip, --abandon, --reset-retry',
+    detail: '--skip, --abandon, --reset-retry, --batch <batch-id>（续跑批次，ADR-174）',
   },
   {
     name: 'retro',
@@ -128,6 +136,15 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '<id>',
     summary: '追认一片「产物已落地但记录没跟上」的切片（ADR-148）',
     detail: '--reason, --target, --json',
+  },
+  {
+    // ADR-175：复盘（**不是**追认 —— 见 ADR-175 D1）。
+    name: 'debrief',
+    group: '核心切片',
+    args: '[<slice-id> | --version <label> | --plan <plan-id>]',
+    summary: '复盘：从事件流确定性地算出返工卡点，产出草稿；人显式采纳/拒绝（ADR-175）',
+    detail:
+      'list, show <id>, accept <id> <insight-id>..., reject <id> <insight-id>... --reason, --describe, --json',
   },
   {
     name: 'ask',
@@ -246,9 +263,11 @@ export const COMMAND_CATALOG: CommandInfo[] = [
   {
     name: 'audit',
     group: '治理与运行时',
-    args: '<slice-id> | verify <slice-id>',
-    summary: '查看切片的审计追踪 / 校验事件哈希链',
-    detail: '--json',
+    args: '<slice-id> | verify <slice-id> | export',
+    summary: '查看切片的审计追踪 / 校验事件哈希链 / 导出审计事件',
+    detail:
+      '--json, export: --slice <id>|--version <label>|--all, --format json|jsonl, ' +
+      '--since <ISO>, --until <ISO>, --type <event-type>, --verify',
   },
   {
     name: 'hook',
@@ -277,6 +296,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     args: '[check|baseline|status]',
     summary: '契约演进检查：当前契约 vs 人工确认的基线，算出破坏性变化',
     detail: '--json',
+  },
+  {
+    name: 'policy-pack',
+    group: '治理与运行时',
+    args: '<list|show|apply>',
+    summary: '流程包：列出、预览并应用可复用的策略模板（TDD / 安全 / 发版）',
+    detail: 'list, show <name>, apply <name> [--output <path>]',
   },
   {
     name: 'spec-check',
@@ -408,6 +434,14 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--depends-on, --json',
   },
   {
+    // ADR-174 §3.1 / §3.2：并行批次的记录查询（与 `batch` 审核不同 —— 它看的是**跑过的**批次）
+    name: 'batches',
+    group: '全景与依赖',
+    args: '[batch-id]',
+    summary: '列出批次运行记录，或查看一个批次的阶段与切片状态（ADR-174）',
+    detail: '',
+  },
+  {
     name: 'dashboard',
     group: '全景与依赖',
     args: '',
@@ -422,6 +456,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail:
       '--port, --open（--port 0 = 系统分配空闲端口）；签字/拒签/退回/答问/拉闸/冻结/门禁/开跑/续跑/合并/交付',
   },
+  {
+    name: 'mcp',
+    group: '全景与依赖',
+    args: '<serve|tools>',
+    summary: '在 stdio 上启动 MCP 服务器（只读查询 + 显式操作，前台进程）',
+    detail: 'serve（Ctrl+C 停止）, tools（打印工具清单）',
+  },
 
   // ─── 其他 ──────────────────────────────────────────────────────────────
   {
@@ -431,8 +472,21 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     summary: '校验切片规格文件结构 / 执行规格 checklist',
   },
   { name: 'patch-content', group: '其他', args: '', summary: '交互式按切片拆分补丁内容' },
-  { name: 'completion', group: '其他', args: '[bash|zsh|fish]', summary: '生成 shell 补全脚本' },
+  {
+    name: 'completion',
+    group: '其他',
+    args: '[--shell <bash|zsh|fish|powershell>]',
+    summary: '生成 shell 补全脚本（--install 装进 shell 配置）',
+    detail: '--shell, --install',
+  },
   { name: 'help', group: '其他', args: '[<cmd>]', summary: '显示帮助 / 查看某个命令的用法' },
+  {
+    name: 'notify',
+    group: '其他',
+    args: '<list|test>',
+    summary: '查看 / 测试外部通知渠道（webhook / 企业微信 / Slack）',
+    detail: 'list --json, test',
+  },
 ];
 
 /** 按名字查命令 */

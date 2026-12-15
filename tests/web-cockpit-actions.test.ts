@@ -168,8 +168,13 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
 
   // ── 回答提问 ──────────────────────────────────────────────────────────
 
-  it('回答提问：记录答案 + 写事件（但不续跑）', async () => {
+  it('回答提问：记录答案 + 写事件（无可续会话时不自动续跑）', async () => {
     // 造一条待答提问
+    //
+    // 刻意**不带** `zeltoSessionId`：带了的话驾驶舱会真的拉起一个后台
+    // `zelto answer` 子进程（这是它的设计行为），端到端测试里则会往临时目录
+    // 里写东西、并在 after() 清理时抢文件锁（Windows 上表现为 EPERM）。
+    // 这里要验的是「答案被记录、事件被写、人被告知下一步」。
     const qDir = join(ROOT, '.zelto', 'questions');
     writeFileSync(
       join(qDir, 'q1.json'),
@@ -179,7 +184,6 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
         question: '该用哪种数据库？',
         status: 'pending',
         raisedAt: new Date().toISOString(),
-        zeltoSessionId: 'sess-1',
         adapterName: 'claude-agent',
       }),
       'utf-8',
@@ -190,8 +194,8 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
     });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.ok, true);
-    // 响应里必须明确告诉人下一步 —— 因为**驾驶舱不续跑**
-    assert.match(String(res.body.nextStep), /zelto answer/, '必须告知续跑要在终端里做');
+    // 响应里必须明确告诉人下一步（没有可续的会话时给手动命令）
+    assert.match(String(res.body.nextStep), /zelto run/, '必须告知人下一步怎么继续');
 
     const events = readEvents('slice-a');
     const answered = events.find((e) => e.type === 'question.answered');

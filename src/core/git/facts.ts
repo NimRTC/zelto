@@ -869,3 +869,127 @@ export function mergeTreePreview(
     treeOid,
   };
 }
+
+// ─── 归因：这个区间里这些路径被改过吗（ADR-173）──────────────────────────────
+
+/**
+ * 「版本分支相对主干**改没改过**某些路径」的三态结论。
+ *
+ * - `changed`：至少有一个路径在这个区间里被版本改过
+ * - `untouched`：所有路径都判过，没有一个被版本改过
+ * - `undeterminable`：锚点不可信 / git 查询失败 → **判不了**
+ *
+ * 三态而不是布尔（ADR-033 / ADR-156 / ADR-157 的同一原则）：
+ * 「没改过」与「判不了」必须分得开。调用方一律把 `undeterminable` 当
+ * `own`（拦）处理，绝不落到「放行」那一侧。
+ */
+export type RangeChangeVerdict = 'changed' | 'untouched' | 'undeterminable';
+
+export interface RangeChangeResult {
+  verdict: RangeChangeVerdict;
+  /** 判定成立时，在这个区间里被改过的路径（verdict = changed 时非空） */
+  changedPaths: string[];
+  /** 判不了时的原因（给人看） */
+  reason: string | null;
+}
+
+/**
+ * 路径 `paths` 在 `<versionTip> ^<trunkTip>` 这个区间里**被改过吗**。
+ *
+ * ── 判据 ────────────────────────────────────────────────────────────────
+ *
+ * 一次 `git log --no-merges --name-only --format= -z --no-renames`：
+ * 区间内的**非合并提交**改了哪些路径。命中任一 `paths` → `changed`。
+ *
+ * ── 为什么排除合并提交（实测 nimrtc-v14 v6，2026-12-11 复核）──────────────
+ *
+ * 不排除的话，`git rev-list a672607a ^866a26f5 -- src/core/src/plugin_registry.cpp`
+ * 返回 1 个提交 —— 但那个提交是 `69865c1a`「Merge branch 'main' into version/v6」，
+ * 它只是把**主干的 blob** 带进版本分支：该合并的这份文件与它的第二父（主干侧）
+ * **完全相同**（blob 都是 `210652e0`）。
+ *
+ * 合并提交「碰过」一个文件不等于**这个版本改过**它。把它算成改过，
+ * 主干继承来的偏离就永远判不成 `inherited` —— 本 ADR 的判据形同虚设。
+ * 非合并提交是版本自己的工作；合并把它带来，那是「继承」的通道。
+ *
+ * ── 为什么不直接信锚点 ──────────────────────────────────────────────────
+ *
+ * `trunkTip` 必须是**交付/验收当时钉住**的主干 tip，事后重跑也用同一个钉值。
+ * 拿移动的 `^main` 或现算的 `merge-base` 会 fail open：
+ * 版本一旦并入主干，`merge-base` 就塌到版本 tip 自己，区间变空，
+ * **所有偏离都被判成 inherited**（等于把门拆了）。
+ *
+ * 判据只依赖两个**提交 id**，与今天的 `main` 在哪无关。
+ *
+ * @param paths 要判的路径（仓库相对、posix 分隔）。空数组 → `undeterminable`
+ *              （没有证据可判，不能当成「没改过」）。
+ * @param dirtyPaths 工作树里**有未提交改动**的路径（可选）。
+ *              归因比较的是两个提交；若这些文件还有未提交改动，
+ *              「提交没改过它」不等于「这个版本没改过它」→ 判 `undeterminable`。
+ */
+export function rangeChangedPaths(
+  versionTip: string,
+  trunkTip: string,
+  paths: string[],
+  repoRoot: string,
+  dirtyPaths?: ReadonlySet<string>,
+): RangeChangeResult {
+  if (paths.length === 0) {
+    return {
+      verdict: 'undeterminable',
+      changedPaths: [],
+      reason: '没有可判定的文件（偏离不带产生文件）',
+    };
+  }
+  // 有未提交改动 → 提交区间回答不了「谁改的」，判不了（调用方按 own 处理）。
+  const dirty = dirtyPaths ? paths.filter((p) => dirtyPaths.has(p)) : [];
+  if (dirty.length > 0) {
+    return {
+      verdict: 'undeterminable',
+      changedPaths: [],
+      reason: `工作树里还有未提交改动（${dirty.slice(0, 3).join(', ')}${dirty.length > 3 ? ' …' : ''}）`,
+    };
+  }
+  // 锚点必须都真实存在。否则 git 报 "bad revision"（退出码 128），
+  // 而「判不了」不能与「没改过」混为一谈。
+  if (!commitExists(versionTip, repoRoot) || !commitExists(trunkTip, repoRoot)) {
+    return {
+      verdict: 'undeterminable',
+      changedPaths: [],
+      reason: `锚点不可信：${!commitExists(versionTip, repoRoot) ? versionTip : trunkTip} 不是一个有效提交`,
+    };
+  }
+
+  const res = git(
+    [
+      '-c',
+      'core.quotePath=false',
+      'log',
+      '--no-merges',
+      '--name-only',
+      '--format=',
+      '-z',
+      '--no-renames',
+      versionTip,
+      `^${trunkTip}`,
+      '--',
+      ...paths.map((p) => `:(literal)${p}`),
+    ],
+    repoRoot,
+  );
+  if (!res.ok) {
+    return {
+      verdict: 'undeterminable',
+      changedPaths: [],
+      reason: res.stderr.trim() || 'git log 执行失败',
+    };
+  }
+
+  const touched = new Set(res.stdout.split('\0').filter(Boolean));
+  const changedPaths = paths.filter((p) => touched.has(p)).sort();
+  return {
+    verdict: changedPaths.length > 0 ? 'changed' : 'untouched',
+    changedPaths,
+    reason: null,
+  };
+}

@@ -69,6 +69,8 @@ interface ShimNode {
   appendChild(child: ShimNode): ShimNode;
   remove(): void;
   addEventListener(type: string, fn: () => void): void;
+  setAttribute(name: string, value: string): void;
+  getAttribute(name: string): string | null;
   querySelectorAll(sel: string): ShimNode[];
   /** classList —— 真 DOM 有，app.js 的导航折叠用它切 `.open`。 */
   classList: {
@@ -105,6 +107,10 @@ function makeNode(tagName: string): ShimNode {
     },
     addEventListener(_type: string, fn: () => void) {
       node.listeners.push(fn);
+    },
+    setAttribute() {},
+    getAttribute() {
+      return null;
     },
     classList: {
       add(c: string) {
@@ -217,9 +223,11 @@ function loadAppJs(): Record<string, unknown> {
       removeEventListener: () => {},
     },
     window: {},
+    CSS: { escape: (s: string) => s },
     setInterval: () => 0,
     clearInterval: () => {},
     setTimeout: () => 0,
+    clearTimeout: () => {},
     navigator: {},
     location: { search: '' },
     // app.js 加载末尾会触发一次拉取 —— 这里不关心内容，

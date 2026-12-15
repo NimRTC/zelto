@@ -223,6 +223,41 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
     ...(typeof supervisorPid === 'number' ? { supervisorPid } : {}),
   };
 
+  // ── 0. 退出边界提问登记（ADR-170 决策一）──────────────────────────────
+  // agent 进程已退出。在记账/审计/停机收尾之前先解析问题标记并落队列 ——
+  // 任一后置步骤异常或监督进程在此之前死亡，问题都不能再丢（B1）。
+  // 登记永不抛：失败留给后面的失败路径处理，恢复扫描兜底。
+  let pendingQuestion: Awaited<ReturnType<typeof import('./question.js').detectQuestion>> = null;
+  try {
+    const { detectQuestion } = await import('./question.js');
+    pendingQuestion = await detectQuestion(sliceId, adapter, sessionId);
+  } catch {
+    pendingQuestion = null;
+  }
+  if (pendingQuestion && exitCode === 0) {
+    try {
+      const { suspendSliceForQuestion } = await import('./question.js');
+      await suspendSliceForQuestion(sliceId, pendingQuestion);
+    } catch {
+      /* 已落队列；挂起失败不阻断 —— ask 仍能看到该问题 */
+    }
+    write(`\n❓ Agent asked a question (${pendingQuestion.type}) after ${elapsedSec}s:`);
+    write(`   ${pendingQuestion.question}`);
+    if (pendingQuestion.options.length > 0) {
+      write(`   Options: ${pendingQuestion.options.join(' | ')}`);
+    }
+    write(`   Slice "${sliceId}" is suspended — answer with:`);
+    write(`   zelto answer ${pendingQuestion.id} "<your answer>"`);
+    onPhase?.('done');
+    return {
+      ok: true,
+      state: 'suspended',
+      violated: false,
+      budgetExhausted: false,
+      suspended: true,
+    };
+  }
+
   // ── 1. 记账（ADR-041 §3.1 / ADR-092）─────────────────────────────────
   onPhase?.('record');
   if (!alreadyRecorded) {
@@ -358,12 +393,12 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
     };
   }
 
-  // ── 4. 提问回路（ADR-013 §3.6）────────────────────────────────────────
+  // ── 4. 提问回路（ADR-013 §3.6，登记已在步骤 0 前移，ADR-170）────────
   //
-  // agent 以问题收尾时，不算「运行成功」——挂起切片等人回答。
-  // 检测是确定性字符串解析，不调用模型。
-  const { detectQuestion, suspendSliceForQuestion } = await import('./question.js');
-  const question = await detectQuestion(sliceId, adapter, sessionId);
+  // 步骤 0 已登记；走到这里的 pendingQuestion 只可能是 exitCode!==0
+  // 路径漏挂或步骤 0 suspend 失败。复用同一记录挂起，绝不二次登记。
+  const { suspendSliceForQuestion } = await import('./question.js');
+  const question = pendingQuestion;
   if (question) {
     await suspendSliceForQuestion(sliceId, question);
     write(`\n❓ Agent asked a question (${question.type}) after ${elapsedSec}s:`);

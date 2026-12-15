@@ -12,6 +12,7 @@ import { commands, createLlmFromConfig } from './shared.js';
 // Import all command group files — these call register() as module-level side effects
 import './core-slice.js';
 import './retro.js';
+import './debrief.js';
 import './question.js';
 import './slices.js'; // Overrides slices from core-slice with --active/--json support
 import './slice-detail.js';
@@ -37,6 +38,7 @@ import './dashboard.js';
 import './depgraph.js';
 import './artifact.js';
 import './batch.js';
+import './batch-run.js';
 import './halt.js';
 import './merge.js';
 import './architecture.js';

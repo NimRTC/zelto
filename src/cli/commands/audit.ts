@@ -8,12 +8,27 @@
  * C4: every action writes append-only events — audit reads them
  */
 
+import { resolve } from 'node:path';
+import {
+  type AuditChainReport,
+  type AuditExportFormat,
+  collectAuditExport,
+  serializeAuditExport,
+} from '../../core/audit/export.js';
 import { AuditTrail } from '../../core/audit/trail.js';
+import { checkSliceId } from '../../core/slice/store.js';
+import { checkVersionLabel, readVersionPlans } from '../../core/version/branch.js';
 import { colors } from '../color.js';
 import { writeOutput } from '../output.js';
-import { events, register, store } from './shared.js';
+import { getDefaultFormatter, OutputFormat } from '../output-formatter.js';
+import { EVENTS_DIR, events, optionValueStrict, register, store, ZELTO_DIR } from './shared.js';
 
 register('audit', async (args) => {
+  // `zelto audit export ...` —— 只读导出事件流为结构化数据（slice/audit-export 切片）。
+  if (args[0] === 'export') {
+    return auditExport(args.slice(1));
+  }
+
   // `zelto audit verify <slice-id> [--json]` —— 只读校验事件哈希链（ADR-100 §4）。
   // 只读：全程只调 `EventStream.verifyChain`（读文件、纯计算），不写任何文件（C1/C4）。
   if (args[0] === 'verify') {
@@ -122,3 +137,171 @@ ${'Options:'}
 
   return 0;
 });
+
+// ─── `audit export`（slice/audit-export：R1–R5）─────────────────────────────
+
+const AUDIT_EXPORT_USAGE =
+  'Usage: zelto audit export --slice <id> | --version <label> | --all ' +
+  '[--format json|jsonl] [--since <ISO>] [--until <ISO>] [--type <event-type> ...] [--verify]';
+
+/**
+ * `zelto audit export` —— 把事件流导出为结构化数据（JSONL / JSON）。
+ *
+ * 只读（C4）：全程只读事件文件，不写任何状态；导出不改动、不裁剪、不重排事件。
+ *
+ * 三种范围（R1）互斥，至少一种必选：`--slice <id>` / `--version <label>` / `--all`。
+ * 过滤（R3）：`--since` / `--until`（ISO，含端点）、`--type`（可重复，OR）。
+ * 链状态（R4）：`--verify` 附带链校验三态（ok / broken / no-chain，ADR-105），
+ *   断链不拒绝导出，只在输出头标注。
+ * 脱敏（R5）：credential 类事件默认不导出明文载荷，只导出元数据 + 脱敏占位。
+ */
+async function auditExport(rest: string[]): Promise<number> {
+  // ── 范围（R1）：三种互斥，至少一种 ──────────────────────────────────
+  const sliceIdx = rest.indexOf('--slice');
+  const versionIdx = rest.indexOf('--version');
+  const hasAll = rest.includes('--all');
+  const scopeCount = Number(sliceIdx >= 0) + Number(versionIdx >= 0) + Number(hasAll);
+  if (scopeCount === 0) {
+    console.error(
+      'zelto audit export: 必须指定一种范围：--slice <id>、--version <label> 或 --all（AC-01）',
+    );
+    console.error(AUDIT_EXPORT_USAGE);
+    return 1;
+  }
+  if (scopeCount > 1) {
+    console.error('zelto audit export: --slice / --version / --all 互斥，只能选一种（AC-01）');
+    console.error(AUDIT_EXPORT_USAGE);
+    return 1;
+  }
+
+  // ── 格式（R2）：默认 jsonl ──────────────────────────────────────────
+  // runCLI 派发前把顶层 `--format <值>` 剥掉并换算成全局输出格式（见 commands/index.ts）。
+  // `--format json` 到不了这里 —— 从全局 formatter 状态还原它；`--format jsonl` 同理被剥，
+  // 但默认就是 jsonl，无需还原。`--format` 末尾无值时也会留在这里，交给 optionValueStrict 处理。
+  let format = (optionValueStrict(rest, '--format') ?? 'jsonl') as AuditExportFormat;
+  if (format === 'jsonl' && getDefaultFormatter().getFormat() === OutputFormat.JSON) {
+    format = 'json';
+  }
+  if (format !== 'jsonl' && format !== 'json') {
+    console.error(`zelto audit export: 未知格式 "${format}" —— 只支持 json|jsonl`);
+    console.error(AUDIT_EXPORT_USAGE);
+    return 1;
+  }
+
+  // ── 过滤（R3）──────────────────────────────────────────────────────
+  const since = optionValueStrict(rest, '--since');
+  const until = optionValueStrict(rest, '--until');
+  if (since !== undefined && Number.isNaN(Date.parse(since))) {
+    console.error(`zelto audit export: --since 不是合法的 ISO 时间："${since}"`);
+    return 1;
+  }
+  if (until !== undefined && Number.isNaN(Date.parse(until))) {
+    console.error(`zelto audit export: --until 不是合法的 ISO 时间："${until}"`);
+    return 1;
+  }
+  const types: string[] = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    if (rest[i] !== '--type') continue;
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) {
+      console.error('zelto audit export: --type 需要一个事件类型值（可重复）');
+      console.error(AUDIT_EXPORT_USAGE);
+      return 1;
+    }
+    types.push(value);
+    i += 1;
+  }
+
+  const verify = rest.includes('--verify');
+
+  // ── 解析范围 → 切片 id 列表 ───────────────────────────────────────
+  let sliceIds: string[];
+  if (sliceIdx >= 0) {
+    const id = optionValueStrict(rest, '--slice');
+    if (!id) {
+      console.error('zelto audit export: --slice 需要一个切片 id');
+      console.error(AUDIT_EXPORT_USAGE);
+      return 1;
+    }
+    const check = checkSliceId(id);
+    if (!check.valid) {
+      console.error(`zelto audit export: ${check.reason}`);
+      return 1;
+    }
+    sliceIds = [id];
+  } else if (versionIdx >= 0) {
+    const label = optionValueStrict(rest, '--version');
+    if (!label) {
+      console.error('zelto audit export: --version 需要一个版本 label');
+      console.error(AUDIT_EXPORT_USAGE);
+      return 1;
+    }
+    const check = checkVersionLabel(label);
+    if (!check.valid) {
+      console.error(`zelto audit export: ${check.reason}`);
+      return 1;
+    }
+    sliceIds = slicesOfVersion(label);
+    if (sliceIds.length === 0) {
+      console.error(`zelto audit export: 版本 "${label}" 不在任何版本计划里`);
+      return 1;
+    }
+  } else {
+    sliceIds = await listEventSliceIds();
+  }
+
+  // ── 导出（只读）＋ 可选链校验（R4）────────────────────────────────
+  const records = await collectAuditExport(events, sliceIds, {
+    since: since ?? null,
+    until: until ?? null,
+    types,
+  });
+  let chains: AuditChainReport[] | null = null;
+  if (verify) {
+    chains = [];
+    for (const id of sliceIds) {
+      const verdict = await events.verifyChain(id);
+      chains.push({ slice: id, verdict });
+    }
+  }
+  const serialized = serializeAuditExport(records, format, chains);
+  if (serialized.length > 0) process.stdout.write(`${serialized}\n`);
+  return 0;
+}
+
+/**
+ * 版本 label → 切片 id 列表。
+ *
+ * 从 `.zelto/versions/` 的计划文件里扫：label 与 `Version.version` 精确匹配。
+ */
+function slicesOfVersion(label: string): string[] {
+  const plans = readVersionPlans(`${ZELTO_DIR}/versions`);
+  const ids: string[] = [];
+  for (const plan of plans) {
+    for (const version of plan.versions) {
+      if (version.version !== label) continue;
+      for (const s of version.slices) ids.push(s.id);
+    }
+  }
+  return [...new Set(ids)];
+}
+
+/**
+ * 全部有事件文件的切片 id（`--all`）。
+ *
+ * 以事件目录为准（`<cwd>/.zelto/events/<id>/events.jsonl`）——
+ * 导出的对象是事件流本身（C4），不在切片登记表里的历史事件也该能导出。
+ * 排序是为了确定性输出（C3）。
+ */
+async function listEventSliceIds(): Promise<string[]> {
+  const { readdir } = await import('node:fs/promises');
+  try {
+    const entries = await readdir(resolve(process.cwd(), EVENTS_DIR), { withFileTypes: true });
+    return entries
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}

@@ -66,6 +66,7 @@ import {
   freezeSlice,
   reanchorSlice,
 } from '../../core/lifecycle/freeze.js';
+import { runPreflight } from '../../core/lifecycle/preflight.js';
 import {
   attributeSpecDrift,
   describeSpecDrift,
@@ -77,11 +78,18 @@ import { Scheduler } from '../../core/sched/engine.js';
 import {
   decideRunWatchdog,
   isProcessAlive,
+  isProcessTreeAliveSync,
   makeRunId,
   type RunWatchdogAction,
 } from '../../core/sched/index.js';
 import { checkSliceId } from '../../core/slice/store.js';
 import { validateDeterministic } from '../../core/spec/deterministic/validator.js';
+import {
+  findMissingFixtures,
+  parseFixtureDeclarations,
+  parsePreflightCommands,
+  runPreflightCommands,
+} from '../../core/spec/fixtures.js';
 import { parseAcceptanceCriteria, parseScopePaths } from '../../core/spec/scope.js';
 import { analyzeSemantic } from '../../core/spec/semantic/analyzer.js';
 import { evaluateFreezeTrace } from '../../core/spec/trace-extract.js';
@@ -94,10 +102,19 @@ import {
   renderSubmoduleStatus,
 } from '../../core/worktree/submodule-probe.js';
 import { generateClarifyQuestions } from '../../llm/generators/clarify.js';
+import {
+  type BatchRecord,
+  type BatchSliceStatus,
+  makeBatchId,
+  patchBatchRecord,
+  saveBatchRecord,
+} from './batch-record.js';
+import { batchLogPath, spawnBatchSupervisor } from './batch-supervisor.js';
 import { buildExecutionPlan, printExecutionPlan } from './execution-plan.js';
 // ADR-124 修法二：重复 agent 守卫要读**两个目录**的全部 running 记录，
 // 并在放行前把「没有 pid 可查」的残留记录收尾。
 import { judgeDuplicateAgent } from './orphan-records.js';
+import { recoverOrphanRuns } from './orphan-recover.js';
 import {
   executeSlicesByPhase,
   printParallelSummary,
@@ -106,7 +123,9 @@ import {
 import { collectSliceProgress } from './progress-collect.js';
 import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
+import { type RunCockpit, startRunCockpit } from './run-cockpit.js';
 import { finishRun } from './run-finish.js';
+import { runStartedIdentity } from './run-identity.js';
 import { agentFailedMessage, budgetExhaustedMessage, printOutcome } from './run-messages.js';
 import {
   autoGateAfterRun,
@@ -342,7 +361,7 @@ function agentProcessAlive(sessionId: string): boolean {
   const pids = [rec.agentPid, rec.pid].filter((p): p is number => typeof p === 'number' && p > 0);
   if (pids.length === 0) return false;
   for (const pid of pids) {
-    if (isProcessAlive(pid)) return true;
+    if (isProcessAlive(pid) || isProcessTreeAliveSync(pid)) return true;
   }
   return false;
 }
@@ -1936,7 +1955,9 @@ register('reanchor', async (args) => {
 register('run', async (args) => {
   // `--help` 只读说明，不能进执行 —— 不拦住的话 `--help` 会被当成切片 id 去跑
   if (args.includes('--help') || args.includes('-h')) {
-    console.error('Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run]');
+    console.error(
+      'Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run] [--no-web]',
+    );
     console.error('       --adapter: claude-agent (默认) | claude-agent-sdk | cursor-agent | acp');
     console.error('       zelto run --parallel <id1> [id2 ...] [--agent <name>]');
     console.error('       zelto run --hotfix <slice-id> [--agent <name>]');
@@ -1950,7 +1971,9 @@ register('run', async (args) => {
 
   const [id] = args;
   if (!id) {
-    console.error('Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run]');
+    console.error(
+      'Usage: zelto run <slice-id> [--agent <name>] [--adapter <type>] [--dry-run] [--no-web]',
+    );
     console.error('       --adapter: claude-agent (默认) | claude-agent-sdk | cursor-agent | acp');
     console.error('       zelto run --parallel <id1> [id2 ...] [--agent <name>]');
     console.error('       zelto run --hotfix <slice-id> [--agent <name>]');
@@ -1958,7 +1981,15 @@ register('run', async (args) => {
   }
 
   const isHotfix = args.includes('--hotfix');
-  const isDetach = args.includes('--detach');
+  // P0-2：--detach 成为交互终端的默认起跑方式 —— 主进程退出不带走监视器，
+  // agent 不会变孤儿。非 TTY（测试/脚本/管道）保持前台同步语义，否则等待
+  // 命令返回的自动化会拿到「还没跑完」的假象；--foreground 可显式关掉。
+  const isDetach =
+    args.includes('--detach') ||
+    (!args.includes('--foreground') &&
+      !args.includes('--json') &&
+      !args.includes('--dry-run') &&
+      Boolean(process.stdout.isTTY));
 
   const isJson = args.includes('--json');
 
@@ -1986,6 +2017,11 @@ register('run', async (args) => {
   let guard: RuntimeGuard | null = null;
   const guardTransferred = false;
 
+  // 驾驶舱（v2-cockpit 前置能力）：默认在交互终端里随 run 启动，
+  // 生命周期与本命令相同 —— finally 里关掉，不留后台进程。
+  // 不满足条件（--no-web / --json / --dry-run / --detach / 非 TTY）时是 null。
+  const cockpit: RunCockpit | null = await startRunCockpit(args);
+
   try {
     const scheduler = new Scheduler(store, events, loadPolicyConfig());
 
@@ -2005,6 +2041,27 @@ register('run', async (args) => {
     //   `zelto check` 早就报出了这句话，但没人跑 check 就等于没有闸门。
     //   **判定有、闸门没接上** —— 这里把闸门接上。
     const preResolved = await resolveWriteSet(id);
+    // v3-run-preflight-guard：run 按规格「范围」物化写集（spec → slice.writes
+    // 落盘）也是一次**受控**的边界变更 —— 与 `zelto set --field writes` 同口径：
+    // 重算 boundaryHash 并留痕。否则起跑前预检 / 门禁会把「系统按冻结的规格
+    // 物化写集」误判成越权漂移 —— 冻结时 slice.writes 为空，物化后就非空了，
+    // 但边界实质没变（写集内容仍由 frozenHash 钉住的规格决定）。
+    if (preResolved.changed && preResolved.source !== 'slice') {
+      const materialized = await store.read(id);
+      if (materialized.state === 'frozen' && materialized.spec.boundaryHash) {
+        materialized.spec.boundaryHash = computeBoundaryHash(materialized, resolveRepoRoot());
+        await store.write(materialized);
+        await events
+          .append(id, 'spec.writeset.changed', 'zelto', {
+            sliceId: id,
+            from: [],
+            to: [...materialized.writes],
+            reason: 'run-materialize',
+            via: 'cli',
+          })
+          .catch(() => undefined);
+      }
+    }
     {
       const verdict = await precheckWriteSetAgainstPolicy(id, preResolved.writes);
       for (const a of verdict.advisories) console.warn(`  ⚠️  ${a}`);
@@ -2037,6 +2094,11 @@ register('run', async (args) => {
         }
         return 1;
       }
+    }
+
+    // 孤儿收尾补写：上一轮 agent 已退出但收尾缺失时先补齐，否则 admit 会因 running 拒绝。
+    if (!args.includes('--dry-run')) {
+      await recoverOrphanRuns({ sliceIds: [id] }).catch(() => null);
     }
 
     const result = await scheduler.admit(id);
@@ -2157,6 +2219,101 @@ register('run', async (args) => {
         }
         return 1;
       }
+    }
+
+    // ADR-171：起跑前预检（必须在 startRun 之前——失败时切片仍 frozen，
+    // 不需要回滚 running 状态）。读规格声明的夹具与烟雾命令，确定性执行。
+    {
+      const preflightSlice = await store.read(id).catch(() => null);
+      const specContent = preflightSlice
+        ? await readFile(preflightSlice.spec.path, 'utf-8').catch(() => '')
+        : '';
+      const missing = findMissingFixtures(parseFixtureDeclarations(specContent), resolveRepoRoot());
+      const commands = parsePreflightCommands(specContent);
+      const preflight =
+        commands.length > 0
+          ? runPreflightCommands(commands, resolveRepoRoot())
+          : {
+              ok: true,
+              issues: [] as string[],
+              results: [] as Array<{ command: string; status: number | null; outputTail: string }>,
+            };
+      const issues = [...missing, ...preflight.issues];
+      if (issues.length > 0) {
+        await events
+          .append(id, 'sched.blocked', 'zelto', {
+            sliceId: id,
+            reason: issues.join('；'),
+            phase: 'preflight',
+            blockedBy: ['fixture-preflight'],
+            commands: preflight.results,
+          })
+          .catch(() => undefined);
+        if (isJson) {
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              decision: 'blocked',
+              reason: issues.join('；'),
+              blockedBy: ['fixture-preflight'],
+            }),
+          );
+        } else {
+          console.error(`zelto run ${id} — ❌ 起跑前预检失败，拒绝起跑`);
+          for (const issue of issues) console.error(`  - ${issue}`);
+        }
+        return 1;
+      }
+    }
+
+    // v3-run-preflight-guard（R1–R5）：冻结基线 + 架构护栏 起跑前预检。
+    //
+    // 放在 ADR-171 预检块之后、`judgeDuplicateAgent` / `startRun` 之前 ——
+    // 失败时切片仍 frozen（无需回滚 running），且判定与 gate 同源
+    // （`checkFrozenBaseline` / `checkSliceGateGuard`，同一函数、同一措辞来源）。
+    // 病灶（v3-hook-cache 实战）：这两类判定只在门禁②才做，agent 已经跑完、
+    // 门禁已经花掉数分钟 —— 这里把它们前移，越界当场拦下。
+    {
+      const preflightResult = await runPreflight({ repoRoot: process.cwd(), store }, id).catch(
+        (err) => ({
+          ok: false,
+          blockedBy: ['preflight-error'],
+          issues: [`起跑前预检判定失败：${err instanceof Error ? err.message : String(err)}`],
+          advisories: [] as string[],
+        }),
+      );
+      if (!preflightResult.ok) {
+        await events
+          .append(id, 'sched.blocked', 'zelto', {
+            sliceId: id,
+            reason: preflightResult.issues.join('；'),
+            phase: 'preflight',
+            blockedBy: preflightResult.blockedBy,
+          })
+          .catch(() => undefined);
+        if (isJson) {
+          console.log(
+            JSON.stringify({
+              sliceId: id,
+              decision: 'blocked',
+              reason: preflightResult.issues.join('；'),
+              blockedBy: preflightResult.blockedBy,
+            }),
+          );
+        } else {
+          console.error(`zelto run ${id} — ❌ 起跑前预检失败，拒绝起跑`);
+          for (const issue of preflightResult.issues) console.error(`  - ${issue}`);
+          for (const a of preflightResult.advisories) console.warn(`  ⚠  ${a}`);
+        }
+        return 1;
+      }
+    }
+
+    // 重复 agent 守卫前移：startRun 之前拒绝，拒绝不污染切片状态（不把 frozen 推成 running 再回滚）。
+    const preVerdict = await judgeDuplicateAgent(process.cwd(), id);
+    if (preVerdict.decision === 'blocked') {
+      console.error(`❌ ${preVerdict.reason}`);
+      return 1;
     }
 
     await scheduler.startRun(id);
@@ -2538,6 +2695,8 @@ register('run', async (args) => {
     const runId = makeRunId(id, runStartedAt, 0);
 
     let { sessionId } = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
+    // Issue 2：agent 起来后把真 agentPid 回填预约——回收认 agent 本人而非包装 pid。
+    await activeGuard.attachAgentForSession(sessionId).catch(() => false);
 
     await events.append(id, 'run.started', 'zelto', {
       sliceId: id,
@@ -2547,6 +2706,8 @@ register('run', async (args) => {
       worktree: worktree?.relativePath ?? null,
       // ADR-129 一：这一轮的 identity —— 收尾端必须精确写回同一个值
       runId,
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
       // ADR-124 修法二：这一轮是在「上一轮残留记录没有 pid 可查」的情况下
       // 放行起跑的。写进事件流，事后审计能看出「这一轮为什么被放行」。
       ...(staleNoPidRecord
@@ -2814,6 +2975,8 @@ register('run', async (args) => {
       if (attempt < maxRetries) {
         const result = await handleAgentFailure(id, exitCode, {
           maxRetries,
+          // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+          attempts: attempt,
           // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里
           //（退出码说不了这件事）。不传就识别不了 = 配额错误照样被重试。
           agentOutput: safeGetOutput(adapter, sessionId),
@@ -2952,6 +3115,8 @@ register('run', async (args) => {
     if (guard && !guardTransferred) {
       await guard.release();
     }
+    // 驾驶舱随本命令一起关（与 run 同生命周期，不留后台进程）。
+    if (cockpit) await cockpit.stop();
   }
   return 0;
 });
@@ -2967,8 +3132,22 @@ register('run', async (args) => {
  * 保证版本层的并行与单切片并行的隔离、守卫、门禁行为完全一致。
  */
 async function runParallel(args: string[]): Promise<number> {
-  // Collect slice IDs: all non-flag args, regardless of --parallel position
-  const ids = args.filter((a) => !a.startsWith('--') && a !== '--parallel');
+  // Collect slice IDs: all non-flag args, regardless of --parallel position.
+  //
+  // 病灶（实测 2026-12-14）：原来只按「不以 -- 开头」筛，`--agent claude` 的
+  // `claude` 也落进了 ids → 调度器去读 `.zelto/slices/claude.json`，ENOENT 崩溃。
+  // 带值选项的值不是切片 id，必须跳过。
+  const VALUE_OPTIONS = ['--agent', '--adapter'];
+  const ids: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (VALUE_OPTIONS.includes(a)) {
+      i++; // 跳过它的值
+      continue;
+    }
+    if (a === '--parallel' || a.startsWith('--')) continue;
+    ids.push(a);
+  }
 
   if (ids.length < 2) {
     console.error(
@@ -3005,17 +3184,76 @@ async function runParallel(args: string[]): Promise<number> {
 
   printExecutionPlan(plan);
 
-  const result = await executeSlicesByPhase({
-    ids,
-    phases: plan.phases,
-    agentName,
-    adapterType,
-    title: 'zelto run --parallel',
-    eventKey: 'batch',
-    affinity: plan.affinity,
-    affinityPrevious: plan.affinityPrevious,
-    dryRun: args.includes('--dry-run'),
-  });
+  // ── 批次 detach（ADR-174 §3.1）───────────────────────────────────────
+  //
+  // 与单片 `--detach` 同一判据（交互终端默认 detach，非 TTY 保持前台），
+  // 同一纪律：主进程只做**准备与交接**，跑的是独立主管进程。
+  //
+  // 为什么批次更需要它：并行批次是最长的活，也最容易被终端带走。
+  const isDryRun = args.includes('--dry-run');
+  const isDetach =
+    args.includes('--detach') ||
+    (!args.includes('--foreground') &&
+      !args.includes('--json') &&
+      !isDryRun &&
+      Boolean(process.stdout.isTTY));
+
+  if (isDetach) {
+    const startedAt = new Date().toISOString();
+    const batchId = makeBatchId('batch', startedAt);
+    const allIds = plan.phases.flat();
+    const record: BatchRecord = {
+      batchId,
+      eventKey: 'batch',
+      source: 'run-parallel',
+      phases: plan.phases.map((slices, index) => ({ index, slices, status: 'pending' })),
+      slices: Object.fromEntries(allIds.map((id) => [id, 'pending' as BatchSliceStatus])),
+      params: { ids, ...(agentName ? { agentName } : {}), ...(adapterType ? { adapterType } : {}) },
+      status: 'running',
+      startedAt,
+      updatedAt: startedAt,
+      supervisorLog: batchLogPath(process.cwd(), batchId),
+    };
+    saveBatchRecord(record);
+
+    const launch = await spawnBatchSupervisor({ projectRoot: process.cwd(), batchId });
+    if (!launch.ok) {
+      console.error(`zelto run --parallel — ❌ 无法拉起批次监督进程，这一批没有在后台跑`);
+      console.error(`     ${launch.reason}`);
+      console.error('     请改用前台运行： zelto run --parallel <ids> --foreground');
+      patchBatchRecord(batchId, {
+        status: 'aborted',
+        reason: `无法拉起批次监督进程: ${launch.reason}`,
+        endedAt: new Date().toISOString(),
+      });
+      return 1;
+    }
+    patchBatchRecord(batchId, { supervisorPid: launch.pid });
+    console.log(`zelto run --parallel — ✅ Detached (batch: ${batchId})`);
+    console.log(`  Supervisor: pid ${launch.pid}（独立进程：按阶段跑完整批）`);
+    console.log(`  进度: zelto batches ${batchId}`);
+    console.log(`  续跑: zelto resume --batch ${batchId}（中断之后）`);
+    return 0;
+  }
+
+  // 驾驶舱：与单片路径同一口径（默认交互终端里启动，--no-web / --json 等可关）。
+  const cockpit: RunCockpit | null = await startRunCockpit(args);
+  let result: Awaited<ReturnType<typeof executeSlicesByPhase>>;
+  try {
+    result = await executeSlicesByPhase({
+      ids,
+      phases: plan.phases,
+      agentName,
+      adapterType,
+      title: 'zelto run --parallel',
+      eventKey: 'batch',
+      affinity: plan.affinity,
+      affinityPrevious: plan.affinityPrevious,
+      dryRun: isDryRun,
+    });
+  } finally {
+    if (cockpit) await cockpit.stop();
+  }
 
   if (result.aborted) {
     console.error(`\n❌ 并行执行未开始：${result.abortReason}`);
@@ -3229,6 +3467,46 @@ register('start', async (args) => {
       return 1;
     }
 
+    // ADR-171：`zelto start` 与 `zelto run` 同一预检口径（startRun 之前）。
+    {
+      const preflightSlice = await store.read(id).catch(() => null);
+      const specContent = preflightSlice
+        ? await readFile(preflightSlice.spec.path, 'utf-8').catch(() => '')
+        : '';
+      const missing = findMissingFixtures(parseFixtureDeclarations(specContent), resolveRepoRoot());
+      const commands = parsePreflightCommands(specContent);
+      const preflight =
+        commands.length > 0
+          ? runPreflightCommands(commands, resolveRepoRoot())
+          : {
+              ok: true,
+              issues: [] as string[],
+              results: [] as Array<{ command: string; status: number | null; outputTail: string }>,
+            };
+      const issues = [...missing, ...preflight.issues];
+      if (issues.length > 0) {
+        await events
+          .append(id, 'sched.blocked', 'zelto', {
+            sliceId: id,
+            reason: issues.join('；'),
+            phase: 'preflight',
+            blockedBy: ['fixture-preflight'],
+            commands: preflight.results,
+          })
+          .catch(() => undefined);
+        console.error(`zelto start ${id} — ❌ 起跑前预检失败，拒绝起跑`);
+        for (const issue of issues) console.error(`  - ${issue}`);
+        return 1;
+      }
+    }
+
+    // 重复 agent 守卫前移：startRun 之前拒绝，拒绝不污染切片状态（不把 frozen 推成 running 再回滚）。
+    const preVerdict = await judgeDuplicateAgent(process.cwd(), id);
+    if (preVerdict.decision === 'blocked') {
+      console.error(`❌ ${preVerdict.reason}`);
+      return 1;
+    }
+
     await scheduler.startRun(id);
 
     // ── 重复 agent 守卫（ADR-124 修法二）──────────────────────────────
@@ -3328,6 +3606,8 @@ register('start', async (args) => {
       writes: bundle.writes,
       // ADR-129 一：这一轮的 identity（与前台 run 同一口径）
       runId,
+      // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
+      ...runStartedIdentity(),
       // ADR-124 修法二：放行起跑的证据（见 `zelto run` 路径的同名字段）。
       ...(startStaleNoPid
         ? {
@@ -3505,6 +3785,8 @@ register('start', async (args) => {
       if (attempt < maxRetries) {
         const result = await handleAgentFailure(id, exitCode, {
           maxRetries,
+          // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
+          attempts: attempt,
           // ADR-142：把 agent 的输出给判定层 —— 配额耗尽只体现在输出里。
           agentOutput: safeGetOutput(adapter, sessionId),
         });

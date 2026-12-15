@@ -37,6 +37,23 @@ const TASKS = join(ROOT, '.zelto', 'tasks');
 
 const TWO_HOURS = 2 * 3600_000;
 
+/**
+ * 确定性的假判活函数（ADR-124 守卫的单元测试用）。
+ *
+ * 为什么不用真实进程表：查进程表要起子进程（Windows 上是 PowerShell），
+ * 15 秒超时。CI 并行负载下它真的会超时，而超时按 fail safe 视为「活着」
+ * → 死进程被判成 stale → 守卫拒绝起跑。实测一次 Windows CI 就是 15069ms
+ * 卡在超时上红的。注入之后判定与机器负载无关。
+ *
+ * `alive` 里的 pid 视为活着，其余一律视为已死（整棵树也死了）。
+ */
+function fakeLiveness(alive: ReadonlySet<number> = new Set([process.pid])) {
+  return {
+    isProcessAlive: (pid: number) => alive.has(pid),
+    isProcessTreeAlive: async (pid: number) => alive.has(pid),
+  };
+}
+
 before(async () => {
   await mkdir(SESSIONS, { recursive: true });
   await mkdir(TASKS, { recursive: true });
@@ -78,7 +95,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
   it('stale 且无 pid → 放行（不再是「拒绝起跑」）', async () => {
     await writeTask('d5-shape', staleNoPidRecord('d5-shape'));
 
-    const v = await judgeDuplicateAgent(ROOT, 'd5-shape');
+    const v = await judgeDuplicateAgent(ROOT, 'd5-shape', fakeLiveness());
     assert.equal(v.decision, 'pass', '没有 pid 可查的 stale 记录不得挡住重跑');
     assert.ok(v.decision === 'pass' && v.staleNoPid, '放行时必须带出那条残留记录');
   });
@@ -86,7 +103,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
   it('stale 且无 pid → 放行时把那条记录收尾成 failed（现场不删）', async () => {
     await writeTask('d5-close', staleNoPidRecord('d5-close'));
 
-    await judgeDuplicateAgent(ROOT, 'd5-close');
+    await judgeDuplicateAgent(ROOT, 'd5-close', fakeLiveness());
 
     const raw = JSON.parse(readFileSync(join(TASKS, 'task-d5-close.json'), 'utf-8')) as Record<
       string,
@@ -109,7 +126,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
       lastActivityAt: new Date(Date.now() - TWO_HOURS).toISOString(),
     });
 
-    const v = await judgeDuplicateAgent(ROOT, 'has-pid');
+    const v = await judgeDuplicateAgent(ROOT, 'has-pid', fakeLiveness());
     assert.equal(v.decision, 'blocked', '有 pid 可查 = 判活确定，不能当尸体');
     assert.ok(v.decision === 'blocked' && v.reason.includes('已经有一个 agent 在运行'));
   });
@@ -118,11 +135,11 @@ describe('ADR-124 修法二 · 守卫判据', () => {
     await writeTask('dead-pid', {
       sliceId: 'dead-pid',
       status: 'running',
-      pid: 2147483647, // Windows 上也不会与 runner 的真实 PID 冲突
+      pid: 2147483647, // 任意大数字即可 —— 判活由注入的假函数给出，不查真实进程表
       lastActivityAt: new Date(Date.now() - TWO_HOURS).toISOString(),
     });
 
-    const v = await judgeDuplicateAgent(ROOT, 'dead-pid');
+    const v = await judgeDuplicateAgent(ROOT, 'dead-pid', fakeLiveness());
     assert.equal(v.decision, 'pass', '进程确实没了 —— 放行，让人能重跑');
   });
 
@@ -134,7 +151,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
       lastActivityAt: new Date(Date.now() - TWO_HOURS).toISOString(),
     });
 
-    await judgeDuplicateAgent(ROOT, 'keep-pid');
+    await judgeDuplicateAgent(ROOT, 'keep-pid', fakeLiveness());
 
     const raw = JSON.parse(readFileSync(join(TASKS, 'task-keep-pid.json'), 'utf-8')) as Record<
       string,
@@ -152,7 +169,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
     });
     await writeTask('mixed-active', staleNoPidRecord('mixed-active'));
 
-    const v = await judgeDuplicateAgent(ROOT, 'mixed-active');
+    const v = await judgeDuplicateAgent(ROOT, 'mixed-active', fakeLiveness());
     assert.equal(v.decision, 'blocked', '任何一条活着就不能起第二个');
   });
 
@@ -161,7 +178,7 @@ describe('ADR-124 修法二 · 守卫判据', () => {
     await writeFile(join(SESSIONS, 'claude-agent-d5-two-dirs.json'), '', 'utf-8');
     await writeTask('d5-two-dirs', staleNoPidRecord('d5-two-dirs'));
 
-    const v = await judgeDuplicateAgent(ROOT, 'd5-two-dirs');
+    const v = await judgeDuplicateAgent(ROOT, 'd5-two-dirs', fakeLiveness());
     assert.equal(v.decision, 'pass', '会话文件坏掉不该让人重跑不了');
   });
 
@@ -172,14 +189,14 @@ describe('ADR-124 修法二 · 守卫判据', () => {
       exitCode: 0,
     });
 
-    const v = await judgeDuplicateAgent(ROOT, 'only-completed');
+    const v = await judgeDuplicateAgent(ROOT, 'only-completed', fakeLiveness());
     assert.equal(v.decision, 'pass');
   });
 
   it('别的切片的记录不算数（按 sliceId 过滤）', async () => {
     await writeTask('other-slice', staleNoPidRecord('other-slice'));
 
-    const v = await judgeDuplicateAgent(ROOT, 'unrelated-slice');
+    const v = await judgeDuplicateAgent(ROOT, 'unrelated-slice', fakeLiveness());
     assert.equal(v.decision, 'pass');
     assert.ok(v.decision === 'pass' && v.staleNoPid === null, '别人的残留记录不该被收尾');
   });

@@ -30,7 +30,7 @@ ${renderStyles()}
 <body>
 <div id="app">
   <header>
-    <h1><span id="project-name" class="project-name">…</span> <span class="h1-sep">·</span> <span class="h1-sub">zelto 驾驶舱</span> <small id="summary-line">加载中…</small></h1>
+    <h1><span id="project-name" class="project-name">…</span> <span class="h1-sep">·</span> <span class="h1-sub">驾驶舱</span> <small id="summary-line">加载中…</small></h1>
     <div class="head-meta">
       <span id="refresh-line" class="muted small">正在连接…</span>
       <!-- 崩溃提示的**独立**容器 ——
@@ -65,15 +65,26 @@ ${renderStyles()}
       <span id="nav-current" aria-live="polite">总览</span>
       <button id="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-list" aria-label="展开视图菜单">☰ 视图</button>
       <div id="nav-list">
+      <!-- 高频：日常驾驶就是看这四屏（总览 / 切片 / 待签字 / 停机） -->
       <button data-view="overview" class="active">总览</button>
       <button data-view="slices">切片</button>
       <button data-view="signs">待签字</button>
-      <button data-view="events">事件</button>
-      <button data-view="metrics">度量</button>
       <button data-view="stalls">停机</button>
-      <button data-view="pipeline">全链</button>
-      <button data-view="budget">预算</button>
-      <button data-view="policy">策略</button>
+      <!-- 低频：查阅类视图收进「更多 ▾」菜单（2026-12-12）。
+           不进 <details>：它的 <summary> 会破坏「视图按钮 = #nav-list button[data-view]」
+           这条绑定/高亮约定。用普通按钮 + 菜单即可，JS 在 app.js 里。
+           窄屏折叠后仍在 #nav-list 内，行为不变。 -->
+      <div id="nav-more">
+        <button id="nav-more-btn" type="button" aria-expanded="false" aria-haspopup="true">更多 ▾</button>
+        <div id="nav-more-menu" hidden>
+          <button data-view="events">事件</button>
+          <button data-view="metrics">度量</button>
+          <button data-view="debriefs">复盘</button>
+          <button data-view="pipeline">全链</button>
+          <button data-view="budget">预算</button>
+          <button data-view="policy">策略</button>
+        </div>
+      </div>
       </div>
       <!-- ADR-084：拉闸按钮放在导航末尾 ——
            「交回控制权」是一个**随时可能需要**的动作，
@@ -85,7 +96,22 @@ ${renderStyles()}
       <button id="halt-btn" class="danger" title="暂停批次并交回控制权">⏸ 拉闸</button>
     </nav>
   </header>
+  <div id="content">
+  <!-- 待办是**固定界面**，不是弹层（ADR-147 的待办在此常驻）。
+       宽屏时它是主区域右侧的固定一栏，窄屏时排在主区域之前，
+       永远不需要「打开」或「关掉」。
+       为什么不在 main 里：main 每 5 秒轮询重建一次，待办跟着重建就会
+       「先空后满」地闪（实测：每轮约 1 秒空白）。放到 main 外面，
+       它只在**数据真的变了**时更新（见 app.js 的 updateTodoPanel）。 -->
+  <aside id="todo-panel" aria-label="待办">
+    <h2 class="todo-title">待办</h2>
+    <div id="todo-body"></div>
+    <!-- 待办行点开的东西也落在这里（就地展开，不是弹层）：
+         预览 / 理由输入 / 确认按钮都在这块里，不需要遮罩，也不会被误关。 -->
+    <div id="todo-detail"></div>
+  </aside>
   <main id="main"><p class="muted">加载中…</p></main>
+  </div>
   <!-- 连接状态条与动作横幅 —— 都是「会自己更新的状态」，
        所以挂 aria-live（2026-11-28 补）。
        读屏软件只在**内容变化时**播报，不会打断用户当前的朗读。

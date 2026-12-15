@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { executeMergePlan } from '../src/cli/commands/merge-executor.js';
+import { executeMergePlan, isOwnWorktreeRoot } from '../src/cli/commands/merge-executor.js';
 import { EventStream } from '../src/core/events/stream.js';
 // ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
 import { buildMergePlan } from '../src/core/sched/merge-plan.js';
@@ -598,6 +598,54 @@ describe('ADR-157 — 合并期预演与批次处置', () => {
       assert.deepEqual(result.conflicts, [], '不冲突的片不该报冲突');
       const log = await events.read('ok');
       assert.ok(!log.some((e) => e.type === 'merge.conflict'), '不该产生 merge.conflict 事件');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('空壳 targetDir → target-not-worktree 中止，不误报 worktree-dirty（2026-12-10 v1-halt 回归）', async () => {
+    const repo = makeRepo();
+    try {
+      const branch = makeBranch(repo, 'slice/ok2', 'ok2.txt', 'ok2\n');
+      // 主仓造一个未跟踪文件——旧行为会把它算成目标工作区脏
+      writeFileSync(join(repo, 'untracked.txt'), 'should not blame target\n');
+      const shellDir = join(repo, '.zelto', 'version-worktrees', 'v1');
+      mkdirSync(shellDir, { recursive: true });
+
+      assert.equal(isOwnWorktreeRoot(shellDir), false, '空壳目录无 .git，不是自身工作区根');
+      assert.equal(isOwnWorktreeRoot(repo), true, '主仓根是自身工作区根');
+
+      const slices = new Map<string, SliceData>([['ok2', makeSlice('ok2', ['ok2.txt'])]]);
+      const plan = await buildMergePlan({
+        ids: ['ok2'],
+        slices,
+        specDir: join(repo, 'specs', 'slices'),
+      });
+      plan.strategy = 'sequential_ff';
+      for (const phase of plan.phases) phase.strategy = 'sequential_ff';
+
+      const events = new EventStream(mkdtempSync(join(tmpdir(), 'zelto-merge-shell-')));
+      const logs: string[] = [];
+      const result = await executeMergePlan(plan, [{ id: 'ok2', branch, baseCommit: null }], {
+        events,
+        repoRoot: repo,
+        targetDir: shellDir,
+        targetLabel: 'version/v1',
+        log: (m) => logs.push(m),
+      });
+
+      assert.equal(result.aborted, true);
+      assert.equal(
+        result.abortCode,
+        'target-not-worktree',
+        `应为 target-not-worktree，实际 ${result.abortCode}`,
+      );
+      assert.deepEqual(result.merged, []);
+      assert.ok(
+        logs.some((l) => l.includes('不是有效的 git 工作区')),
+        `日志应点明目标无效：${logs.join(' | ')}`,
+      );
+      assert.ok(!logs.join('\n').includes('untracked.txt'), '不应把主仓文件算到空壳目录头上');
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

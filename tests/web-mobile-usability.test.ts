@@ -253,16 +253,18 @@ describe('驾驶舱 · 移动端可用性', () => {
   });
 
   describe('视图数据并发取', () => {
-    it('viewSlices 三个接口并发 —— 原来串行约 840ms', () => {
-      // 从 viewSlices 的定义开始，找到它自己的那个 Promise.all
-      // （页面里还有 viewOverview 的那个 —— 不能混）
+    it('viewSlices 慢接口并发发出后补位 —— 原来串行约 840ms', () => {
       const start = APP_JS.indexOf('async function viewSlices');
       assert.ok(start > -1, '必须有 viewSlices');
-      const body = APP_JS.slice(start, start + 1200);
-      assert.match(body, /Promise\.all\(/, 'viewSlices 必须用 Promise.all');
-      for (const p of ['/api/slices', '/api/plan-coverage', '/api/worktrees']) {
-        assert.ok(body.includes(p), `Promise.all 里必须含 ${p}`);
+      const body = APP_JS.slice(start, start + 1600);
+      // 慢接口必须在 await slices 之前就发出（并发），到位后以 planReady 重画补列
+      const awaitIdx = body.indexOf("await apiGet('/api/slices')");
+      assert.ok(awaitIdx > -1, 'viewSlices 必须取 slices');
+      for (const p of ['/api/plan-coverage', '/api/worktrees']) {
+        const idx = body.indexOf(p);
+        assert.ok(idx > -1 && idx < awaitIdx, `${p} 必须在 await slices 之前发出`);
       }
+      assert.ok(/planReady/.test(body), '补位重画必须有 planReady 标记，避免重复补位');
     });
 
     it('切片详情与计划索引并发 —— 两者互不依赖', () => {
@@ -298,9 +300,26 @@ describe('驾驶舱 · 移动端可用性', () => {
       // 读屏用户更糟：焦点一丢，读屏直接停止朗读当前内容。
       const start = APP_JS.indexOf('async function refreshSilently');
       assert.ok(start > -1, '必须有 refreshSilently');
-      const body = APP_JS.slice(start, start + 900);
+      // 取**整个函数体**，不用固定 900 字符的窗口。
+      //
+      // 固定窗口看着简单，但它测的是「恢复焦点那两行碰巧排在函数前 900 字符内」——
+      // 函数头部多写几行注释（比如解释过期校验的来历）就会假红，
+      // 而焦点逻辑本身一个字都没变。按下一个函数截断才是「整段」。
+      const next = APP_JS.indexOf('\nasync function ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 2000);
       assert.match(body, /preserveFocus/, 'refreshSilently 必须保存并恢复焦点');
       assert.match(body, /restoreFocus\(\)/, '替换内容后必须恢复焦点');
+    });
+
+    it('refreshSilently 也要保住折叠的展开状态 —— 否则人收起的段落几秒后自己展开', () => {
+      // 病灶（2026-12-11 实测）：`<details>` 的展开状态活在 DOM 节点上，
+      // 轮询 clear(main) 重建后按默认值重来。人刚收起「执行目录脉络」，
+      // 5 秒后它又展开了。
+      const start = APP_JS.indexOf('async function refreshSilently');
+      const next = APP_JS.indexOf('\nasync function ', start + 10);
+      const body = APP_JS.slice(start, next > 0 ? next : start + 2000);
+      assert.match(body, /preserveOpenWithin\(main\)/, '必须记住重建前的折叠状态');
+      assert.match(body, /restoreOpen\(\)/, '重建后必须还原折叠状态');
     });
 
     it('焦点位置用**路径**记 —— 元素引用在重建后无效', () => {
@@ -377,6 +396,23 @@ describe('驾驶舱 · 移动端可用性', () => {
       const m = FRONTEND_TS.match(/<[^>]*id="banner"[^>]*>/);
       assert.ok(m, '必须有 #banner');
       assert.match(m[0], /aria-live="polite"/, '#banner 必须有 aria-live');
+    });
+
+    it('底部状态带固定在视口内 —— 长列表页上提示不能出现在屏幕外', () => {
+      // 2026-12-12 实测：切片页文档高 2450、视口 906，
+      // 而 #banner 在文档末尾（top=2403）—— 签字/合并的结果提示在屏幕外。
+      for (const sel of ['#conn', '#banner']) {
+        const r = rule(CSS, sel);
+        assert.notEqual(r, '', `${sel} 必须有样式`);
+        assert.match(r, /position:\s*fixed/, `${sel} 必须固定定位（否则长页面上看不到）`);
+        assert.match(r, /bottom:\s*0/, `${sel} 应固定在视口底部`);
+      }
+    });
+
+    it('动作横幅会自动消失 —— 固定在屏幕上之后不能永远挂着旧结果', () => {
+      const fnStart = APP_JS.indexOf('function showBanner');
+      const body = APP_JS.slice(fnStart, fnStart + 900);
+      assert.match(body, /setTimeout\(/, 'showBanner 必须安排自动清除');
     });
   });
 

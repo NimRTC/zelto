@@ -22,7 +22,8 @@
 // C1: 状态只落在文件里（会话文件 / 任务文件 / 事件流）
 // C4: 判停、恢复、上报都写 append-only 事件
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 /** 心跳的默认间隔（毫秒）。 */
@@ -59,6 +60,16 @@ export interface LivenessInfo {
   idleMs: number | null;
   /** 跑这条任务的进程 pid；没有则 null */
   pid: number | null;
+  /** 真正的 agent 进程 pid；没有则 null（与 pid 区分开，避免误判） */
+  agentPid?: number | null;
+  /**
+   * 判定所查的进程（`agentPid`/`pid`/进程树）此刻是否存活。
+   *
+   * `true` = 确认活着（`stale` 只是「可疑」，不是「已死」）；
+   * `false` = 确认不在了；`undefined` = 没查（无 pid / 无判据注入）。
+   * 消费端（如 `stall --reap`）据此区分 dead 与 stale：活进程默认不动。
+   */
+  processAlive?: boolean;
   /** 人能直接看懂的一句话说明 */
   reason: string;
 }
@@ -80,6 +91,16 @@ export interface LivenessRecord {
   lastActivityAt?: string;
   /** 最后一条 agent 输出的时间 —— 没有输出时靠心跳兜底 */
   lastOutputAt?: string;
+  /**
+   * 外部活动时间（监督进程死亡后才有意义）。
+   * 监督进程死后心跳冻结，外部信号来自事件流与 Claude 会话日志，
+   * 由 `withExternalActivity` 判定前填入；`lastActivityOf` 取最大值。
+   */
+  externalActivityAt?: string;
+  /** agent 侧会话 id（Claude session uuid）—— 外部活动信号定位键 */
+  agentSessionId?: string | null;
+  /** agent 工作目录 —— Claude 会话日志按 cwd 编码分目录 */
+  cwd?: string;
   /** 跑这条任务的进程 pid */
   pid?: number;
   /**
@@ -174,16 +195,29 @@ export function classifyLiveness(
   //   1. 有 `agentPid` → 看它（它才是 agent 本人）
   //   2. 没有 → 看包装 pid；**只要整棵树里还有活着的后代，就不算死**
   const pidToCheck = agentPid ?? pid;
-  if (pidToCheck !== null && options.isProcessAlive && !options.isProcessAlive(pidToCheck)) {
-    // 包装进程不在了，但整棵树里可能还有活着的后代（agent 本人）。
-    // 只有在**确认整棵树都死了**时才算死。
-    const treeAlive = options.isProcessTreeAlive ? options.isProcessTreeAlive(pidToCheck) : false;
-    if (!treeAlive) {
+  // P0-1 统一判据：**两个 pid 都要看**（agentPid 与包装 pid 任一活着都不算死），
+  // 再看整棵进程树。旧写法只看 `agentPid ?? pid` 一个：
+  // agentPid 已死但包装进程还活着（或反之）时会被误判成 dead ——
+  // 而 dead 是「自动回收 / 重跑」的触发条件，误判一次就等于在同一
+  // worktree 上再起一个 agent 与活着的那个抢文件。
+  const candidatePids = [agentPid, pid].filter((p): p is number => p !== null);
+  const aliveFn = options.isProcessAlive;
+  // 同步判据查到的存活事实（供 reap 等消费端区分 dead/stale）：
+  // undefined = 没查（无 pid 或未注入判据）；true/false = 进程表结论。
+  let checkedAlive: boolean | undefined;
+  if (candidatePids.length > 0 && aliveFn) {
+    const anyAlive = candidatePids.some((p) => aliveFn(p));
+    const treeFn = options.isProcessTreeAlive;
+    const treeAlive = !anyAlive && treeFn ? candidatePids.some((p) => treeFn(p)) : false;
+    checkedAlive = anyAlive || treeAlive;
+    if (!anyAlive && !treeAlive) {
       return {
         state: 'dead',
         lastActivityAt: lastActivity === null ? null : new Date(lastActivity).toISOString(),
         idleMs,
         pid: pidToCheck,
+        agentPid,
+        processAlive: false,
         reason: `进程 ${pidToCheck} 已经不在了`,
       };
     }
@@ -197,12 +231,13 @@ export function classifyLiveness(
     // 文件永远停在 status=running。按「刚起跑」处理，它就会永远 active ——
     // 界面上一个死了 19 小时的空壳看起来像刚开始干活。
     // 没有 pid 就无法确认它还活着，所以如实说「可疑」，交给显式清理。
-    if (pid === null) {
+    if (pidToCheck === null) {
       return {
         state: 'stale',
         lastActivityAt: null,
         idleMs: null,
         pid,
+        agentPid,
         reason: '没有任何心跳记录，也没有 pid 可查（老会话文件）—— 无法确认它还活着',
       };
     }
@@ -210,7 +245,9 @@ export function classifyLiveness(
       state: 'active',
       lastActivityAt: null,
       idleMs: null,
-      pid,
+      pid: pidToCheck,
+      agentPid,
+      processAlive: checkedAlive,
       reason: '刚起跑，还没有心跳记录',
     };
   }
@@ -225,9 +262,11 @@ export function classifyLiveness(
       state: 'stale',
       lastActivityAt,
       idleMs,
-      pid,
+      pid: pidToCheck,
+      agentPid,
+      processAlive: checkedAlive,
       reason:
-        pid === null
+        pidToCheck === null
           ? `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}，且没有 pid 可查）`
           : `已经 ${formatIdle(idleMs)} 没有任何动静（阈值 ${formatIdle(threshold)}）`,
     };
@@ -237,7 +276,9 @@ export function classifyLiveness(
     state: 'active',
     lastActivityAt,
     idleMs,
-    pid,
+    pid: pidToCheck,
+    agentPid,
+    processAlive: checkedAlive,
     reason: `${formatIdle(idleMs)} 前还有动静`,
   };
 }
@@ -278,15 +319,19 @@ export async function classifyLivenessAsync(
   const agentPid = typeof record.agentPid === 'number' ? record.agentPid : null;
   const pid = typeof record.pid === 'number' ? record.pid : null;
   const pidToCheck = agentPid ?? pid;
+  // P0-1：两个 pid 都要看 —— 任一活着就走同步判定，绝不因另一个已退判死。
+  const candidates = [agentPid, pid].filter((p): p is number => p !== null);
 
   // 进程本身还活着 → 直接走同步判定（快路径）。
-  if (pidToCheck === null || !options.isProcessAlive || options.isProcessAlive(pidToCheck)) {
-    return classifyLiveness(record, syncOptions);
+  const aliveFn = options.isProcessAlive;
+  const treeFn = options.isProcessTreeAlive;
+  if (candidates.length === 0 || !aliveFn || candidates.some((p) => aliveFn(p))) {
+    return classifyLiveness(record, { ...syncOptions, isProcessTreeAlive: undefined });
   }
 
-  // 进程本身没了 → 看整棵树。
-  const treeAlive = options.isProcessTreeAlive
-    ? await options.isProcessTreeAlive(pidToCheck)
+  // 进程本身没了 → 看整棵树（任一候选 pid 的后代还活着都不算死）。
+  const treeAlive = treeFn
+    ? (await Promise.all(candidates.map((p) => treeFn(p)))).some(Boolean)
     : false;
   if (treeAlive) {
     // 树还活着 → 不能判死。走同步判定，但跳过「pid 不在」那一步：
@@ -350,13 +395,74 @@ export function hasPidOf(record: LivenessRecord | null | undefined): boolean {
  */
 export function lastActivityOf(record: LivenessRecord | null | undefined): number | null {
   if (!record) return null;
-  const candidates = [record.lastActivityAt, record.lastOutputAt, record.startedAt];
+  let best: number | null = null;
+  const candidates = [
+    record.lastActivityAt,
+    record.lastOutputAt,
+    record.externalActivityAt,
+    record.startedAt,
+  ];
   for (const raw of candidates) {
     if (!raw) continue;
     const t = Date.parse(raw);
-    if (Number.isFinite(t)) return t;
+    if (Number.isFinite(t) && (best === null || t > best)) best = t;
   }
-  return null;
+  return best;
+}
+
+/** Claude 会话日志路径：`~/.claude/projects/<cwd 编码>/<sessionId>.jsonl`。 */
+export function claudeSessionLogPath(
+  cwd: string | undefined,
+  agentSessionId: string | null | undefined,
+  homeDir: string = homedir(),
+): string | null {
+  if (!cwd || !agentSessionId) return null;
+  const encoded = cwd.replace(/[^A-Za-z0-9]/g, '-');
+  return join(homeDir, '.claude', 'projects', encoded, `${agentSessionId}.jsonl`);
+}
+
+function fileMtimeIso(path: string | null): string | null {
+  if (!path) return null;
+  try {
+    return statSync(path).mtime.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 把外部活动信号填进记录副本（不改原对象）：事件流最新进展 + Claude 会话日志 mtime。
+ * 这是进程级之外的第二路证据：监督进程死了、pid 查不到时，会话日志/事件流的
+ * 新鲜写入仍能证明孤儿 agent 在推进，不会被误判 stale/dead 而遭重跑覆盖。
+ */
+export function withExternalActivity(
+  record: LivenessRecord | null | undefined,
+  options: { projectRoot?: string; homeDir?: string; eventsDir?: string } = {},
+): LivenessRecord | null {
+  if (!record) return record ?? null;
+  const candidates: Array<string | null> = [];
+  const sliceId = record.sliceId;
+  if (sliceId && options.projectRoot) {
+    const progress = readEventProgress(
+      join(options.projectRoot, '.zelto', 'events'),
+      sliceId,
+      record.startedAt ?? null,
+    );
+    if (progress) candidates.push(progress.at);
+  } else if (sliceId && options.eventsDir) {
+    const progress = readEventProgress(options.eventsDir, sliceId, record.startedAt ?? null);
+    if (progress) candidates.push(progress.at);
+  }
+  candidates.push(
+    fileMtimeIso(claudeSessionLogPath(record.cwd, record.agentSessionId, options.homeDir)),
+  );
+  const fresh = candidates
+    .filter((c): c is string => typeof c === 'string')
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+  if (!fresh) return record;
+  const existing = record.externalActivityAt ? Date.parse(record.externalActivityAt) : Number.NaN;
+  if (Number.isFinite(existing) && existing >= Date.parse(fresh)) return record;
+  return { ...record, externalActivityAt: fresh };
 }
 
 /** 把毫秒说成人能一眼看懂的时长。 */

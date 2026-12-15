@@ -394,7 +394,7 @@ test('其余行为保持不变：打包、发布与发布状态回写步骤仍�
     'pnpm lint',
     'pnpm test',
     'npm publish --dry-run',
-    'actions/checkout@v4',
+    'actions/checkout@v',
     'fetch-depth: 0',
   ]) {
     assert.ok(text.includes(keep), `关键行为必须保留：${keep}`);

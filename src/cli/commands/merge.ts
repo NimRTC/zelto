@@ -26,12 +26,25 @@
 
 import { join } from 'node:path';
 import { SignManager } from '../../core/gate/sign.js';
-import { buildBranchIndex, resolveBranchRef } from '../../core/git/facts.js';
+import {
+  type BranchIndex,
+  buildBranchIndex,
+  mergeTreePreview,
+  resolveBranchRef,
+} from '../../core/git/facts.js';
 import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
 import type { MergePlan } from '../../core/sched/merge.js';
 import { formatMergePlan } from '../../core/sched/merge.js';
 // ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
-import { buildMergePlan } from '../../core/sched/merge-plan.js';
+// ADR-174 §3.6：合并序预演（纯计算在 core，git 接线在这里）。
+import {
+  buildMergePlan,
+  buildRehearsalSummary,
+  formatRehearsalPreview,
+  type RehearsalPairResult,
+  type RehearsalSummary,
+  rehearsalPairsFor,
+} from '../../core/sched/merge-plan.js';
 import {
   AmbiguousOwnershipError,
   resolveSliceOwnership,
@@ -45,7 +58,7 @@ import {
   stashBlockingChanges,
   verifyArtifactsInRef,
 } from './merge-executor.js';
-import { createMergeOutput, printMergeJson } from './merge-output.js';
+import { createMergeOutput, type MergeResult, printMergeJson } from './merge-output.js';
 import { createRefusalLedger } from './merge-refusals.js';
 import {
   cleanupMergedSlices,
@@ -73,6 +86,45 @@ import {
 function ownershipVersionOf(branch: string): string | null {
   if (!branch.startsWith('version/')) return null;
   return branch.slice('version/'.length) || null;
+}
+
+/**
+ * ADR-174 §3.6：合并序预演（只读，不合并任何东西）。
+ *
+ * 用 `git merge-tree --write-tree` 两两实测切片分支的冲突文件数，
+ * 再按冲突升序稳定重排同一阶段内的切片（`buildRehearsalSummary`）。
+ * 预演只读 git 对象库（写一个不可达 tree），不碰工作区、索引与 ref。
+ *
+ * 风险控制（spec）：只在 `merge plan` / `--dry-run` 显式预览时调用；
+ * 对总数超过阈值时 `rehearsalPairsFor` 退回相邻对（部分预演）。
+ */
+async function rehearseMergePlan(
+  plan: MergePlan,
+  branchIndex: BranchIndex,
+  repoRoot: string,
+): Promise<RehearsalSummary> {
+  const phases = plan.phases.map((p) => p.slices);
+  const selection = rehearsalPairsFor(phases);
+  const pairs: RehearsalPairResult[] = [];
+
+  for (const [a, b] of selection.pairs) {
+    const refA = resolveBranchRef(`slice/${a}`, branchIndex, repoRoot);
+    const refB = resolveBranchRef(`slice/${b}`, branchIndex, repoRoot);
+    if (!refA || !refB) {
+      pairs.push({ a, b, conflictCount: 0, determinable: false, reason: '切片分支不存在' });
+      continue;
+    }
+    const preview = mergeTreePreview(refA, refB, repoRoot);
+    pairs.push({
+      a,
+      b,
+      conflictCount: preview.determinable ? preview.conflictFiles.length : 0,
+      determinable: preview.determinable,
+      reason: preview.determinable ? undefined : preview.reason,
+    });
+  }
+
+  return buildRehearsalSummary(phases, pairs, selection);
 }
 
 /**
@@ -719,20 +771,68 @@ register('merge', async (args) => {
   // 之前 JSON 模式一律提前返回 —— 于是驾驶舱连「执行」都做不了。
   const previewOnly = isPlanOnly || isDryRun;
 
+  // ── ADR-174 §3.6：合并序预演（merge-tree，只读，不合并）────────────
+  //
+  // 只在预览路径（`merge plan` / `--dry-run`）且有多片待合并时做：
+  // 两两预演冲突文件数 → 按冲突升序稳定重排同阶段切片 →
+  // 预演结果写进 `merge.planned` 事件（C4：每个动作都留痕）。
+  //
+  // 风险控制（spec）：O(n²) 的 git 调用只在显式预览时做，
+  // 默认计划路径不跑；超过对上限时只预演相邻对并注明「部分预演」。
+  let rehearsal: RehearsalSummary | null = null;
+  if (previewOnly && plan.slices.length >= 2 && plan.phases.length > 0) {
+    rehearsal = await rehearseMergePlan(plan, branchIndex, process.cwd());
+    if (rehearsal) {
+      for (let i = 0; i < plan.phases.length; i++) {
+        plan.phases[i].slices = rehearsal.optimizedPhases[i];
+      }
+      const phaseSummary = plan.phases.map((p) => ({
+        phase: p.phase,
+        slices: p.slices,
+        strategy: p.strategy,
+      }));
+      for (const id of plan.slices) {
+        await events.append(id, 'merge.planned', 'zelto', {
+          slices: plan.slices,
+          strategy: plan.strategy,
+          phases: phaseSummary,
+          target: targetLabel,
+          rehearsal: {
+            mode: rehearsal.mode,
+            pairs: rehearsal.pairs,
+            note: rehearsal.note,
+          },
+        });
+      }
+    }
+  }
+
   if (asJson && previewOnly) {
-    out.result.plan = plan;
-    out.result.ok = true;
-    out.result.preview = true;
-    printMergeJson(out.result);
+    // 写集边界：MergeResult 在 merge-output.ts（本切片写集外），
+    // `rehearsal` 预览载荷用类型扩展接上 —— 只加字段，不改事件类型。
+    const previewResult = out.result as MergeResult & { rehearsal?: RehearsalSummary };
+    previewResult.plan = plan;
+    if (rehearsal) previewResult.rehearsal = rehearsal;
+    previewResult.ok = true;
+    previewResult.preview = true;
+    printMergeJson(previewResult);
     return 0;
   }
 
   if (isPlanOnly) {
     console.log(formatMergePlan(plan));
+    if (rehearsal) {
+      console.log('');
+      for (const line of formatRehearsalPreview(rehearsal)) console.log(line);
+    }
     return 0;
   }
 
   console.log(formatMergePlan(plan));
+  if (rehearsal) {
+    console.log('');
+    for (const line of formatRehearsalPreview(rehearsal)) console.log(line);
+  }
 
   if (plan.strategy === 'manual') {
     console.log('');
@@ -787,10 +887,13 @@ register('merge', async (args) => {
       ? `Merge aborted — ${result.abortReason}. The target branch was not modified.`
       : `Merge aborted — ${result.conflicts.length} slice(s) conflicted. The target branch was not modified.`;
     // ADR-158：中止要分类 —— 「工作区脏」与「真冲突」排查方向完全不同
-    // （前者只要提交，后者要解冲突）。`abortReason` 是唯一能分开它们的信号。
+    // （前者只要提交，后者要解冲突）。执行器现在给出结构化 abortCode：
+    // worktree-dirty（要提交/暂存）与 target-not-worktree（目标目录虚设，
+    // 要重建工作区）分开记账，不能再靠自由文本猜成 worktree-dirty。
     // 两种模式都记账（C4）。
-    const isDirty = Boolean(result.abortReason);
-    if (isDirty) {
+    if (result.abortCode) {
+      await refuse(result.abortCode, { target: targetLabel, targetDir });
+    } else if (result.abortReason) {
       await refuse('worktree-dirty', { target: targetLabel, targetDir });
     } else {
       for (const c of result.conflicts) {

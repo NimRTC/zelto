@@ -182,6 +182,8 @@ export function buildArchitectureReport(
           from: mod.name,
           to: dep,
           detail: `依赖指向的模块 "${dep}" 在设计里不存在`,
+          // 设计侧问题：改名 / 漏建模块造成的，没有代码文件可归因。
+          evidenceFiles: [],
         });
         continue;
       }
@@ -272,6 +274,9 @@ export function buildArchitectureReport(
       kind: targetHasCode && scannable ? 'missing_dependency' : 'unverifiable_dependency',
       from,
       to,
+      // 缺失 / 不可验证说的是「代码里**没有**对应的 import」——
+      // 没有产生它的文件。归因遇空数组判 own（fail closed）。
+      evidenceFiles: [],
       detail: describeUnverifiable(
         targetHasCode,
         scannable,
@@ -292,6 +297,7 @@ export function buildArchitectureReport(
       from: edge.from,
       to: edge.to,
       detail: `代码里存在这条 import（${edge.files.slice(0, 3).join(', ')}${edge.files.length > 3 ? ' …' : ''}），设计里没声明`,
+      evidenceFiles: edge.files,
     });
   }
 
@@ -303,6 +309,7 @@ export function buildArchitectureReport(
       from: file.module ?? '(none)',
       to: file.ambiguousWith.join(', '),
       detail: `文件 "${file.path}" 同时落在多个模块的负责范围里`,
+      evidenceFiles: [file.path],
     });
   }
 
@@ -313,6 +320,7 @@ export function buildArchitectureReport(
       from: '(none)',
       to: path,
       detail: `文件 "${path}" 不在任何模块的负责范围里`,
+      evidenceFiles: [path],
     });
   }
 
@@ -328,6 +336,9 @@ export function buildArchitectureReport(
       from: cycle[0],
       to: cycle.join(' → '),
       detail: `实际依赖成环：${cycle.join(' → ')}`,
+      // ADR-173：环上的每一跳都是一条真实边，把这些边的文件并起来，
+      // 交付门才能判「这个环是不是本版本改出来的」。
+      evidenceFiles: cycleEdgeFiles(cycle, layerEdges),
     });
   }
 
@@ -345,6 +356,7 @@ export function buildArchitectureReport(
         `同层互依：这两个模块同属「${layerOf(edge.from)}」层，` +
         `互相引用是这一层内部的事，不算架构分层违规` +
         `（${edge.files.slice(0, 3).join(', ')}${edge.files.length > 3 ? ' …' : ''}）`,
+      evidenceFiles: edge.files,
     });
   }
 
@@ -378,6 +390,7 @@ export function buildArchitectureReport(
         detail:
           `这条依赖**只在条件编译下存在**（${condText}）—— ` +
           `关闭对应特性时这条边不存在（${edge.files.slice(0, 2).join(', ')}${edge.files.length > 2 ? ' …' : ''}）`,
+        evidenceFiles: edge.files,
       });
     } else {
       deviations.push({
@@ -387,6 +400,7 @@ export function buildArchitectureReport(
         detail:
           `这条依赖有**条件成分**（${condText}）—— ` +
           `依赖本身一直存在，但有 ${edge.conditionalSources} 处来源只在特定构建配置下生效`,
+        evidenceFiles: edge.files,
       });
     }
   }
@@ -435,6 +449,8 @@ export function buildArchitectureReport(
       from: mod.name,
       to: mod.name,
       detail: `模块 "${mod.name}" 声明了文件路径，但一个文件都没匹配上（${mod.filePatterns.join('、') || '没有声明路径'}）—— 路径写错了，或目录还不存在`,
+      // 设计侧问题（路径写错），没有代码文件可归因。
+      evidenceFiles: [],
     });
   }
 
@@ -563,4 +579,26 @@ function canonicalCycleKey(cycle: string[]): string {
 
 function edgeKey(from: string, to: string): string {
   return `${from}→${to}`;
+}
+
+/**
+ * 一个环上**每条跳**（`a → b`）对应的边文件并集（ADR-173）。
+ *
+ * 环是模块名的序列 `[m0, m1, …, mn-1]`，第 i 跳是 `mi → m(i+1 mod n)`。
+ * 同一条 `from→to` 可能有多条边（不同文件产生），全部并进来 ——
+ * 归因问的是「这些文件里有没有本版本改过的」，少算一个文件就会误判成 inherited。
+ */
+function cycleEdgeFiles(cycle: string[], edges: ModuleEdge[]): string[] {
+  if (cycle.length === 0) return [];
+  const hops = new Set<string>();
+  for (let i = 0; i < cycle.length; i++) {
+    hops.add(edgeKey(cycle[i], cycle[(i + 1) % cycle.length]));
+  }
+  const files = new Set<string>();
+  for (const edge of edges) {
+    if (hops.has(edgeKey(edge.from, edge.to))) {
+      for (const file of edge.files) files.add(file);
+    }
+  }
+  return [...files].sort();
 }

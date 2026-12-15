@@ -21,6 +21,9 @@ export {
   type SliceSpec,
   SliceStore,
   type SliceTrace,
+  type SpecDiffLine,
+  type SpecDiffRecord,
+  type SpecSnapshotRecord,
 } from './store.js';
 export {
   getV2Defaults,

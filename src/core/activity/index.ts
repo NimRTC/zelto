@@ -5,6 +5,7 @@ export type { LivenessInfo, LivenessRecord, LivenessState } from './liveness.js'
 export {
   classifyLiveness,
   classifyLivenessAsync,
+  claudeSessionLogPath,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_STALE_THRESHOLD_MS,
   formatIdle,
@@ -18,6 +19,7 @@ export {
   readTaskLiveness,
   SESSIONS_DIR_REL,
   TASKS_DIR_REL,
+  withExternalActivity,
 } from './liveness.js';
 export type { RecoveryRecord, StuckSliceInfo, WatchdogDecision } from './watchdog.js';
 export {

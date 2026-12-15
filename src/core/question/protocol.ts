@@ -84,7 +84,16 @@ export function parseQuestion(output: string): ParsedQuestion | null {
   const end = output.indexOf(MARKER_END, bodyStart);
   // 收尾标记 `>>>` 缺失时，**取到输出末尾** —— 标记本来就该终止回复，
   // 所以「后面没有别的东西」就是最合理的兜底边界。
-  const body = end === -1 ? output.slice(bodyStart) : output.slice(bodyStart, end);
+  const rawBody = end === -1 ? output.slice(bodyStart) : output.slice(bodyStart, end);
+
+  // ZD 实测：agent 有时把整块标记写成**单行**，用字面的 `\n`
+  // （反斜杠 + n）分隔字段，而不是真正的换行：
+  //   `ZELTO_QUESTION\ntype: blocker\nquestion: ...`
+  // 外壳容错（ADR-137）的同一原则：这里先把字面转义还原成真换行，
+  // 字段解析依旧严格。不还原的话整段被当成一行，
+  // key 变成 `ZELTO_QUESTION\ntype`，`question` 字段丢失 →
+  // 问题静默消失 → 切片卡在 running 的壳子里。
+  const body = rawBody.replace(/\\r\\n|\\n/g, '\n');
 
   const fields = parseFields(body);
 
