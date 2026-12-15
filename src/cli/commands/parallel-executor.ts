@@ -438,6 +438,168 @@ interface SliceState {
   elapsedSec: number;
 }
 
+// ─── 准备阶段任务调度（ADR-174 §2.2）────────────────────────────────────────
+
+/**
+ * 准备任务的类型标签。
+ *
+ * 为什么要显式标签（而不是靠「谁先谁后」隐式表达）：
+ * `startRun` 是**有状态迁移**（frozen → running，写切片文件），并发触发会
+ * 破坏状态一致性；而 worktree 创建 / 约束包写入 / 装守卫是**无状态**的
+ * （各自只读写自己切片的文件），可以并发。把类型写进任务本身，
+ * 调度器按类型分队列，测试也能直接断言「哪类任务进了哪条队列」。
+ */
+export type PrepareTaskKind = 'stateful' | 'stateless';
+
+/** 任务被路由到的队列：stateful → 串行队列；stateless → 并发池。 */
+export type PrepareTaskLane = 'serial' | 'pool';
+
+/** 一个准备任务。`run()` 只做一件事，失败就抛。 */
+export interface PrepareTask<T = unknown> {
+  readonly id: string;
+  readonly kind: PrepareTaskKind;
+  run(): Promise<T>;
+}
+
+/** 单个任务的执行记录（测试据此断言并发 / 串行）。 */
+export interface PrepareTaskOutcome<T = unknown> {
+  id: string;
+  kind: PrepareTaskKind;
+  lane: PrepareTaskLane;
+  status: 'fulfilled' | 'rejected';
+  value?: T;
+  reason?: unknown;
+  /** 相对批次开始的毫秒数（开始 / 结束） */
+  startedAt: number;
+  finishedAt: number;
+}
+
+export interface PrepareSchedulerReport<T = unknown> {
+  outcomes: PrepareTaskOutcome<T>[];
+  /** 失败的任务（按结束顺序） */
+  failed: PrepareTaskOutcome<T>[];
+}
+
+export interface PrepareSchedulerOptions {
+  /**
+   * 并发池的并发上限（默认 4）。
+   *
+   * 为什么要有上限：并发创建 worktree 会争抢 git 共享锁（index.lock /
+   * refs 锁）。`WorktreeManager` 对锁冲突做了退避重试，但**有限度的并发**
+   * 是第二道保险 —— 上限太大时重试次数会被大量瞬时冲突吃掉。
+   * 无状态任务本身互不依赖，4 路已经足够把准备阶段压短。
+   */
+  statelessConcurrency?: number;
+}
+
+/** 并发池默认并发上限（见 `PrepareSchedulerOptions.statelessConcurrency`）。 */
+export const DEFAULT_PREPARE_CONCURRENCY = 4;
+
+/**
+ * 按任务类型分队列执行准备任务。
+ *
+ * 语义：
+ * 1. **有状态任务严格串行**：按给定顺序逐个 await，前一个结束（成功或失败）
+ *    之后才开始下一个。多个 stateful 任务之间**绝不重叠**。
+ * 2. **无状态任务进并发池**：有状态队列**全部结束之后**才启动（保持原执行
+ *    顺序：先 startRun，再建 worktree / 装守卫），并发度受上限约束。
+ * 3. **有状态队列失败 → 并发池不启动**：`startRun` 失败时没有切片被推到
+ *    `running`，也就没有 worktree 要建；调用方直接整批回退。
+ *    并发池内部的失败则**不半途返回**：仍然等所有已启动的并发任务结束，
+ *    再返回完整报告（回退前先等任务终止，避免与仍在运行的准备工作竞态）。
+ *
+ * 不抛异常：失败通过报告的 `failed` 返回。调用方（执行器）决定如何回退。
+ *
+ * C1: 不落盘（执行记录只在进程内）。C3: 纯调度，不调模型、不触网。
+ */
+export async function runPrepareTasks<T = unknown>(
+  tasks: ReadonlyArray<PrepareTask<T>>,
+  options: PrepareSchedulerOptions = {},
+): Promise<PrepareSchedulerReport<T>> {
+  const startedAtMs = Date.now();
+  const outcomes: PrepareTaskOutcome<T>[] = [];
+  const failed: PrepareTaskOutcome<T>[] = [];
+
+  const recordFailure = (outcome: PrepareTaskOutcome<T>): void => {
+    failed.push(outcome);
+  };
+
+  // ── 队列 1：有状态任务（严格串行）────────────────────────────────
+  const stateful = tasks.filter((t) => t.kind === 'stateful');
+  for (const task of stateful) {
+    const startedAt = Date.now() - startedAtMs;
+    try {
+      const value = await task.run();
+      outcomes.push({
+        id: task.id,
+        kind: task.kind,
+        lane: 'serial',
+        status: 'fulfilled',
+        value,
+        startedAt,
+        finishedAt: Date.now() - startedAtMs,
+      });
+    } catch (reason) {
+      const outcome: PrepareTaskOutcome<T> = {
+        id: task.id,
+        kind: task.kind,
+        lane: 'serial',
+        status: 'rejected',
+        reason,
+        startedAt,
+        finishedAt: Date.now() - startedAtMs,
+      };
+      outcomes.push(outcome);
+      recordFailure(outcome);
+      // 有状态迁移失败 → 不进入并发池（见函数说明第 3 条）
+      return { outcomes, failed };
+    }
+  }
+
+  // ── 队列 2：无状态任务（并发池）──────────────────────────────────
+  const stateless = tasks.filter((t) => t.kind === 'stateless');
+  if (stateless.length > 0) {
+    const limit = Math.max(1, options.statelessConcurrency ?? DEFAULT_PREPARE_CONCURRENCY);
+    const semaphore = new Semaphore(limit);
+    const poolOutcomes = await Promise.all(
+      stateless.map(async (task): Promise<PrepareTaskOutcome<T>> => {
+        await semaphore.acquire();
+        const startedAt = Date.now() - startedAtMs;
+        try {
+          const value = await task.run();
+          return {
+            id: task.id,
+            kind: task.kind,
+            lane: 'pool',
+            status: 'fulfilled',
+            value,
+            startedAt,
+            finishedAt: Date.now() - startedAtMs,
+          };
+        } catch (reason) {
+          return {
+            id: task.id,
+            kind: task.kind,
+            lane: 'pool',
+            status: 'rejected',
+            reason,
+            startedAt,
+            finishedAt: Date.now() - startedAtMs,
+          };
+        } finally {
+          semaphore.release();
+        }
+      }),
+    );
+    for (const outcome of poolOutcomes) {
+      outcomes.push(outcome);
+      if (outcome.status === 'rejected') recordFailure(outcome);
+    }
+  }
+
+  return { outcomes, failed };
+}
+
 // ─── 执行器 ──────────────────────────────────────────────────────────────────
 
 // ─── 收尾流水线（ADR-174 §2.1 的可单测那一段）────────────────────────────
@@ -518,7 +680,8 @@ export function createFinishPipelines(deps: FinishPipelineDeps): {
  *
  * 流程：
  * 1. 准入 + 写集解析 + 跨切片冲突检测 + 预算检查
- * 2. 每个切片建隔离 worktree + 取写集预约 + 装 PreToolUse 钩子（C9）
+ * 2. 准备阶段（ADR-174 §2.2）：startRun **串行**，其后 worktree / 守卫 / 事件
+ *    **并发**（类型分队列见 `runPrepareTasks`）
  * 3. 并行拉起 agent，逐个等待退出（失败按配置重试）
  * 4. 成功的切片：写集审计 → 状态回写 → 门禁② → 签名请求
  * 5. 提问回路（ADR-013）：以问题收尾的切片挂起，批次里其它切片不受影响
@@ -724,28 +887,39 @@ export async function executeSlicesParallel(
   //
   // `startRun` 有状态迁移（frozen → running），保持串行；它之后的无状态准备
   // （约束包构建/写入、ensureWorktree、装守卫、run.started 事件）互不依赖，
-  // 只读写各自切片自己的文件，并发执行。
+  // 只读写各自切片自己的文件，并发执行（`runPrepareTasks` 按类型分队列）。
   //
   // 中止语义不变（D-64）：并发准备里任何一片失败，已 startRun 的整轮一起退回
-  // frozen，已装好的守卫一并释放 —— revertStartedRound 覆盖全部 startedThisRound。
+  // frozen，已装好的守卫一并释放，**本轮新建的 worktree 一并清理**，
+  // 状态回到批次开始前。
   const runStartedAts: string[] = new Array(ids.length).fill('');
-  for (let i = 0; i < ids.length; i++) {
-    const st = states[i];
-    await scheduler.startRun(st.id);
-    // ADR-129：起跑时刻 —— 必须在 agent 起跑**之前**取（与单片 D-49 同理）
-    runStartedAts[i] = new Date().toISOString();
-    // 记下「这一轮已经 startRun 过」—— 中止时要把它连同后面几片一起退回 frozen。
-    //
-    // 为什么不能只退失败的那一片（D-64）：并行批次里，某片装守卫失败时，
-    // 其它片已经被 startRun 推到 `running`、守卫也装了，但**agent 一次都没起**
-    // （agent 在准备阶段全部完成之后才拉）。整批 abort 时，那些片同样卡在
-    // running —— 而且它们的守卫会被 releaseGuards 摘掉，剩下一个
-    // 「running 但没人管」的壳子。
-    startedThisRound.push(st.id);
-  }
+  // 本轮**新建**的 worktree（复用的不算）—— 整批回退时只清理这些。
+  // 复用的 worktree 在批次开始前就存在，删掉它是破坏而不是回退。
+  const createdWorktrees = new Set<string>();
 
-  const prepResults = await Promise.allSettled(
-    states.map(async (st, i) => {
+  const statefulTasks: PrepareTask[] = states.map((st, i) => ({
+    id: st.id,
+    kind: 'stateful',
+    run: async (): Promise<void> => {
+      // 有状态迁移：frozen → running（写切片文件 + 事件）
+      await scheduler.startRun(st.id);
+      // ADR-129：起跑时刻 —— 必须在 agent 起跑**之前**取（与单片 D-49 同理）
+      runStartedAts[i] = new Date().toISOString();
+      // 记下「这一轮已经 startRun 过」—— 中止时要把它连同后面几片一起退回 frozen。
+      //
+      // 为什么不能只退失败的那一片（D-64）：并行批次里，某片装守卫失败时，
+      // 其它片已经被 startRun 推到 `running`、守卫也装了，但**agent 一次都没起**
+      // （agent 在准备阶段全部完成之后才拉）。整批 abort 时，那些片同样卡在
+      // running —— 而且它们的守卫会被 releaseGuards 摘掉，剩下一个
+      // 「running 但没人管」的壳子。
+      startedThisRound.push(st.id);
+    },
+  }));
+
+  const statelessTasks: PrepareTask[] = states.map((st, i) => ({
+    id: st.id,
+    kind: 'stateless',
+    run: async (): Promise<void> => {
       const slice = slices[i];
 
       // 约束包：规格路径 + 写集 + 保护域 + 相关策略规则 + 亲和上下文（只读建议）
@@ -770,12 +944,14 @@ export async function executeSlicesParallel(
       // 不在 git 仓库里 → 无法隔离，退化为当前目录（与隔离功能出现之前的行为一致）
       let baseCommit: string | null = null;
       try {
+        const existedBefore = worktreeManager().exists(st.id);
         const wt: WorktreeInfo | null = await ensureWorktree(st.id, {
           baseCommitOverride: options.baseCommitOverride ?? null,
         });
         if (wt) {
           st.worktreePath = wt.path;
           baseCommit = wt.baseCommit;
+          if (!existedBefore) createdWorktrees.add(st.id);
           const wtBundleDir = join(wt.path, ZELTO_DIR);
           if (!existsSync(wtBundleDir)) mkdirSync(wtBundleDir, { recursive: true });
           writeFileSync(
@@ -835,10 +1011,11 @@ export async function executeSlicesParallel(
         // 分诊：这一轮是哪个构建跑起来的（见 run-identity.ts）
         ...runStartedIdentity(),
       });
-    }),
-  );
+    },
+  }));
 
-  const failedPrep = prepResults.find((r) => r.status === 'rejected');
+  const prep = await runPrepareTasks([...statefulTasks, ...statelessTasks]);
+  const failedPrep = prep.failed[0];
   if (failedPrep) {
     const reason =
       failedPrep.reason instanceof Error ? failedPrep.reason.message : String(failedPrep.reason);
@@ -847,6 +1024,16 @@ export async function executeSlicesParallel(
     // 并发阶段已装好的守卫一并释放。
     await revertStartedRound(startedThisRound, reason);
     await releaseGuards(guards);
+    // 本轮新建的 worktree 一并清理 —— 不让「准备失败」留下半个工作目录。
+    // 清理失败不掩盖原始原因：只警告，主错误仍照常返回。
+    for (const id of createdWorktrees) {
+      try {
+        await worktreeManager().remove(id, { force: true });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`  ⚠️  ${id}: 回退时清理 worktree 失败：${msg}`);
+      }
+    }
     return { ...empty(), abortReason: reason, aborted: true };
   }
   // ── Phase 3: 拉起 agent ────────────────────────────────────────────

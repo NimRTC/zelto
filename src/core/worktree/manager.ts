@@ -186,6 +186,13 @@ export class WorktreeManager {
   removeRetryDelayMs = 3_000;
 
   /**
+   * 并发创建 worktree 撞上 git 锁时的退避基数（毫秒）。
+   *
+   * 可被测试改小。见 `addWorktree()` 的说明。
+   */
+  gitLockRetryDelayMs = 200;
+
+  /**
    * submodule 同步的单次超时（毫秒）。
    *
    * 可被测试改小。生产值见 `DEFAULT_SUBMODULE_TIMEOUT_MS`。
@@ -2250,18 +2257,41 @@ export class WorktreeManager {
    * 不会误删活着的 worktree。
    */
   private addWorktree(args: string[], errorMessage: string): void {
-    try {
-      this.git(args, errorMessage);
-      return;
-    } catch (err) {
-      const detail = err instanceof WorktreeError ? (err.stderr ?? '') : String(err);
-      if (!/already registered worktree|missing but already registered/i.test(detail)) {
+    // 并发准备（ADR-174 §2.2）时多个 worktree 同时 add，git 侧共享的
+    // index.lock / refs 锁会短暂冲突。冲突是**瞬时**的，退避重试即可；
+    // 非锁冲突的错误（真失败）立刻抛出，不浪费重试时间。
+    const MAX_ATTEMPTS = 5;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        this.git(args, errorMessage);
+        return;
+      } catch (err) {
+        const detail = err instanceof WorktreeError ? (err.stderr ?? '') : String(err);
+        if (/already registered worktree|missing but already registered/i.test(detail)) {
+          // 登记是失效的 —— prune 掉，再试
+          this.git(['worktree', 'prune'], undefined, true);
+          continue;
+        }
+        if (this.isGitLockError(detail) && attempt < MAX_ATTEMPTS) {
+          // 退避：锁通常几十到几百毫秒内释放
+          this.sleep(this.gitLockRetryDelayMs * attempt);
+          continue;
+        }
         throw err;
       }
-      // 登记是失效的 —— prune 掉，再试一次
-      this.git(['worktree', 'prune'], undefined, true);
-      this.git(args, errorMessage);
     }
+  }
+
+  /**
+   * 并发 git 操作时的锁冲突（index.lock / refs 锁 / 另一个 git 进程）。
+   *
+   * 判据只认「锁」这一种瞬时冲突 —— 目录残留、权限、分支占用都不是它，
+   * 重试也不会好，必须原样抛出去。
+   */
+  private isGitLockError(detail: string): boolean {
+    return /index\.lock|\.lock['"]?:? File exists|Unable to create .*\.lock|another git process|cannot lock ref|could not lock|failed to lock/i.test(
+      detail,
+    );
   }
 
   private git(args: string[], errorMessage?: string, soft = false, cwd?: string): string {
