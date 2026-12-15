@@ -1,79 +1,244 @@
-// 验收测试骨架 —— 由 `zelto spec draft` 生成（ADR-034）
+// 验收测试 —— slice: v2-bin
 //
-// 这份文件是**骨架**：每条验收标准对应一条 `todo` 用例，等着被实现成真正的断言。
-// 门禁②会识别「没有一条用例真正跑起来」的验收文件并判 failed ——
-// 所以 todo 必须被替换成实际断言，不能留着当「已验证」。
-// 切片：v2-bin
+// 规格：specs/slices/v2-bin.md（6 条验收标准，顺序一致）
 //
-// 改这块文件不会影响规格 —— 规格在 specs/slices/ 下，两者各自独立。
+// 本片验的是 `bin/zelto.sh` 这个 shell 启动入口的**进程边界行为**：
+//   - 按脚本位置定位 `dist/cli/index.js`（与 cwd 无关）
+//   - `"$@"` 原样透传、退出码原样返回、不追加任何输出
+//   - git 索引里的可执行位（Windows 文件系统不保留执行位，以索引模式为判据）
+//
+// 跑的是真实产物：`dist/cli/index.js` + `bin/zelto.sh`。
+// 改完 src/ 或 bin/ 必须先 npm run build。
+
 const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
-test.todo("`bin/zelto.sh` 首行是 Bash shebang，且按脚本位置定位 `dist/cli/index.js`；验证方式：读取脚本首行断言以 `#!/usr/bin/env bash` 或 `#!/bin/bash` 开头；另从临时目录以绝对路径及相对路径各运行一次 `bin/zelto.sh --help`，两次均退出 0 且输出与在仓库根直接运行 `node dist/cli/index.js --help` 一致（至少含用法首行）。");
-test.todo("`bin/zelto.sh` 原样透传全部参数；验证方式：用替身可执行文件替换 `node` 调用不可行时，改以真实 CLI 的可观测行为判定——分别经 `bin/zelto.sh` 与直跑 `node dist/cli/index.js` 执行同一组参数（`--help`、空参数组、`doctor --help`），退出码与 stdout 分别相等。");
-test.todo("`bin/zelto.sh` 原样返回退出码；验证方式：经脚本与直跑各执行一条必然失败的命令（如不存在的切片查询类命令或非法参数组合，二者先以直跑确认同一非零退出码），断言两路退出码相等且非零；再以 `--help` 断言两路退出码均为 0。");
-test.todo("`bin/zelto.sh` 不追加额外输出；验证方式：同一组参数两路运行，stdout 与 stderr 分别比对完全相等（允许行尾换行差异以外的零差异；若平台行尾不同则归一化 `\\r\\n` 后比对）。");
-test.todo("`bin/zelto.sh` 在 git 索引中记录为可执行文件（模式 `100755`）；验证方式：`git ls-files -s bin/zelto.sh` 输出模式为 `100755`（状态读判据，跨平台有效，不依赖 Windows 文件系统执行位）。");
-test.todo("本片变更只落在写集内：`bin/zelto.sh` 在盘上存在且脚本内容包含以 `\"$@\"` 转发与按脚本位置推导入口的逻辑、不含向 stdout/stderr 打印横幅的命令（状态读判据，ADR-075）。");
+// ─── 仓库定位 ────────────────────────────────────────────────────────────────
 
-// ─── 验收编号（ZD-053 / ADR-166）──────────────────────────────────────────
-// 规格的验收标准条目若带编号（`AC-01 …`），保留它作为用例名的前缀：
-//   test('AC-01 …', () => { … })
-// 门禁会核对「规格里的每个编号都在断言名里出现」，缺一个就判失败。
-// 非测试可表达的条目在规格里写 `验证方：gate` / `checker` / `human`。
+const ROOT = path.resolve(__dirname, '..', '..', '..');
 
-// ─── 写集边界断言（ADR-075）────────────────────────────────────────────────
+function findRepoRoot(start) {
+  let dir = start;
+  for (let i = 0; i < 8; i++) {
+    if (fs.existsSync(path.join(dir, 'dist', 'cli', 'index.js'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return start;
+}
+
+const REPO = findRepoRoot(ROOT);
+const SCRIPT = path.join(REPO, 'bin', 'zelto.sh');
+const CLI = path.join(REPO, 'dist', 'cli', 'index.js');
+
+// ─── 运行环境探测 ────────────────────────────────────────────────────────────
 //
-// 写集边界在问**两个**问题。它们性质不同，**读法也必须不同**：
+// 脚本是 Bash，Windows 上可能是 Git Bash（MSYS）或 WSL：
+//   - MSYS：node 是 Windows 进程，路径要 Windows 形态（pwd -W）；
+//   - WSL：node 是 Linux 进程，只认 /mnt/... 形态。
+// 测试要按**同一种**路径形态调用脚本，否则测的就不是脚本而是测试自己。
+
+function detectBash() {
+  const probe = spawnSync('bash', ['-c', 'uname -r; command -v node'], { encoding: 'utf8' });
+  if (probe.error || probe.status !== 0) return null;
+  const [release = '', nodePath = ''] = (probe.stdout || '').split(/\r?\n/);
+  if (!nodePath.trim()) return null; // 有 bash 但里面没有 node → 跑不了脚本
+  return { wsl: /microsoft|wsl/i.test(release) };
+}
+
+const BASH = detectBash();
+
+/** 把本机路径转成 bash 里可用的形态（WSL 需要 /mnt/<盘符>/...）。 */
+function toBashPath(p) {
+  const abs = path.resolve(p).replace(/\\/g, '/');
+  if (!BASH?.wsl) return abs;
+  const m = abs.match(/^([A-Za-z]):\/(.*)$/);
+  return m ? `/mnt/${m[1].toLowerCase()}/${m[2]}` : abs;
+}
+
+const norm = (s) => (s || '').replace(/\r\n/g, '\n');
+
+// ─── 两路运行（经脚本 / 直跑 CLI），按参数记忆化 ─────────────────────────────
 //
-//   ① 本片改了哪些文件？有没有跑到写集外？  → **历史事件** → 读**改动清单**
-//   ② 本片该有的产物在不在？                  → **状态**     → 读**状态**
-//
-// 旧写法把 ① 和 ② 都塞进「`git diff --name-only` 非空」这一条里 ——
-// 于是 ② 也被绑上了历史：**合并策略一变，② 的判定就翻转**。
-// 实测：切片被 squash 合并进主干后，工作区差异为空 → 干净已提交树上必红。
-//
-// ── ② 产物检查：用状态读 ────────────────────────────────────────────────
-//
-//   错（绑在历史上）：
-//     const changed = gitDiff('--name-only');
-//     assert.ok(changed.length >= 1, '写集内必须存在已追踪文件的改动');
-//     assert.ok(changed.includes('xxx'), '本片必须改 xxx');
-//   → 门禁在 worktree 里跑时绿；切片合并、worktree 清理后，主干复跑变红。
-//
-//   对（任何状态都成立）：
-//     const tracked = new Set(gitLsFiles());
-//     assert.ok(tracked.has('xxx'), 'xxx 必须在树上');
-//
-// squash 合并不影响它。rebase 不影响它。merge commit 不影响它。
-// 顺带：产物检查**不依赖基点** —— 基点算错也就不会误报。
-//
-// ── ① 越界检查：用历史读 ────────────────────────────────────────────────
-//
-// 改动清单有三个来源，并起来判：
-//
-//   1. 工作区未提交差异：  git diff HEAD --name-only
-//   2. 本片自己产出的提交： 逐个算 git diff --name-only <commit>^..<commit>
-//   3. 未跟踪文件：        git ls-files --others --exclude-standard
-//
-// 「本片自己产出的提交」怎么找 —— **两个判据，任一命中即算**：
-//   · `Refs-Slice: <id>` trailer（精确声明，但**会丢** —— Windows 上
-//     cmd.exe 吞掉提交信息里的换行，trailer 被静默吞掉）
-//   · `feat(<id>): slice approved` 标题（zelto 自己的提交约定，
-//     标题就是第一行，**不会被 cmd 吃掉**）
-//
-// 只用一条 = 越界 fail open（trailer 一丢 → 认不出本片 → 越界被放行）。
-//
-// ── 不要用「基点之后的提交动了什么」 ────────────────────────────────────
-//
-//   const changed = gitOut(['diff', '--name-only', BASE, 'HEAD']);
-//
-// 这条**必然误报**：多片共享基点时，基点之后 HEAD 上有几百个文件的改动，
-// 其中只有几个属于本片 —— 其余是别的切片与主干推进留下的。
-// 根因：验收测试**判不出「哪些改动是本片的」**。
-//
-// 附：几个可直接用的辅助函数
-//   function gitLsFiles() { return gitOut(['ls-files']); }        // 树上所有已追踪文件
-//   function gitOut(args) {
-//     const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-//     return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-//   }
+// AC2/AC3/AC4 用的是同一组参数，重复拉起进程只是浪费（WSL 里每次 ~6s）。
+
+const runs = new Map();
+
+function direct(args, cwd = REPO) {
+  const key = `direct|${cwd}|${JSON.stringify(args)}`;
+  if (!runs.has(key)) {
+    runs.set(
+      key,
+      spawnSync(process.execPath, [CLI, ...args], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 120000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    );
+  }
+  return runs.get(key);
+}
+
+function viaScript(args, { cwd = REPO, scriptArg = toBashPath(SCRIPT) } = {}) {
+  const key = `via|${cwd}|${scriptArg}|${JSON.stringify(args)}`;
+  if (!runs.has(key)) {
+    runs.set(
+      key,
+      spawnSync('bash', [scriptArg, ...args], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 120000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }),
+    );
+  }
+  return runs.get(key);
+}
+
+/** 在仓库同一文件系统上建临时目录并清理（相对路径调用需要同一盘符）。 */
+function withTempDir(fn) {
+  const repoRoot = path.parse(REPO).root;
+  let base = os.tmpdir();
+  for (const candidate of [os.tmpdir(), path.dirname(REPO), repoRoot]) {
+    if (path.parse(path.resolve(candidate)).root.toLowerCase() === repoRoot.toLowerCase()) {
+      base = candidate;
+      break;
+    }
+  }
+  const dir = fs.mkdtempSync(path.join(base, 'zelto-v2-bin-'));
+  try {
+    return fn(dir);
+  } finally {
+    // 清理是尽力而为：Windows 上刚退出的子进程可能还短暂占着句柄（EPERM）。
+    // 断言已经跑完，清理失败不该把绿灯翻红。
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* 留给系统的临时目录回收 */
+    }
+  }
+}
+
+/** 运行期验收的前置条件：有 bash、bash 里有 node、dist 已构建。 */
+function requireRuntime(t) {
+  if (!BASH) {
+    t.skip('本机没有可用的 bash（或 bash 里没有 node）—— 运行期验收无法执行');
+    return false;
+  }
+  if (!fs.existsSync(CLI)) {
+    t.skip('dist/cli/index.js 不存在 —— 先 npm run build');
+    return false;
+  }
+  return true;
+}
+
+// ─── 1. shebang + 按脚本位置定位（与 cwd 无关）──────────────────────────────
+
+test('`bin/zelto.sh` 首行是 Bash shebang，且从任意 cwd 以绝对/相对路径调用都定位到同一入口', (t) => {
+  const firstLine = fs.readFileSync(SCRIPT, 'utf8').split(/\r?\n/)[0];
+  assert.match(firstLine, /^#!(\/usr\/bin\/env bash|\/bin\/bash)$/, '首行必须是 Bash shebang');
+
+  if (!requireRuntime(t)) return;
+
+  const expected = direct(['--help']);
+  assert.equal(expected.status, 0);
+
+  withTempDir((tmp) => {
+    const rel = path.relative(tmp, SCRIPT).replace(/\\/g, '/');
+    for (const [label, scriptArg] of [
+      ['绝对路径', toBashPath(SCRIPT)],
+      ['相对路径', rel],
+    ]) {
+      const r = viaScript(['--help'], { cwd: tmp, scriptArg });
+      assert.equal(
+        r.status,
+        0,
+        `${label}调用必须退出 0（stderr: ${norm(r.stderr).slice(0, 300)}）`,
+      );
+      assert.equal(
+        norm(r.stdout),
+        norm(expected.stdout),
+        `${label}调用（cwd=${tmp}）的输出必须与仓库根直跑一致`,
+      );
+      assert.ok(norm(r.stdout).includes('Usage:'), '输出至少含用法首行');
+    }
+  });
+});
+
+// ─── 2. 参数原样透传 ─────────────────────────────────────────────────────────
+
+test('`bin/zelto.sh` 原样透传全部参数：`--help`、空参数组、`doctor --help` 两路退出码与 stdout 相等', (t) => {
+  if (!requireRuntime(t)) return;
+  for (const args of [[], ['--help'], ['doctor', '--help']]) {
+    const a = viaScript(args);
+    const b = direct(args);
+    assert.equal(a.status, b.status, `${JSON.stringify(args)} 退出码必须相等`);
+    assert.equal(norm(a.stdout), norm(b.stdout), `${JSON.stringify(args)} stdout 必须相等`);
+  }
+});
+
+// ─── 3. 退出码原样返回 ──────────────────────────────────────────────────────
+
+test('`bin/zelto.sh` 原样返回退出码：必然失败的命令两路同为非零，`--help` 两路均为 0', (t) => {
+  if (!requireRuntime(t)) return;
+
+  const failing = ['slice', '__no_such_slice_v2_bin__'];
+  const directFail = direct(failing);
+  assert.notEqual(directFail.status, 0, '先确认这条命令直跑就是非零');
+  const viaFail = viaScript(failing);
+  assert.equal(viaFail.status, directFail.status, '失败命令两路退出码必须相等');
+  assert.notEqual(viaFail.status, 0, '失败命令经脚本也必须非零');
+
+  const directHelp = direct(['--help']);
+  const viaHelp = viaScript(['--help']);
+  assert.equal(directHelp.status, 0);
+  assert.equal(viaHelp.status, 0, '--help 经脚本必须退出 0');
+});
+
+// ─── 4. 不追加额外输出 ──────────────────────────────────────────────────────
+
+test('`bin/zelto.sh` 不追加额外输出：同一组参数两路 stdout 与 stderr 逐字相等（归一化行尾）', (t) => {
+  if (!requireRuntime(t)) return;
+  for (const args of [[], ['--help'], ['doctor', '--help']]) {
+    const a = viaScript(args);
+    const b = direct(args);
+    assert.equal(norm(a.stdout), norm(b.stdout), `${JSON.stringify(args)} stdout 必须零差异`);
+    assert.equal(norm(a.stderr), norm(b.stderr), `${JSON.stringify(args)} stderr 必须零差异`);
+  }
+});
+
+// ─── 5. git 索引中的可执行位 ────────────────────────────────────────────────
+
+test('`bin/zelto.sh` 在 git 索引中记录为可执行文件（模式 100755）', () => {
+  const r = spawnSync('git', ['ls-files', '-s', '--', 'bin/zelto.sh'], {
+    cwd: REPO,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, 'git ls-files 必须可执行');
+  const line = (r.stdout || '').trim();
+  assert.ok(line.length > 0, 'bin/zelto.sh 必须已被 git 跟踪');
+  const mode = line.split(/\s+/)[0];
+  assert.equal(mode, '100755', `git 索引里的模式必须是 100755，实际是 ${mode}`);
+});
+
+// ─── 6. 变更只落在写集内（状态读，ADR-075）─────────────────────────────────
+
+test('本片写集内产物到位：`bin/zelto.sh` 存在、转发 `"$@"`、按脚本位置推导入口、无横幅输出', () => {
+  assert.ok(fs.existsSync(SCRIPT), 'bin/zelto.sh 必须在盘上');
+  const text = fs.readFileSync(SCRIPT, 'utf8');
+
+  assert.ok(text.includes('"$@"'), '必须以 "$@" 原样转发参数');
+  assert.match(text, /dirname "\$1"/, '必须从脚本自身位置推导目录（$0/$1）');
+  assert.ok(text.includes('dist/cli/index.js'), '必须指向构建产物 dist/cli/index.js');
+
+  // 只检查真正会执行的代码行：注释里的文字不算输出。
+  const codeLines = text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l));
+  const banner = codeLines.filter((l) => /(^|[;&|]\s*)(echo|printf)\b/.test(l));
+  assert.deepEqual(banner, [], `脚本自身不许向 stdout/stderr 打印内容：${banner.join(' | ')}`);
+});
