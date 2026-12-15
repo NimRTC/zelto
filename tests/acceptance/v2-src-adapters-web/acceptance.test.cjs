@@ -1,79 +1,191 @@
-// 验收测试骨架 —— 由 `zelto spec draft` 生成（ADR-034）
+// 验收测试 —— 切片 v2-src-adapters-web（specs/slices/v2-src-adapters-web.md）
 //
-// 这份文件是**骨架**：每条验收标准对应一条 `todo` 用例，等着被实现成真正的断言。
-// 门禁②会识别「没有一条用例真正跑起来」的验收文件并判 failed ——
-// 所以 todo 必须被替换成实际断言，不能留着当「已验证」。
-// 切片：v2-src-adapters-web
+// 驾驶舱 token 暴露风险的纯判定：非回环绑定 → 暴露风险 + 缓解提示；
+// 回环 → 无风险；空串 → fail closed。判定复用 server.ts 的 isLoopbackHost。
 //
-// 改这块文件不会影响规格 —— 规格在 specs/slices/ 下，两者各自独立。
+// 本文件是 CommonJS（.cjs），直接由 node --test 执行，被测的是
+// **真构建产物** `dist/adapters/web/index.js`（先 `npm run build`）：
+// 不在测试里重抄判定逻辑，也不 mock。
+// 门禁②会识别「没有一条用例真正跑起来」的验收文件并判 failed。
 const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
-test.todo("回环地址（`127.0.0.1`、`127.0.0.2`、`::1`、`localhost`）判定为无 token 暴露风险；验证方式：对四种回环值调用风险判定函数，断言结论的风险等级为无风险且原因为空或明确为回环。");
-test.todo("非回环地址（`0.0.0.0`、`192.168.1.10`、具名网卡主机名）判定为 token 暴露风险；验证方式：对三种非回环值调用判定函数（其中两项可注入任意地址），断言结论为风险、且缓解提示文本非空并包含「回环」或「`--host`」关键词。");
-test.todo("空串/空白 host 的判定 fail closed：按暴露风险处理（不误判为安全）；验证方式：以 `''` 与 `'   '` 调用判定函数，断言结论为风险（或明确的非法输入结论），绝不为无风险。");
-test.todo("判定是纯函数且结果稳定：同一输入连续调用两次结果深相等，且不产生任何文件写入（临时目录前后哈希不变）；验证方式：以 `0.0.0.0` 调用两次断言深相等，并在调用前后对临时目录做递归哈希比对。");
-test.todo("既有对外函数签名无破坏性变更：`src/adapters/web/index.ts` 既有导出（`WebServer`、`isLoopbackHost`、`isSameOrigin` 等）仍可导入且行为不变；验证方式：导入既有导出并断言 `isLoopbackHost('127.0.0.1')===true`、`isLoopbackHost('0.0.0.0')===false`。");
-test.todo("本片变更只落在写集内：交付物在盘上（新模块文件存在、新导出可导入），且改动清单不越出 `src/adapters/web/**`（状态读判据，ADR-075）。");
+const ROOT = path.resolve(__dirname, '..', '..', '..');
+const WEB = path.join(ROOT, 'dist', 'adapters', 'web', 'index.js');
 
-// ─── 验收编号（ZD-053 / ADR-166）──────────────────────────────────────────
-// 规格的验收标准条目若带编号（`AC-01 …`），保留它作为用例名的前缀：
-//   test('AC-01 …', () => { … })
-// 门禁会核对「规格里的每个编号都在断言名里出现」，缺一个就判失败。
-// 非测试可表达的条目在规格里写 `验证方：gate` / `checker` / `human`。
+// ─── 先断言被测产物存在，再导入 ──────────────────────────────────────────
+//
+// 直接 require 一个不存在的路径会给一句难懂的模块错误；
+// 先说清「先构建」是这对测试的本意。
+assert.ok(fs.existsSync(WEB), `缺少构建产物 ${WEB} —— 验收测试跑的是 dist/，请先 npm run build`);
+const web = require(WEB);
 
-// ─── 写集边界断言（ADR-075）────────────────────────────────────────────────
-//
-// 写集边界在问**两个**问题。它们性质不同，**读法也必须不同**：
-//
-//   ① 本片改了哪些文件？有没有跑到写集外？  → **历史事件** → 读**改动清单**
-//   ② 本片该有的产物在不在？                  → **状态**     → 读**状态**
-//
-// 旧写法把 ① 和 ② 都塞进「`git diff --name-only` 非空」这一条里 ——
-// 于是 ② 也被绑上了历史：**合并策略一变，② 的判定就翻转**。
-// 实测：切片被 squash 合并进主干后，工作区差异为空 → 干净已提交树上必红。
-//
-// ── ② 产物检查：用状态读 ────────────────────────────────────────────────
-//
-//   错（绑在历史上）：
-//     const changed = gitDiff('--name-only');
-//     assert.ok(changed.length >= 1, '写集内必须存在已追踪文件的改动');
-//     assert.ok(changed.includes('xxx'), '本片必须改 xxx');
-//   → 门禁在 worktree 里跑时绿；切片合并、worktree 清理后，主干复跑变红。
-//
-//   对（任何状态都成立）：
-//     const tracked = new Set(gitLsFiles());
-//     assert.ok(tracked.has('xxx'), 'xxx 必须在树上');
-//
-// squash 合并不影响它。rebase 不影响它。merge commit 不影响它。
-// 顺带：产物检查**不依赖基点** —— 基点算错也就不会误报。
-//
-// ── ① 越界检查：用历史读 ────────────────────────────────────────────────
-//
-// 改动清单有三个来源，并起来判：
-//
-//   1. 工作区未提交差异：  git diff HEAD --name-only
-//   2. 本片自己产出的提交： 逐个算 git diff --name-only <commit>^..<commit>
-//   3. 未跟踪文件：        git ls-files --others --exclude-standard
-//
-// 「本片自己产出的提交」怎么找 —— **两个判据，任一命中即算**：
-//   · `Refs-Slice: <id>` trailer（精确声明，但**会丢** —— Windows 上
-//     cmd.exe 吞掉提交信息里的换行，trailer 被静默吞掉）
-//   · `feat(<id>): slice approved` 标题（zelto 自己的提交约定，
-//     标题就是第一行，**不会被 cmd 吃掉**）
-//
-// 只用一条 = 越界 fail open（trailer 一丢 → 认不出本片 → 越界被放行）。
-//
-// ── 不要用「基点之后的提交动了什么」 ────────────────────────────────────
-//
-//   const changed = gitOut(['diff', '--name-only', BASE, 'HEAD']);
-//
-// 这条**必然误报**：多片共享基点时，基点之后 HEAD 上有几百个文件的改动，
-// 其中只有几个属于本片 —— 其余是别的切片与主干推进留下的。
-// 根因：验收测试**判不出「哪些改动是本片的」**。
-//
-// 附：几个可直接用的辅助函数
-//   function gitLsFiles() { return gitOut(['ls-files']); }        // 树上所有已追踪文件
-//   function gitOut(args) {
-//     const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-//     return (r.stdout || '').split(/\r?\n/).filter(Boolean);
-//   }
+// 归属判据（ADR-160）——「本片不越界」的唯一实现。
+const { assertNoWriteSetViolation } = require('../write-set-guard.cjs');
+
+/** 对目录做递归哈希（文件相对路径 + 内容 + 符号链接目标），用于「没写文件」的断言。 */
+function hashTree(dir) {
+  const hash = crypto.createHash('sha256');
+  const walk = (current) => {
+    const entries = fs
+      .readdirSync(current, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      const rel = path.relative(dir, full).split(path.sep).join('/');
+      hash.update(rel).update('\0');
+      if (entry.isSymbolicLink()) {
+        hash.update(`link:${fs.readlinkSync(full)}`).update('\0');
+      } else if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        hash.update('file:').update(fs.readFileSync(full)).update('\0');
+      }
+    }
+  };
+  walk(dir);
+  return hash.digest('hex');
+}
+
+// ─── AC-01：回环地址 → 无风险 ─────────────────────────────────────────────
+
+test('AC-01 回环地址判定为无 token 暴露风险', () => {
+  assert.equal(typeof web.assessTokenExposure, 'function', 'assessTokenExposure 必须导出');
+  // localhost / ::1 是固定回环；
+  // 127.0.0.1 / 127.0.0.2 走 127.0.0.0/8 整段（可注入任意 127.x 地址）。
+  for (const host of ['127.0.0.1', '127.0.0.2', '::1', 'localhost']) {
+    const verdict = web.assessTokenExposure(host);
+    assert.equal(verdict.level, 'none', `${host} 应判无风险，实际：${verdict.level}`);
+    assert.equal(verdict.exposed, false, `${host} 的 exposed 应为 false`);
+    assert.ok(
+      verdict.reason === '' || /回环/.test(verdict.reason),
+      `${host} 的 reason 应为空或明确说明是回环，实际：${verdict.reason}`,
+    );
+  }
+  // 整段 127.0.0.0/8 都是回环（不只 127.0.0.1）—— 注入一个随机值。
+  const third = 1 + Math.floor(Math.random() * 254);
+  const fourth = 1 + Math.floor(Math.random() * 254);
+  const injected = `127.${third}.${fourth}.7`;
+  assert.equal(
+    web.assessTokenExposure(injected).level,
+    'none',
+    `${injected} 属 127.0.0.0/8，应为回环`,
+  );
+});
+
+// ─── AC-02：非回环地址 → 风险 + 非空缓解提示 ──────────────────────────────
+
+test('AC-02 非回环地址判定为 token 暴露风险并给出缓解提示', () => {
+  // 0.0.0.0 是通配（所有网卡）—— 最该警示的那种；
+  // 192.168.1.10 与一个随机私网地址证明不是硬编码某一个值。
+  const a = 1 + Math.floor(Math.random() * 254);
+  const b = 1 + Math.floor(Math.random() * 254);
+  const injected = `10.${a}.${b}.20`;
+  for (const host of ['0.0.0.0', '192.168.1.10', injected]) {
+    const verdict = web.assessTokenExposure(host);
+    assert.equal(verdict.level, 'risk', `${host} 应判风险，实际：${verdict.level}`);
+    assert.equal(verdict.exposed, true, `${host} 的 exposed 应为 true`);
+    assert.ok(
+      typeof verdict.mitigation === 'string' && verdict.mitigation.length > 0,
+      `${host} 的缓解提示必须非空`,
+    );
+    assert.ok(
+      verdict.mitigation.includes('回环') || verdict.mitigation.includes('--host'),
+      `${host} 的缓解提示必须提到「回环」或「--host」，实际：${verdict.mitigation}`,
+    );
+  }
+  // 具名网卡主机名（非 localhost）也是非回环。
+  const named = web.assessTokenExposure('my-desktop');
+  assert.equal(named.level, 'risk', '具名网卡主机名应判风险');
+});
+
+// ─── AC-03：空串 / 空白 → fail closed ─────────────────────────────────────
+
+test('AC-03 空串与空白 host 的判定 fail closed', () => {
+  for (const host of ['', '   ']) {
+    const verdict = web.assessTokenExposure(host);
+    assert.notEqual(
+      verdict.level,
+      'none',
+      `host=${JSON.stringify(host)} 绝不能判为无风险（fail closed）`,
+    );
+    assert.equal(verdict.level, 'risk', `host=${JSON.stringify(host)} 应判风险`);
+    assert.equal(verdict.exposed, true, `host=${JSON.stringify(host)} 的 exposed 应为 true`);
+  }
+});
+
+// ─── AC-04：纯函数且稳定、无文件写入 ──────────────────────────────────────
+
+test('AC-04 判定是纯函数：结果稳定且不写文件', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zelto-token-exposure-'));
+  try {
+    // 目录里放点内容，让「有没有被写入」有意义。
+    fs.writeFileSync(path.join(tmp, 'sentinel.txt'), 'unchanged\n', 'utf-8');
+    fs.mkdirSync(path.join(tmp, 'nested'));
+    fs.writeFileSync(path.join(tmp, 'nested', 'inner.txt'), 'inner\n', 'utf-8');
+
+    const before = hashTree(tmp);
+    const first = web.assessTokenExposure('0.0.0.0');
+    const second = web.assessTokenExposure('0.0.0.0');
+    const after = hashTree(tmp);
+
+    assert.deepEqual(first, second, '同一输入连续两次应深相等');
+    assert.equal(before, after, '调用前后临时目录的递归哈希必须不变（不得写文件）');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ─── AC-05：既有导出无破坏性变更 ──────────────────────────────────────────
+
+test('AC-05 既有对外导出仍可导入且行为不变', () => {
+  assert.equal(typeof web.isLoopbackHost, 'function', 'isLoopbackHost 必须仍然导出');
+  assert.equal(web.isLoopbackHost('127.0.0.1'), true, "isLoopbackHost('127.0.0.1') 应为 true");
+  assert.equal(web.isLoopbackHost('0.0.0.0'), false, "isLoopbackHost('0.0.0.0') 应为 false");
+  // 其余既有导出仍在（不逐一断言行为，只确认没被删 / 改名）。
+  for (const name of ['WebServer', 'isSameOrigin', 'createWebRouter', 'WebApi']) {
+    assert.ok(web[name] !== undefined, `既有导出 ${name} 仍必须存在`);
+  }
+});
+
+// ─── AC-06：只落在写集内（状态读判据，ADR-075）────────────────────────────
+
+test('AC-06 本片变更只落在写集内', () => {
+  // ② 产物检查：用状态读（ADR-075）—— 与「是否已合并 / 合并策略」无关。
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'src', 'adapters', 'web', 'token-exposure.ts')),
+    '新模块 src/adapters/web/token-exposure.ts 必须在树上',
+  );
+  assert.equal(
+    typeof web.assessTokenExposure,
+    'function',
+    '新导出 assessTokenExposure 必须能从 index 导入',
+  );
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'tests/acceptance/v2-src-adapters-web/acceptance.test.cjs')),
+    '验收测试文件自身必须在树上',
+  );
+
+  // ① 越界检查：用历史读 —— 归属判据（ADR-160）。
+  // 写集是 glob（src/adapters/web/**，见规格「范围」），这里把它展开成具体文件，
+  // 因为归属判据按文件路径比对（状态与提交两个来源都是具体路径）。
+  const webDir = path.join(ROOT, 'src', 'adapters', 'web');
+  const webFiles = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else webFiles.push(path.relative(ROOT, full).split(path.sep).join('/'));
+    }
+  };
+  walk(webDir);
+  assertNoWriteSetViolation({
+    suite: 'v2-src-adapters-web',
+    sliceId: 'v2-src-adapters-web',
+    writeSet: [...webFiles, 'tests/acceptance/v2-src-adapters-web/acceptance.test.cjs'],
+  });
+});

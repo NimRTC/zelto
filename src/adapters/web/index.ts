@@ -23,3 +23,8 @@ export {
   WebServer,
   type WebServerOptions,
 } from './server.js';
+export {
+  assessTokenExposure,
+  type TokenExposureAssessment,
+  type TokenExposureLevel,
+} from './token-exposure.js';
