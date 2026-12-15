@@ -70,13 +70,18 @@ test('版本计划真源合法：versions/*.json 可解析，结构完整，状�
   }
 });
 
-test('状态流转合法：plan-1797338362011 中 v1/v2=integrated、v3=in_progress、v4=planned 且依赖一致', () => {
+test('状态流转合法：plan-1797338362011 中 v1/v2=integrated、状态单调不回退且依赖一致', () => {
   const plan = readJson(PLAN);
   const byLabel = new Map(plan.versions.map((v) => [v.version, v]));
+  const rank = { planned: 0, in_progress: 1, integrated: 2, delivered: 3 };
   assert.equal(byLabel.get('v1')?.status, 'integrated');
   assert.equal(byLabel.get('v2')?.status, 'integrated');
-  assert.equal(byLabel.get('v3')?.status, 'in_progress');
-  assert.equal(byLabel.get('v4')?.status, 'planned');
+  // v3/v4 是瞬时状态：交付后依次升 integrated，断言具体值会让已交付版本在全量测试里恒红。
+  // 改为单调不变量：至少 in_progress、且后者不得领先于前者（状态序见上）。
+  for (const label of ['v3', 'v4']) {
+    assert.ok(rank[byLabel.get(label)?.status] >= 1, `${label} 至少 in_progress`);
+  }
+  assert.ok(rank[byLabel.get('v3')?.status] >= rank[byLabel.get('v4')?.status], 'v4 不得领先 v3');
   assert.deepEqual(byLabel.get('v2')?.dependsOn, ['v1']);
   assert.deepEqual(byLabel.get('v3')?.dependsOn, ['v2']);
   assert.deepEqual(byLabel.get('v4')?.dependsOn, ['v3']);

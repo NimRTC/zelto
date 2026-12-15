@@ -19,7 +19,7 @@
 1. 发布状态真源结构合法：`release-status.json` 可解析，含 `published`（布尔）、`publishedAt`（字符串或 null）、`npmVersion`（字符串或 null）；验证方式：真实文件回读逐字段断言类型。
 2. 发布状态语义一致：`published: true` 时 `npmVersion` 非空且与 `package.json` 版本相等、`publishedAt` 为合法时间；`published: false` 时不宣称任何已发布版本；验证方式：读真源 + `package.json` 逐项断言（含等式方向）。
 3. 版本计划真源合法：`versions/*.json` 每个计划可解析，含 `id`、`versions` 数组，每条版本含 `version`、`status`，状态在合法集合内，切片 `id` 全计划唯一；验证方式：遍历真实目录断言。
-4. 状态流转合法：本计划 `plan-1797338362011` 中 `v1`、`v2` 为 `integrated`（已过版本级验收、未 ship 前不得标 `delivered`），`v3` 为 `in_progress`，`v4` 为 `planned`，且版本顺序与依赖（v3 依赖 v2、v4 依赖 v3）一致；验证方式：读真源逐项断言。
+4. 状态流转合法：本计划 `plan-1797338362011` 中各版本状态单调不回退且不超过其依赖版本进度——`v1`、`v2` 为 `integrated`（已过版本级验收、未 ship 前不得标 `delivered`），`v3`、`v4` 至少 `in_progress`（交付后依次升 `integrated`），且版本顺序与依赖（v3 依赖 v2、v4 依赖 v3）一致，后者状态不得领先于前者；验证方式：读真源逐项断言（状态序 planned<in_progress<integrated<delivered，前者≥后者）
 5. tag 命名空间不冲突：发布锚点 tag（`v<semver>`）与版本计划标签（`v1`/`v2`…/`plan-<id>/v<n>`）形态互不冒充——`package.json` 版本不得等于计划标签形态，发布 tag 必须能对应某个已发布版本或 `published: false` 时只允许历史发布 tag 存在；验证方式：`git tag -l` 输出分类断言（无 git 时该项跳过并注明）。
 
 ## 风险
