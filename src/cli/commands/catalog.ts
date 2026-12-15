@@ -332,6 +332,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     summary: '一条命令诊断仓库健康（只读）：构建锁/依赖/工作树/事件链',
     detail: '--json',
   },
+  {
+    name: 'state',
+    group: '治理与运行时',
+    args: '<backup|verify|restore>',
+    summary: '.zelto 状态的备份 / 校验 / 恢复（带清单校验，路径无关）',
+    detail: 'backup --out <dir>, verify --from <dir>, restore --from <dir> [--force]',
+  },
 
   // ─── AI 流水线 ─────────────────────────────────────────────────────────
   {

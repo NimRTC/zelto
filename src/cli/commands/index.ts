@@ -49,6 +49,7 @@ import './glossary.js';
 import './forge.js';
 import './web.js';
 import './doctor.js';
+import './state-backup.js';
 
 /**
  * 近形命令别名 —— 常见拼错 / 复数形式的直达表。
