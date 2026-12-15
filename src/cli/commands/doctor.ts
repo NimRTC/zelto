@@ -11,7 +11,7 @@
 // executor、读 hook 配置）全部留在这层。
 
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { probeExecutors } from '../../adapters/agent-command.js';
 import { probeLlmKey } from '../../adapters/llm/probe.js';
@@ -19,7 +19,6 @@ import { assessTokenExposure } from '../../adapters/web/token-exposure.js';
 import { loadConfigAt } from '../../core/config/loader.js';
 import { type DoctorReport, runDoctor } from '../../core/health/doctor.js';
 import { runPreflight } from '../../core/health/preflight.js';
-import { checkCursorFailClosed } from '../../hook/preflight.js';
 import { writeOutput } from '../output.js';
 import { EVENTS_DIR, register } from './shared.js';
 
@@ -51,6 +50,40 @@ export function collectGitVersion(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Cursor hook failClosed 事实（本地只读判定，与 `src/hook/preflight.ts`
+ * 同一口径：`.cursor/hooks.json` 的 `hooks.preToolUse[]` 里 command 含
+ * `--zelto-pretool` 的条目，`failClosed === true` 才算 enforced）。
+ * 不 import `src/hook/`：架构护栏未声明 `src/cli → src/hook` 依赖；且本命令
+ * 只需要这一个枚举结论。任何读不到/坏配置都收敛为 not-installed，不抛错。
+ */
+export function collectCursorFailClosed(
+  root: string,
+): 'enforced' | 'not-enforced' | 'not-installed' {
+  const path = join(root, '.cursor', 'hooks.json');
+  if (!existsSync(path)) return 'not-installed';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf-8'));
+  } catch {
+    return 'not-installed';
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'not-installed';
+  const hooks = (parsed as { hooks?: unknown }).hooks;
+  if (!hooks || typeof hooks !== 'object') return 'not-installed';
+  const entries = (hooks as { preToolUse?: unknown }).preToolUse;
+  if (!Array.isArray(entries)) return 'not-installed';
+  const entry = entries.find(
+    (e): e is { command?: unknown; failClosed?: unknown } =>
+      typeof e === 'object' &&
+      e !== null &&
+      typeof (e as { command?: unknown }).command === 'string' &&
+      (e as { command: string }).command.includes('--zelto-pretool'),
+  );
+  if (!entry) return 'not-installed';
+  return entry.failClosed === true ? 'enforced' : 'not-enforced';
 }
 
 /** `.zelto/` 是否存在且可读（只读探测：access R_OK，不写任何文件）。 */
@@ -102,7 +135,7 @@ export async function collectDoctorReport(root: string): Promise<DoctorReport> {
     gitVersion: collectGitVersion(),
     // biome-ignore lint/suspicious/noExplicitAny: 探测结果按 executor 名索引
     executors: executors as any,
-    cursorFailClosed: checkCursorFailClosed(root).state,
+    cursorFailClosed: collectCursorFailClosed(root),
     llmKey: { ready: llmProbe.present, masked: llmProbe.masked },
     zeltoReadable: collectZeltoReadable(root),
     // doctor 是离线诊断：不启动 web 服务，绑定面按默认回环（127.0.0.1）判。
