@@ -19,13 +19,16 @@ test('SECURITY.md 含报告渠道与支持范围章节且不虚构联系方式',
 
 test('驾驶舱 token 威胁模型四部分与五类威胁齐全', () => {
   const s = read('docs/security/cockpit-token-threat-model.md');
-  for (const h of ['令牌用途与信任边界', '攻击者模型', '威胁与缓解', '残余风险']) assert.ok(s.includes(h), h);
-  for (const t of ['传输窃听', '静态存储泄露', '客户端侧窃取', '重放/重用', '撤销缺失']) assert.ok(s.includes(t), t);
+  for (const h of ['令牌用途与信任边界', '攻击者模型', '威胁与缓解', '残余风险'])
+    assert.ok(s.includes(h), h);
+  for (const t of ['传输窃听', '静态存储泄露', '客户端侧窃取', '重放/重用', '撤销缺失'])
+    assert.ok(s.includes(t), t);
 });
 
 test('ZD-081 记录单用户边界且列明不支持项与守卫提示', () => {
   const s = read('docs/adr/ZD-081-single-user-boundary.md');
-  for (const k of ['单用户边界', '多人协作', 'SSO', '集中审计', '守卫提示']) assert.ok(s.includes(k), k);
+  for (const k of ['单用户边界', '多人协作', 'SSO', '集中审计', '守卫提示'])
+    assert.ok(s.includes(k), k);
 });
 
 test('非 OS 沙箱声明位于文档开头', () => {
