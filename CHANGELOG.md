@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-16
+
 ### Added
 - **0.8.0 发布就绪补齐（v4）**：Security 表面与非 OS 沙箱声明
   （`SECURITY.md`、`docs/security/non-os-sandbox.md`、cockpit token 威胁模型、

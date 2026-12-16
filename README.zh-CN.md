@@ -9,12 +9,12 @@
 [![TypeScript](https://img.shields.io/badge/typescript-7-blue)](https://www.typescriptlang.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **Status: v0.7.1 — pre-1.0.** CLI flags, config schema, and event format may change
+> **Status: v0.8.0 — pre-1.0.** CLI flags, config schema, and event format may change
 > without migration. Pin a commit if you need stability.
 >
 > **尚未发布到 npm。** npm 上最新的是 `0.6.0`（`npm i -g zelto@0.6.0`）。
-> 当前工作树是 `0.7.1`，**没有**发到 npm ——
-> 所以从 npm 装 `zelto@0.7.1` 会失败。
+> 当前工作树是 `0.8.0`，**没有**发到 npm ——
+> 所以从 npm 装 `zelto@0.8.0` 会失败。
 > 发布状态的真源是 `release-status.json`；发布流水线在 publish 成功后把它翻成
 > `published: true`。要用当前这棵树，请从源码装：
 >
@@ -95,7 +95,7 @@ clarify（澄清规格）→ draft + 验收骨架 → check（门禁①）→ fr
 
 - **pre-1.0** — CLI 参数、配置格式与事件格式都可能变，不保证向后兼容。需要稳定请锁定版本。
 - **尚未发布到 npm** — npm 上最新的是 `0.6.0`（`npm i -g zelto@0.6.0`）。
-  当前工作树是 `0.7.1`，**没有**发到 npm，所以从 npm 装 `zelto@0.7.1` 会失败。
+  当前工作树是 `0.8.0`，**没有**发到 npm，所以从 npm 装 `zelto@0.8.0` 会失败。
   发布状态的真源是 `release-status.json`。要用当前这棵树，从源码装：
   `git clone` + `pnpm install && pnpm build && pnpm link --global`。
 - **四个执行器，默认带一个** — `claude-agent`（拉 CLI 进程）是默认；`claude-agent-sdk`、`cursor-agent`、`acp` 用 `--adapter <name>` 显式开启。策略与门禁层与 harness 无关。

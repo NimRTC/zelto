@@ -42,6 +42,13 @@ function pkgVersion() {
 function run(cmd, args, cwd) {
   return spawnSync(cmd, args, { cwd, encoding: 'utf8', shell: false });
 }
+// Windows npm is npm.cmd shim; spawning it (or bare `npm`) without a shell
+// fails (ENOENT / EINVAL on Node >=20). Run npm's JS entry via node instead.
+const npmCli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+function runNpm(args, cwd) {
+  if (existsSync(npmCli)) return spawnSync(process.execPath, [npmCli, ...args], { cwd, encoding: 'utf8', shell: false });
+  return spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { cwd, encoding: 'utf8', shell: false });
+}
 function fail(msg) {
   console.error(`release-ops: ${msg}`);
   process.exit(1);
@@ -151,11 +158,11 @@ function cmdGate() {
   console.log('preflight: pack dry-run');
   const dir = mkdtempSync(join(tmpdir(), 'zelto-pack-'));
   try {
-    const pack = run('npm', ['pack', '--dry-run', '--json'], root);
+    const pack = runNpm(['pack', '--dry-run', '--json'], root);
     if (pack.status !== 0) fail(`npm pack --dry-run failed: ${pack.stderr || pack.stdout}`);
     console.log('pack dry-run: ok');
     console.log('preflight: clean install verify');
-    const packed = run('npm', ['pack', '--pack-destination', dir], root);
+    const packed = runNpm(['pack', '--pack-destination', dir], root);
     if (packed.status !== 0) fail(`npm pack failed: ${packed.stderr || packed.stdout}`);
     const installDir = mkdtempSync(join(tmpdir(), 'zelto-install-'));
     try {
@@ -165,11 +172,7 @@ function cmdGate() {
         return names.length ? join(dir, names[names.length - 1].trim()) : null;
       })();
       if (!tgz || !existsSync(tgz)) fail(`pack output not found: ${packed.stdout}`);
-      const ins = run(
-        process.platform === 'win32' ? 'npm.cmd' : 'npm',
-        ['install', tgz, '--no-audit', '--no-fund'],
-        installDir,
-      );
+      const ins = runNpm(['install', tgz, '--no-audit', '--no-fund'], installDir);
       if (ins.status !== 0) fail(`clean install failed: ${ins.stderr || ins.stdout}`);
       const ver = run(
         process.execPath,
@@ -190,11 +193,7 @@ function cmdGate() {
   }
   if (process.env.ZELTO_RELEASE_LIVE !== '1') fail('--live requires ZELTO_RELEASE_LIVE=1');
   console.log('gate passed; live publish would run: npm publish --provenance --access public');
-  const pub = run(
-    process.platform === 'win32' ? 'npm.cmd' : 'npm',
-    ['publish', '--provenance', '--access', 'public'],
-    root,
-  );
+  const pub = runNpm(['publish', '--provenance', '--access', 'public'], root);
   if (pub.status !== 0) fail(`npm publish failed: ${pub.stderr || pub.stdout}`);
   const c = run('git', ['rev-parse', 'HEAD'], root);
   cmdBackfillCommit((c.stdout || '').trim());
