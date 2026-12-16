@@ -33,7 +33,15 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -42,7 +50,8 @@ import { missingSubmoduleCommitMessage, WorktreeManager } from '../src/core/work
 
 /** 造一个带初始提交的临时仓库。 */
 function makeRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), 'zelto-adr095-'));
+  // macOS: /var 是 /private/var 的符号链接，realpath 对齐子进程 cwd 后再比对。
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'zelto-adr095-')));
   const git = (...args: string[]): string =>
     execFileSync('git', args, { cwd: root, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] });
   git('init', '-b', 'main');

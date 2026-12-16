@@ -23,13 +23,16 @@
 
 import assert from 'node:assert/strict';
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { validId } from '../src/adapters/web/server.js';
 
-const TEST_DIR = join(tmpdir(), `zelto-web-security-${Date.now()}`);
+// macOS: /var 是 /private/var 的符号链接；服务端以 realpath 报告工程根，
+// 测试侧须同口径，否则同一目录被判成 /var/... 与 /private/var/... 两个路径。
+const TEST_DIR = join(realpathSync(tmpdir()), `zelto-web-security-${Date.now()}`);
 const CLI_SCRIPT = join(process.cwd(), 'dist', 'cli', 'index.js');
 const PORT = 4407;
 const BASE = `http://127.0.0.1:${PORT}`;

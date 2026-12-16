@@ -27,7 +27,9 @@ import {
 } from '../src/core/worktree/dependencies.js';
 
 function tmpDir(): string {
-  return mkdtempSync(join(tmpdir(), 'zelto-dep-junction-'));
+  // macOS: os.tmpdir() 是未解析符号链接的 /var/...，realpath 后才是 /private/var/...，
+  // 与子进程 cwd / realpathSync 的结果对齐，否则同名目录被判成两个路径。
+  return realpathSync(mkdtempSync(join(tmpdir(), 'zelto-dep-junction-')));
 }
 
 /** 归一化路径（Windows 分隔符与尾斜杠）便于比较。 */
