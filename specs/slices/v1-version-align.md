@@ -33,8 +33,9 @@
 无。
 
 ## 验收标准
-1. `package.json` 的 `version` 字段更新为 `0.7.1`；验证方式：在项目根目录执行
-   `node -p "require('./package.json').version"`，输出为 `0.7.1`。
+1. `package.json` 的 `version` 字段为合法 semver 且不低于本片目标 `0.7.1`
+   （版本号随每次发版滚动，验收不钉死精确值；2026-12-16 修订，0.8.0 发版时
+   写死断言误红 CI）；验证方式：断言 `version` 匹配 `^\d+\.\d+\.\d+$` 且不低于 `0.7.1`。
 
 2. **仓库里不存在 `package-lock.json`，也不存在 `npm-shrinkwrap.json`**；
    而 `pnpm-lock.yaml` 必须存在；验证方式：断言这三个文件的存在性。

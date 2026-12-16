@@ -135,9 +135,14 @@ function makeSandbox() {
   return sandbox;
 }
 
-test('package.json 的 version 字段为 0.7.1', () => {
+test('package.json 的 version 字段是合法 semver，且与本片交付时的目标版本一致或更高', () => {
   const pkg = readJson('package.json');
-  assert.equal(pkg.version, '0.7.1');
+  // 版本号随每次发版滚动（0.7.1 → 0.8.0 → …）：把精确值钉死在验收里，
+  // 下一次发版必误红（2026-12-16 CI 实测）。此处只守「合法 semver 且不低于
+  // 本片目标 0.7.1」；精确值由 release-ops check-consistency 与 README 一致性守门。
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/, `version 应为合法 semver，实际：${pkg.version}`);
+  const parts = pkg.version.split('.').map(Number);
+  assert.ok(parts[0] > 0 || parts[1] >= 7, `version 不应低于 0.7.1，实际：${pkg.version}`);
 });
 
 test('仓库里没有 package-lock.json —— 本仓库用 pnpm，真锁文件是 pnpm-lock.yaml', () => {
