@@ -38,6 +38,14 @@ function writeHash() {
     if (currentLocation?.scope) p.set('scope', currentLocation.scope);
     if (currentLocation?.label) p.set('label', currentLocation.label);
     h = `#${p.toString()}`;
+  } else if (
+    currentView === 'slices' &&
+    (sliceFilter.text || (sliceFilter.view && sliceFilter.view !== 'all'))
+  ) {
+    const p2 = new URLSearchParams({ view: 'slices' });
+    if (sliceFilter.view && sliceFilter.view !== 'all') p2.set('filter', sliceFilter.view);
+    if (sliceFilter.text) p2.set('q', sliceFilter.text);
+    h = `#${p2.toString()}`;
   } else {
     h = `#view=${encodeURIComponent(currentView)}`;
   }
@@ -64,6 +72,11 @@ function readHash() {
     };
   }
   const view = p.get('view');
+  if (view === 'slices') {
+    const f = p.get('filter');
+    if (f) sliceFilter.view = f;
+    sliceFilter.text = (p.get('q') || '').toLowerCase();
+  }
   if (view && document.querySelector(`#nav-list button[data-view="${CSS.escape(view)}"]`)) {
     return { kind: 'view', view };
   }
@@ -2917,7 +2930,9 @@ async function viewOverview(target) {
   }
 }
 
-var sliceFilter = { text: '', state: 'all', category: 'all', dimension: 'ownership' };
+var sliceFilter = { text: '', state: 'all', category: 'all', dimension: 'cockpit', view: 'all' };
+var sliceArchiveLimit = {};
+var sliceArchiveOpen = {};
 
 /**
  * 切片列表的检索控件 —— 不分页、不虚拟滚动（ADR-145 明确否决），
@@ -2927,7 +2942,107 @@ var sliceFilter = { text: '', state: 'all', category: 'all', dimension: 'ownersh
  * 再加服务端过滤端点就是第二套判据（C3 隐患）。
  * 过滤只改「显示什么」，不改任何事实。
  */
-function sliceFilterBar(total, onchange) {
+
+function needsOf(s) {
+  if (typeof s.needsAttention === 'boolean') return s.needsAttention;
+  if (s.stallClass === 'agent_question' || s.stalled || s.watchdogGaveUp) return true;
+  return s.state === 'running' && typeof s.elapsedIdleMs === 'number' && s.elapsedIdleMs >= 3600000;
+}
+function nextKindOf(s) {
+  if (s.nextActionKind) return s.nextActionKind;
+  if (s.stallClass === 'agent_question') return 'answer';
+  if (s.stallClass === 'gate_retry') return 'gate';
+  if (s.stalled || s.watchdogGaveUp) return s.stallClass ? 'resume' : 'view';
+  return null;
+}
+function nextLabelOf(s) {
+  if (s.nextActionLabel) return s.nextActionLabel;
+  if (s.stallClass === 'agent_question') return 'agent 提问，等待回答';
+  if (s.stallClass === 'gate_retry') return '门禁重试耗尽';
+  if (s.stalled) return `已卡住：${s.stallReasonLine || s.stallLabel || s.stallClass || ''}`;
+  if (s.state === 'running') return '正在跑';
+  if (s.state === 'frozen') return '待执行';
+  return '—';
+}
+function relativeTime(iso) {
+  if (!iso) return '时间未知';
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '时间未知';
+  const diff = Date.now() - t;
+  if (diff < 0) return '刚刚';
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return '刚刚';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} 分钟前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} 小时前`;
+  const day = Math.floor(hr / 24);
+  if (day === 1) return '昨天';
+  if (day < 30) return `${day} 天前`;
+  return new Date(t).toLocaleDateString();
+}
+function timeCell(s) {
+  const iso = s.lastActivityAt || s.updatedAt;
+  const cell = el('span', 'rel-time', relativeTime(iso));
+  cell.title = iso ? new Date(iso).toLocaleString() : '时间未知';
+  return cell;
+}
+function groupLabelOf(s, planIndex) {
+  const p = planIndex?.[s.id];
+  if (p?.version) return p.version;
+  if (s.ownership?.version) return s.ownership.version;
+  const m = String(s.id).match(/^v(\d+)-(\d+)-(\d+)-/);
+  if (m) return `v${m[1]}.${m[2]}.${m[3]}`;
+  if (/^v0-/.test(s.id)) return 'v0 基线';
+  const m2 = String(s.id).match(/^v(\d+)-/);
+  if (m2) return `v${m2[1]}`;
+  return '其他';
+}
+function stateDot(s) {
+  let cls = 's-dot s-dot-other';
+  let label = s.state;
+  if (s.stalled || s.stallClass) {
+    cls = 's-dot s-dot-stalled';
+    label = '卡住';
+  } else if (needsOf(s)) {
+    cls = 's-dot s-dot-sign';
+    label = '待处理';
+  } else if (s.state === 'running') {
+    cls = 's-dot s-dot-running';
+    label = '运行中';
+  } else if (s.state === 'completed') {
+    cls = 's-dot s-dot-done';
+    label = '已完成';
+  } else if (s.state === 'frozen') {
+    cls = 's-dot s-dot-frozen';
+    label = '已冻结';
+  }
+  const d = el('span', cls);
+  d.title = label;
+  d.setAttribute('aria-label', label);
+  return d;
+}
+function cockpitCost(s) {
+  const st = s.costMeasurement ?? (s.costMeasured ? 'measured' : 'unmeasured');
+  if (st === 'unmeasured') return el('span', 'muted', '未计量');
+  if (st === 'unavailable') return el('span', 'muted', '未测到');
+  return document.createTextNode(formatUsd(s.spentUsd));
+}
+function actionButtonLabel(s) {
+  const k = nextKindOf(s);
+  if (k === 'answer') return '去回答';
+  if (k === 'gate') return '看门禁';
+  if (k === 'resume') return '去恢复';
+  if (k === 'sign') return '去签字';
+  if (k === 'view') return '去查看';
+  return null;
+}
+function specMatches(s) {
+  const hay = [s.id, s.title, '仅规格未启动', s.specPath || ''].join(' ').toLowerCase();
+  return !sliceFilter.text || hay.includes(sliceFilter.text);
+}
+
+function sliceFilterBar(total, onchange, ctx) {
   const bar = el('div', 'filter-bar');
   const text = el('input', 'filter-text');
   text.type = 'search';
@@ -2936,6 +3051,7 @@ function sliceFilterBar(total, onchange) {
   text.setAttribute('aria-label', '筛选切片');
   text.addEventListener('input', () => {
     sliceFilter.text = text.value.trim().toLowerCase();
+    if (typeof writeHash === 'function') writeHash();
     onchange();
   });
   bar.appendChild(text);
@@ -2962,6 +3078,7 @@ function sliceFilterBar(total, onchange) {
   const dim = el('select', 'filter-dimension');
   dim.setAttribute('aria-label', '分组维度');
   for (const [v, label] of [
+    ['cockpit', '驾驶舱三层'],
     ['ownership', '按归属分组'],
     ['root', '按所在根分组'],
     ['flat', '平铺（更新时间）'],
@@ -2996,9 +3113,53 @@ function sliceFilterBar(total, onchange) {
     onchange();
   });
   bar.appendChild(cat);
+  const chips = el('div', 'filter-chips');
+  const chipDefs = [
+    ['all', '全部'],
+    ['needs', '需要我'],
+    ['running', '正在跑'],
+    ['stalled', '已卡住'],
+    ['completed', '已完成'],
+    ['spec-only', '仅规格'],
+  ];
+  const chipEls = {};
+  function refreshCounts() {
+    const all = ctx?.slices || [];
+    const specs = (ctx?.specSlices || []).filter(specMatches);
+    const byText = (fn) => all.filter(fn).length;
+    const counts = {
+      all: all.length,
+      needs: byText(needsOf),
+      running: byText((x) => x.state === 'running'),
+      stalled: byText((x) => x.stalled || x.stallClass),
+      completed: byText((x) => x.state === 'completed'),
+      'spec-only': specs.length,
+    };
+    for (const [v, label] of chipDefs) {
+      const c = chipEls[v];
+      if (!c) continue;
+      c.textContent = `${label}(${counts[v] ?? 0})`;
+      c.classList.toggle('chip-active', (sliceFilter.view || 'all') === v);
+    }
+  }
+  for (const [v, label] of chipDefs) {
+    const b = el('button', 'chip', `${label}(0)`);
+    b.type = 'button';
+    b.dataset.filter = v;
+    b.addEventListener('click', () => {
+      sliceFilter.view = v;
+      sliceFilter.state = 'all';
+      refreshCounts();
+      onchange();
+    });
+    chipEls[v] = b;
+    chips.appendChild(b);
+  }
+  bar.appendChild(chips);
   const count = el('span', 'filter-count', `${total} 片`);
   bar.appendChild(count);
-  return { bar, count };
+  refreshCounts();
+  return { bar, count, refreshCounts };
 }
 
 /** 一条切片是否命中当前的文本 + 状态筛选。 */
@@ -3009,6 +3170,12 @@ function ownershipCategoryOf(s) {
   return 'unassigned';
 }
 function sliceMatches(s) {
+  const v = sliceFilter.view || 'all';
+  if (v === 'spec-only') return false;
+  if (v === 'needs' && !needsOf(s)) return false;
+  if (v === 'running' && s.state !== 'running') return false;
+  if (v === 'stalled' && !(s.stalled || s.stallClass)) return false;
+  if (v === 'completed' && s.state !== 'completed') return false;
   if (
     sliceFilter.category &&
     sliceFilter.category !== 'all' &&
@@ -3029,9 +3196,8 @@ function sliceMatches(s) {
     s.delivery?.fixesRef || '',
     s.delivery?.reason || '',
     ownershipCategoryOf(s),
-    ...(s.trace?.requirements || []),
-    ...(s.trace?.contracts || []),
-    ...(s.trace?.tests || []),
+    s.nextActionLabel || '',
+    s.stallReasonLine || '',
   ]
     .join(' ')
     .toLowerCase();
@@ -3058,7 +3224,9 @@ async function viewSlices(target, planReady) {
   const myToken = renderToken;
   const planCoverageP = apiGet('/api/plan-coverage').catch(() => null);
   const worktreesP = apiGet('/api/worktrees').catch(() => null);
+  const specOnlyP = apiGet('/api/slices/spec-only').catch(() => []);
   const slices = await apiGet('/api/slices');
+  const specSlices = await specOnlyP;
   // 计划索引优先用**记忆里的上一份**（与总览页同一个 slowMemory）。
   //
   // 为什么不能每轮都从空开始（2026-12-14）：plan-coverage 要 4–42 秒，
@@ -3107,14 +3275,22 @@ async function viewSlices(target, planReady) {
   const listSlot = el('div');
   /** 命中的行 —— 过滤只改「显示什么」，不改任何事实。 */
   const shown = slices.filter(sliceMatches);
-  const filter = sliceFilterBar(slices.length, () => {
-    // 重新筛一遍（用内存里那一份，服务端已返回全量）——
-    // 计数与表格必须来自**同一次**判定，否则「显示 12 / 15 片」
-    // 与表格里的行数会在极端情况下对不上。
-    const rows = slices.filter(sliceMatches);
-    drawList(listSlot, rows);
-    filter.count.textContent = `${rows.length} / ${slices.length} 片`;
-  });
+  const filter = sliceFilterBar(
+    slices.length,
+    () => {
+      // 重新筛一遍（用内存里那一份，服务端已返回全量）——
+      // 计数与表格必须来自**同一次**判定，否则「显示 12 / 15 片」
+      // 与表格里的行数会在极端情况下对不上。
+      const rows = slices.filter(sliceMatches);
+      sliceArchiveLimit = {};
+      sliceArchiveOpen = {};
+      drawList(listSlot, rows, specSlices);
+      if (filter.refreshCounts) filter.refreshCounts();
+      filter.count.textContent = `${rows.length} / ${slices.length} 片`;
+      if (typeof writeHash === 'function') writeHash();
+    },
+    { slices, specSlices },
+  );
   target.appendChild(filter.bar);
 
   // ── 执行目录脉络（多工作区进展）─────────────────────────────────
@@ -3137,7 +3313,7 @@ async function viewSlices(target, planReady) {
   //
   // 分组判据是列表行上的 scope + label（服务端给的归属），不按 id 猜。
   target.appendChild(listSlot);
-  drawList(listSlot, shown);
+  drawList(listSlot, shown, specSlices);
   filter.count.textContent = `${shown.length} / ${slices.length} 片`;
 
   /**
@@ -3346,9 +3522,233 @@ async function viewSlices(target, planReady) {
       cells: cells,
     };
   }
-  function drawList(into, rows) {
+
+  function titleCellOf(s) {
+    const box = el('span');
+    if (!s.title || s.title === s.id) {
+      box.appendChild(el('span', 'muted', '（标题同 id）'));
+    } else {
+      box.appendChild(el('span', 'slice-title', s.title));
+    }
+    const n = s.trace?.counts?.requirements;
+    if (typeof n === 'number') box.appendChild(el('div', 'muted small', `验收 ${n} 条`));
+    return box;
+  }
+  function cockpitRow(s) {
+    const nextBox = el('span');
+    nextBox.appendChild(el('span', null, nextLabelOf(s)));
+    const btnLabel = actionButtonLabel(s);
+    if (btnLabel && needsOf(s)) {
+      const b = el('button', 'btn small slice-action', btnLabel);
+      b.type = 'button';
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+      });
+      nextBox.appendChild(document.createTextNode(' '));
+      nextBox.appendChild(b);
+    }
+    return {
+      onClick: () => showSliceDetail(s.id, false, { scope: s.scope, label: s.label }),
+      cells: [stateDot(s), s.id, titleCellOf(s), nextBox, timeCell(s), cockpitCost(s)],
+    };
+  }
+  const COCKPIT_HEADERS = ['状态', '切片', '标题', '下一步', '时间', '花费'];
+  function sortAttention(list) {
+    const rank = (x) =>
+      typeof x.attentionPriority === 'number'
+        ? x.attentionPriority
+        : ({ answer: 0, gate: 1, resume: 1, sign: 2, view: 3 }[nextKindOf(x)] ?? 99);
+    return [...list].sort((a, b) => {
+      const d = rank(a) - rank(b);
+      if (d) return d;
+      const ta = Date.parse(a.attentionSince || a.lastActivityAt || a.updatedAt || '') || 0;
+      const tb = Date.parse(b.attentionSince || b.lastActivityAt || b.updatedAt || '') || 0;
+      return ta - tb;
+    });
+  }
+  function sortGroupRows(list) {
+    const rank = (x) =>
+      x.state === 'running' ? 0 : needsOf(x) ? 1 : x.state === 'completed' ? 3 : 2;
+    return [...list].sort(
+      (a, b) =>
+        rank(a) - rank(b) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')),
+    );
+  }
+  function archiveTable(into, key, list, rowFn) {
+    const limit = sliceArchiveLimit[key] || 25;
+    const shownRows = list.slice(0, limit);
+    into.appendChild(table(COCKPIT_HEADERS, shownRows.map(rowFn)));
+    if (list.length > shownRows.length) {
+      const more = el(
+        'button',
+        'btn small archive-more',
+        `加载更多（已显示 ${shownRows.length} / ${list.length}）`,
+      );
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        sliceArchiveLimit[key] = limit + 25;
+        if (!sliceFilter.text) sliceArchiveOpen[key] = true;
+        drawList(
+          into.closest('[data-slices-list]') || into.parentNode,
+          currentCockpitRows,
+          currentCockpitSpecs,
+        );
+      });
+      into.appendChild(more);
+    }
+  }
+  var currentCockpitRows = [];
+  var currentCockpitSpecs = [];
+  function specRow(sp) {
+    return {
+      cells: [
+        el('span', 's-dot s-dot-spec'),
+        sp.id,
+        sp.title === sp.id ? el('span', 'muted', '仅规格未启动') : `${sp.title}（仅规格未启动）`,
+        '仅规格未启动',
+        '—',
+        '未计量',
+      ],
+    };
+  }
+  function drawCockpit(into, rows, specSlices) {
+    currentCockpitRows = rows;
+    currentCockpitSpecs = specSlices || [];
+    const view = sliceFilter.view || 'all';
+    const searching = !!sliceFilter.text;
+    const specs = (specSlices || []).filter(specMatches);
+    if (!rows.length && !specs.length) {
+      into.appendChild(
+        el('p', 'muted', searching ? '没有找到匹配的切片。试试 id 或标题关键词。' : '暂无切片。'),
+      );
+      return;
+    }
+    const runningCount = rows.filter((x) => x.state === 'running').length;
+    // 第 1 层：需要我处理（搜索/筛选到非 all 时仍显示命中的需要我行，但不强行展开归档）
+    if (view === 'all' || view === 'needs') {
+      const needs = sortAttention(rows.filter(needsOf));
+      into.appendChild(el('h2', 'layer-title', `需要我处理（${needs.length}）`));
+      if (!needs.length) {
+        into.appendChild(
+          el(
+            'p',
+            'muted empty-attention',
+            `没有需要你处理的事。正在跑的 ${runningCount} 片在下面。`,
+          ),
+        );
+      } else {
+        into.appendChild(table(COCKPIT_HEADERS, needs.slice(0, 10).map(cockpitRow)));
+        if (needs.length > 10)
+          into.appendChild(el('p', 'muted small', `其余 ${needs.length - 10} 片在下方分组中。`));
+      }
+    }
+    // 第 2 层：当前版本（进行中版本；历史/已完成组进归档）
+    const byGroup = new Map();
+    for (const r of rows) {
+      const g = groupLabelOf(r, planIndex);
+      if (!byGroup.has(g)) byGroup.set(g, []);
+      byGroup.get(g).push(r);
+    }
+    const groupKeys = [...byGroup.keys()].sort((a, b) => {
+      const inProg = (k) =>
+        byGroup.get(k).some((x) => x.state !== 'completed' && x.state !== 'abandoned') ? 0 : 1;
+      return (
+        inProg(a) - inProg(b) || byGroup.get(b).length - byGroup.get(a).length || a.localeCompare(b)
+      );
+    });
+    if (
+      view === 'all' ||
+      view === 'needs' ||
+      view === 'running' ||
+      view === 'stalled' ||
+      view === 'completed'
+    ) {
+      into.appendChild(el('h2', 'layer-title', '当前版本'));
+      let anyGroup = false;
+      for (const g of groupKeys) {
+        const list = byGroup.get(g);
+        const inProgress = list.some((x) => x.state !== 'completed' && x.state !== 'abandoned');
+        if (!inProgress && view !== 'completed' && !searching) continue;
+        if (view === 'completed' && inProgress && !searching) continue;
+        anyGroup = true;
+        const done = list.filter((x) => x.state === 'completed').length;
+        const running = list.filter((x) => x.state === 'running').length;
+        const fold = collapsible(
+          `${g}（规划中）`,
+          `已完成 ${done} / 共 ${list.length} · 在跑 ${running} · 共 ${list.length}`,
+        );
+        if (inProgress || searching || view === 'completed') fold.open = true;
+        const sorted = sortGroupRows(list);
+        // 懒渲染仅用于纯归档；当前版本组直接渲染（组行数有限）
+        fold.foldBody.appendChild(table(COCKPIT_HEADERS, sorted.map(cockpitRow)));
+        into.appendChild(fold);
+      }
+      if (!anyGroup) into.appendChild(el('p', 'muted small', '当前版本没有匹配的切片。'));
+    }
+    // 第 3 层：全部归档（默认折叠，懒渲染首 25 行，展开状态记住）
+    if (view === 'all' || view === 'completed' || view === 'spec-only' || searching) {
+      into.appendChild(el('h2', 'layer-title', '全部归档'));
+      const archived = rows.filter(
+        (x) => x.state === 'completed' || x.state === 'abandoned' || x.state === 'frozen',
+      );
+      const sub = (key, title, list, rowFn) => {
+        if (!list.length) return;
+        const fold = collapsible(title, `${list.length} 片`);
+        fold.dataset.archiveKey = key;
+        const openWanted =
+          searching || view === 'spec-only' || view === 'completed' || sliceArchiveOpen[key];
+        if (openWanted) fold.open = true;
+        let rendered = false;
+        const render = () => {
+          if (rendered) return;
+          rendered = true;
+          clear(fold.foldBody);
+          archiveTable(fold.foldBody, key, list, rowFn);
+        };
+        if (openWanted) render();
+        fold.addEventListener('toggle', () => {
+          if (fold.open) {
+            sliceArchiveOpen[key] = true;
+            render();
+          }
+        });
+        into.appendChild(fold);
+      };
+      sub(
+        'completed',
+        `已完成 (${archived.filter((x) => x.state === 'completed').length})`,
+        archived.filter((x) => x.state === 'completed'),
+        cockpitRow,
+      );
+      sub(
+        'frozen',
+        `已冻结 (${archived.filter((x) => x.state === 'frozen').length})`,
+        archived.filter((x) => x.state === 'frozen'),
+        cockpitRow,
+      );
+      sub(
+        'abandoned',
+        `已废弃 (${archived.filter((x) => x.state === 'abandoned').length})`,
+        archived.filter((x) => x.state === 'abandoned'),
+        cockpitRow,
+      );
+      if (view !== 'completed') sub('spec-only', `仅规格未启动 (${specs.length})`, specs, specRow);
+    }
+    if (view === 'spec-only' && specs.length) {
+      into.appendChild(
+        el('p', 'muted small', '仅规格未启动：规格存在但从未启动跟踪，不计入在册切片总数。'),
+      );
+    }
+  }
+
+  function drawList(into, rows, specSlices) {
     clear(into);
-    // ACLLEXISTS
+    into.setAttribute('data-slices-list', '');
+    if ((sliceFilter.dimension || 'cockpit') === 'cockpit') {
+      drawCockpit(into, rows, specSlices || []);
+      return;
+    }
     if ((sliceFilter.dimension || 'ownership') === 'ownership') {
       drawByOwnership(into, rows);
       return;

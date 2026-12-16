@@ -222,8 +222,22 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
   }
 
   // ── GET /api/slices ─────────────────────────────────────────────────
+  if (method === 'GET' && path === '/api/slices/spec-only') {
+    sendJson(res, 200, await api.listSpecOnlySlices());
+    return;
+  }
   if (method === 'GET' && path === '/api/slices') {
-    sendJson(res, 200, await api.listSlices());
+    // 提案 §7.1 列表瘦身：不下发 progressLine 与 trace 全文（详情接口仍全量）。
+    const rows = await api.listSlices();
+    sendJson(
+      res,
+      200,
+      rows.map((r) => ({
+        ...r,
+        progressLine: undefined,
+        trace: { counts: r.trace.counts },
+      })),
+    );
     return;
   }
 

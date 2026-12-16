@@ -641,14 +641,15 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     const list = await req('/api/slices');
     const row = list.body.find((s: { id?: string }) => s.id === 'trace-detail-slice');
     assert.ok(row, '列表里应当有这片');
-    assert.ok(Array.isArray(row.trace.requirements), '追溯需求必须是数组（明细），不是数字');
-    assert.ok(Array.isArray(row.trace.contracts), '追溯契约必须是数组');
-    assert.ok(Array.isArray(row.trace.tests), '追溯测试必须是数组');
+    // 提案 A4：列表瘦身 —— 只带计数，不带 trace 全文；全文在详情接口。
+    assert.equal(row.trace.requirements, undefined, '列表不得下发 trace.requirements 全文');
     assert.ok(row.trace.counts, '同时保留计数 —— 列表页排版用');
-    // 明细里应当真的有内容（writeSlice 造的是 req-1 / test-1）
+    assert.equal(row.trace.counts.requirements, 1);
+    const detail = await req('/api/slices/trace-detail-slice');
+    assert.ok(Array.isArray(detail.body.trace.requirements), '详情追溯需求必须是数组（明细）');
     assert.ok(
-      row.trace.requirements.includes('req-1'),
-      `追溯明细里应当有 req-1，实际：${JSON.stringify(row.trace.requirements)}`,
+      detail.body.trace.requirements.includes('req-1'),
+      `详情追溯明细里应当有 req-1，实际：${JSON.stringify(detail.body.trace.requirements)}`,
     );
   });
 
@@ -1206,10 +1207,12 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
       typeof row.elapsedMs === 'number' && row.elapsedMs >= 40_000,
       `必须有已运行时长（≥40s），实际：${row.elapsedMs}`,
     );
+    assert.equal(row.progressLine, undefined, '列表瘦身：不得下发 progressLine 原文（A4）');
+    const detail = await req(`/api/slices/${sliceId}`);
     assert.equal(
-      row.progressLine,
+      detail.body.summary.progressLine,
       'PASS schema.test.ts',
-      `进度行应是最后一条有内容的输出，实际：${JSON.stringify(row.progressLine)}`,
+      `详情进度行应是最后一条输出，实际：${JSON.stringify(detail.body.summary.progressLine)}`,
     );
     assert.ok(row.progressAt, '必须带上这条输出的时间');
   });
@@ -1218,7 +1221,7 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     await writeSlice('idle-progress-slice');
     const res = await req('/api/slices');
     const row = res.body.find((s: { id?: string }) => s.id === 'idle-progress-slice');
-    assert.equal(row.progressLine, null, '没在跑就不该有进度行');
+    assert.ok(row.progressLine == null, '没在跑就不该有进度行');
     assert.equal(row.elapsedMs, null, '没在跑就不该有已运行时长');
   });
 

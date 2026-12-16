@@ -297,6 +297,13 @@ export interface SliceSummary {
    * 非 running 片恒为 false。
    */
   watchdogGaveUp: boolean;
+  /** 切片页提案 §7.2：后端派生，前端不推断。 */
+  needsAttention: boolean;
+  nextActionLabel: string;
+  nextActionKind: 'answer' | 'gate' | 'resume' | 'sign' | 'view' | null;
+  stallReasonLine: string | null;
+  attentionPriority: number;
+  attentionSince: string | null;
 }
 
 /** 切片详情 —— 含签字复查的事实与判定。 */
@@ -646,7 +653,8 @@ export class WebApi {
     // 做指纹缓存：任何一行变了就整批重算（宁可多算一次，不许显示旧证据）。
     const merged = mergeSliceSummaries(perRoot);
     const evidence = await this.branchEvidenceFor(merged);
-    return merged.map((row, i) => ({ ...row, ...evidence[i] }));
+    const rows = merged.map((row, i) => ({ ...row, ...evidence[i] }));
+    return this.enrichAttention(rows);
   }
 
   /**
@@ -685,6 +693,64 @@ export class WebApi {
       });
     this.evidenceInflight = run;
     return run;
+  }
+
+  private async enrichAttention<T extends SliceSummary>(rows: T[]): Promise<T[]> {
+    const [questions, signLists] = await Promise.all([
+      this.questions.listPending().catch(() => [] as QuestionRecord[]),
+      Promise.all(this.workspaces.map((w) => w.signs.list('pending').catch(() => []))),
+    ]);
+    const qSince = new Map<string, string>();
+    const sSince = new Map<string, string>();
+    for (const q of questions) {
+      const pr = qSince.get(q.sliceId);
+      if (!pr || q.askedAt < pr) qSince.set(q.sliceId, q.askedAt);
+    }
+    for (const list of signLists)
+      for (const r of list) {
+        const pr = sSince.get(r.sliceId);
+        if (!pr || r.requestedAt < pr) sSince.set(r.sliceId, r.requestedAt);
+      }
+    return rows.map((row) => ({
+      ...row,
+      ...deriveAttention(row, {
+        pendingQuestionSince: qSince.get(row.id) ?? null,
+        pendingSignSince: sSince.get(row.id) ?? null,
+      }),
+    }));
+  }
+  async listSpecOnlySlices(): Promise<
+    Array<{ id: string; title: string; state: 'spec-only'; specOnly: true; specPath: string }>
+  > {
+    const specDir = join(this.repoRoot, 'specs', 'slices');
+    let files: string[] = [];
+    try {
+      files = readdirSync(specDir).filter((f) => f.endsWith('.md'));
+    } catch {
+      return [];
+    }
+    const tracked = new Set<string>();
+    for (const ws of this.workspaces)
+      for (const id of await ws.store.list().catch(() => [] as string[])) tracked.add(id);
+    const out: Array<{
+      id: string;
+      title: string;
+      state: 'spec-only';
+      specOnly: true;
+      specPath: string;
+    }> = [];
+    for (const f of files) {
+      const id = f.slice(0, -3);
+      if (tracked.has(id)) continue;
+      let title = id;
+      try {
+        const head = readFileSync(join(specDir, f), 'utf-8').slice(0, 4096);
+        const m = head.match(/^#\s+(.+)$/m);
+        if (m) title = m[1].trim();
+      } catch {}
+      out.push({ id, title, state: 'spec-only', specOnly: true, specPath: `specs/slices/${f}` });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
   }
 
   /** 单个根的切片总览 —— 分根读，一片坏不挡住其它。 */
@@ -732,7 +798,8 @@ export class WebApi {
     );
     // 走与列表同一个证据缓存 —— 详情页不该再去 spawn 一遍 git
     const [evidence] = await this.branchEvidenceFor([summaryBase]);
-    const summary: SliceSummary = evidence ? { ...summaryBase, ...evidence } : summaryBase;
+    const summary0: SliceSummary = evidence ? { ...summaryBase, ...evidence } : summaryBase;
+    const [summary] = await this.enrichAttention([summary0]);
     return {
       slice,
       summary,
@@ -3142,6 +3209,121 @@ function withRoot(
  * `roots` 字段记录这一片出现过的**所有根** —— 合并的是「取哪份」，不是
  * 「抹掉别的根有过它」这件事。
  */
+
+export const SILENT_ATTENTION_MS = 60 * 60 * 1000;
+export interface AttentionContext {
+  pendingQuestionSince?: string | null;
+  pendingSignSince?: string | null;
+}
+export function deriveAttention(
+  row: {
+    state: string;
+    stalled: boolean;
+    stallClass: string | null;
+    stallLabel: string | null;
+    stallSummary: string | null;
+    watchdogGaveUp: boolean;
+    elapsedIdleMs: number | null;
+    liveness: string | null;
+    lastActivityAt: string | null;
+    updatedAt: string;
+  },
+  ctx: AttentionContext = {},
+): Pick<
+  SliceSummary,
+  | 'needsAttention'
+  | 'nextActionLabel'
+  | 'nextActionKind'
+  | 'stallReasonLine'
+  | 'attentionPriority'
+  | 'attentionSince'
+> {
+  const stallReasonLine = row.stalled
+    ? [row.stallLabel || row.stallClass, row.stallSummary].filter(Boolean).join('：') || null
+    : null;
+  const since =
+    ctx.pendingQuestionSince ?? ctx.pendingSignSince ?? row.lastActivityAt ?? row.updatedAt ?? null;
+  if (ctx.pendingQuestionSince || row.stallClass === 'agent_question')
+    return {
+      needsAttention: true,
+      nextActionLabel: 'agent 提问，等待回答',
+      nextActionKind: 'answer',
+      stallReasonLine,
+      attentionPriority: 0,
+      attentionSince: ctx.pendingQuestionSince ?? since,
+    };
+  if (row.stallClass === 'gate_retry')
+    return {
+      needsAttention: true,
+      nextActionLabel: '门禁重试耗尽',
+      nextActionKind: 'gate',
+      stallReasonLine,
+      attentionPriority: 1,
+      attentionSince: since,
+    };
+  if (row.stalled)
+    return {
+      needsAttention: true,
+      nextActionLabel: stallReasonLine ? `已卡住：${stallReasonLine}` : '已卡住，等待恢复',
+      nextActionKind: 'resume',
+      stallReasonLine,
+      attentionPriority: 1,
+      attentionSince: since,
+    };
+  if (row.watchdogGaveUp)
+    return {
+      needsAttention: true,
+      nextActionLabel: 'agent 已停止，等待处理',
+      nextActionKind: 'view',
+      stallReasonLine,
+      attentionPriority: 1,
+      attentionSince: since,
+    };
+  if (ctx.pendingSignSince)
+    return {
+      needsAttention: true,
+      nextActionLabel: '已完成，待签字',
+      nextActionKind: 'sign',
+      stallReasonLine,
+      attentionPriority: 2,
+      attentionSince: ctx.pendingSignSince,
+    };
+  if (
+    row.state === 'running' &&
+    typeof row.elapsedIdleMs === 'number' &&
+    row.elapsedIdleMs >= SILENT_ATTENTION_MS &&
+    row.liveness !== 'finished'
+  ) {
+    const hours = Math.floor(row.elapsedIdleMs / 3600000);
+    return {
+      needsAttention: true,
+      nextActionLabel: hours >= 1 ? `已静默 ${hours} 小时，无活动` : '已静默，无活动',
+      nextActionKind: 'view',
+      stallReasonLine,
+      attentionPriority: 3,
+      attentionSince: since,
+    };
+  }
+  const label =
+    row.state === 'running'
+      ? '正在跑'
+      : row.state === 'frozen'
+        ? '待执行'
+        : row.state === 'draft'
+          ? '待冻结'
+          : row.state === 'clarifying'
+            ? '待澄清'
+            : '—';
+  return {
+    needsAttention: false,
+    nextActionLabel: label,
+    nextActionKind: null,
+    stallReasonLine,
+    attentionPriority: 99,
+    attentionSince: null,
+  };
+}
+
 function mergeSliceSummaries(perRoot: SliceSummary[][]): SliceSummary[] {
   const byId = new Map<string, SliceSummary>();
   for (const list of perRoot) {
@@ -3422,6 +3604,23 @@ async function toSummary(
     recoveries,
     escalated,
     watchdogGaveUp: slice.state === 'running' && (liveness === 'dead' || liveness === 'stale'),
+    ...deriveAttention({
+      state: slice.state,
+      stalled: slice.stall?.class != null,
+      stallClass: slice.stall?.class ?? null,
+      stallLabel: stallClassLabel(slice.stall?.class ?? null),
+      stallSummary: slice.stall?.class
+        ? stallFacts(slice.stall.class, events, {
+            autoResolved: slice.stall.autoResolved ?? 0,
+            gateRetries: slice.stall.gateRetries ?? 0,
+          }).summary
+        : null,
+      watchdogGaveUp: slice.state === 'running' && (liveness === 'dead' || liveness === 'stale'),
+      elapsedIdleMs,
+      liveness,
+      lastActivityAt,
+      updatedAt: slice.updatedAt,
+    }),
     progressLine,
     progressAt,
     elapsedMs,

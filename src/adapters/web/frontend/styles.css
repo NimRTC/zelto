@@ -1702,3 +1702,67 @@ pre {
     font-size: 10px;
   }
 }
+
+/* 切片页三层（提案 §3-§5） */
+.layer-title {
+  margin: 18px 0 8px;
+}
+.s-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #888;
+}
+.s-dot-running {
+  background: #2ea043;
+}
+.s-dot-stalled {
+  background: #cf222e;
+}
+.s-dot-sign {
+  background: #bf8700;
+}
+.s-dot-done {
+  background: #8b949e;
+}
+.s-dot-frozen {
+  background: #57606a;
+}
+.s-dot-other {
+  background: #888;
+}
+.s-dot-spec {
+  background: transparent;
+  border: 2px dashed #8b949e;
+}
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 16px;
+  border: 1px solid #d0d7de;
+  background: #fff;
+  cursor: pointer;
+}
+.chip-active {
+  background: #0969da;
+  color: #fff;
+  border-color: #0969da;
+}
+.slice-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.empty-attention {
+  padding: 10px 0;
+}
+.archive-more {
+  margin: 8px 0;
+}
