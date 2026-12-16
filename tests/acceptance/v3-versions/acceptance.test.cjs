@@ -111,10 +111,21 @@ test('tag 命名空间不冲突：semver tag 与 plan 标签形态互不冒充�
   }
   const rs = readJson('release-status.json');
   if (!rs.published) {
-    // published=false 时只允许历史发布 tag：当前 package.json 版本的 tag 不得存在（未宣称已发布）
+    // 发布窗口例外：`v<semver>` tag 本身就是 release.yml 的发布触发器。
+    // 打 tag → 流水线跑测试时 tag 已存在、而 release-status 要等 publish
+    // 成功后才由流水线翻 true —— 窗口内「tag 在、published=false」是正常态，
+    // 不是撒谎；撒谎的是「published=true 却没有对应 tag」或反向的版本错位。
+    // 这里守真源不变量：未发布时 npmVersion 必须为空（不许宣称发过某个版本）。
+    assert.equal(
+      rs.npmVersion ?? null,
+      null,
+      `published=false 时 npmVersion 应为空，实际：${rs.npmVersion}`,
+    );
+  } else {
+    assert.equal(rs.npmVersion, pkg.version, 'published=true 时 npmVersion 必须等于当前版本');
     assert.ok(
-      !tags.includes(`v${pkg.version}`),
-      `published=false 时不应存在当前版本 v${pkg.version} 的发布 tag`,
+      tags.includes(`v${pkg.version}`),
+      `published=true 时当前版本 v${pkg.version} 的发布 tag 必须存在`,
     );
   }
 });
