@@ -586,8 +586,9 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
       attempt += 1;
       const failure = await handleAgentFailure(args.sliceId, exitCode, {
         maxRetries,
-        // 真实轮次：第二次同因失败要判成不可自愈（见 handleAgentFailure 的说明）。
-        attempts: attempt,
+        // attempts 语义统一：传「本次之前失败次数」。上面已 attempt+=1，
+        // 故传 attempt-1；函数内部会 +1。直接传 attempt 会双重计数。
+        attempts: attempt - 1,
         // ADR-142：把 agent 的输出给判定层。
         agentOutput,
       });
@@ -724,6 +725,7 @@ export async function runSupervisor(args: SupervisorArgs): Promise<number> {
     (finishWatchdogTimer as unknown as { unref?: () => void }).unref?.();
 
     const result = await finishRun({
+      attempts: attempt + 1,
       sliceId: args.sliceId,
       sessionId,
       exitCode,

@@ -44,9 +44,9 @@ import {
   loadNotifyConfig,
   sendTestMessage,
 } from '../../adapters/notify/index.js';
-import { register } from './shared.js';
+import { events, register } from './shared.js';
 
-installNotifyHook(process.cwd());
+installNotifyHook(events, process.cwd());
 
 function printUsage(): void {
   console.error('Usage: zelto notify <list|test>');

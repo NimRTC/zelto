@@ -4,6 +4,7 @@
 
 import { existsSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readEventLinesSync } from '../../core/events/stream.js';
 import { detectSliceType, type SliceType } from '../../core/gate/types.js';
 import type { PendingItem } from '../../core/pending/index.js';
 import { colors } from '../color.js';
@@ -200,10 +201,8 @@ function collectRecentEvents(limit = 50): EventInfo[] {
   const all: EventInfo[] = [];
   for (const sd of readdirSync(dir, { withFileTypes: true })) {
     if (!sd.isDirectory()) continue;
-    const f = join(dir, sd.name, 'events.jsonl');
-    if (!existsSync(f)) continue;
     try {
-      for (const line of readFileSync(f, 'utf-8').split('\n').filter(Boolean).slice(-10)) {
+      for (const line of readEventLinesSync(dir, sd.name).slice(-10)) {
         try {
           const e = JSON.parse(line);
           all.push({ ts: e.ts, type: e.type, slice: e.slice, actor: e.actor });

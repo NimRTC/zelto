@@ -11,7 +11,7 @@
 //
 // C2: 只用 Node 内置模块
 
-import { execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   accessSync,
   existsSync,
@@ -106,7 +106,10 @@ function isShellResolvable(cmd: string): boolean {
   }
 
   try {
-    execSync(`sh -c "command -v ${cmd} >/dev/null 2>&1"`, { stdio: 'ignore', timeout: 5000 });
+    execFileSync('sh', ['-c', 'command -v "$1" >/dev/null 2>&1', 'sh', cmd], {
+      stdio: 'ignore',
+      timeout: 5000,
+    });
     return true;
   } catch {
     return false;
@@ -129,7 +132,7 @@ export async function checkAgentAvailable(
   const lookup = process.platform === 'win32' ? 'where' : 'which';
 
   try {
-    execSync(`${lookup} ${cmd}`, { stdio: 'ignore', timeout: 5000 });
+    execFileSync(lookup, [cmd], { stdio: 'ignore', timeout: 5000 });
     return null;
   } catch {
     // 不在 PATH 上 —— 再问 shell 能不能解析。
@@ -185,7 +188,7 @@ function locateCommand(executable: string): { path: string | null; builtin: bool
   if (process.platform === 'win32') {
     // `where` 会列出 PATH 上所有匹配项（含 .cmd / .exe / .bat）。
     try {
-      const out = execSync(`where ${executable}`, {
+      const out = execFileSync('where', [executable], {
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: 5000,
         encoding: 'utf-8',
@@ -204,7 +207,7 @@ function locateCommand(executable: string): { path: string | null; builtin: bool
   }
 
   try {
-    const out = execSync(`sh -c 'command -v ${executable}'`, {
+    const out = execFileSync('sh', ['-c', 'command -v "$1"', 'sh', executable], {
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 5000,
       encoding: 'utf-8',
@@ -274,14 +277,25 @@ function smokeRun(
       resolve({ kind, exitCode });
     };
 
-    const child = spawn(`${command} --version`, [], {
-      shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      env,
-      // POSIX 上进独立进程组：超时要能一次杀掉整条链（ADR-055）。
-      detached: platform() !== 'win32',
-    });
+    // POSIX：按空白切词后以 argv 直跑，不拼 shell 串（无注入面）。
+    // Windows：.cmd/.bat shim 必须经 shell 解析（PATHEXT），spawn 无 shell 起不来 ——
+    // 保留 shell，但 args 仍是切词后的固定 '--version'，可注入面只剩配置本身的命令串。
+    const parts = command.trim().split(/\s+/).filter(Boolean);
+    const onWindows = platform() === 'win32';
+    const child = onWindows
+      ? spawn(`${command} --version`, [], {
+          shell: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          env,
+        })
+      : spawn(parts[0] ?? command, [...parts.slice(1), '--version'], {
+          shell: false,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          env,
+          detached: true,
+        });
 
     const timer = setTimeout(() => {
       // 先杀整棵进程树，再收口。不杀的话超时的探测会留下孤儿进程，

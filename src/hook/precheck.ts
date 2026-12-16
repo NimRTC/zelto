@@ -12,8 +12,9 @@
 //
 // C1：状态只在文件里（.zelto/cache/hook/）；C3：不调模型、不触网。
 
-import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { atomicWriteJson, hashContent, hashFileContent } from '../core/io/atomic-write.js';
 import { canonicalContainment, createAncestorRealpathCache } from './paths.js';
 import {
@@ -116,9 +117,23 @@ export interface PrecheckKeyInput {
  * 工作区、目标相对路径、相关文件内容、git 忽略状态、canonical 路径。
  * 复用 core/io 的 hashContent，不另写哈希。
  */
+/**
+ * hook 二进制版本 —— 本模块文件 mtime（重编必变），与 cache.ts 同口径。
+ * 以前 key 不含二进制版本：重编后旧判定会被当成新判定命中。
+ */
+export function precheckBinaryVersion(): string {
+  try {
+    return `precheck-${statSync(fileURLToPath(import.meta.url)).mtimeMs}`;
+  } catch {
+    return 'precheck-unknown';
+  }
+}
+
 export function buildPrecheckKey(input: PrecheckKeyInput): string {
   return hashContent(
     JSON.stringify({
+      // 二进制版本进 key：重编后旧判定缓存自动失效（见 hook/cache.ts 同款处理）。
+      binaryVersion: precheckBinaryVersion(),
       policyVersion: input.policyVersion,
       sliceId: input.sliceId,
       writes: input.writes,

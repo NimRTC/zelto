@@ -15,6 +15,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { BudgetCollector } from '../../core/budget/collector.js';
+import { hasEventStreamSync, readEventLinesSync } from '../../core/events/stream.js';
 import { events, ZELTO_DIR } from './shared.js';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -149,14 +150,21 @@ export function collectCosts(): Map<string, SliceCost> {
   for (const sd of readdirSync(dir, { withFileTypes: true })) {
     if (!sd.isDirectory()) continue;
     const sliceId = sd.name;
-    const f = join(dir, sliceId, 'events.jsonl');
-    if (!existsSync(f)) continue;
+    if (!hasEventStreamSync(dir, sliceId)) continue;
 
+    // 缓存签名必须覆盖归档 + 活动两份文件 —— 只看活动文件 mtime 时，
+    // 归档发生后签名不变会命中旧缓存，且历史成本已不在活动文件里。
     let mtimeMs = 0;
-    try {
-      mtimeMs = statSync(f).mtimeMs;
-    } catch {
-      /* stat 失败 → 当作没缓存 */
+    for (const cand of [
+      join(dir, sliceId, 'archive', 'events.jsonl'),
+      join(dir, sliceId, 'events.jsonl'),
+    ]) {
+      try {
+        const st = statSync(cand);
+        mtimeMs += st.mtimeMs + st.size;
+      } catch {
+        /* 该份不存在 */
+      }
     }
 
     const cached = costCache.get(sliceId);
@@ -185,7 +193,7 @@ export function collectCosts(): Map<string, SliceCost> {
     };
 
     try {
-      for (const line of readFileSync(f, 'utf-8').split('\n').filter(Boolean)) {
+      for (const line of readEventLinesSync(dir, sliceId)) {
         try {
           const e = JSON.parse(line);
           if (e.type === 'llm.called') {

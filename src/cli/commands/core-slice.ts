@@ -3079,6 +3079,7 @@ register('run', async (args) => {
       if (!stalled) {
         await handleAgentFailure(id, exitCode, {
           maxRetries,
+          attempts: attempt,
           // ADR-142：同上 —— 配额耗尽只体现在输出里。
           agentOutput: safeGetOutput(adapter, sessionId),
         });
@@ -3871,6 +3872,7 @@ register('start', async (args) => {
       if (!stalled) {
         await handleAgentFailure(id, exitCode, {
           maxRetries,
+          attempts: attempt,
           // ADR-142：同上 —— 配额耗尽只体现在输出里。
           agentOutput: safeGetOutput(adapter, sessionId),
         });

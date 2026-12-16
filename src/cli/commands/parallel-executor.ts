@@ -63,6 +63,7 @@ import {
   gateScopeForSlice,
   handleAgentFailure,
   markSliceStalled,
+  precheckWriteSetAgainstPolicy,
   readBatchBudgetLimit,
   readBudgetLimit,
   recordBudgetGateSpend,
@@ -992,6 +993,12 @@ export async function executeSlicesParallel(
         throw new Error(`${st.id}: 无法创建隔离 worktree: ${msg}`);
       }
 
+      // 写集 × 策略预检（与单片入口同一道）：注定跑不起来的写集在起 agent 前拦下。
+      const policyVerdict = await precheckWriteSetAgainstPolicy(st.id, slice.writes);
+      if (!policyVerdict.ok) {
+        throw new Error(`${st.id}: 写集与策略冲突 —— ${policyVerdict.details.join('; ')}`);
+      }
+
       // 写集预约 + PreToolUse 钩子（C9）
       try {
         const g = await installRuntimeGuard({
@@ -1182,10 +1189,15 @@ export async function executeSlicesParallel(
   // 诊断是闸门可用性的唯一判据（与单片路径同一套）。
   const budgetHasPricing = resolvePricePerKToken(config.llm?.model, config.llm?.pricing) !== null;
   const budgetStreamJson = config.agent.streamJson === true || adapterType !== 'claude-agent';
+  // 批次预算可用性不能只看 adapters[0]：逐个适配器诊断，有一个可用即可用；
+  // 全不可用才告警（原因取第一个）。适配器同类型时结论一致，混型时不漏判。
+  const budgetAdapterForGate =
+    adapters.find((a) => typeof (a as { getLiveUsage?: unknown }).getLiveUsage === 'function') ??
+    adapters[0];
   const budgetAvailability =
     budgetLimitUsd !== null
       ? diagnoseRuntimeBudgetGate({
-          adapter: adapters[0],
+          adapter: budgetAdapterForGate,
           limitUsd: budgetLimitUsd,
           hasPricing: budgetHasPricing,
           streamJson: budgetStreamJson,
@@ -1224,7 +1236,7 @@ export async function executeSlicesParallel(
   const batchCapUsd = await readBatchBudgetLimit(ids);
   if (batchCapUsd !== null && Number.isFinite(batchCapUsd)) {
     const batchAvailability = diagnoseRuntimeBudgetGate({
-      adapter: adapters[0],
+      adapter: budgetAdapterForGate,
       limitUsd: batchCapUsd,
       hasPricing: budgetHasPricing,
       streamJson: budgetStreamJson,
@@ -1389,6 +1401,18 @@ export async function executeSlicesParallel(
       };
     }
 
+    // 门禁红了不能报 completed/exit 0 —— 那会让批次汇总与退出码把失败吞掉。
+    if (finished.gatePassed === false) {
+      note(st.id, `❌ ${st.id}: 门禁未通过（gatePassed=false）`);
+      return {
+        id: st.id,
+        status: 'failed',
+        exitCode: 0,
+        elapsedSec: st.elapsedSec,
+        gatePassed: false,
+        signRequested: finished.signRequested,
+      };
+    }
     return {
       id: st.id,
       status: 'completed',
@@ -1675,7 +1699,7 @@ export async function executeSlicesParallel(
               classifyStall({
                 type: exitCode.exitCode === null ? 'build_failure' : 'test_failure',
                 message: `Agent exited with code ${exitCode.exitCode ?? 'signal'}`,
-                attempts: 1,
+                attempts: attempt + 1,
               }),
               {
                 exitCode: exitCode.exitCode,

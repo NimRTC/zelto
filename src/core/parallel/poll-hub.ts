@@ -40,7 +40,9 @@ export class PollHub {
     this.timer = setInterval(() => {
       for (const listener of [...this.listeners]) listener();
     }, this.intervalMs);
-    if (typeof this.timer.unref === 'function') this.timer.unref();
+    // 不 unref：等待期间这个定时器是拉闸/预算判定的唯一驱动。
+    // unref 后只剩纯 Promise 挂起时事件循环会先排空，进程提前退出，
+    // 拉闸永远不会被听到（halt-wait 回归）。最后一个订阅者退订时 stop()。
   }
 
   stop(): void {

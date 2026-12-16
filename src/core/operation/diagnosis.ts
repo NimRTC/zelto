@@ -71,9 +71,9 @@
 // C2：本文件属于 core/，只用 Node 内置，不 import `adapters/`。
 // C3：确定性 —— 不调模型、不触网，纯 git 事实查询 + 纯渲染。
 
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { hasEventStreamSync, readEventLinesSync } from '../events/stream.js';
 import { git, headCommitHash, isMergedIntoRef } from '../git/facts.js';
 
 /**
@@ -260,11 +260,12 @@ function collectMergeFacts(input: DiagnosisInput): ShipFacts {
  * 而「查不到」不等于「没有」（与 ADR-121 同一原则）。
  */
 function hasDeliveredEvent(repoRoot: string, versionLabel: string): boolean | null {
-  const eventsPath = join(repoRoot, '.zelto', 'events', `version-${versionLabel}`, 'events.jsonl');
-  if (!existsSync(eventsPath)) return null;
+  const eventsDir = join(repoRoot, '.zelto', 'events');
+  const streamId = `version-${versionLabel}`;
+  if (!hasEventStreamSync(eventsDir, streamId)) return null;
   try {
-    const raw = readFileSync(eventsPath, 'utf-8');
-    return raw.includes('"version.delivered"');
+    // version.delivered 若被归档进 archive/，只读活动文件会误判「没交付」。
+    return readEventLinesSync(eventsDir, streamId).some((l) => l.includes('"version.delivered"'));
   } catch {
     return null;
   }

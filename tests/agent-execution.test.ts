@@ -181,10 +181,11 @@ agent:
       await readFile(join(TEST_DIR, '.zelto', 'slices', 'fail-agent-test.json'), 'utf-8'),
     );
     assert.equal(content.state, 'frozen', `Expected frozen after failure, got ${content.state}`);
-    // 9232061 起 `handleAgentFailure` 传真实重试轮次（不再写死 attempts: 1）：
-    // 第一次失败后自动重试，第二次失败 attempts=2 → 分类为 cognitive_stuck（不可自愈）。
+    // 统一 attempts 语义后的口径：test_failure 属环境类，attempts 再大也先判
+    // environment_failure（重试预算由循环上限管，不拿次数判性质）。
+    // 以前 attempts>=2 先命中 cognitive_stuck —— 环境故障被记成认知卡壳。
     // 这里断言的是「最终停机时留下的分类」，即重试耗尽后的那个。
-    assert.equal(content.stall.class, 'cognitive_stuck', '失败应当留下停机分类');
+    assert.equal(content.stall.class, 'environment_failure', '失败应当留下停机分类');
 
     // ADR-047 §2.1.1：停机只做一次。
     //

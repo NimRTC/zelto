@@ -3170,6 +3170,8 @@ function mergeSliceSummaries(perRoot: SliceSummary[][]): SliceSummary[] {
  * 「最近事件」该照事件目录说话，而不是照「哪些切片还有状态文件」说话。
  * 只取**真有** `events.jsonl` 的目录，空目录不当成切片。
  */
+import { hasEventStreamSync } from '../../core/events/stream.js';
+
 function listEventSlicesIn(zeltoDir: string): string[] {
   const dir = join(zeltoDir, 'events');
   let entries: import('node:fs').Dirent[];
@@ -3181,7 +3183,7 @@ function listEventSlicesIn(zeltoDir: string): string[] {
   const out: string[] = [];
   for (const e of entries) {
     if (!e.isDirectory()) continue;
-    if (!existsSync(join(dir, e.name, 'events.jsonl'))) continue;
+    if (!hasEventStreamSync(dir, e.name)) continue;
     out.push(e.name);
   }
   return out;

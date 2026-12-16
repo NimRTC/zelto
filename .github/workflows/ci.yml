@@ -24,7 +24,8 @@ jobs:
           git fetch --no-tags origin "${{ github.base_ref }}"
           BASE=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
           fail=0
-          for c in $(git rev-list "$BASE..HEAD"); do
+          # --no-merges: GitHub checks out a temp merge commit on pull_request; it has no Signed-off-by and is not author-written, include it would false-fail every PR.
+          for c in $(git rev-list --no-merges "$BASE..HEAD"); do
             if ! git log -1 --format=%B "$c" | grep -q "^Signed-off-by:"; then
               echo "::error::commit $c is missing Signed-off-by (use: git commit -s)"
               fail=1

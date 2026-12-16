@@ -121,6 +121,8 @@ export const EVENT_TYPES = [
   'debrief.rejected',
 ] as const;
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DEFAULT_EVENT_ARCHIVE_THRESHOLD_BYTES, planArchiveSplit } from '../archive/split.js';
 import {
   appendChainedEvent,
@@ -248,7 +250,87 @@ function stripBom(line: string): string {
   return line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
 }
 
+/**
+ * 同步读取整条逻辑流（归档 + 活动）—— 同步读者专用。
+ *
+ * 直读活动文件的读者在归档后会静默丢历史（成本看板、归因、交付诊断等），
+ * 这些读者多为同步函数，无法改 async 调 `read()`，故提供同一口径同步版：
+ * 归档在前、活动在后，按 hash 去重（归档崩溃窗口的重复拷贝只留第一份），
+ * 与 `read()` / `verifyChain` 的容错与去重口径一致。
+ */
+
+/** 归档崩溃窗口里同一事件可能在归档与活动各一份 —— 按 hash 去重。 */
+function dedupeKey(line: string): string {
+  try {
+    const e = JSON.parse(stripBom(line)) as { hash?: unknown };
+    if (typeof e.hash === 'string' && e.hash) return `h:${e.hash}`;
+  } catch {
+    /* 解析不了的行原样留着（由调用方跳过），去重键用整行 */
+  }
+  return `l:${line}`;
+}
+
+/** 某条流的归档或活动文件是否存在任一。 */
+export function hasEventStreamSync(eventsDir: string, sliceId: string): boolean {
+  return (
+    existsSync(join(eventsDir, sliceId, 'events.jsonl')) ||
+    existsSync(join(eventsDir, sliceId, 'archive', 'events.jsonl'))
+  );
+}
+
+/** 读整条逻辑流的行（归档 + 活动，按 hash 去重，保序）；坏行跳过。 */
+export function readEventLinesSync(eventsDir: string, sliceId: string): string[] {
+  const files = [
+    join(eventsDir, sliceId, 'archive', 'events.jsonl'),
+    join(eventsDir, sliceId, 'events.jsonl'),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const file of files) {
+    let content: string;
+    try {
+      content = readFileSync(file, 'utf-8');
+    } catch {
+      continue;
+    }
+    for (const line of content.split('\n')) {
+      if (!line.trim()) continue;
+      const key = dedupeKey(line);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(line);
+    }
+  }
+  return out;
+}
+
+/** 读整条逻辑流并解析为对象（归档 + 活动，按 hash 去重，坏行跳过）。 */
+export function readEventsSync<T = Record<string, unknown>>(
+  eventsDir: string,
+  sliceId: string,
+): T[] {
+  const out: T[] = [];
+  for (const line of readEventLinesSync(eventsDir, sliceId)) {
+    try {
+      out.push(JSON.parse(stripBom(line)) as T);
+    } catch {
+      /* 坏行跳过 —— 与 read() 一致 */
+    }
+  }
+  return out;
+}
+
 export class EventStream {
+  /** append 成功后的旁路监听器（通知等）—— 显式注册，不 monkey-patch prototype。 */
+  private readonly appendListeners: Array<(e: EventEnvelope) => Promise<void> | void> = [];
+  /** 注册 append 旁路监听器；返回注销函数。监听器抛错不影响事件落盘。 */
+  onAppend(listener: (e: EventEnvelope) => Promise<void> | void): () => void {
+    this.appendListeners.push(listener);
+    return () => {
+      const i = this.appendListeners.indexOf(listener);
+      if (i >= 0) this.appendListeners.splice(i, 1);
+    };
+  }
   private readonly baseDir: string;
   private readonly archiveThresholdBytes: number;
   private seq: number = 0;
@@ -338,6 +420,13 @@ export class EventStream {
     // 追加后检查 —— 归档失败不阻断写入（下一次追加再试）。
     await this.maybeArchive(sliceId);
 
+    for (const listener of [...this.appendListeners]) {
+      try {
+        await listener(envelope as EventEnvelope);
+      } catch {
+        /* 旁路失败不影响事件本身（C4：事件已落盘） */
+      }
+    }
     return envelope as EventEnvelope;
   }
 
@@ -371,8 +460,14 @@ export class EventStream {
     let lastHash: string | null = null;
     let seenChained = false;
 
+    const seenChainHashes = new Set<string>();
     for (let i = 0; i < chain.length; i += 1) {
       const e = chain[i];
+      // 按 hash 去重：归档崩溃窗口的重复拷贝不是断链证据，跳过第二份。
+      if (typeof e.hash === 'string' && e.hash) {
+        if (seenChainHashes.has(e.hash)) continue;
+        seenChainHashes.add(e.hash);
+      }
       const ts = typeof e.ts === 'string' ? e.ts : undefined;
       if (typeof e.hash !== 'string' || !e.hash) {
         // 老事件：还没上链。链开始前跳过；链中间出现视为缺失（断链证据）。
@@ -457,6 +552,9 @@ export class EventStream {
     const files = [join(dir, 'archive', 'events.jsonl'), join(dir, 'events.jsonl')];
 
     const out: EventEnvelope[] = [];
+    // 归档崩溃窗口去重：归档已追加但活动还没收尾时，同一事件在两份文件各一份。
+    // 按 hash 只保留第一份（归档在前 = 原始位置），坏行/老事件（无 hash）不去重。
+    const seenHashes = new Set<string>();
     for (const file of files) {
       try {
         const content = await readFile(file, 'utf-8');
@@ -473,7 +571,12 @@ export class EventStream {
             // 仓库惯例是「读时容错、写时不动」（core/design/store.ts、
             // core/version/branch.ts 等 8 处都是这个写法）：
             // 工具没资格改文件的编码标记。
-            out.push(JSON.parse(stripBom(line)) as EventEnvelope);
+            const parsed = JSON.parse(stripBom(line)) as EventEnvelope;
+            if (typeof parsed.hash === 'string' && parsed.hash) {
+              if (seenHashes.has(parsed.hash)) continue;
+              seenHashes.add(parsed.hash);
+            }
+            out.push(parsed);
           } catch {
             // 单行解析失败 —— 跳过（与归档/活动文件都不存在时的空结果一致）
           }
@@ -522,7 +625,39 @@ export class EventStream {
 
       const archiveFile = join(this.baseDir, sliceId, 'archive', 'events.jsonl');
       await mkdir(dirname(archiveFile), { recursive: true });
-      await appendFile(archiveFile, plan.archive, 'utf-8');
+      // 幂等：崩溃在「已追加归档、未收尾活动」之间时，plan.archive 里有的行
+      // 归档文件里已有 —— 再追加会产生重复事件。先按 hash 过滤掉已归档的行。
+      let archiveToAppend = plan.archive;
+      try {
+        const existing = await readFile(archiveFile, 'utf-8');
+        const existingHashes = new Set<string>();
+        for (const l of existing.split('\n')) {
+          try {
+            const h = (JSON.parse(l) as { hash?: unknown }).hash;
+            if (typeof h === 'string' && h) existingHashes.add(h);
+          } catch {
+            /* 老行无 hash，不去重 */
+          }
+        }
+        if (existingHashes.size > 0) {
+          archiveToAppend = plan.archive
+            .split('\n')
+            .filter((l) => {
+              if (!l.trim()) return false;
+              try {
+                const h = (JSON.parse(l) as { hash?: unknown }).hash;
+                return !(typeof h === 'string' && h && existingHashes.has(h));
+              } catch {
+                return true;
+              }
+            })
+            .join('\n');
+          if (archiveToAppend) archiveToAppend += '\n';
+        }
+      } catch {
+        /* 归档文件还不存在 → 全量追加 */
+      }
+      if (archiveToAppend) await appendFile(archiveFile, archiveToAppend, 'utf-8');
 
       // 用临时文件 + rename 收尾活动文件 —— rename 原子替换，
       // 读者不会看到半截文件。

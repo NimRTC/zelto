@@ -96,6 +96,11 @@ export interface FinishRunOptions {
    * 收尾时原样写进 `run.finished` / `run.aborted`。收尾方**不许**自己重新算
    * （重新算的时刻不是起跑时刻，算出来是另一个 id —— 两端就对不上了）。
    */
+  /**
+   * 本次失败是第几次（含本次）。缺省 1。由起跑方按统一语义传入
+   * （见 handleAgentFailure 的 attempts 说明），不许各入口写死。
+   */
+  attempts?: number;
   runId?: string | null;
   /**
    * detach 主管的 pid（ADR-129 三）。与 `agentPid` 一起写进收尾事件 ——
@@ -369,7 +374,7 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
             message: outcomeUnknown
               ? 'Agent exited without a recorded exit code — outcome unknown'
               : `Agent exited with code ${exitCode ?? 'signal'}`,
-            attempts: 1,
+            attempts: options.attempts ?? 1,
           }),
           {
             exitCode,

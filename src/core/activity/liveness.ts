@@ -25,6 +25,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { readEventLinesSync } from '../events/stream.js';
 
 /** 心跳的默认间隔（毫秒）。 */
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 5_000;
@@ -532,20 +533,13 @@ export function readEventProgress(
   sliceId: string,
   since?: string | null,
 ): { at: string; line: string } | null {
-  const path = join(eventsDir, sliceId, 'events.jsonl');
-  if (!existsSync(path)) return null;
-
-  let content: string;
-  try {
-    content = readFileSync(path, 'utf-8');
-  } catch {
-    return null;
-  }
+  const lines = readEventLinesSync(eventsDir, sliceId);
+  if (lines.length === 0) return null;
 
   const cutoff = since ? Date.parse(since) : Number.NaN;
   let best: { at: string; line: string } | null = null;
 
-  for (const raw of content.split(/\r?\n/)) {
+  for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
     let event: { ts?: string; type?: string; payload?: Record<string, unknown> };
