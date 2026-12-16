@@ -12,11 +12,9 @@ English | [简体中文](README.zh-CN.md)
 > **Status: v0.8.0 — pre-1.0.** CLI flags, config schema, and event format may change
 > without migration. Pin a commit if you need stability.
 >
-> **Not published to npm yet.** The newest release on npm is `0.6.0`
-> (`npm i -g zelto@0.6.0`). The working tree is `0.8.0` — it is **not** on npm,
-> so installing `zelto@0.8.0` from npm will fail. `release-status.json` is the
-> source of truth for this; it is flipped to `published: true` by the release
-> pipeline after a successful publish. For the current tree, install from source:
+> **Published to npm.** Install it with `npm install -g zelto@0.8.0`.
+> `release-status.json` is the source of truth for publication state.
+> To build the current tree from source instead:
 
 zelto is a local-first cockpit for AI coding agents. You write a slice spec, approve it,
 and zelto runs the agent unattended — then refuses to merge anything that doesn't pass
@@ -136,11 +134,9 @@ Protected paths are hard-coded outside policy reach, and `core/` has zero third-
   `claude-agent-sdk`, `cursor-agent`, and `acp` are opt-in via `--adapter <name>`.
   The policy/gate layer is harness-agnostic — every executor goes through the same
   write-set reservation and write-boundary audit.
-- **Not on npm yet.** The newest published release is `0.6.0` — install it with
-  `npm i -g zelto@0.6.0`. This working tree is `0.8.0` and has **not** been
-  published, so installing `zelto@0.8.0` from npm will fail. `release-status.json`
-  is the source of truth for which version is actually on npm. For the current
-  tree, install from source:
+- **Published to npm as 0.8.0.** Install it with `npm install -g zelto@0.8.0`.
+  `release-status.json` is the source of truth for which version is actually
+  on npm. To build the current tree from source instead:
 
   ```bash
   git clone https://github.com/NimRTC/zelto && cd zelto

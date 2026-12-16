@@ -191,7 +191,11 @@ jobs:
           #
           # 用远端分支的尖端做基，而不是 detached HEAD 的 commit ——
           # 否则 main 在 tag 之后又前进了的话，push 就是非快进，会被拒。
-          BRANCH="${GITHUB_REF_TYPE == 'tag' && echo main || echo ${GITHUB_REF_NAME}}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            BRANCH="main"
+          else
+            BRANCH="${GITHUB_REF_NAME}"
+          fi
           git fetch --no-tags origin "$BRANCH"
           git checkout -B "$BRANCH" "origin/$BRANCH"
           git add release-status.json
