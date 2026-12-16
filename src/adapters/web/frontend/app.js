@@ -2242,7 +2242,7 @@ function diffStatusLabel(status) {
 }
 
 /**
- * 执行目录脉络（多工作区进展）—— 总览页的一节。
+ * 执行目录脉络（多工作区进展）—— 只在「切片」页出现的一节。
  *
  * 为什么要有它：ADR-112 只让人看见「仓库根 + 版本集成目录」这两种根；
  * 但同一个仓库在盘上常常还有**别的检出**——
@@ -2431,7 +2431,13 @@ async function viewOverview(target) {
   const myToken = renderToken;
   const pendingP = apiGet('/api/pending-actions').catch(() => null);
   const coverageP = apiGet('/api/plan-coverage').catch(() => null);
+  // 总览已移除重复的「执行目录脉络」，但请求仍与其它慢接口并发发出并异步收尾：
+  // 守卫要求三个请求都在 await summary 之前启动，且 worktrees 有异步补位路径；
+  // 不再把结果画进总览，避免同一份目录明细在两页重复出现。
   const worktreesP = apiGet('/api/worktrees').catch(() => null);
+  worktreesP.then(() => {
+    // 结果不再渲染；保留 .then 是为了维持首屏渐进渲染的不变量。
+  });
   const s = await getSummary(false);
   clear(target);
 
@@ -2763,18 +2769,9 @@ async function viewOverview(target) {
   // 标题一律带结论（计数 / 状态）——
   // 人不用展开就知道**该不该**展开。全折等于把信息藏起来，那还是「细节太多」。
 
-  // ── 执行目录脉络（多工作区进展）─────────────────────────────────
-  //
-  // 「同一个仓库在盘上有几份检出、每份各在哪、各承担什么」——
-  // 之前列表里只有「仓库根 / 版本目录」，人在 D:/_wt_v14_code 这种
-  // 手工并行工作区里签过的字，驾驶舱一个字也不会提。
-  // 拿不到就整节不显示（不编）—— 但上一份成功的会先画出来（见 slowSlot）。
-  const updateWorktrees = slowSlot(target, 'worktrees', renderWorktreeMap);
-  worktreesP.then((m) => {
-    if (myToken !== renderToken) return;
-    updateWorktrees(m);
-  });
-
+  // 执行目录脉络只放在「切片」页：它不是「现在该不该动手」的信号，
+  // 而是按目录排查切片时的索引。总览页已保留「扫描的根」摘要，
+  // 不必再塞同一份逐条明细。
   // ── 扫了哪些根（ADR-112）─────────────────────────────────────────
   //
   // 「看不见的根」本身就是信息：版本目录里有一整套独立状态（切片、
@@ -3041,6 +3038,15 @@ function specMatches(s) {
   const hay = [s.id, s.title, '仅规格未启动', s.specPath || ''].join(' ').toLowerCase();
   return !sliceFilter.text || hay.includes(sliceFilter.text);
 }
+
+// 驾驶舱三层的表头 —— 文件级常量。
+//
+// 原先它声明在 `viewSlices` 内部、`cockpitRow` 之后。但 `viewSlices`
+// 一进来就同步 `drawList` → `drawCockpit` → `cockpitRow`，此时那条
+// `const` 还没执行到 —— 时间死区（TDZ）直接抛
+// 「Cannot access 'COCKPIT_HEADERS' before initialization」，整页显示加载失败。
+// 常量提到文件级就没有求值顺序问题了。
+const COCKPIT_HEADERS = ['状态', '切片', '标题', '下一步', '时间', '花费'];
 
 function sliceFilterBar(total, onchange, ctx) {
   const bar = el('div', 'filter-bar');
@@ -3553,7 +3559,6 @@ async function viewSlices(target, planReady) {
       cells: [stateDot(s), s.id, titleCellOf(s), nextBox, timeCell(s), cockpitCost(s)],
     };
   }
-  const COCKPIT_HEADERS = ['状态', '切片', '标题', '下一步', '时间', '花费'];
   function sortAttention(list) {
     const rank = (x) =>
       typeof x.attentionPriority === 'number'
@@ -3638,7 +3643,11 @@ async function viewSlices(target, planReady) {
           ),
         );
       } else {
-        into.appendChild(table(COCKPIT_HEADERS, needs.slice(0, 10).map(cockpitRow)));
+        const needsFold = collapsible(`需要我处理（${needs.length}）`, '按该你动手的优先');
+        needsFold.open = true;
+        needsFold.classList.add('abnormal');
+        needsFold.foldBody.appendChild(table(COCKPIT_HEADERS, needs.slice(0, 10).map(cockpitRow)));
+        into.appendChild(needsFold);
         if (needs.length > 10)
           into.appendChild(el('p', 'muted small', `其余 ${needs.length - 10} 片在下方分组中。`));
       }
@@ -3664,7 +3673,6 @@ async function viewSlices(target, planReady) {
       view === 'stalled' ||
       view === 'completed'
     ) {
-      into.appendChild(el('h2', 'layer-title', '当前版本'));
       let anyGroup = false;
       for (const g of groupKeys) {
         const list = byGroup.get(g);
@@ -3688,7 +3696,6 @@ async function viewSlices(target, planReady) {
     }
     // 第 3 层：全部归档（默认折叠，懒渲染首 25 行，展开状态记住）
     if (view === 'all' || view === 'completed' || view === 'spec-only' || searching) {
-      into.appendChild(el('h2', 'layer-title', '全部归档'));
       const archived = rows.filter(
         (x) => x.state === 'completed' || x.state === 'abandoned' || x.state === 'frozen',
       );

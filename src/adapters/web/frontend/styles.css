@@ -1703,25 +1703,59 @@ pre {
   }
 }
 
-/* 切片页三层（提案 §3-§5） */
-.layer-title {
-  margin: 18px 0 8px;
+/* 切片页三层驾驶舱（2026-12-16：统一到全站视觉语言）
+ *
+ * 病灶：这段样式原来贴在文件末尾，用白底胶囊 chip、亮蓝 (#0969da)、
+ * 加粗大标题和散落的 margin —— 与总览/待签字页的深色 panel + 边框 +
+ * 13px/11px 字号完全是两套设计。用户感知就是「另一个 UI」。
+ *
+ * 修法：字体、边框、背景、圆角、间距全部复用全站变量与 `.fold` /
+ * `.card` / `.badge` 的既有语言；这里只保留**语义**差异
+ * （运行中绿、卡住红、待处理黄），不另造视觉体系。
+ */
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
 }
+.chip {
+  min-height: 32px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #21262d;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.chip-active {
+  background: #1f6feb;
+  border-color: #388bfd;
+  color: #fff;
+}
+
 .s-dot {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #888;
+  /* 兜底色用全站 muted，别再引一个独立灰 */
+  background: var(--muted);
 }
+/* 语义色对齐 badge / 卡片：绿=在跑，红=卡住，黄=要人处理 */
 .s-dot-running {
   background: #2ea043;
 }
 .s-dot-stalled {
-  background: #cf222e;
+  background: var(--bad);
 }
 .s-dot-sign {
-  background: #bf8700;
+  background: var(--warn);
 }
 .s-dot-done {
   background: #8b949e;
@@ -1730,31 +1764,20 @@ pre {
   background: #57606a;
 }
 .s-dot-other {
-  background: #888;
+  background: var(--muted);
 }
 .s-dot-spec {
   background: transparent;
   border: 2px dashed #8b949e;
 }
-.filter-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0;
+
+/* 三层标题沿用 h2 的 14px/600，只把上下间距按「层」收紧一点 */
+.layer-title {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
 }
-.chip {
-  min-height: 32px;
-  padding: 4px 10px;
-  border-radius: 16px;
-  border: 1px solid #d0d7de;
-  background: #fff;
-  cursor: pointer;
-}
-.chip-active {
-  background: #0969da;
-  color: #fff;
-  border-color: #0969da;
-}
+
 .slice-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1766,3 +1789,6 @@ pre {
 .archive-more {
   margin: 8px 0;
 }
+
+/* 需要我这一组：直接复用总览页现成的 `.fold.abnormal`
+   （橙色边框 + 橙色标题 = 要人处理），不另写选择器也不另造黄卡片。 */
