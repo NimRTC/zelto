@@ -111,7 +111,11 @@ function withTempDir(fn) {
       break;
     }
   }
-  const dir = fs.mkdtempSync(path.join(base, 'zelto-v2-bin-'));
+  // macOS: /var 是 /private/var 的符号链接；若 base 仍是未解析的 /var/...，
+  // path.relative(tmp, SCRIPT) 算出的上溯路径在内核按物理路径解析时会
+  // 落到 /private/Users/... 而非 /Users/...（127 No such file）。
+  const realBase = fs.existsSync(base) ? fs.realpathSync(base) : base;
+  const dir = fs.mkdtempSync(path.join(realBase, 'zelto-v2-bin-'));
   try {
     return fn(dir);
   } finally {
