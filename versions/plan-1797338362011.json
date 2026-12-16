@@ -267,7 +267,7 @@
         }
       ],
       "integrationTestDir": "tests/acceptance/v4/",
-      "status": "in_progress",
+      "status": "integrated",
       "baseCommit": "ca9232587171644f756bbc8deb3de57887ca2faf"
     }
   ],
