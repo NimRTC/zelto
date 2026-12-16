@@ -85,12 +85,16 @@ export async function buildAddPaths(sliceId: string): Promise<string[]> {
  * 写集审计（ADR-014 §5）本来就能拦住越界写入，但那是**运行后**的兜底；
  * 这里多一道**提交时**的判据，两道独立。
  */
-export async function commitWorktreeChanges(sliceId: string, worktreePath: string): Promise<void> {
+export async function commitWorktreeChanges(
+  sliceId: string,
+  worktreePath: string,
+  log: (text: string) => void = (t) => console.log(t),
+): Promise<void> {
   const manager = worktreeManager();
   const branch = manager.branchFor(sliceId);
   const addPaths = await buildAddPaths(sliceId);
 
-  console.log(`  Staging: committing changes in worktree (${manager.relativePathFor(sliceId)})...`);
+  log(`  Staging: committing changes in worktree (${manager.relativePathFor(sliceId)})...`);
   const staged = await stagePaths(addPaths, worktreePath);
   if (!staged) {
     execFileSync('git', ['add', '-A'], {
@@ -134,9 +138,9 @@ export async function commitWorktreeChanges(sliceId: string, worktreePath: strin
         },
       },
     );
-    console.log(`  ✅ Committed in worktree branch "${branch}"`);
+    log(`  ✅ Committed in worktree branch "${branch}"`);
   } catch {
-    console.log(`  ℹ️  Nothing to commit in worktree`);
+    log(`  ℹ️  Nothing to commit in worktree`);
   }
 }
 
@@ -147,7 +151,10 @@ export async function commitWorktreeChanges(sliceId: string, worktreePath: strin
  * 其它同样已签字待合的切片，其 worktree 改动若不先提交，合并进来的分支
  * 就是空的——产物会静默丢失。
  */
-export async function commitPendingWorktrees(ids: string[]): Promise<void> {
+export async function commitPendingWorktrees(
+  ids: string[],
+  log: (text: string) => void = (t) => console.log(t),
+): Promise<void> {
   const manager = worktreeManager();
   for (const id of ids) {
     if (!manager.exists(id)) continue;
@@ -167,11 +174,11 @@ export async function commitPendingWorktrees(ids: string[]): Promise<void> {
     if (!dirty) continue;
 
     try {
-      await commitWorktreeChanges(id, manager.pathFor(id));
+      await commitWorktreeChanges(id, manager.pathFor(id), log);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.log(`  ⚠️  ${id}: worktree 提交失败：${msg}`);
-      console.log(`     手动处理：cd ${manager.relativePathFor(id)} && git add -A && git commit`);
+      log(`  ⚠️  ${id}: worktree 提交失败：${msg}`);
+      log(`     手动处理：cd ${manager.relativePathFor(id)} && git add -A && git commit`);
     }
   }
 }
@@ -267,6 +274,7 @@ export async function cleanupMergedSlices(
   ids: string[],
   targetBranch?: string | null,
   targetDir?: string | null,
+  log: (text: string) => void = (t) => console.log(t),
 ): Promise<void> {
   const manager = worktreeManager();
   for (const id of ids) {
@@ -284,11 +292,11 @@ export async function cleanupMergedSlices(
         // 不带 force 的话 `git worktree remove` 会拒绝删，worktree 与
         // 分支双双残留（分支还因为被 worktree 占用而删不掉）。
         await removeWorktree(id, { force: true });
-        console.log(`  ✅ Removed worktree ${manager.relativePathFor(id)}`);
+        log(`  ✅ Removed worktree ${manager.relativePathFor(id)}`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.log(`  ⚠️  Worktree removal failed: ${msg}`);
+      log(`  ⚠️  Worktree removal failed: ${msg}`);
       // ZD-016：补救命令必须**真的能删掉目录**。
       //
       // 原来这里给的是 `git worktree remove --force <path>` —— 但
@@ -300,10 +308,8 @@ export async function cleanupMergedSlices(
       //
       // 给两条：一条是 git 侧（登记可能还在），一条是直接删目录
       // （目录才是真正占地方的东西）。
-      console.log(
-        `     If git still tracks it:  git worktree remove --force ${manager.pathFor(id)}`,
-      );
-      console.log(`     Or delete the directory:  rmdir /s /q "${manager.pathFor(id)}"`);
+      log(`     If git still tracks it:  git worktree remove --force ${manager.pathFor(id)}`);
+      log(`     Or delete the directory:  rmdir /s /q "${manager.pathFor(id)}"`);
     }
 
     // ADR-071：空操作合并的切片**从来没有分支**（产物由人直接提交到
@@ -341,10 +347,10 @@ export async function cleanupMergedSlices(
       // ── 失败之一：**判据没过** ──
       // 分支上还有未合入目标分支的内容 —— 这是真需要人处理的情形
       // （要么先合，要么人工确认后强制删）。
-      console.log(
+      log(
         `  ℹ️  分支 "${sliceBranch}" 上还有未合入 "${upstream ?? 'HEAD'}" 的内容 —— 先合，或确认后手动 \`git branch -D ${sliceBranch}\``,
       );
-      console.log(`     先合或先查；确认要删再手动执行：git branch -D ${sliceBranch}`);
+      log(`     先合或先查；确认要删再手动执行：git branch -D ${sliceBranch}`);
       continue;
     }
 
@@ -355,7 +361,7 @@ export async function cleanupMergedSlices(
       // 在目标目录里执行：`git branch -d` 的「已合并」判据是**当前 HEAD**，
       // 在版本 worktree 里跑，判据就是「已并入版本分支」。
       execFileSync('git', ['branch', '-d', sliceBranch], { cwd: dir, timeout: 5000 });
-      console.log(`  ✅ Deleted branch "${sliceBranch}"`);
+      log(`  ✅ Deleted branch "${sliceBranch}"`);
     } catch (err) {
       // ── 失败之二：**git 拒绝删** ──
       // 判据已经通过（分支确实合入了目标分支），但 git 自己拒绝删除。
@@ -365,10 +371,10 @@ export async function cleanupMergedSlices(
       // 前者要「去合」，后者要「去查锁」。
       const msg = err instanceof Error ? err.message : String(err);
       const reason = msg.split('\n')[0];
-      console.log(
+      log(
         `  ℹ️  分支已合入 "${upstream ?? 'HEAD'}"，但 git 拒绝删除（原因：${reason}）—— 通常是 worktree 还没释放；确认后手动 \`git branch -D ${sliceBranch}\``,
       );
-      console.log(`     Delete manually: git branch -D ${sliceBranch}`);
+      log(`     Delete manually: git branch -D ${sliceBranch}`);
     }
   }
 }
@@ -378,15 +384,17 @@ export async function cleanupMergedSlices(
  *
  * 只在合并成功后调用——推的必须是合并结果，而不是签字那一刻的分支状态。
  */
-export async function pushCurrentBranch(): Promise<void> {
+export async function pushCurrentBranch(
+  log: (text: string) => void = (t) => console.log(t),
+): Promise<void> {
   try {
     const { execSync } = await import('node:child_process');
-    console.log(`  Push:    pushing to remote...`);
+    log(`  Push:    pushing to remote...`);
 
     try {
       execSync('git remote get-url origin', { stdio: 'pipe', timeout: 5000 });
     } catch {
-      console.log(`  ℹ️  No remote "origin" configured — skipping push`);
+      log(`  ℹ️  No remote "origin" configured — skipping push`);
       return;
     }
 
@@ -400,10 +408,10 @@ export async function pushCurrentBranch(): Promise<void> {
       timeout: 30000,
       stdio: 'pipe',
     });
-    console.log(`  ✅ Pushed "${currentBranch}" → origin/${currentBranch}`);
+    log(`  ✅ Pushed "${currentBranch}" → origin/${currentBranch}`);
   } catch (pushErr) {
     const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
-    console.log(`  ⚠️  Push failed: ${msg}`);
-    console.log(`       To push manually: git push`);
+    log(`  ⚠️  Push failed: ${msg}`);
+    log(`       To push manually: git push`);
   }
 }

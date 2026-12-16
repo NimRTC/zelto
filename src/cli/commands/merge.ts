@@ -900,26 +900,36 @@ register('merge', async (args) => {
     return 0;
   }
 
-  console.log(formatMergePlan(plan));
-  if (rehearsal) {
-    console.log('');
-    for (const line of formatRehearsalPreview(rehearsal)) console.log(line);
+  if (!asJson) {
+    console.log(formatMergePlan(plan));
+    if (rehearsal) {
+      console.log('');
+      for (const line of formatRehearsalPreview(rehearsal)) console.log(line);
+    }
   }
 
   if (plan.strategy === 'manual') {
-    console.log('');
-    console.log('⚠️  Manual intervention required:');
-    if (plan.estimatedConflicts.length > 0) {
-      console.log(`   Write-set conflicts detected:`);
-      for (const f of plan.estimatedConflicts) {
-        console.log(`     - ${f}`);
+    if (!asJson) {
+      console.log('');
+      console.log('⚠️  Manual intervention required:');
+      if (plan.estimatedConflicts.length > 0) {
+        console.log(`   Write-set conflicts detected:`);
+        for (const f of plan.estimatedConflicts) {
+          console.log(`     - ${f}`);
+        }
       }
+      console.log('');
+      console.log('   To resolve:');
+      console.log('   1. Manually merge the conflicting files');
+      console.log('   2. Create a merge commit');
+      console.log('   3. Run zelto merge with --strategy merge_commit after resolution');
     }
-    console.log('');
-    console.log('   To resolve:');
-    console.log('   1. Manually merge the conflicting files');
-    console.log('   2. Create a merge commit');
-    console.log('   3. Run zelto merge with --strategy merge_commit after resolution');
+    if (asJson) {
+      out.result.error =
+        'Manual intervention required: write-set conflicts detected. ' +
+        'Resolve manually, create a merge commit, then run with --strategy merge_commit.';
+      printMergeJson(out.result);
+    }
     return 1;
   }
 
@@ -930,8 +940,14 @@ register('merge', async (args) => {
     return 0;
   }
 
+  // ADR-147 决策十二：JSON 模式下执行阶段的人话一律收进 messages，
+  // 不准打进 stdout —— 否则驾驶舱的 JSON.parse 必失败（实测 2026-12-16：
+  // 预览正常、点确认后报「CLI 的输出不是预期的 JSON」，合并已执行却报失败）。
+  // commit / cleanup / push 三处原先直接 console.log，全部接这个口。
+  const execLog = (m: string) => (asJson ? out.say(m) : console.log(m));
+
   // ADR-147 决策二：执行前才提交 worktree —— 预览路径不碰 git 状态。
-  await commitPendingWorktrees(ids);
+  await commitPendingWorktrees(ids, execLog);
 
   if (!asJson) {
     console.log('');
@@ -945,7 +961,7 @@ register('merge', async (args) => {
     targetLabel,
     // ADR-147 决策十二：JSON 模式下执行器的人话**不能**打进 stdout ——
     // 那会污染 JSON 解析。收进 `messages`（前端能显示，但不碍解析）。
-    log: (m) => (asJson ? out.say(m) : console.log(m)),
+    log: execLog,
   });
 
   // ADR-147 决策十二：JSON 模式**不打人话**，只给结论。
@@ -992,7 +1008,7 @@ register('merge', async (args) => {
   }
 
   // 合并成功的切片：清理 worktree 与分支
-  await cleanupMergedSlices(result.merged, targetBranch, targetDir);
+  await cleanupMergedSlices(result.merged, targetBranch, targetDir, execLog);
 
   if (result.merged.length === 0) {
     // 计划里有切片，但一个都没合进去 —— 这不是成功。
@@ -1017,6 +1033,9 @@ register('merge', async (args) => {
   }
 
   if (asJson) {
+    if (doPush) {
+      await pushCurrentBranch(execLog);
+    }
     out.result.ok = true;
     out.result.merged = result.merged;
     out.result.conflicts = result.conflicts.map((c) => ({

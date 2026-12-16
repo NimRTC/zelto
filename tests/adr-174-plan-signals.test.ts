@@ -555,7 +555,7 @@ describe('ADR-174 —— 源接线（d66：读源码，防接线漂移）', () =
     assert.ok(src.includes('formatRehearsalPreview'), '预览输出要打印预估冲突段');
 
     const rehearsalIdx = src.indexOf('rehearsal = await rehearseMergePlan');
-    const commitIdx = src.indexOf('await commitPendingWorktrees(ids);');
+    const commitIdx = src.indexOf('await commitPendingWorktrees(ids');
     assert.ok(
       rehearsalIdx >= 0 && commitIdx > rehearsalIdx,
       '预演（预览路径）必须在提交 worktree 之前 —— 预演是只读的，不碰 git 状态',
