@@ -116,6 +116,26 @@ rules:
     match: { path: "SECURITY.md" }
     action: allow
     basis: "plan-1797338362011#v4-security-docs"
+  - id: allow-examples
+    match: { path: "examples/**" }
+    action: allow
+    basis: "plan-1797338362011#v4-examples-from-scratch"
+  - id: allow-readme-md
+    match: { path: "README.md" }
+    action: allow
+    basis: "plan-1797338362011#v4-onboarding-docs"
+  - id: allow-changelog-md
+    match: { path: "CHANGELOG.md" }
+    action: allow
+    basis: "plan-1797338362011#v4-onboarding-docs"
+  - id: allow-tools
+    match: { path: "tools/**" }
+    action: allow
+    basis: "plan-1797338362011#v4-scripts"
+
+
+
+
 
 
 
