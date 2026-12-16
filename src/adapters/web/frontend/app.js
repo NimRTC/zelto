@@ -4674,7 +4674,7 @@ async function showSliceDetail(id, forSign, loc) {
   if (!isCurrent()) return;
   d = detailResult.v;
   const slice = d.slice;
-  main.appendChild(el('h2', null, `${id} — ${slice.title}`));
+  main.appendChild(el('h2', null, slice.title && slice.title !== id ? slice.title : id));
 
   // ADR-126：产物证据需要计划索引（所属版本分支从计划来）——
   // 渐进补位：先留空槽，plan-coverage 到位后填；拿不到就不显示（不编）。
