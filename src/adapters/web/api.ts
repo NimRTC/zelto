@@ -136,6 +136,15 @@ import { launchRun } from './throttle.js';
  */
 const SPEC_MAX_BYTES = 1024 * 1024;
 
+/**
+ * 慢聚合缓存 TTL（毫秒）—— summary / pending-actions / plan-coverage / worktrees 共用。
+ *
+ * 取 4 秒 < 前端 5 秒轮询间隔：慢计算在飞（9~60 秒）期间的重复请求全部复用
+ * 同一份结果（在飞去重），而下一轮轮询到来时缓存已过期、必然重算，
+ * 不会把「刚签字/刚拉闸」钉成旧状态。Web 侧写操作另走显式失效。
+ */
+export const AGGREGATE_TTL_MS = 4000;
+
 export interface SliceSummary {
   id: string;
   title: string;
@@ -412,16 +421,18 @@ export class WebApi {
   /**
    * 慢只读聚合的「在飞去重 + 短 TTL」缓存。
    *
-   * 病灶（实测本仓，165 片）：`/api/plan-coverage` 与 `/api/pending-actions`
-   * 单次要 4–42 秒（逐版本问 git、逐根收全部切片事实），却没有任何复用 ——
-   * 总览、切片列表、详情页在同一次切换里各要一份 plan-coverage，
-   * 轮询每 5 秒又整轮重算，于是请求互相抢 git 子进程，越堵越慢。
+   * 病灶（实测本仓，165 片，2026-12-16）：总览首屏并发 4 路重聚合
+   * （summary / pending-actions / plan-coverage / worktrees），每路都要扫
+   * 上百片事件流并问 git。浏览器四路并发互相抢，单路 9~11 秒涨到约 60 秒；
+   * 5 秒一轮的轮询再重复请求，就自我拥塞成约 2 分钟。
    *
    * 修法与前端 summary 的在飞共享同理，只是落到服务端（多标签页/多视图受益）：
    * - **在飞去重**：同一 key 同时只算一份，后来者等同一份结果；
-   * - **短 TTL**：TTL 内复用已算好的结果。TTL 必须短（2 秒）—— 长了会把
-   *   「刚签字/刚拉闸」的状态说成旧的（与前端 summary 只给 1 秒同一理由）。
-   *   5 秒一轮的轮询之间不会吃到缓存，只有同一次切换里的并发请求受益；
+   * - **短 TTL（4 秒）**：TTL 内复用已算好的结果，刚好短于 5 秒轮询间隔 ——
+   *   慢请求在飞（9~60 秒）期间重发/多标签的重复请求全部复用，轮询下一轮
+   *   仍会拿到新鲜结果，不会把「刚签字/刚拉闸」钉成旧状态；
+   * - **写后失效**：Web 侧写方法成功后调用 `invalidateAggregates()`，
+   *   下一次读立即重算（外部 CLI/agent 的写入仍靠 4 秒 TTL 兜底）；
    * - **失败不缓存**：算失败直接抛给等待者，下一次重新算，不把一次抖动钉成结果。
    */
   private readonly ephemeralCache = new Map<string, { at: number; value: unknown }>();
@@ -434,7 +445,11 @@ export class WebApi {
     if (inflight) return inflight as Promise<T>;
     const run = compute()
       .then((value) => {
-        this.ephemeralCache.set(key, { at: Date.now(), value });
+        // 写后失效若发生在计算期间：本次结果一回来就已是过期的，
+        // 不许写进缓存，否则在飞的旧计算会把失效抵消掉。
+        if (this.ephemeralInflight.get(key) === run) {
+          this.ephemeralCache.set(key, { at: Date.now(), value });
+        }
         return value;
       })
       .finally(() => {
@@ -442,6 +457,18 @@ export class WebApi {
       });
     this.ephemeralInflight.set(key, run);
     return run;
+  }
+
+  /**
+   * 失效全部慢聚合缓存（Web 侧任一写成功后调用）。
+   *
+   * 在飞的一并摘掉：后来者不再等那份可能已缺了本次写入的计算；
+   * 已在等的那几位仍按原 promise 拿到旧结果——写刚落盘、那一眼旧画面
+   * 至多持续到下一次轮询（≤5 秒），之后必然新鲜。
+   */
+  invalidateAggregates(): void {
+    this.ephemeralCache.clear();
+    this.ephemeralInflight.clear();
   }
 
   constructor(repoRoot: string) {
@@ -516,6 +543,13 @@ export class WebApi {
    * 只按 id 把「跑在这条战线上的那片」的状态**借自**它真正所在的根。
    */
   async worktreeMap(): Promise<{
+    repoRoot: string;
+    entries: Array<WorktreeEntry & { slices: SliceSummary[]; version: string | null }>;
+  }> {
+    return this.cached('worktrees', AGGREGATE_TTL_MS, () => this.computeWorktreeMap());
+  }
+
+  private async computeWorktreeMap(): Promise<{
     repoRoot: string;
     entries: Array<WorktreeEntry & { slices: SliceSummary[]; version: string | null }>;
   }> {
@@ -1388,7 +1422,7 @@ export class WebApi {
       items: PendingItem[];
     }>;
   }> {
-    return this.cached('pending-actions', 2000, () => this.computePendingActions());
+    return this.cached('pending-actions', AGGREGATE_TTL_MS, () => this.computePendingActions());
   }
 
   private async computePendingActions(): Promise<{
@@ -1476,6 +1510,10 @@ export class WebApi {
    * 前端据此显示「不限」而不是「$null」。
    */
   async summary(): Promise<unknown> {
+    return this.cached('summary', AGGREGATE_TTL_MS, () => this.computeSummary());
+  }
+
+  private async computeSummary(): Promise<unknown> {
     const slices = await this.listSlices();
 
     // ── 基线切片 vs 开发切片（分开数）──────────────────────────────
@@ -1651,7 +1689,7 @@ export class WebApi {
    * 只**呈现差异**，不给结论（「计划过期」「某片没做完」都是人要判的）。
    */
   async planCoverage(): Promise<unknown> {
-    return this.cached('plan-coverage', 2000, () => this.computePlanCoverage());
+    return this.cached('plan-coverage', AGGREGATE_TTL_MS, () => this.computePlanCoverage());
   }
 
   private async computePlanCoverage(): Promise<unknown> {

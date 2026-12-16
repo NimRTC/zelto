@@ -320,6 +320,15 @@ export class WebServer {
 
     const router = createWebRouter();
     await router.dispatch(ctx, res);
+
+    // 写成功后失效慢聚合缓存：签字/拉闸/冻结等动作刚落盘，
+    // 下一次轮询必须重算而不是吃到 TTL 内的旧结果（2xx 才失效，
+    // 被拒的写（403/409/415…）没改任何状态，不必连累缓存）。
+    // 失效放在分发之后是因为「成功」要看最终状态码——
+    // 在每个 handler 里重复判状态只会漏改一处。
+    if (req.method === 'POST' && res.statusCode >= 200 && res.statusCode < 300) {
+      this.api.invalidateAggregates();
+    }
   }
 
   /**
