@@ -1,0 +1,14 @@
+{
+  "name": "zelto-from-scratch-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal from-scratch zelto example carrier (v4)",
+  "scripts": {
+    "start": "node src/greet.mjs",
+    "test": "node --test test/greet.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
