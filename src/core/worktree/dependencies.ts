@@ -193,9 +193,10 @@ export function shareVersionNodeModules(
   worktreePath: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  if (platform !== 'win32') {
-    return '当前平台不是 Windows —— junction 不可用，退回独立安装';
-  }
+  // 全平台共享（ADR-174 §3.5 修订）：Windows 用 junction，其余平台用目录符号链接。
+  // 以前非 Windows 直接退回独立安装，与 Windows 路径行为分裂；共享本身的风险
+  // （多版本共用主仓 node_modules）由锁文件一致性校验兜底（见 prepareVersionDependencies）。
+  void platform;
   const source = resolve(join(repoRoot, 'node_modules'));
   if (!existsSync(source)) {
     return '主仓没有 node_modules —— 退回独立安装';
@@ -204,7 +205,7 @@ export function shareVersionNodeModules(
   if (existsSync(dest)) return null; // 已有 node_modules（独立装的或已链接的）—— 不动
   try {
     mkdirSync(worktreePath, { recursive: true });
-    symlinkSync(source, dest, 'junction');
+    symlinkSync(source, dest, platform === 'win32' ? 'junction' : 'dir');
     return null;
   } catch (err) {
     return `创建 junction 失败：${describeLinkError(err)} —— 退回独立安装`;

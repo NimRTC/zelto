@@ -16,7 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { EventStream } from '../events/stream.js';
+import { EventStream, hasEventStreamSync } from '../events/stream.js';
 
 /** 单项检查的结论级别 */
 export type CheckLevel = 'ok' | 'warn' | 'error';
@@ -259,7 +259,7 @@ async function checkEventChains(eventsDir: string): Promise<DoctorCheck> {
     } catch {
       continue;
     }
-    if (!existsSync(join(dir, 'events.jsonl'))) continue;
+    if (!hasEventStreamSync(eventsDir, name)) continue;
     streams += 1;
     try {
       const verdict = await stream.verifyChain(name);

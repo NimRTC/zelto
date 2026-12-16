@@ -2,6 +2,9 @@
 // C3: deterministic only — no model calls, no network
 // C1: state in files only — reads from SliceStore
 
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { EventStream, EventType } from '../events/stream.js';
 import { readGateFeedback, renderGateFeedback } from '../gate/feedback.js';
 import { PROTECTED_PATTERNS } from '../policy/engine.js';
@@ -11,6 +14,7 @@ import { QUESTION_INSTRUCTIONS } from '../question/index.js';
 import { readHumanFeedback, renderHumanFeedback } from '../review/human-feedback.js';
 import type { SliceData, SliceStore } from '../slice/store.js';
 import { blockingViolations, judgeTrace, traceCountsOf } from '../trace/index.js';
+import { interfaceSummaryBlock } from './affinity-context.js';
 import {
   blocksParallel,
   type ConflictJudgeMode,
@@ -411,7 +415,29 @@ export class Scheduler {
       const frozenHash = data.spec.frozenHash;
       const commit = await this.readMergedCommit(id);
       const shortHash = frozenHash ? frozenHash.replace(/^sha256:/, '').slice(0, 12) : 'unfrozen';
-      const summary = `${data.title} | writes: ${data.writes.join(', ') || '(none)'} | frozen: ${shortHash}`;
+      const baseSummary = `${data.title} | writes: ${data.writes.join(', ') || '(none)'} | frozen: ${shortHash}`;
+      // 对外接口摘要接线（ADR-174 §3.8）：读冻结规格正文 + 已合入 commit 的 diff。
+      // 读不到就明说「无摘要」，不猜（interfaceSummaryBlock 的契约）。
+      let specContent = '';
+      try {
+        specContent = readFileSync(join(this.repoRoot, data.spec.path), 'utf-8');
+      } catch {
+        specContent = '';
+      }
+      let mergedDiff: string | null = null;
+      if (commit) {
+        try {
+          mergedDiff = execFileSync('git', ['show', '--no-color', '--format=', commit], {
+            cwd: this.repoRoot,
+            encoding: 'utf-8',
+            timeout: 15_000,
+            maxBuffer: 4 * 1024 * 1024,
+          }).slice(0, 200_000);
+        } catch {
+          mergedDiff = null;
+        }
+      }
+      const summary = `${baseSummary}\n${interfaceSummaryBlock(specContent, mergedDiff)}`;
       summaries.push({ sliceId: id, frozenHash, commit, summary });
     }
 

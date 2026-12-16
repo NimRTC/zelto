@@ -22,7 +22,7 @@
 // C3: 纯计算，不调模型、不触网
 
 import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /** 切片事件流文件（相对项目根）。 */
 export function sliceEventFile(projectRoot: string, sliceId: string): string {
@@ -48,12 +48,17 @@ export class SliceProgressProbe {
   }
 
   private currentSize(): number {
-    try {
-      return statSync(this.path).size;
-    } catch {
-      // 文件还不存在（还没起跑）→ 当作 0；下一轮它出现了就是「有进展」。
-      return 0;
+    // 归档 + 活动两份之和：归档发生时活动文件会变小，单看它会把「变小」
+    // 误报成进展（或掩盖真进展）。两份之和在归档前后只增不减，口径稳定。
+    let total = 0;
+    for (const p of [join(dirname(this.path), 'archive', 'events.jsonl'), this.path]) {
+      try {
+        total += statSync(p).size;
+      } catch {
+        /* 该份不存在 */
+      }
     }
+    return total;
   }
 
   /**
@@ -82,11 +87,14 @@ export class SliceProgressProbe {
    * 不依赖事件内容（事件里的 `ts` 来自另一个进程的时钟，可能偏）。
    */
   idleMs(now: number = Date.now()): number {
-    try {
-      const st = statSync(this.path);
-      return Math.max(0, now - st.mtimeMs);
-    } catch {
-      return 0;
+    let latest = 0;
+    for (const p of [join(dirname(this.path), 'archive', 'events.jsonl'), this.path]) {
+      try {
+        latest = Math.max(latest, statSync(p).mtimeMs);
+      } catch {
+        /* 不存在 */
+      }
     }
+    return latest > 0 ? Math.max(0, now - latest) : 0;
   }
 }

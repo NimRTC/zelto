@@ -38,15 +38,19 @@ function norm(p: string): string {
 }
 
 describe('shareVersionNodeModules — junction 共享判定', () => {
-  it('非 Windows → 不尝试，说明原因（说事实，不猜）', () => {
+  it('非 Windows → 目录符号链接共享（不再直接退回独立安装）', () => {
     const repo = tmpDir();
     const wt = tmpDir();
     try {
       mkdirSync(join(repo, 'node_modules'));
       const reason = shareVersionNodeModules(repo, wt, 'linux');
-      assert.ok(reason);
-      assert.match(reason, /不是 Windows/);
-      assert.equal(existsSync(join(wt, 'node_modules')), false, '不得建出 junction');
+      if (reason === null) {
+        assert.ok(lstatSync(join(wt, 'node_modules')).isSymbolicLink(), '应建目录符号链接');
+      } else {
+        // 某些宿主（如无权限的 Windows）建链接失败 → 原因必须说清并指明退回重装
+        assert.match(reason, /失败|退回独立安装/);
+        assert.equal(existsSync(join(wt, 'node_modules')), false, '失败不得留半成品');
+      }
     } finally {
       rmSync(repo, { recursive: true, force: true });
       rmSync(wt, { recursive: true, force: true });

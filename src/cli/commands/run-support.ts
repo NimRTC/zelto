@@ -713,6 +713,9 @@ export async function markSliceStalled(
 export async function handleAgentFailure(
   id: string,
   exitCode: number | null,
+  // attempts 统一语义：调用方传「本次失败之前已失败的次数」（循环下标/retry 计数，
+  // 首次失败传 0 或不传）。函数内 +1 得到含本次的总次数再喂 classifyStall。
+  // 不许在调用方预先 +1 —— supervisor 曾在自增后传值导致双重计数。
   options?: { maxRetries?: number; agentOutput?: string; attempts?: number },
 ): Promise<{ action: 'retry' | 'stall'; retryCount?: number }> {
   // ADR-142：先看是不是服务端配额耗尽。

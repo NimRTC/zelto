@@ -45,8 +45,8 @@
 // 所以提交归属只作**辅助证据**，不作判据。
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { hasEventStreamSync, readEventLinesSync } from '../events/stream.js';
 import { pathInWriteSet } from '../pathspec/index.js';
 import { declaredSliceIds } from '../sched/audit.js';
 import { readBaselineSnapshot } from './baseline-snapshot.js';
@@ -200,18 +200,13 @@ export function readBaselineFromEvents(
   baselineTs: string | null;
   baselineHead: string | null;
 } | null {
-  const file = join(eventsDir, sliceId, 'events.jsonl');
-  if (!existsSync(file)) return null;
-
-  let content: string;
-  try {
-    content = readFileSync(file, 'utf-8');
-  } catch {
-    return null;
-  }
+  // 必须读归档 + 活动：reservation.acquired 是开工时刻的第一条事件，
+  // 归档后活动文件里没有它，只读活动文件会静默丢基线（返 null）。
+  if (!hasEventStreamSync(eventsDir, sliceId)) return null;
+  const lines = readEventLinesSync(eventsDir, sliceId);
 
   // 逐行找第一条 `reservation.acquired` —— 第一条是开工那一刻的快照。
-  for (const line of content.split('\n')) {
+  for (const line of lines) {
     if (!line.trim()) continue;
     let envelope: {
       ts?: string;

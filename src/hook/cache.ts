@@ -17,8 +17,9 @@
 // C3：判定仍是确定性计算 —— 缓存是**已算结果的复用**，不是模型调用、不触网。
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * CI 环境变量清单。
@@ -82,14 +83,30 @@ export function readPolicyAnchor(projectRoot: string): string {
   }
 }
 
+/**
+ * hook 二进制版本 —— 取本模块构建产物文件的 mtime（重编必变）。
+ *
+ * 以前缓存 key 只含策略/anchor/路径/操作：换了新二进制而策略没变时，
+ * 旧二进制的判定会被当成新二进制的命中。把构建时刻放进 key 后，
+ * 重编自动失效全部旧条目，无需人手动作废。
+ */
+export const HOOK_BINARY_VERSION: string = (() => {
+  try {
+    return `hook-${statSync(fileURLToPath(import.meta.url)).mtimeMs}`;
+  } catch {
+    return 'hook-unknown';
+  }
+})();
+
 function cacheKey(
   policyVersion: string,
   anchorVersion: string,
   path: string,
   operation: string,
+  binaryVersion: string = HOOK_BINARY_VERSION,
 ): string {
   return createHash('sha256')
-    .update(`${policyVersion}\n${anchorVersion}\n${path}\n${operation}`, 'utf-8')
+    .update(`${binaryVersion}\n${policyVersion}\n${anchorVersion}\n${path}\n${operation}`, 'utf-8')
     .digest('hex');
 }
 
