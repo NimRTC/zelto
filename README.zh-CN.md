@@ -146,6 +146,18 @@ llm:
 `${NIMRTC_LLM_API_KEY}` 会被替换为同名环境变量的值。变量没设置时，
 zelto 视作「没有密钥」并给出警告 —— 绝不会把 `${...}` 字面量当密钥发出去。
 
+### 快速开始（发布后视角）
+
+正式发布后（以 `release-status.json` 为准）可直接从 npm 安装已发布包，不必从源码构建，
+然后运行 `zelto init`。在 `release-status.json` 显示 `published: true` 之前，
+请用上面的源码安装路径——发布后的确切命令见[快速开始](docs/onboarding/quickstart.md)。
+
+新用户从 [5 分钟教程](docs/onboarding/five-minute-tutorial.md) 入门，再看
+[快速开始](docs/onboarding/quickstart.md)、[接管既有项目](docs/onboarding/takeover.md) 与
+[policy-pack 教程](docs/onboarding/policy-pack-tutorial.md)。从 0.6.0 升级请看
+[0.6.0 → 0.8.0 迁移笔记](docs/migration/0.6.0-to-0.8.0.md)。可直接运行的完整载体在
+[from-scratch 示例](examples/from-scratch/README.md)。
+
 ## 开发
 
 ```bash

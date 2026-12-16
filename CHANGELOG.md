@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **0.8.0 发布就绪补齐（v4）**：Security 表面与非 OS 沙箱声明
+  （`SECURITY.md`、`docs/security/non-os-sandbox.md`、cockpit token 威胁模型、
+  单用户边界 ADR ZD-081）；从零示例项目 `examples/from-scratch`（可直接运行的
+  完整流程载体）；上手文档（快速开始、5 分钟教程、接管既有项目、
+  policy-pack 教程）与 0.6.0→0.8.0 迁移笔记
+  （`docs/onboarding/**`、`docs/migration/0.6.0-to-0.8.0.md`），
+  中英文 README 均增加发布后快速开始入口。
 - **复盘结论回流：`zelto debrief`**（ADR-175，落地 D11–D13）。
   它回答的是「这次为什么返工，下次怎么不再返工」——把事件流与规格事实
   **确定性**地算成 8 类归因（`gate-flaky` / `gate-slow` / `retry-wasted` /

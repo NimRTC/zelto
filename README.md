@@ -75,6 +75,21 @@ sends the literal `${...}` text as a credential.
 
 Run `zelto help` for the full command list. Run `zelto help <cmd>` for one command's usage.
 
+### Quick start (post-publish)
+
+Once a release is published (check `release-status.json`, the source of truth for
+published state), install the published package from npm instead of source,
+then run `zelto init`. Until `release-status.json` says `published: true`,
+use the from-source install above — the exact post-publish command is in the
+[quickstart](docs/onboarding/quickstart.md).
+
+New here? Start with the [5-minute tutorial](docs/onboarding/five-minute-tutorial.md),
+then the [quickstart](docs/onboarding/quickstart.md),
+[taking over an existing project](docs/onboarding/takeover.md), and the
+[policy-pack tutorial](docs/onboarding/policy-pack-tutorial.md).
+Upgrading from 0.6.0? See the [0.6.0-to-0.8.0 migration notes](docs/migration/0.6.0-to-0.8.0.md).
+A runnable end-to-end carrier lives in [examples/from-scratch](examples/from-scratch/README.md).
+
 ## How it works
 
 ```
