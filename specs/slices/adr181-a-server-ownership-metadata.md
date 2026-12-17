@@ -13,6 +13,7 @@
 
 - `src/adapters/web/api.ts`
 - `tests/web-slices-cockpit.test.ts`
+- `tests/acceptance/adr181-a-server-ownership-metadata`
 
 只读参考（不得修改）：
 
