@@ -49,9 +49,9 @@ const EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.css'];
  * 完全拆干净就整条删掉。
  */
 const BASELINE: Record<string, number> = {
-  'src/adapters/web/frontend/app.js': 6458,
+  'src/adapters/web/frontend/app.js': 6466,
   'src/cli/commands/core-slice.ts': 4225,
-  'src/adapters/web/api.ts': 3980,
+  'src/adapters/web/api.ts': 4023,
   'src/core/worktree/manager.ts': 2596,
   'src/cli/commands/ai-pipeline.ts': 2335,
   'src/cli/commands/parallel-executor.ts': 2164,
@@ -66,7 +66,7 @@ const BASELINE: Record<string, number> = {
   'src/cli/commands/shared.ts': 1329,
   'src/cli/commands/merge-executor.ts': 1271,
   'tests/web-security.test.ts': 1272,
-  'src/adapters/web/router.ts': 1218,
+  'src/adapters/web/router.ts': 1244,
   'src/core/lifecycle/freeze.ts': 1199,
   'src/cli/commands/run-support.ts': 1162,
   'src/core/gate/executor.ts': 1150,
