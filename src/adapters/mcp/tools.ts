@@ -36,6 +36,17 @@ export interface ToolContext {
   audit: AuditTrail;
   budget: BudgetCollector;
   questions: QuestionStore;
+  /**
+   * 调用者归因（ADR-184）—— MCP 写工具写出的事件与签字请求都记这个。
+   *
+   * 为什么不是 'human'：MCP 客户端是 agent，不是人。写 human 会让事后审计
+   * 无法区分「人确实做了」与「agent 借人的名义做了」（C4 事件是追溯的唯一证据载体）。
+   * 取 'mcp-client' 而不是 'agent'：服务器只知道「这是一次 MCP 客户端调用」，
+   * 不知道调用者是不是 agent；与 hook / zelto / cli 同形（通道名，不是身份）。
+   */
+  actor: string;
+  /** initialize 的 clientInfo（客户端名与版本）；未知时为空对象，不编造。 */
+  caller: { name?: string; version?: string };
 }
 
 type ToolHandler = (args: Record<string, unknown>, ctx: ToolContext) => Promise<McpToolResult>;
@@ -60,6 +71,17 @@ function str(v: unknown): string {
 function strArray(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.map((x) => str(x)).filter(Boolean);
+}
+
+/**
+ * 调用者信息（ADR-184）—— 有 clientInfo 才带上，没有就不写。
+ *
+ * 为什么不写 `{ name: 'unknown' }`：审计要能区分「客户端没说」与
+ * 「客户端叫 unknown」；编造一个名字比缺字段更糟。
+ */
+function callerOf(ctx: ToolContext): { caller?: { name?: string; version?: string } } {
+  const entries = Object.entries(ctx.caller).filter(([, v]) => typeof v === 'string' && v);
+  return entries.length > 0 ? { caller: Object.fromEntries(entries) } : {};
 }
 
 /** create_session 生成的规格正文 —— 只引用写集内的路径（D-4），验收标准就是需求出处。 */
@@ -236,16 +258,19 @@ async function createSession(
   await writeFile(specAbs, buildSessionSpec(id, title, writes, requirements), 'utf-8');
 
   // 3. 事件 —— 与 `zelto create` 同一条 spec.drafted
-  await ctx.events.append(id, 'spec.drafted', 'human', {
+  //
+  // actor 是 `mcp-client`，不是 `human`（ADR-184）：MCP 客户端是 agent，不是人。
+  await ctx.events.append(id, 'spec.drafted', ctx.actor, {
     sliceId: id,
     title,
     specPath: slice.spec.path,
     via: 'mcp',
+    ...callerOf(ctx),
   });
 
   // 4. 冻结 —— 与 `zelto freeze` 同一份 core/lifecycle 编排（含追溯/写集/策略/D-4 判定）
   const outcome = await freezeSlice(
-    { repoRoot: ctx.repoRoot, store: ctx.store, events: ctx.events, actor: 'human', via: 'mcp' },
+    { repoRoot: ctx.repoRoot, store: ctx.store, events: ctx.events, actor: ctx.actor, via: 'mcp' },
     id,
     {},
   );
@@ -273,8 +298,11 @@ async function submitReview(
   if (!id) return errorResult('slice_id 必填');
   if (!(await ctx.store.exists(id))) return errorResult(`切片 "${id}" 不存在`);
   try {
-    // 与 `zelto sign <id> --request` 同一份 SignManager.request
-    const req = await ctx.signs.request(id, 'human');
+    // 与 `zelto sign <id> --request` 同一份 SignManager.request。
+    // requestedBy 是 `mcp-client`（ADR-184）：发起者是 MCP 客户端，不是人。
+    // 对照 core/lifecycle/gate.ts：门禁自动发起时写 'zelto' 而非 actor，
+    // 两者一致的地方是「不写 human」。
+    const req = await ctx.signs.request(id, ctx.actor);
     return textResult({
       ok: true,
       signId: req.id,
@@ -319,12 +347,13 @@ async function answerQuestion(
   } catch (err) {
     return errorResult(`记录答案失败：${err instanceof Error ? err.message : String(err)}`);
   }
-  await ctx.events.append(id, 'question.answered', 'human', {
+  await ctx.events.append(id, 'question.answered', ctx.actor, {
     sliceId: id,
     questionId: question.id,
     answer,
-    answeredBy: 'human',
+    answeredBy: ctx.actor,
     via: 'mcp',
+    ...callerOf(ctx),
   });
 
   return textResult({
@@ -345,12 +374,13 @@ async function requestMerge(
 
   // R4：只写事件、绝不执行合并。merge.planned 是既有事件类型（schema 是契约真源，
   // 新增类型需要 ADR），payload 明说这是「经 MCP 的请求」，未执行。
-  await ctx.events.append(id, 'merge.planned', 'human', {
+  await ctx.events.append(id, 'merge.planned', ctx.actor, {
     slices: [id],
     strategy: 'requested-via-mcp',
     reason: reason || null,
     executed: false,
     via: 'mcp',
+    ...callerOf(ctx),
   });
 
   return textResult({

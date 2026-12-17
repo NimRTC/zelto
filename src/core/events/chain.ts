@@ -24,7 +24,15 @@
 // 所以本模块**不得**反向 import `src/hook/` 或 `src/adapters/`。
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { acquireEventLock, type LockOptions } from './lock.js';
@@ -127,6 +135,54 @@ export function readEventLines(eventFile: string): string[] {
     .split('\n')
     .filter((l) => l.trim().length > 0)
     .map(stripBom);
+}
+
+/**
+ * 修复事件文件的**不完全尾行**（torn tail）—— 追加前必须做。
+ *
+ * 为什么必须有：进程在写一行时被 SIGKILL / 磁盘写满（ENOSPC），文件末尾会留下
+ * 半行 JSON。`readEventRecords` 读的时候会跳过它，看着无害；但**下一次追加**
+ * 是 `appendFileSync`，它直接接在半行后面 —— 新事件与半截旧行拼成一行，
+ * 于是**新事件自己变成不可解析**。链尾是从最后一个有效事件算的，`prevHash` 还对，
+ * 但那条新事件从追溯链上凭空消失，而 C4 说事件是追溯的唯一证据载体。
+ *
+ * 判据：文件应以 `\n` 结尾（写入永远带换行）。不以换行结尾时看最后一段：
+ * - 能解析成 JSON 对象 → 是完整的一行、只是缺换行 → **补一个换行**（不丢数据）；
+ * - 解析不了 → 是写到一半的行 → 截到最后一个换行处（半行本来就不是事件）。
+ *
+ * **必须在锁内调用**（与「读链尾 → 算 hash → 写」同一个临界区），
+ * 否则两个进程会同时截断同一个文件。
+ */
+export function repairEventTail(eventFile: string): 'none' | 'truncated' | 'newline' {
+  if (!existsSync(eventFile)) return 'none';
+  const buf = readFileSync(eventFile);
+  if (buf.length === 0) return 'none';
+  const lastNewline = buf.lastIndexOf(0x0a);
+  if (lastNewline === buf.length - 1) return 'none';
+
+  const tail = stripBom(buf.subarray(lastNewline + 1).toString('utf-8'));
+  let tailIsComplete = false;
+  try {
+    const parsed = JSON.parse(tail) as unknown;
+    tailIsComplete = parsed !== null && typeof parsed === 'object';
+  } catch {
+    tailIsComplete = false;
+  }
+
+  if (tailIsComplete) {
+    // 完整的一行、只是缺换行：补上，别把好数据截掉。
+    appendFileSync(eventFile, '\n', 'utf-8');
+    return 'newline';
+  }
+
+  // 半行：截到最后一个换行（没有换行 → 截成空文件）。
+  const fd = openSync(eventFile, 'r+');
+  try {
+    ftruncateSync(fd, lastNewline + 1);
+  } finally {
+    closeSync(fd);
+  }
+  return 'truncated';
 }
 
 /** 读事件文件并解析成对象（读不懂的行跳过）。 */
@@ -268,6 +324,16 @@ export function appendChainedEvent(input: AppendEventInput): ChainEnvelope | nul
     } catch {
       // 建不出来会在 append 时报错
     }
+    // 先修不完全尾行：半行 JSON 会让本次追加粘在它后面，新事件自己变成不可解析
+    // （见 repairEventTail 的注释）。必须在读链尾之前做。
+    // 修不了（权限、只读盘）时退一步：追加前先补一个换行，
+    // 半行仍旧坏着，但**新事件**保持可解析（不被粘进坏行）。
+    let needsLeadingNewline = false;
+    try {
+      repairEventTail(input.eventFile);
+    } catch {
+      needsLeadingNewline = true;
+    }
     const existing = readEventRecords(input.eventFile);
     const envelope = buildChainedEnvelope({
       slice: input.slice,
@@ -278,7 +344,11 @@ export function appendChainedEvent(input: AppendEventInput): ChainEnvelope | nul
       existing,
       now: input.now,
     });
-    appendFileSync(input.eventFile, `${JSON.stringify(envelope)}\n`, 'utf-8');
+    appendFileSync(
+      input.eventFile,
+      `${needsLeadingNewline ? '\n' : ''}${JSON.stringify(envelope)}\n`,
+      'utf-8',
+    );
     return envelope;
     // ── 临界区结束 ────────────────────────────────────────────────
   } finally {
