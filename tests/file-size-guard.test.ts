@@ -49,14 +49,12 @@ const EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.css'];
  * 完全拆干净就整条删掉。
  */
 const BASELINE: Record<string, number> = {
-  'src/adapters/web/frontend/app.js': 6466,
   'src/cli/commands/core-slice.ts': 4223,
   'src/adapters/web/api.ts': 4023,
   'src/core/worktree/manager.ts': 2596,
   'src/cli/commands/ai-pipeline.ts': 2335,
   'src/cli/commands/parallel-executor.ts': 2164,
   'src/cli/commands/info-help.ts': 1797,
-  'src/adapters/web/frontend/styles.css': 1794,
   'src/adapters/acp/index.ts': 1679,
   'src/core/config/loader.ts': 1598,
   'src/hook/pretool.ts': 1454,
@@ -113,9 +111,21 @@ function isSource(path: string): boolean {
     path.split('/').some((seg) => seg === 'node_modules' || seg === 'dist' || seg === 'dist-test')
   )
     return false;
+  // 组装文件是模块按序拼接的**产物**（ADR-182），不是可编辑的源：
+  // 真正的源是 frontend/ 下的单职责模块，它们的行数由本棘轮逐个约束；
+  // 组装文件的行数 = 模块行数之和，钉住它等于「每加一行功能都要先删一行」，
+  // 把功能逼成删注释的零和游戏。组装文件与模块的一致性由
+  // tests/web-frontend-syntax.test.ts 逐字校验，不需要再用行数兜。
+  if (GENERATED.has(path)) return false;
   // 资产 / 夹具里的巨型 JSON 不算「大文件」问题。
   return EXTENSIONS.some((ext) => path.endsWith(ext));
 }
+
+/** 由模块拼接生成的组装文件 —— 不参与行数棘轮（见 isSource 的注释）。 */
+const GENERATED = new Set([
+  'src/adapters/web/frontend/app.js',
+  'src/adapters/web/frontend/styles.css',
+]);
 
 describe('文件大小棘轮', () => {
   const files = trackedFiles().filter(isSource);
