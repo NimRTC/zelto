@@ -101,7 +101,7 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '批准、拒绝、撤销或退回重跑已完成的切片',
-    detail: '--approve | --reject | --revoke | --revise, --comment',
+    detail: '--approve | --reject | --revoke | --revise, --comment, --force, --review, --archive',
   },
   {
     name: 'reanchor',

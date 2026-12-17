@@ -94,6 +94,36 @@ function ownershipVersionOf(branch: string): string | null {
 }
 
 /**
+ * 这个版本是否已经交付（`delivered`）。
+ *
+ * 为什么 merge 要问这件事：已交付的版本，它的分支与工作目录**已经清理掉了**。
+ * 此时报「工作目录不存在，先跑 version start」是错的 —— `version start`
+ * 对已交付的版本必然拒绝（`INVALID_STATE`）。判据只读版本计划文件（C3）。
+ *
+ * ── 为什么不能只看「有没有哪个计划说 v1 已交付」 ──────────────────────
+ *
+ * 版本号在**多份计划间复用**（实测：v1 在 plan-1796816917341 里是 delivered，
+ * 在 plan-1797338362011 里是 integrated）。只要有任一计划说 delivered 就返回
+ * true，会把「属于还在集成中的那份计划」的切片也判成熟。所以先按**切片归属**
+ * 定位计划：哪份计划里这一版确实含这些切片，就以那份计划的状态为准。
+ *
+ * 定位不到（切片没登记进计划）才退回「任一计划里该版本已交付」。
+ */
+function versionIsDelivered(label: string, sliceIds: string[]): boolean {
+  const plans = readVersionPlans(join(ZELTO_DIR, 'versions'));
+  const wanted = new Set(sliceIds);
+  const matching = plans
+    .map((p) => p.versions.find((v) => v.version === label))
+    .filter((v): v is NonNullable<typeof v> => v !== undefined);
+  const owner = matching.find((v) => v.slices.some((s) => wanted.has(s.id)));
+  if (owner) return owner.status === 'delivered';
+  // 定位不到归属（没给切片 id、或它没登记进计划）→ 必须**保守**：
+  // 只有所有同名版本都已交付才算交付。否则「v1 在 A 计划已交付、在 B 计划
+  // 还在集成中」会被判成已交付，把真正该去版本分支的合并误导到主干。
+  return matching.length > 0 && matching.every((v) => v.status === 'delivered');
+}
+
+/**
  * ADR-174 §3.6：合并序预演（只读，不合并任何东西）。
  *
  * 用 `git merge-tree --write-tree` 两两实测切片分支的冲突文件数，
@@ -230,7 +260,10 @@ register('merge', async (args) => {
   /**
    * 由目标分支算出合并目标的工作目录与标识。
    */
-  const resolveTarget = (branch: string | null): { dir: string; label: string } => {
+  const resolveTarget = (
+    branch: string | null,
+    sliceIds: string[] = ids,
+  ): { dir: string; label: string } => {
     if (!branch) return { dir: process.cwd(), label: 'main' };
     // 版本分支 → 版本工作目录
     const label = ownershipVersionOf(branch);
@@ -246,6 +279,24 @@ register('merge', async (args) => {
       process.exit(1);
     }
     if (!manager.versionExists(label)) {
+      // ── 版本已交付：版本工作目录**本来就该不在了** ────────────────
+      //
+      // 实测（2026-12-17，adr181-a）：片属于 plan-1796816917341 的 v1，
+      // 那一版已 `delivered`（已 ship 进主干），版本分支与工作目录都清理掉了。
+      // 原来这里一律说「先跑 zelto version start v1」——
+      // 而那条命令对已交付的版本必然报 `INVALID_STATE: already delivered`。
+      // 人照着敲，只会撞一条注定失败的命令。
+      //
+      // 已交付 = 产物该在主干上。所以这里的正确目标是主干：
+      // 显式说出来（不静默改主意），再按主干继续走 ——
+      // 已合入的切片会在后面走空操作/已合入判据，不会重复合并。
+      if (versionIsDelivered(label, sliceIds)) {
+        console.error(
+          `⚠️  版本 "${label}" 已交付（delivered）—— 它的工作目录与分支已随之清理，这是正常的。`,
+        );
+        console.error('   已交付的版本，产物该在主干上：合并目标按主干处理。');
+        return { dir: process.cwd(), label: 'main' };
+      }
       console.error(
         `❌ 版本 "${label}" 的工作目录不存在：${manager.versionRelativePathFor(label)}`,
       );
@@ -667,11 +718,15 @@ register('merge', async (args) => {
   out.result.targetLabel = targetLabel;
   out.result.slices = ids;
 
-  if (targetBranch) {
-    const versionLabel = ownershipVersionOf(targetBranch);
+  // 说出来的必须是**实际**目标：已交付的版本会退回主干（见 resolveTarget），
+  // 这时还说「合并目标：version/v1」就是在骗人。
+  if (targetLabel !== 'main') {
+    const versionLabel = ownershipVersionOf(targetLabel);
     say(
-      `合并目标：${targetBranch}（工作目录 ${manager.versionRelativePathFor(versionLabel ?? '')}）`,
+      `合并目标：${targetLabel}（工作目录 ${manager.versionRelativePathFor(versionLabel ?? '')}）`,
     );
+  } else if (targetBranch) {
+    say(`合并目标：主干（${targetBranch} 已交付，产物已在主干上）`);
   }
 
   // ── 两条路径的判据对齐（D-11 / ADR-059 §6）────────────────────
