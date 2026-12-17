@@ -1,0 +1,418 @@
+/* ── 模块边界（ADR-182）：承接上一模块的尾随空行 ── */
+
+/* ── 窄屏适配（ADR-109 决策四）────────────────────────────────────────
+ *
+ * 触发条件：`max-width: 720px` —— 覆盖绝大多数手机的竖屏宽度
+ * （iPhone SE 375px、iPhone 15 393px、Pixel 412px）。
+ * 平板横屏一般 ≥ 768px，走桌面版排版 —— 那一档的横向空间是够的。
+ *
+ * ── 为什么核心手法是「表格转卡片」──────────────────────────────────
+ *
+ * 驾驶舱有 13 处表格，列数从 2 到 9 不等。手机上 `width: 100%` 的表格
+ * 会被压到每列几像素 —— 横向滚到底都看不清关键列。
+ *
+ * 转卡片的做法：
+ *   table/thead/tbody/tr → `display: block`（脱离表格布局）
+ *   thead                → `display: none`（表头整行藏起来）
+ *   tr                   → 卡片（边框 + 圆角 + 间距）
+ *   td                   → 块级，`::before` 显示列名（来自 data-label）
+ *
+ * 列名从哪来：`table()` 助手给每个 `td` 挂了 `data-label`。
+ * 所以**内容只有一份** —— 不存在「桌面版与手机版内容不一致」的可能。
+ *
+ * ── 为什么断点之外零变化 ───────────────────────────────────────────
+ *
+ * 下面所有规则都在 `@media` 里。桌面端一像素都不动 ——
+ * 不动的原因是：桌面端是主要使用场景（agent 跑在台式机上），
+ * 不该为手机端牺牲任何桌面体验。
+ */
+@media (max-width: 720px) {
+  /* ── 页面骨架：收紧留白 ────────────────────────────────────────── */
+  body {
+    font-size: 13px;
+  }
+  header {
+    padding: 10px 12px;
+  }
+  h1 {
+    font-size: 15px;
+  }
+  /* ── 待办栏：窄屏排在主区域之前，不再固定 ─────────────────────── */
+  #content {
+    display: block;
+    padding: 0 12px 32px;
+  }
+  #todo-panel {
+    position: static;
+    max-height: none;
+    margin: 8px 0 14px;
+    grid-column: auto;
+    grid-row: auto;
+  }
+  main {
+    padding: 12px;
+  }
+  #banner {
+    padding: 0 12px;
+  }
+  #conn {
+    margin: 0 12px 8px;
+  }
+
+  /* ── 顶栏元信息：竖排，别挤成一行 ─────────────────────────────── */
+  .head-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+  /* 进度行在窄屏不能截断成省略号 —— 那正是人最想看的那一行 */
+  .progress-line {
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  /* ── 导航：折叠成「当前视图 + ☰ 菜单」──────────────────────────
+   * 9 个按钮 + 拉闸按钮一行放不下 —— 挤成横向滚动条的话，
+   * 人不知道右边还有按钮，就以为没有「停机」「策略」这些视图。
+   *
+   * 2026-11-28 实测：即使允许换行，390px 下仍占 **3 行**（约 145px），
+   * 首屏内容被挤到屏幕外。所以改成折叠：
+   *   - `#nav-current` 显示当前视图名（人知道自己在哪）
+   *   - `#nav-toggle` 是 ☰ 菜单按钮
+   *   - `#nav-list` 默认隐藏，展开后才显示全部
+   */
+  nav {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  #nav-toggle {
+    display: block;
+    flex: 1 1 auto;
+    text-align: center;
+  }
+  /* 当前视图名占位，拉闸按钮在它右边。
+     它是 `<span>` 不是按钮 —— 所以没有边框、没有按钮外观，
+     但要撑开与按钮对齐的内边距（视觉上跟按钮一样高）。 */
+  #nav-current {
+    display: block;
+    flex: 1 1 auto;
+    text-align: left;
+    padding: 11px 12px;
+    color: var(--fg);
+  }
+  /* 展开状态：菜单铺开，占满一行 */
+  #nav-list {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 5px;
+    order: 3;
+  }
+  /* 折叠状态：菜单不显示 —— 用 hidden 而不是 display:none，
+     因为它还在 DOM 里（读屏软件会跳过 display:none 的内容，
+     这正是我们要的）。 */
+  #nav:not(.open) #nav-list {
+    display: none;
+  }
+  nav button {
+    /* 内边距按「触摸目标 ≥ 44px」倒推：
+     * 内容高 22.8px（13px 字 × 1.6 行高 + 2px 边框）
+     * + 上下各 11px 内边距 = 44.8px ✓ */
+    padding: 11px 12px;
+    /* 拉闸按钮的 margin-left:auto 会在换行后产生诡异的空隙 */
+    margin-left: 0;
+  }
+  /* 拉闸是「刹车」，单独占一行更醒目，也避免它被挤到换行中间。
+     窄屏下它**不在** `#nav-list` 里（见 frontend.ts），所以折叠态也可见 ——
+     真出事时要能一眼看到、一键点到。 */
+  nav button.danger {
+    margin-top: 2px;
+    margin-left: auto;
+  }
+
+  /* ── 按钮：触摸目标 ≥ 44px（iOS HIG 的下限）──────────────────────
+   * 13px 的等宽字在手机上偏小，按钮内边距要加。
+   *
+   * 内边距按实测倒推（不是拍脑袋）：
+   *   内容高 22.8px + 上下各 11px = 44.8px ✓
+   */
+  .btn {
+    padding: 11px 16px;
+  }
+  .throttle-row {
+    gap: 8px;
+  }
+  .throttle-row .btn {
+    flex: 1 1 auto;
+    min-width: 40%;
+  }
+
+  /* ── 待办行的动作按钮 ≥44px（2026-12-11 实测补）──────────────────
+   *
+   * 病灶：`.next-actions .btn { padding: 2px 9px }` 的特异性 (0,2,0)
+   * 高于上面媒体查询里的 `.btn` (0,1,0) —— 所以窄屏下待办行的按钮
+   * 仍是 **24px** 高（实测 390px 视口：「去签字 / 合并… / ▶ 开跑」全部 24px）。
+   * 这些恰恰是手机最常点的动作。
+   *
+   * 修法：用**同等特异性**的选择器在断点内覆盖回来。
+   * 内容高 22.8px（12px 字 × 1.5 行高 + 2px 边框）+ 上下各 11px ≈ 45px ✓
+   */
+  .next-actions .btn {
+    padding: 11px 14px;
+    font-size: 13px;
+  }
+
+  /* ── 卡片（概况区）──────────────────────────────────────────────── */
+  .cards {
+    gap: 8px;
+  }
+  .card {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+    padding: 9px 12px;
+  }
+  .card .n {
+    font-size: 19px;
+  }
+
+  /* ── 表格 → 卡片（核心手法）────────────────────────────────────── */
+  table {
+    display: block;
+    width: 100%;
+  }
+  thead {
+    display: none;
+  }
+  tbody {
+    display: block;
+  }
+  tr {
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    padding: 6px 10px;
+    margin-bottom: 8px;
+  }
+  /* 卡片里单元格竖排 —— 横排的话窄屏上还是挤 */
+  td {
+    display: block;
+    border-bottom: 1px dashed var(--border);
+    padding: 5px 0;
+    /* 单元格是块级了，`vertical-align: top` 已无意义，但留着无害 */
+  }
+  /* 最后一行不画分隔线 —— 否则卡片底部多一道多余的线 */
+  tr td:last-child {
+    border-bottom: none;
+  }
+  /* 列名：`td::before` 显示 data-label（由 table() 助手挂上去） */
+  td::before {
+    content: attr(data-label) "：";
+    color: var(--muted);
+    font-size: 11px;
+    margin-right: 4px;
+  }
+  /* 没有 data-label 的单元格（手写 td）不该显示空的「：」 */
+  td:not([data-label])::before {
+    content: "";
+  }
+
+  /* 标识列里的「打开」按钮 —— 触摸目标 ≥44px（2026-11-29 实测补）。
+   *
+   * 整张卡片 190px 高、整块可点，所以**手指**不会扑空；
+   * 但键盘/开关控制用户聚焦到按钮上时，命中盒只有 21px。
+   * 给 11px 上下内边距 → 实测 43px。
+   * 横向不加内边距（会让标识列的缩进与其它列错位）。
+   */
+  .row-open {
+    padding: 11px 0;
+    min-height: 44px;
+  }
+
+  /* ── 详情页的键值对：标签在上、值在下 ─────────────────────────── */
+  .kv {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .kv dt {
+    margin-top: 8px;
+    font-size: 11px;
+  }
+  .kv dd {
+    margin-bottom: 2px;
+    word-break: break-word;
+  }
+
+  /* ── 提问卡片（ADR-084）：手机上最常点的就是它 ───────────────────
+   *
+   * 实测（390px 视口，2026-11-28）：`.q-option` 只有 57×27px ——
+   * 而它恰恰是「回答 agent 提问」时**最常点的元素**（点一下填进输入框）。
+   * 27px 高在手机上等于点不准。
+   *
+   * 内边距按实测倒推：内容高 12px×1.6=19.2px + 上下各 11px = 41.2px，
+   * 加上边框 2px = 43.2px —— 差点不够，再给 12px → 45.2px ✓
+   */
+  .q-option {
+    padding: 12px 14px;
+    font-size: 13px;
+  }
+  .q-options {
+    gap: 8px;
+  }
+  /* 回答行：手机上输入框与提交按钮各占一行，别挤成窄条 */
+  .answer-row {
+    flex-wrap: wrap;
+  }
+  .answer-input {
+    flex: 1 1 100%;
+    min-height: 44px;
+    /* 16px 以下 iOS Safari 会自动放大页面 —— 13px 的等宽字会触发它 */
+    font-size: 16px;
+  }
+  .answer-row .btn {
+    flex: 1 1 100%;
+  }
+
+  /* ── 返回按钮 ───────────────────────────────────────────────────
+   * 实测只有 42×31px —— 手机上「看完详情要退回列表」是高频动作。
+   */
+  .back {
+    padding: 11px 0;
+    min-height: 44px;
+  }
+
+  /* ── 待办里的命令行（点一下复制）─────────────────────────────────
+   * 实测 37.2px 高 —— 低于下限，且它是「点一下复制命令」这个
+   * 极需要点准的动作。
+   */
+  .next-cmd {
+    padding: 11px 10px;
+    font-size: 13px;
+    /* 必须是 inline-block —— 2026-11-29 实测发现：
+     * `<code>` 默认是 `display: inline`，而**行内元素的垂直内边距
+     * 不撑开它的命中盒** —— 实测窄屏下只有 **37px**（低于 44px）。
+     * 改成 inline-block 后实测 **45px** ✓
+     *
+     * 这就是为什么「加了 padding 就够」的直觉在这儿是错的：
+     * padding 加了，视觉上看着有间距，但**手指点不到那 7px**。
+     */
+    display: inline-block;
+  }
+  .next-item {
+    padding: 8px 0;
+  }
+  .next-item .id {
+    font-size: 13px;
+  }
+
+  /* ── 确认项（签字四项）竖排 ─────────────────────────────────────── */
+  .check {
+    flex-wrap: wrap;
+  }
+  .check .label {
+    min-width: 0;
+  }
+  .check .adr {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  /* ── 长内容可换行，别撑破卡片 ───────────────────────────────────── */
+  pre {
+    font-size: 11px;
+  }
+  .tag {
+    font-size: 10px;
+  }
+}
+
+/* 切片页三层驾驶舱（2026-12-16：统一到全站视觉语言）
+ *
+ * 病灶：这段样式原来贴在文件末尾，用白底胶囊 chip、亮蓝 (#0969da)、
+ * 加粗大标题和散落的 margin —— 与总览/待签字页的深色 panel + 边框 +
+ * 13px/11px 字号完全是两套设计。用户感知就是「另一个 UI」。
+ *
+ * 修法：字体、边框、背景、圆角、间距全部复用全站变量与 `.fold` /
+ * `.card` / `.badge` 的既有语言；这里只保留**语义**差异
+ * （运行中绿、卡住红、待处理黄），不另造视觉体系。
+ */
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.chip {
+  min-height: 32px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #21262d;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.chip-active {
+  background: #1f6feb;
+  border-color: #388bfd;
+  color: #fff;
+}
+
+.s-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  /* 兜底色用全站 muted，别再引一个独立灰 */
+  background: var(--muted);
+}
+/* 语义色对齐 badge / 卡片：绿=在跑，红=卡住，黄=要人处理 */
+.s-dot-running {
+  background: #2ea043;
+}
+.s-dot-stalled {
+  background: var(--bad);
+}
+.s-dot-sign {
+  background: var(--warn);
+}
+.s-dot-done {
+  background: #8b949e;
+}
+.s-dot-frozen {
+  background: #57606a;
+}
+.s-dot-other {
+  background: var(--muted);
+}
+.s-dot-spec {
+  background: transparent;
+  border: 2px dashed #8b949e;
+}
+
+/* 三层标题沿用 h2 的 14px/600，只把上下间距按「层」收紧一点 */
+.layer-title {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.slice-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.empty-attention {
+  padding: 10px 0;
+}
+.archive-more {
+  margin: 8px 0;
+}
+
+/* 需要我这一组：直接复用总览页现成的 `.fold.abnormal`
+   （橙色边框 + 橙色标题 = 要人处理），不另写选择器也不另造黄卡片。 */

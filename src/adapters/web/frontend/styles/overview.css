@@ -1,0 +1,783 @@
+/* ── 模块边界（ADR-182）：承接上一模块的尾随空行 ── */
+
+/* ── 折叠段落（2026-11-30）────────────────────────────────────────
+ *
+ * 总览页原本把所有段落平铺 —— 实测本仓（152 片切片）：
+ * 页面高 5257px = 视口的 5.1 倍，且**关键信息被埋在 3000px 之下**。
+ *
+ * 折叠用的是原生 `<details>` / `<summary>`：
+ * 键盘可达、读屏自带展开状态、浏览器自带查找与打印行为，
+ * 且**不需要任何 JS**（展开状态由浏览器自己记）。
+ *
+ * 样式原则：**标题要显眼**（它是这一节唯一的入口），
+ * 展开时给个明确的视觉边界（不然人会以为还是折叠的）。
+ */
+.fold {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  margin-bottom: 10px;
+}
+.fold-sum {
+  cursor: pointer;
+  padding: 10px 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  /* 标题是唯一的入口 —— 触摸目标要够大 */
+  min-height: 44px;
+  list-style-position: inside;
+}
+.fold-sum:hover {
+  background: #161b22;
+}
+/* 去掉浏览器默认的三角（用 ::marker 保留会更稳，但这里是 flex 布局，
+   marker 在部分浏览器里会跑位 —— 所以自己画一个箭头） */
+.fold-sum::-webkit-details-marker {
+  display: none;
+}
+.fold-sum {
+  list-style: none;
+}
+.fold-summary-text {
+  font-weight: 600;
+  font-size: 13px;
+}
+.fold-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+.fold-hint {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: auto;
+}
+.fold-body {
+  padding: 0 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0 14px;
+}
+.filter-text,
+.filter-state {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  padding: 7px 10px;
+  font: inherit;
+}
+.filter-text {
+  flex: 1 1 200px;
+  min-width: 140px;
+}
+.filter-count {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.spec-body {
+  margin: 10px 0 0;
+  padding: 12px;
+  max-height: 480px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font:
+    12px / 1.6 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    "Liberation Mono",
+    monospace;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+/* 展开箭头 —— 靠 ::before 画，不动 DOM */
+.fold-sum::before {
+  content: "▸";
+  color: var(--muted);
+  font-size: 11px;
+  display: inline-block;
+  transition: transform 0.12s ease;
+}
+details[open] > .fold-sum::before {
+  transform: rotate(90deg);
+}
+/* 异常节 —— 要人看的，用暖色边框区分 */
+.fold.abnormal {
+  border-color: #d29922;
+}
+.fold.abnormal .fold-title {
+  color: #d29922;
+}
+/* 空节汇总（2026-12-12）—— 没有在跑 / 没有待签字 / 没有停机时的一行说明。
+   替代原来几块空的「（0）」折叠条：它们占首屏却不含信息。 */
+.empty-notes {
+  margin: 4px 0 10px;
+}
+/* 成本行 —— 提到清单之前，但要占满一行 */
+.kv.cost-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin-bottom: 8px;
+}
+/* ── 中等宽度（721–1100px）：表格自己横向滚动，别撑破页面 ──────────
+ *
+ * 2026-12-11 实测：800px 视口下仍是桌面布局（待办栏 296px + 主栏），
+ * 而 11 列的切片表最小内容宽约 800px —— 于是文档被撑到 841px，
+ * 整页出现横向滚动条，右侧待办栏被推出视口。
+ *
+ * 窄屏（≤720px）已经把表格转成卡片，这里只兜住中间这段：
+ * 表格转 `display: block` 并允许自身 overflow-x —— 滚动条留在表格里，
+ * 页面本体不再溢出。桌面（>1100px）一像素不动。
+ */
+@media (min-width: 721px) and (max-width: 1100px) {
+  table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+th,
+td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+tr.clickable {
+  cursor: pointer;
+}
+tr.clickable:hover td {
+  background: #161b22;
+}
+/* 标识列里的「打开」按钮 —— 键盘可达的入口。
+ *
+ * 为什么它**看起来**不像按钮：它是标识列的内容（切片 id / 版本号），
+ * 人一眼要读的是那串 id，不是「一个按钮」。
+ * 所以外观保持成普通文本（继承单元格样式），只留：
+ *   - 悬停/聚焦时的下划线与焦点环（让人知道它可点）
+ *   - 文本对齐跟着单元格走
+ *
+ * 2026-11-28：替代「在 `<tr>` 上挂 role=button」那种做法 ——
+ * 那种做法会把 154 个行变成 154 个按钮，表格的行/列结构在
+ * 无障碍树里几乎消失（实测 cell 从几百掉到 15）。
+ *
+ * 2026-11-29：窄屏下补了触摸目标高度。
+ * 整张卡片在窄屏下是 `display: block` 且有行处理器（190px 高、整块可点），
+ * 所以**手指**不会扑空；但**键盘/开关控制**用户聚焦到按钮上时，
+ * 命中盒只有 21px（`padding: 0` + 行内文本高度）—— 不合格。
+ * 窄屏下给 11px 上下内边距 → 实测 43px。
+ */
+.row-open {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+}
+.row-open:hover {
+  text-decoration-color: currentColor;
+}
+.row-open:focus-visible {
+  text-decoration-color: currentColor;
+}
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 11px;
+}
+/* 「服务出过错」的提示行 —— 与「连接断开」是两件事：
+   连接断开 = 服务没了（该重启）；出过错 = 服务还在（不必重启）。 */
+#crash-line.bad {
+  color: var(--bad);
+}
+.cards {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  min-width: 120px;
+  background: var(--panel);
+}
+/* 语义色调（2026-12-11）：只有**要人管 / 在跑**的卡片上色，且数字非零。
+   用左边框而不是整块底色 —— 底色重了会盖过数字本身。 */
+.card-ok {
+  border-left: 3px solid var(--ok);
+}
+.card-warn {
+  border-left: 3px solid var(--warn);
+}
+.card-bad {
+  border-left: 3px solid var(--bad);
+}
+/* 告警卡可点（2026-12-12）：悬停/聚焦时给一点反馈，暗示「点它能进去」。 */
+.card[role="link"] {
+  cursor: pointer;
+}
+.card[role="link"]:hover,
+.card[role="link"]:focus-visible {
+  filter: brightness(1.15);
+}
+.card-ok .n {
+  color: var(--ok);
+}
+.card-warn .n {
+  color: var(--warn);
+}
+.card-bad .n {
+  color: var(--bad);
+}
+.card .n {
+  font-size: 22px;
+  font-weight: 600;
+}
+.card .l {
+  color: var(--muted);
+  font-size: 11px;
+}
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+}
+/* 徽标底色 —— 白字必须 ≥4.5:1（WCAG AA）。
+ *
+ * 2026-12-11 实测：原来用的是亮色（#58a6ff / #d29922 / #3fb950 …），
+ * 白字压上去只有 2.52–3.35:1，而徽标字号只有 10–11px —— 最难读的一档。
+ * 换成同色相的深一档（GitHub 的深色模式提示色），全部 ≥4.5:1：
+ *   draft #4d5560 → 5.0 · clarifying #6639ba → 7.3 · frozen #0969da → 5.2
+ *   running #7d4e00 → 7.1 · completed #1a7f37 → 5.1 · abandoned #a40e26 → 7.9
+ */
+.state-draft {
+  background: #4d5560;
+}
+.state-clarifying {
+  background: #6639ba;
+}
+.state-frozen {
+  background: #0969da;
+}
+.state-running {
+  background: #7d4e00;
+}
+.state-completed {
+  background: #1a7f37;
+}
+.state-abandoned {
+  background: #a40e26;
+}
+/* 被动活性徽标（D-30）：running 到底活没活，一眼看出来 */
+.live-active {
+  background: #1a7f37;
+}
+.live-stale {
+  background: #7d4e00;
+}
+.live-dead {
+  background: #a40e26;
+}
+.live-finished {
+  background: #4d5560;
+}
+/* 停机卡片（停机视图）：分类 + 原因 + 细节 + 下一步 */
+.stall-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid #d29922;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.stall-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.stall-reason {
+  margin: 4px 0 6px;
+}
+.stall-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.stall-details dt {
+  color: var(--muted);
+}
+.stall-details dd {
+  margin: 0;
+}
+.stall-next {
+  margin: 4px 0;
+  color: #d29922;
+}
+/* 复盘建议卡片（ADR-175 D13=B）—— 类别 + 标题 + **证据全展开**。
+ *
+ * 为什么不用 `.stall-card`：那条黄色左边框是「停机」的语义；
+ * 复盘不是停机，复用会让人把「建议」读成「坏了」。
+ * 证据区单独一层边框：它必须**默认可见**（折叠会让人只看结论就做决定）。
+ */
+.insight-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid #0969da;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.insight-card h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.insight-evidence {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+}
+.insight-evidence ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+/* 看起来像链接的按钮（id 可点） */
+.linklike {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+.check {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.check:last-child {
+  border-bottom: none;
+}
+.check .mark {
+  font-weight: 700;
+  width: 16px;
+}
+.check.ok .mark {
+  color: var(--ok);
+}
+.check.no .mark {
+  color: var(--bad);
+}
+.check .label {
+  font-weight: 600;
+  min-width: 120px;
+}
+.check .ev {
+  color: var(--muted);
+}
+.check .adr {
+  /* 2026-12-11 实测：原来是 #484f58，在面板上只有 2.09:1，几乎看不见。
+     提到 #768390 → 4.88:1，仍是「次要信息」的灰，但读得清。 */
+  color: #768390;
+  font-size: 11px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.btn {
+  border: 1px solid var(--border);
+  background: #21262d;
+  color: var(--fg);
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font: inherit;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn.ok {
+  background: #1a7f37;
+  border-color: #2ea043;
+}
+.btn.ok:hover:not(:disabled) {
+  background: #2ea043;
+}
+/* ADR-084：拒签 / 拉闸 —— 「危险」类动作，视觉上要与「批准」分开。
+   批准是绿色（推进），拒签与拉闸是红色（收回控制权）。 */
+.btn.bad {
+  background: #8b2c2c;
+  border-color: #da3633;
+}
+.btn.bad:hover:not(:disabled) {
+  background: #da3633;
+}
+/* ADR-094 §5.1：退回重跑 / 退回上游 —— 「不批准，但没到作废」。
+   橙色 = 介于「推进（绿）」与「收回（红）」之间 —— 片子还会回来。 */
+.btn.warn {
+  background: #7a5410;
+  border-color: #d29922;
+}
+.btn.warn:hover:not(:disabled) {
+  background: #9e6a03;
+}
+/* 「展开全部 / 收起」—— 不是动作按钮，是**行内开关**。
+   它不该看起来像「点一下就改变了什么状态」，
+   而该像一句话里嵌了个可点的词 —— 因为它改变的只是**显示**，不是事实。 */
+.btn.link {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0 2px;
+  font: inherit;
+  text-decoration: underline;
+  vertical-align: baseline;
+}
+.btn.link:hover:not(:disabled) {
+  background: transparent;
+  color: var(--fg);
+}
+.btn.link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* 顶栏的拉闸按钮 —— 跟导航按钮同排，但要一眼看出是「刹车」 */
+nav button.danger {
+  color: var(--bad);
+  border-color: var(--bad);
+  margin-left: auto;
+}
+nav button.danger:hover {
+  background: #3d1d1d;
+  color: var(--fg);
+}
+/* ADR-086：油门按钮组 —— 冻结 / 门禁 / 开跑 / 续跑 */
+.throttle-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 14px;
+}
+/* ADR-086：详情页自己轮询的这一块（状态 / 活性 / 进度） */
+.live-box {
+  margin-bottom: 10px;
+}
+/* ADR-084：回答提问的输入行 */
+.answer-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.answer-input {
+  flex: 1;
+  background: #0d1117;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  padding: 6px 10px;
+  font: inherit;
+}
+/* 输入框聚焦：边框变色 + 焦点环（与全站 :focus-visible 一致）。
+   原来只有 border-color 变化 —— 键盘用户能看见，但比按钮的焦点环弱。 */
+.answer-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+
+/* ── 提问卡片（ADR-084）──────────────────────────────────────────────
+ *
+ * 为什么把「类型」和「候选答案」显示出来：
+ *   - type 决定这件事急不急（blocker = agent 已经卡住等这句话）；
+ *   - options 是 agent 给的候选答案 —— 只给空输入框等于要人凭空想。
+ */
+.question-box {
+  margin: 10px 0;
+}
+.q-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.q-type {
+  font-size: 10px;
+  border-radius: 8px;
+  padding: 1px 7px;
+  font-weight: 600;
+  color: #fff;
+  background: #4d5560;
+}
+/* 白字 ≥4.5:1（2026-12-11 实测：原来 blocker #f85149 只有 3.35） */
+.q-type.blocker {
+  background: #a40e26;
+}
+.q-type.choice {
+  background: #7d4e00;
+}
+.q-type.spec_gap {
+  background: #0969da;
+}
+.q-sev {
+  font-size: 10px;
+  border-radius: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.q-sev.blocking {
+  color: var(--bad);
+  border-color: var(--bad);
+}
+.q-text {
+  margin-bottom: 4px;
+}
+.q-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.q-option {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--fg);
+  padding: 3px 12px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.q-option:hover {
+  border-color: var(--accent);
+}
+.notice {
+  border-left: 3px solid var(--warn);
+  background: #1c2128;
+  padding: 8px 12px;
+  margin: 10px 0;
+  border-radius: 0 6px 6px 0;
+}
+/* `#banner .notice` 特异性 (0,1,1) 高于 `.notice` (0,1,0) ——
+   所以它排在 `.notice` **之后**（biome 的 noDescendingSpecificity
+   要求特异性按升序排列，避免「读者以为顺序决定胜负」的错觉）。 */
+#banner .notice {
+  margin: 10px 0;
+}
+.notice.bad {
+  border-left-color: var(--bad);
+}
+.notice.ok {
+  border-left-color: var(--ok);
+}
+pre {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  overflow-x: auto;
+  font-size: 12px;
+}
+.back {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 0 0 10px;
+  display: block;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 2px 12px;
+}
+.kv dt {
+  color: var(--muted);
+}
+.kv dd {
+  margin: 0;
+}
+/* `.kv.cost-line dt` 特异性 (0,2,1) 高于 `.kv dt` (0,1,1) ——
+   排在后面，它才会真的盖住基础样式。 */
+.kv.cost-line dt {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--muted);
+}
+.kv.cost-line dd {
+  margin: 0;
+  font-size: 13px;
+}
+.tag {
+  display: inline-block;
+  background: #21262d;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 6px;
+  margin: 1px 3px 1px 0;
+  font-size: 11px;
+}
+
+/* ── 「眼下该做什么」（统一待办清单）───────────────────────────────
+ *
+ * 驾驶舱首屏的第一块 —— 与 CLI 的 `zelto next` 同一份判定。
+ *
+ * 设计取向：**异常优先，正在顺利跑的收起来**。
+ * zelto 的北极星是无人值守完成率 —— 人来得越少越好，
+ * 来了只看需要人管的事。所以清单按「越该人管越靠前」排，
+ * 而「正在顺利跑」排在最后（core/pending/types.ts 的优先级表）。
+ */
+.next-block {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.next-block.top {
+  border-color: var(--accent);
+}
+/* 大号提示 —— 「就这一件」，点它就能开工 */
+.next-top {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.next-top .what {
+  font-size: 15px;
+  font-weight: 600;
+}
+.next-top .who {
+  color: var(--muted);
+  font-size: 12px;
+}
+.next-cmd {
+  font-family: var(--mono, monospace);
+  background: #0d1117;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--fg);
+}
+.next-cmd:hover {
+  border-color: var(--accent);
+}
+.next-why {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+/* 其余待办 —— 折叠成一行一条，别喧宾夺主 */
+.next-list {
+  margin-top: 10px;
+}
+.next-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.next-item:first-child {
+  border-top: none;
+}
+.next-kind {
+  font-size: 10px;
+  border-radius: 8px;
+  padding: 1px 7px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+}
+/* 类别配色 —— 越靠前（越该人管）越暖。
+   底色与徽标同一原则：白字必须 ≥4.5:1（2026-12-11 实测原来只有 2.5–3.3）。 */
+.next-kind.stalled {
+  background: #a40e26;
+}
+.next-kind.draft {
+  background: #6639ba;
+}
+.next-kind.rerun {
+  background: #953800;
+}
+.next-kind.sign {
+  background: #7d4e00;
+}
+.next-kind.requestSign {
+  background: #6b3a00;
+}
+.next-kind.merge {
+  background: #1a7f37;
+}
+.next-kind.version {
+  background: #0969da;
+}
+.next-kind.autoResolved {
+  background: #4d5560;
+}
+.next-kind.sliceState {
+  background: #3d444d;
+}
+.next-kind.longRunning {
+  background: #3d444d;
+}
+.next-item .id {
+  font-weight: 600;
+}
+.next-item .prep {
+  color: var(--muted);
+  font-size: 12px;
+}

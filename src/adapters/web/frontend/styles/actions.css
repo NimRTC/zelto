@@ -1,0 +1,280 @@
+/* ── 模块边界（ADR-182）：承接上一模块的尾随空行 ── */
+
+/* ── ADR-147：待办行的可操作按钮 ───────────────────────────────────
+ *
+ * 为什么按钮排在命令**前面**：命令是「抄到终端去跑」的退路，
+ * 按钮是「在这儿就能做」的主路。主路在前。
+ *
+ * 为什么用小号按钮而不是普通 `.btn`：待办行是**清单**，
+ * 几十行挤在一起 —— 大按钮会让每行高出一截，
+ * 一屏能看的行数反而变少（实测本仓 47 条待办）。
+ */
+.next-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.next-actions .btn {
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: 5px;
+  line-height: 1.5;
+}
+
+/* ── ADR-147：确认弹层 ───────────────────────────────────────────────
+ *
+ * 为什么自己写而不用 `window.confirm`：
+ *   · confirm 只能显示**纯文本** —— 合并预览要显示一张表
+ *     （合哪几片、合到哪个分支、什么策略、会不会冲突）。
+ *   · prompt 只能收**一行** —— 理由要能写长。
+ *   · 两个原生弹窗串起来用会让人点三次，而第三次点错就真的改主干了。
+ */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1000;
+}
+.modal {
+  background: #0d1117;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  width: min(560px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.modal-x {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+  padding: 2px 6px;
+}
+.modal-x:hover {
+  color: var(--fg);
+}
+.modal-body {
+  padding: 14px 16px;
+}
+.modal-lead {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+/* 预览里的事实表 —— 每一行是「标签 : 值」 */
+.modal-facts {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 10px 0;
+}
+.modal-fact {
+  display: flex;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.modal-fact:first-child {
+  border-top: none;
+}
+.modal-fact-k {
+  color: var(--muted);
+  min-width: 76px;
+}
+.modal-fact-v {
+  font-weight: 600;
+  word-break: break-all;
+}
+.modal-label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 10px 0 4px;
+}
+.modal-text {
+  width: 100%;
+  background: #0d1117;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  padding: 7px 10px;
+  font: inherit;
+  resize: vertical;
+}
+.modal-text:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+}
+.modal-err {
+  color: var(--bad);
+  font-size: 12px;
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+.modal-ok {
+  color: var(--ok);
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+.modal-warn {
+  color: #d29922;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+/* ADR-158 决策八：合并拒绝**按码分色**。
+   —— 人一眼要能分出「该我动手」与「系统得先解决」。
+   —— 分组之间要有层次，否则一屏全是拒绝就分不清轻重。 */
+.refusal-box {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.refusal-group {
+  margin-bottom: 10px;
+}
+.refusal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.refusal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+/* 原因码 —— 契约的一部分，要**看得见**（人报障时会报码）。 */
+.refusal-code {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #21262d;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.refusal-slice {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+.refusal-msg {
+  font-size: 12px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+/* 冲突文件清单 —— 人得知道**去改哪儿**。 */
+.refusal-files {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+/* 修法命令 —— 人能自己敲的那条。 */
+.refusal-remedy {
+  flex-basis: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+}
+.modal-foot {
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.modal-btns {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* ── 改动清单（签字复查的文件级事实）────────────────────────────────
+ *
+ * 为什么给「文件」而不只给三个数字：人签字时要回答的是
+ * 「这个改动该不该签」——「改了 3 个文件 +120 -10」回答不了，
+ * 「哪些文件被改了」才回答得了（ADR-072 §5.2）。
+ *
+ * 与 CLI `zelto sign --review` 同一份事实（core/sign-review/diff.ts）。
+ */
+.diff-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.diff-file {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.diff-file:first-child {
+  border-top: none;
+}
+.diff-status {
+  font-size: 10px;
+  border-radius: 8px;
+  padding: 1px 7px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff;
+  background: #4d5560;
+}
+/* 白字 ≥4.5:1（2026-12-11 实测：原来 added #3fb950 只有 2.54） */
+.diff-status.deleted {
+  background: #a40e26;
+}
+.diff-status.added {
+  background: #1a7f37;
+}
+.diff-status.untracked {
+  background: #116329;
+}
+.diff-status.modified {
+  background: #7d4e00;
+}
+.diff-status.renamed,
+.diff-status.copied {
+  background: #0969da;
+}
+.diff-path {
+  font-size: 12px;
+  word-break: break-all;
+  flex: 1 1 200px;
+}
+.diff-delta {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.diff-delta .add {
+  color: #3fb950;
+}
+.diff-delta .del {
+  color: #f85149;
+}
