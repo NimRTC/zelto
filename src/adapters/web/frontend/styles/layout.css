@@ -1,0 +1,244 @@
+/* ── 页面骨架：主区域 + 常驻待办栏（2026-12-11）────────────────────
+ *
+ * 待办原来是 main 里的一块，每 5 秒轮询重建 → 先空后满 → 一直闪。
+ * 现在它常驻一栏：
+ *   宽屏  → 右侧固定列（296px），main 在左边照常滚动；
+ *   窄屏  → 排在 main 之前（见文件末尾的窄屏段）。
+ * 它不遮罩、不弹、不抢焦点，也不需要「打开」或「关掉」。
+ */
+#content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 296px;
+  gap: 16px;
+  align-items: start;
+  padding: 0 20px 40px;
+  max-width: 1520px;
+}
+main {
+  padding: 20px;
+  max-width: 1200px;
+}
+/* 待办在 DOM 里排在 main 之前（窄屏时要先看到它），
+   但宽屏上它该在**右边** —— 所以显式定位，不靠 DOM 顺序。 */
+#content > main {
+  grid-column: 1;
+  grid-row: 1;
+}
+#todo-panel {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  /* 顶栏是 sticky 的，待办栏必须停在**它下面**。
+     2026-12-11 实测：顶栏 119px（桌面），而这里原来是写死的 84px ——
+     滚动 35px 后待办栏就钻到顶栏底下被盖住。
+     --header-h 由 app.js 按顶栏实际高度写入（随视口/换行变化），
+     兜底值只在脚本没跑到时用。 */
+  top: calc(var(--header-h, 84px) + 8px);
+  max-height: calc(100vh - var(--header-h, 84px) - 24px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 12px 14px;
+  margin-top: 8px;
+}
+.todo-title {
+  font-size: 13px;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+/* 待办栏里的就地详情 —— 复用弹层的内部样式，但不做遮罩、不固定定位 */
+.todo-detail {
+  margin-top: 12px;
+  border-color: var(--accent);
+}
+header {
+  border-bottom: 1px solid var(--border);
+  padding: 14px 20px;
+  background: var(--panel);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+h1 {
+  font-size: 16px;
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+h1 small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+.project-name {
+  color: var(--accent);
+}
+.h1-sep {
+  color: var(--muted);
+}
+.h1-sub {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* 顶端元信息行：刷新心跳 + 工程根目录 —— 「页面还活着」的最直接证据 */
+.head-meta {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 10px;
+  min-height: 16px;
+}
+#refresh-line .dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+  background: var(--ok);
+}
+#refresh-line.warn .dot {
+  background: var(--warn);
+}
+#refresh-line.bad .dot {
+  background: var(--bad);
+}
+/* 实时进度（D-30 补）：running 片最后一条输出 + 已跑时长 */
+.progress-line {
+  color: var(--fg);
+  font-size: 11px;
+  max-width: 560px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.progress-line::before {
+  content: "▶ ";
+  color: var(--accent);
+}
+nav {
+  display: flex;
+  gap: 6px;
+}
+/* 导航折叠（ADR-109 决策四补充，2026-11-28）──────────────────────────
+ *
+ * 窄屏下 9 个视图按钮 + 拉闸要占 3 行（实测 390px 视口），
+ * 把首屏内容挤没了。所以窄屏改成「当前视图 + ☰ 菜单」。
+ *
+ * 桌面端**一像素不变**：折叠按钮在 ≥721px 时不显示，
+ * 菜单容器也是普通 flex 排布 —— 与改动前完全一致。
+ *
+ * `#nav-current` 是「当前视图」指示器 —— 折叠状态下人得知道自己
+ * 在哪个视图，否则展开菜单之前是盲的。
+ *
+ * 2026-11-28 修正：它是 `<span>` 不是 `<button>` —— 它是**状态播报**，
+ * 不是控件。所以：
+ *   - 不进 Tab 序列（键盘用户不该 Tab 到一个按了没反应的东西）
+ *   - 没有按钮外观（没有边框、没有 hover 效果 —— 那会暗示它可点）
+ */
+#nav-toggle {
+  display: none;
+}
+#nav-current {
+  display: none;
+}
+#nav-list {
+  display: flex;
+  gap: 6px;
+}
+/* 「更多 ▾」下拉（低频视图，2026-12-12）── 不改变导航的视觉基线，
+   只是把 5 个查阅类按钮收进一层菜单。 */
+#nav-more {
+  position: relative;
+}
+#nav-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+#nav-more-menu[hidden] {
+  display: none;
+}
+/* 拉闸按钮在 `#nav-list` 之外（见 frontend.ts 的说明）：
+   桌面端靠 `margin-left: auto` 顶到最右；窄屏折叠态下它留在原位可见。 */
+nav button {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 12px;
+  cursor: pointer;
+  font: inherit;
+}
+#nav-more-menu button {
+  text-align: left;
+  border-color: transparent;
+}
+nav button:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+nav button.active {
+  color: var(--fg);
+  border-color: var(--accent);
+  background: #1f2937;
+}
+/* 底部两条状态带（#conn / #banner）—— 固定在视口底部。
+ *
+ * 2026-12-12 实测：它们在文档末尾，长列表页上 top=2403、视口只有 906 高
+ * —— 人点了「确认签字 / 合并 / 拉闸」，结果提示出现在**屏幕外**，
+ * 等于没有提示（而提示本来就活不过一轮轮询，必须当场看见）。
+ *
+ * 固定到底部而不是顶部：顶栏已经是 sticky 且较高，再叠一层会把内容压下去；
+ * 底部是空着的。平时为空时不占空间（空容器没有高度）。 */
+#conn {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--bad);
+  background: #1c2128;
+  border-radius: 0;
+  max-width: none;
+}
+#banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  padding: 0 20px;
+  max-width: none;
+  pointer-events: none;
+}
+/* 横幅里的提示本身要能点（有按钮/链接时） */
+#banner > * {
+  pointer-events: auto;
+  max-width: 1520px;
+}
+/* 连接条在时，横幅往上让一格 */
+#conn:not(:empty) ~ #banner {
+  bottom: 44px;
+}
+h2 {
+  font-size: 14px;
+  margin: 22px 0 10px;
+  font-weight: 600;
+}
+h2:first-child {
+  margin-top: 0;
+}

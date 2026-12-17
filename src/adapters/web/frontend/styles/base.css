@@ -1,0 +1,72 @@
+:root {
+  --bg: #0d1117;
+  --panel: #161b22;
+  --border: #21262d;
+  --fg: #e6edf3;
+  --muted: #8b949e;
+  --accent: #58a6ff;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --bad: #f85149;
+}
+* {
+  box-sizing: border-box;
+}
+/* ── 键盘焦点可见性 ───────────────────────────────────────────────────
+ *
+ * 为什么全站要有（实测 2026-11-28：整份 CSS 里一条 `:focus-visible` 都没有）：
+ *
+ * 驾驶舱的**主交互就是键盘** —— 签字、拒签、拉闸、回答提问，
+ * 全是「Tab 到某个按钮 → 回车」。但按钮默认样式被覆盖成了
+ * `border: 1px solid var(--border)` 这种低调外观，
+ * 而浏览器的默认焦点环在深色背景上**几乎看不见** ——
+ * 于是键盘用户 Tab 过去，**不知道自己在哪**。
+ *
+ * 用 `:focus-visible` 而不是 `:focus`：
+ * `:focus` 在鼠标点击时也会亮 —— 那样鼠标用户每点一下都看到一圈高亮，
+ * 很吵。`:focus-visible` 只在**键盘导航**时亮（鼠标点击不亮），
+ * 这正是可访问性指南推荐的做法。
+ *
+ * 用 `outline` 而不是 `box-shadow`：outline 不影响布局，
+ * 且在 Windows 高对比度模式下会被系统接管（不会被抹掉）。
+ */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* 表格行是可聚焦的（见 app.js 的 table() 助手）——
+ * 焦点环要贴着行，别被 overflow 裁掉。 */
+tr.clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* 视觉隐藏但读屏可读 —— 「只给读屏软件看」的标准做法。
+ *
+ * 为什么要它（2026-11-28）：`aria-live` 只会播报**变化的内容**。
+ * 「当前视图」指示器里只有「总览」两个字时，读屏念出来是
+ * 「总览」—— 人不知道这是当前位置还是别的什么。
+ * 加一段视觉隐藏的「当前视图：」前缀，播报才完整。
+ *
+ * 用 clip-path / clip 而不是 display:none —— 后者会把它从无障碍树里
+ * 摘掉，那就白加了。
+ */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}

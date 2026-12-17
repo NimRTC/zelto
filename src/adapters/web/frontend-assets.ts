@@ -1,4 +1,4 @@
-// 前端静态资源 —— 从独立源文件读入并嵌入首页（ADR-093）
+// 前端静态资源 —— 从独立源文件读入并嵌入首页（ADR-093 / ADR-182）
 //
 // ── 为什么是「读文件」而不是「模板字符串」────────────────────────────
 //
@@ -11,6 +11,16 @@
 // 根因不是谁手滑，是结构：两层转义叠在同一个位置，规则还不一样，
 // 「该写一个还是两个反斜杠」只能靠猜。ADR-093 把它改成独立 `.js` 文件 ——
 // **让前端代码作为代码被解析，而不是作为字符串被拼接**。
+//
+// ── ADR-182：app.js / styles.css 拆成按职责划分的模块 ─────────────────
+//
+// 单文件时代的问题是「并行切片没写集」：几千行挤在一个文件里，任何改动
+// 都只能整文件独占。ADR-182 把 app.js 沿章节注释的天然边界切成 8 个模块
+// （core / views / cockpit / slice-detail / actions / router / overview /
+// more-menu），styles.css 拆进 `styles/` 子目录。
+//
+// 这里是**唯一**拼接点：顺序由下面两个显式清单固定，**不靠目录扫描**。
+// 分隔符用 `\n;\n` —— 让模块边界上的 ASI 不会把两个模块粘成一句。
 //
 // ── 与 ADR-072 §7「服务端不读任意文件」的关系 ─────────────────────────
 //
@@ -50,9 +60,50 @@ function readAsset(name: string): string {
   }
 }
 
+/**
+ * 浏览器端脚本的模块清单（ADR-182）—— 顺序固定，追加新模块改这里。
+ *
+ * 依赖单向：第一个模块 `core.js` 是地基（URL 状态 / HTTP / DOM 帮手），
+ * 不含任何视图渲染入口；视图模块各管自己的渲染入口。
+ *
+ * 超过 800 行的视图模块再沿章节空行边界切细（views → views-confirm /
+ * views-ship，cockpit → cockpit-helpers / cockpit-slices，slice-detail →
+ * slice-pages / slice-detail）—— 每一行仍是拆分前 app.js 的逐字切片。
+ */
+export const APP_MODULES = [
+  'core.js',
+  'views.js',
+  'views-confirm.js',
+  'views-ship.js',
+  'cockpit.js',
+  'cockpit-helpers.js',
+  'cockpit-slices.js',
+  'slice-pages.js',
+  'slice-detail.js',
+  'actions.js',
+  'router.js',
+  'overview.js',
+  'more-menu.js',
+] as const;
+
+/** 样式表模块清单（ADR-182）—— 同 APP_MODULES，顺序固定、显式列出。 */
+export const STYLE_MODULES = [
+  'styles/base.css',
+  'styles/layout.css',
+  'styles/overview.css',
+  'styles/actions.css',
+  'styles/responsive.css',
+] as const;
+
+/**
+ * 模块间的分隔符 —— `\n;\n`，让相邻模块在解析器眼里是两条独立语句。
+ * JS 的 ASI 一旦把上一模块结尾与下一模块开头粘起来，行为就会悄悄变掉。
+ */
+const SEP = '\n;\n';
+
 /** 样式表 —— 深色终端风，与 `zelto dashboard` 的 HTML 看板同一套视觉语言。 */
 export function renderStyles(): string {
-  return readAsset('styles.css');
+  return STYLE_MODULES.map(readAsset).join(SEP);
 }
 
 /**
@@ -64,5 +115,5 @@ export function renderStyles(): string {
  *   3. 签字按钮的启用条件由**服务端返回的判定**决定 —— 前端只是呈现
  */
 export function renderAppJs(): string {
-  return readAsset('app.js');
+  return APP_MODULES.map(readAsset).join(SEP);
 }
