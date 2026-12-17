@@ -450,6 +450,11 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
   // 续跑要调 adapter.resume() 拉起 agent 会话，会让 HTTP 请求长时间挂着，
   // 还可能留下孤儿进程。CLI 侧本来就有完整实现 —— Web 侧再写一份就分叉了（C3）。
   // 分工：驾驶舱负责「把答案记下来」，CLI 负责「让 agent 接着跑」。
+  //
+  // ADR-183：前端必须带被回答那一条的 `questionId` —— 一片多个待答问题时
+  // 服务端按 qid 精确找；没带且恰好一条 pending 时才模糊匹配（向后兼容）。
+  // 有可续会话时答案**不在这里先落盘**：续跑进程（`zelto answer`）自己会写
+  // 答案与事件，先写再 spawn 会让 CLI 因「已答」而拒绝（审计缺陷 #2）。
   const answerMatch = path.match(/^\/api\/slices\/([^/]+)\/answer$/);
   if (answerMatch) {
     if (method !== 'POST') {
@@ -461,31 +466,52 @@ async function dispatch(ctx: WebContext, res: ServerResponse): Promise<void> {
       sendJson(res, 400, { error: '切片 id 非法' });
       return;
     }
-    const body = ctx.body as { answer?: unknown; scope?: unknown; label?: unknown } | undefined;
+    const body = ctx.body as
+      | {
+          answer?: unknown;
+          questionId?: unknown;
+          scope?: unknown;
+          label?: unknown;
+        }
+      | undefined;
     if (typeof body?.answer !== 'string' || !body.answer.trim()) {
       sendJson(res, 400, { error: '答案为空' });
       return;
     }
-    const result = await api.answerQuestion(id, body.answer, parseLocation(body.scope, body.label));
+    const questionId =
+      typeof body?.questionId === 'string' && body.questionId.trim()
+        ? body.questionId.trim()
+        : undefined;
+    const result = await api.answerQuestion(
+      id,
+      body.answer,
+      parseLocation(body.scope, body.label),
+      questionId,
+    );
     if (!result.ok) {
       sendJson(res, 409, { error: result.reason, reason: result.reason });
       return;
     }
-    // 续跑放到后台：起一个脱离本进程的 `zelto answer ...`（detached）。
-    //
-    // 之前 UI 只记答案，人还得切回终端敲命令再切回来 —— 来回切。
-    // 续跑本来就在 CLI 里（同一份判定，C3），这里只是**替人敲那条命令**，
-    // 不是重写一份续跑逻辑；HTTP 请求不等它，也就不存在长挂 + 孤儿问题。
-    const resumed = result.resumable
-      ? await api.resumeAnswerInBackground(result.questionId, body.answer)
-      : { started: false as const, reason: '该问题没有可恢复的会话 —— 答案已记录，需重新起跑切片' };
+    if (result.resumable) {
+      // 续跑放到后台：起一个脱离本进程的 `zelto answer ...`（detached）。
+      // 答案的落盘由这个 CLI 进程负责（ADR-183）—— 这里**不**先写答案。
+      const resumed = await api.resumeAnswerInBackground(result.questionId, body.answer);
+      sendJson(res, 200, {
+        ok: true,
+        questionId: result.questionId,
+        nextStep: resumed.started
+          ? '已在后台续跑该切片 —— 答案由续跑进程一并记录。进度在切片详情页看。'
+          : `未能启动后台续跑，答案尚未记录：${resumed.reason}。` +
+            `请重试，或手动执行：zelto answer ${result.questionId} "${body.answer}"`,
+        resume: resumed,
+      });
+      return;
+    }
     sendJson(res, 200, {
       ok: true,
       questionId: result.questionId,
-      nextStep: resumed.started
-        ? '答案已记录，已在后台续跑该切片。进度在切片详情页看。'
-        : `答案已记录，但未自动续跑：${resumed.reason}。可手动续跑：zelto run ${id}`,
-      resume: resumed,
+      nextStep: `答案已记录。该问题没有可恢复的会话 —— 未自动续跑；需重新起跑切片：zelto run ${id}`,
+      resume: { started: false as const, reason: '该问题没有可恢复的会话' },
     });
     return;
   }

@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
+import { WebApi } from '../src/adapters/web/api.js';
 import { WebServer } from '../src/adapters/web/server.js';
 
 const ROOT = mkdtempSync(join(tmpdir(), 'zelto-web-actions-'));
@@ -23,6 +24,17 @@ const ROOT = mkdtempSync(join(tmpdir(), 'zelto-web-actions-'));
 let server: WebServer;
 let baseUrl: string;
 let token: string;
+
+/**
+ * ADR-183 续跑顺序：可续会话的答案**不先落盘**，后台续跑交给 CLI 进程
+ * （`zelto answer <qid> "<text>"`）。测试不能真起那个子进程 —— 它会往临时
+ * 目录写东西、并在清理时抢文件锁（Windows 上表现为 EPERM）。
+ * 所以这里把 `resumeAnswerInBackground` **替换成记录器**：断言「续跑命令
+ * 确实被调用」就断言这份调用记录 —— 这不再是「靠不带 zeltoSessionId 绕开
+ * 续跑路径」，续跑路径本身是被真实验证的（见 AC-02）。
+ */
+const resumeCalls: Array<{ questionId: string; answer: string }> = [];
+const originalResumeAnswerInBackground = WebApi.prototype.resumeAnswerInBackground;
 
 async function req(
   method: string,
@@ -87,6 +99,13 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
       'utf-8',
     );
 
+    // ADR-183：续跑调用换成记录器 —— 见文件头注释。
+    resumeCalls.length = 0;
+    WebApi.prototype.resumeAnswerInBackground = async (questionId: string, answer: string) => {
+      resumeCalls.push({ questionId, answer });
+      return { started: true as const, pid: 424242 };
+    };
+
     server = new WebServer({ port: 0, repoRoot: ROOT });
     await server.start();
     baseUrl = server.url;
@@ -94,6 +113,7 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
   });
 
   after(async () => {
+    WebApi.prototype.resumeAnswerInBackground = originalResumeAnswerInBackground;
     await server?.stop();
     rmSync(ROOT, { recursive: true, force: true });
   });
@@ -169,12 +189,9 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
   // ── 回答提问 ──────────────────────────────────────────────────────────
 
   it('回答提问：记录答案 + 写事件（无可续会话时不自动续跑）', async () => {
-    // 造一条待答提问
-    //
-    // 刻意**不带** `zeltoSessionId`：带了的话驾驶舱会真的拉起一个后台
-    // `zelto answer` 子进程（这是它的设计行为），端到端测试里则会往临时目录
-    // 里写东西、并在 after() 清理时抢文件锁（Windows 上表现为 EPERM）。
-    // 这里要验的是「答案被记录、事件被写、人被告知下一步」。
+    // 造一条待答提问 —— **没有** `zeltoSessionId`：这是生产里真实存在的情形
+    // （agent 没暴露可续会话），Web 侧只记录答案、写事件、不续跑。
+    // 续跑路径由下面的 AC-02 单独验证（带会话的问题 —— 不走这条绕开）。
     const qDir = join(ROOT, '.zelto', 'questions');
     writeFileSync(
       join(qDir, 'q1.json'),
@@ -183,6 +200,7 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
         sliceId: 'slice-a',
         question: '该用哪种数据库？',
         status: 'pending',
+        askedAt: new Date().toISOString(),
         raisedAt: new Date().toISOString(),
         adapterName: 'claude-agent',
       }),
@@ -214,6 +232,152 @@ describe('驾驶舱的可接管动作（ADR-084）', () => {
   it('没有待答问题时回答被拒（409）', async () => {
     const res = await req('POST', '/api/slices/slice-a/answer', { body: { answer: 'x' } });
     assert.equal(res.status, 409, JSON.stringify(res.body));
+  });
+
+  // ── ADR-183：按条回答 / 续跑顺序 / 提问挂起的主动作 ──────────────────
+
+  it('AC-01 按条回答：带 questionId 只答指定那条，另一条仍 pending；不带 qid 被拒', async () => {
+    const qDir = join(ROOT, '.zelto', 'questions');
+    const now = new Date().toISOString();
+    // 两条待答提问（都无可续会话 —— 本用例验的是「定位哪一条」，不是续跑）
+    writeFileSync(
+      join(qDir, 'q-multi-1.json'),
+      JSON.stringify({
+        id: 'q-multi-1',
+        sliceId: 'slice-a',
+        question: '第一个问题？',
+        status: 'pending',
+        askedAt: now,
+        adapterName: 'claude-agent',
+      }),
+      'utf-8',
+    );
+    writeFileSync(
+      join(qDir, 'q-multi-2.json'),
+      JSON.stringify({
+        id: 'q-multi-2',
+        sliceId: 'slice-a',
+        question: '第二个问题？',
+        status: 'pending',
+        askedAt: now,
+        adapterName: 'claude-agent',
+      }),
+      'utf-8',
+    );
+
+    // 不带 qid，两条 pending → 无法确定回答哪一个
+    const noQid = await req('POST', '/api/slices/slice-a/answer', { body: { answer: 'x' } });
+    assert.equal(noQid.status, 409, JSON.stringify(noQid.body));
+    assert.match(String(noQid.body.reason ?? noQid.body.error), /无法确定回答哪一个/);
+
+    // 带 qid → 只回答指定的那一条
+    resumeCalls.length = 0;
+    const withQid = await req('POST', '/api/slices/slice-a/answer', {
+      body: { answer: '答第一条', questionId: 'q-multi-1' },
+    });
+    assert.equal(withQid.status, 200, JSON.stringify(withQid.body));
+    assert.equal(withQid.body.questionId, 'q-multi-1');
+
+    // 答案确实只落在 q-multi-1 —— 另一条仍是 pending
+    const answeredRec = JSON.parse(readFileSync(join(qDir, 'q-multi-1.json'), 'utf-8')) as {
+      status?: string;
+      answer?: string | null;
+    };
+    assert.equal(answeredRec.status, 'answered', '指定那条必须被回答');
+    assert.equal(answeredRec.answer, '答第一条');
+    const otherRec = JSON.parse(readFileSync(join(qDir, 'q-multi-2.json'), 'utf-8')) as {
+      status?: string;
+    };
+    assert.equal(otherRec.status, 'pending', '未指定那条必须保持 pending');
+  });
+
+  it('AC-02 续跑顺序：可续会话的答案不先落盘，后台续跑命令确实被调用', async () => {
+    const qDir = join(ROOT, '.zelto', 'questions');
+    const now = new Date().toISOString();
+    writeFileSync(
+      join(qDir, 'q-resume-1.json'),
+      JSON.stringify({
+        id: 'q-resume-1',
+        sliceId: 'slice-a',
+        question: '要续跑的？',
+        status: 'pending',
+        askedAt: now,
+        zeltoSessionId: 'sess-resume-1',
+        agentSessionId: 'ag-sess-1',
+        adapterName: 'claude-agent',
+      }),
+      'utf-8',
+    );
+
+    resumeCalls.length = 0;
+    const res = await req('POST', '/api/slices/slice-a/answer', {
+      body: { answer: '续跑它', questionId: 'q-resume-1' },
+    });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.questionId, 'q-resume-1');
+    assert.equal(
+      (res.body.resume as Record<string, unknown> | undefined)?.started,
+      true,
+      '带会话的问题必须真的走后台续跑',
+    );
+
+    // 续跑命令确实被调用 —— 且带对了问题 id 与答案
+    assert.equal(resumeCalls.length, 1, '后台续跑命令必须被调用');
+    assert.equal(resumeCalls[0].questionId, 'q-resume-1');
+    assert.equal(resumeCalls[0].answer, '续跑它');
+
+    // 不会先写答案 —— 问题记录仍 pending（答案由续跑进程落盘；
+    // 先写 `questions.answer` 会让 `zelto answer` 因「已答」而拒绝）
+    const rec = JSON.parse(readFileSync(join(qDir, 'q-resume-1.json'), 'utf-8')) as {
+      status?: string;
+      answer?: string | null;
+    };
+    assert.equal(rec.status, 'pending', 'Web 不能先写答案，否则 CLI 会因「已答」而拒绝');
+    assert.ok(!('answer' in rec), 'Web 不能先写答案 —— 记录里不能出现 answer 字段');
+  });
+
+  it('AC-03 提问挂起的切片，主动作是「去回答」（nextActionKind=answer），不是 resume', async () => {
+    const now = new Date().toISOString();
+    writeFileSync(
+      join(ROOT, '.zelto', 'slices', 'slice-q.json'),
+      JSON.stringify({
+        id: 'slice-q',
+        title: '提问切片',
+        state: 'running',
+        type: 'feature',
+        writes: ['src/**'],
+        trace: { requirements: ['r1'], contracts: [], tests: [] },
+        stall: { class: 'agent_question', autoResolved: 0, gateRetries: 0 },
+        createdAt: now,
+        updatedAt: now,
+        runs: [],
+      }),
+      'utf-8',
+    );
+    writeFileSync(
+      join(ROOT, '.zelto', 'questions', 'q-attn.json'),
+      JSON.stringify({
+        id: 'q-attn',
+        sliceId: 'slice-q',
+        question: '继续吗？',
+        status: 'pending',
+        askedAt: now,
+        zeltoSessionId: 'sess-q',
+        adapterName: 'claude-agent',
+      }),
+      'utf-8',
+    );
+
+    const res = await req('GET', '/api/slices');
+    assert.equal(res.status, 200);
+    const rows = res.body as unknown as Array<Record<string, unknown>>;
+    const row = rows.find((r) => r.id === 'slice-q');
+    assert.ok(row, '提问挂起的切片必须出现在总览里');
+    assert.equal(row.stallClass, 'agent_question');
+    assert.equal(row.nextActionKind, 'answer', '提问挂起片的主动作必须是 answer（去回答）');
+    assert.notEqual(row.nextActionKind, 'resume', '绝不能是 resume');
+    assert.match(String(row.nextActionLabel ?? ''), /提问/);
   });
 
   // ── 拒签 ──────────────────────────────────────────────────────────────
