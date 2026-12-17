@@ -17,6 +17,7 @@
 - 只读 `src/adapters/web/router.ts`、`src/adapters/web/api.ts` —— 已有只读查询与显式操作接口的形状，
   MCP 工具应与其语义一致，不另立一套判定
 - 只读 `src/core/policy/**`、`src/core/gate/**`、`src/core/merge/**` —— 高风险动作的判定实源；MCP 只调用，不复制
+- 只读 `core/lifecycle/gate.ts` —— 参考它「工具发起的签字请求 `requestedBy` 不写人」的既有口径（ADR-184，本片不改它）
 - 只读 `src/cli/commands/shared.ts`、`src/cli/commands/catalog.ts` —— CLI 与界面共用接口的既有约定
 
 ## 需求
@@ -39,6 +40,26 @@
 ### R5 不在 MCP 层做判定
 MCP 工具不得自行判定写集、门禁、保护域；一律调用既有 core 判定（C3）。
 
+### R6 写工具的调用者归因（ADR-184）
+MCP 写工具写出的每一条事件、以及它发起的签字请求，`actor` / `requestedBy`
+必须是 `mcp-client`，**不得**写成 `human`。
+
+为什么：MCP 客户端是 agent（Cursor / Claude Code / 其它 MCP 客户端），不是人。
+事件写 `human` 会让事后审计无法区分「人确实做了」与「agent 借人的名义做了」，
+而「谁批准的」正是 zelto 追溯链要回答的那一问（C4 事件是追溯的唯一证据载体）。
+actor 与 via 是两个维度（ADR-084 §4）：`via: 'mcp'` 说「在哪儿做的」，
+`actor: 'mcp-client'` 说「谁做的」。
+
+取 `mcp-client` 而不是 `agent`：MCP 服务器不知道调用者是 agent 还是别的自动化程序，
+它只知道「这是一次 MCP 客户端调用」；与 `hook` / `zelto` / `cli` 同形（通道名，不是身份）。
+
+同一件事的既有口径可对照：`core/lifecycle/gate.ts` 自动发起签字请求时，
+`requestedBy` 固定为 `zelto`（工具发起的，不是人发起的）—— MCP 路径写 `human` 与之矛盾。
+（该文件本片只读，只作口径对照。）
+
+`initialize` 的 `clientInfo`（客户端名与版本）若有，记进事件 payload 的 `caller` 字段，
+让审计能分辨是哪个客户端；没有则不写该字段（不编造）。
+
 ## 验收标准
 
 1. **AC-01 启动**：`zelto mcp serve` 在 stdio 上完成 MCP 初始化握手，列出工具清单；进程随 stdin 关闭而退出。验证方式：`tests/acceptance/mcp-server-entry/acceptance.test.cjs`。
@@ -47,6 +68,7 @@ MCP 工具不得自行判定写集、门禁、保护域；一律调用既有 cor
 4. **AC-04 无高风险工具**：`tools/list` 不含合并、批准签字、旁路策略类工具。
 5. **AC-05 判定不分叉**：MCP 工具处理路径中不出现自写的写集/门禁判定。验证方式：代码审阅 `src/adapters/mcp/**`。
 6. **AC-06 不常驻**：serve 进程退出后不留后台进程。验证方式：验收测试检查进程树。
+7. **AC-07 调用者归因**（ADR-184）：经 MCP 的写工具产生的事件 `actor` 为 `mcp-client`（不是 `human`），`submit_review` 的签字请求 `requestedBy` 也是 `mcp-client`；`via` 仍为 `mcp`。验证方式：`tests/acceptance/mcp-server-entry/acceptance.test.cjs`。
 
 ## 不包含
 - 不做 MCP Client（zelto 调用外部 MCP），那是独立切片

@@ -80,6 +80,11 @@ function branchTipOf(branch: string, repoRoot: string): string | null {
  *   write-tree → commit-tree -p <基点> → update-ref 推进目标分支
  *
  * 全程不碰工作树、不碰主 index —— 状态只落在 git 对象库与分支 ref。
+ *
+ * **update-ref 用比较交换（CAS）**：传 oldvalue 而不是三参数。三参数在目标分支
+ * 被别的 promote 推进时会**静默覆盖**，把对方的提交变成孤儿（没有 ref 指向它，
+ * 只能在 reflog 里捞）。CAS 失败说明有人在并发推进 → 重读 tip、重造提交再来。
+ * 重试不重复写事件：`promote.executed` 在进入本函数前已经写过一次。
  */
 function createPromoteCommit(input: {
   repoRoot: string;
@@ -90,6 +95,37 @@ function createPromoteCommit(input: {
   writes: string[];
   message: string;
 }): { ok: true; commit: string } | { ok: false; error: string } {
+  const MAX_ATTEMPTS = 5;
+  let base = input.base;
+  let lastError = '';
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const res = createPromoteCommitOnce(input, base);
+    if (res.ok) return res;
+    if (!res.retryable) return { ok: false, error: res.error };
+    lastError = res.error;
+    // 分支被并发推进：重读最新 tip 作为新的基点。
+    const tip = branchTipOf(input.branch, input.repoRoot);
+    if (tip === null) return { ok: false, error: `目标分支 "${input.branch}" 在重试时消失了` };
+    base = tip;
+  }
+  return {
+    ok: false,
+    error: `update-ref 连续 ${MAX_ATTEMPTS} 次因分支被并发推进而失败：${lastError}`,
+  };
+}
+
+/** 一轮提交；retryable 表示 CAS 失败（分支被并发推进）可重来。 */
+function createPromoteCommitOnce(
+  input: {
+    repoRoot: string;
+    branch: string;
+    sourceDir: string;
+    artifacts: string[];
+    writes: string[];
+    message: string;
+  },
+  base: string,
+): { ok: true; commit: string } | { ok: false; error: string; retryable?: boolean } {
   const tmpDir = mkdtempSync(join(tmpdir(), 'zelto-promote-'));
   const indexFile = join(tmpDir, 'index');
   const env = { ...process.env, ...gitIdentityEnv(), GIT_INDEX_FILE: indexFile };
@@ -104,15 +140,16 @@ function createPromoteCommit(input: {
     return String(out).trim();
   };
   try {
-    run(['read-tree', input.base]);
+    run(['read-tree', base]);
     for (const artifact of input.artifacts) {
       const blob = run(['hash-object', '-w', join(input.sourceDir, artifact)]);
       run(['update-index', '--add', '--cacheinfo', `100644,${blob},${artifact}`]);
     }
     removeDeletedWriteFiles(run, input);
     const tree = run(['write-tree']);
-    const commit = run(['commit-tree', tree, '-p', input.base, '-m', input.message]);
-    run(['update-ref', `refs/heads/${input.branch}`, commit]);
+    const commit = run(['commit-tree', tree, '-p', base, '-m', input.message]);
+    // CAS：分支仍是 base 才推进。三参数会静默覆盖并发推进（见上方注释）。
+    run(['update-ref', `refs/heads/${input.branch}`, commit, base]);
     return { ok: true, commit };
   } catch (e) {
     const err = e as {
@@ -120,7 +157,9 @@ function createPromoteCommit(input: {
       message?: string;
     };
     const detail = err.stderr ? String(err.stderr).trim() : (err.message ?? 'git 失败');
-    return { ok: false, error: detail };
+    // 「期望值与现状不符」才是可重试的；其它错误（权限、坏 ref）重试也没用。
+    const retryable = /is at .* but expected|cannot lock ref/i.test(detail);
+    return retryable ? { ok: false, error: detail, retryable } : { ok: false, error: detail };
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

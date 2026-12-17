@@ -9,8 +9,9 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { test } = require('node:test');
 
-const ROOT = join(__dirname, '..', '..');
+const ROOT = join(__dirname, '..', '..', '..');
 
 function read(rel) {
   return readFileSync(join(ROOT, rel), 'utf8');
@@ -75,7 +76,13 @@ test('AC-06 点击定位', () => {
 
 test('AC-07 轻量游戏化与降级', () => {
   const css = read('src/adapters/web/frontend/styles.css');
-  for (const selector of ['.progress-band', '.progress-rail', '.rail-seg', '.milestone-pips', '.slice-ticket']) {
+  for (const selector of [
+    '.progress-band',
+    '.progress-rail',
+    '.rail-seg',
+    '.milestone-pips',
+    '.slice-ticket',
+  ]) {
     assert.ok(css.includes(selector), `missing style ${selector}`);
   }
   assert.match(css, /prefers-reduced-motion/);
@@ -94,7 +101,11 @@ test('AC-08 手机端', () => {
 test('AC-09 性能不回退', () => {
   const app = read('src/adapters/web/frontend/app.js');
   const views = app.match(/fetchJSON\(['"]\/api\/slices['"]/g) || [];
-  assert.equal(views.length, 0, 'view code should use the shared load/promise path, not extra fetchJSON');
+  assert.equal(
+    views.length,
+    0,
+    'view code should use the shared load/promise path, not extra fetchJSON',
+  );
   const perfTest = read('tests/web-cockpit-perf.test.ts');
   assert.match(perfTest, /pending-actions/);
   assert.match(perfTest, /worktrees/);
@@ -117,7 +128,11 @@ test('AC-10 硬约束', () => {
   for (const path of expected) assert.ok(state.writes.includes(path), `missing write: ${path}`);
   assert.ok(!state.writes.some((p) => p.startsWith('src/core/')));
   assert.ok(!state.writes.some((p) => p.startsWith('contracts/')));
-  assert.ok(!state.writes.some((p) => p.startsWith('tests/acceptance/') && p !== expected[expected.length - 1]));
+  assert.ok(
+    !state.writes.some(
+      (p) => p.startsWith('tests/acceptance/') && p !== expected[expected.length - 1],
+    ),
+  );
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.dependencies?.react, undefined);
   assert.equal(pkg.dependencies?.vue, undefined);

@@ -372,7 +372,8 @@ test('AC-03 submit_review 与 zelto sign --request 同一份实现', async () =>
     assert.equal(mcpData.ok, true);
     assert.equal(mcpData.sliceId, id);
     assert.equal(mcpData.status, 'pending');
-    assert.equal(mcpData.requestedBy, 'human');
+    // ADR-184：发起者是 MCP 客户端（agent），不是人。
+    assert.equal(mcpData.requestedBy, 'mcp-client');
   } finally {
     m.close();
   }
@@ -388,7 +389,8 @@ test('AC-03 submit_review 与 zelto sign --request 同一份实现', async () =>
   );
   assert.equal(lock.sliceId, id);
   assert.equal(lock.status, 'pending');
-  assert.equal(lock.requestedBy, 'human');
+  // ADR-184：requestedBy 是 mcp-client，不是 human。
+  assert.equal(lock.requestedBy, 'mcp-client');
   assert.equal(lock.decidedAt, null);
   assert.equal(lock.decidedBy, null);
   assert.equal(lock.comment, null);
@@ -400,9 +402,10 @@ test('AC-03 submit_review 与 zelto sign --request 同一份实现', async () =>
     '必须追加 sign.requested 事件并指向生成的 lock',
   );
 
-  // 等价性：直调 dist 里同一份 core 实现（SignManager.request(id, 'human')）——
-  // 这正是 CLI 在 sign 路径里调的那个函数。两次请求的 lock 字段逐一对比
+  // 等价性：直调 dist 里同一份 core 实现（SignManager.request(id, 'mcp-client')）——
+  // 这正是 MCP 工具路径里调的那个函数。两次请求的 lock 字段逐一对比
   // （id 与 requestedAt 是每次请求独有的，排除）。
+  // ADR-184 之后 requestedBy 是 'mcp-client'（原来写 'human'）。
   const { SignManager } = await importDist('core', 'gate', 'sign.js');
   const { SliceStore } = await importDist('core', 'slice', 'store.js');
   const { EventStream } = await importDist('core', 'events', 'stream.js');
@@ -412,7 +415,7 @@ test('AC-03 submit_review 与 zelto sign --request 同一份实现', async () =>
   const store2 = new SliceStore(path.join(tmp2, '.zelto', 'slices'));
   const events2 = new EventStream(path.join(tmp2, '.zelto', 'events'));
   const signer = new SignManager(path.join(tmp2, '.zelto'), events2, store2);
-  const req = await signer.request(id, 'human');
+  const req = await signer.request(id, 'mcp-client');
 
   const lock2 = JSON.parse(
     fs.readFileSync(path.join(tmp2, '.zelto', 'locks', `${req.id}.json`), 'utf-8'),
@@ -690,6 +693,90 @@ test('answer_question 与 request_merge 只走既有实现、只记事件', asyn
   assert.ok(
     !evts.some((e) => /sign\.(approved|rejected)/.test(e.type)),
     'MCP 不能产生批准/拒绝事件',
+  );
+
+  // ADR-184（AC-07）：MCP 写工具的事件 actor 是 mcp-client，不是 human。
+  for (const e of evts.filter(
+    (x) => x.type === 'question.answered' || x.type === 'merge.planned',
+  )) {
+    assert.equal(e.actor, 'mcp-client', `${e.type} 的 actor 必须是 mcp-client，实际 ${e.actor}`);
+    assert.equal(e.payload.via, 'mcp', 'via 仍是 mcp（actor 与 via 是两个维度）');
+  }
+  assert.equal(
+    evts.find((e) => e.type === 'question.answered').payload.answeredBy,
+    'mcp-client',
+    'answeredBy 也必须是 mcp-client',
+  );
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// ─── AC-07 调用者归因 ─────────────────────────────────────────────────────────
+
+test('AC-07 写工具归因为 mcp-client，caller 来自 initialize 的 clientInfo', async () => {
+  const tmp = tempProject('ac07');
+  const id = 's-ac07-1';
+  writeSlice(tmp, id);
+
+  const m = startMcp(tmp);
+  try {
+    // 先握手，带上 clientInfo —— 归因要靠它
+    await m.request('initialize', {
+      protocolVersion: '2025-06-18',
+      clientInfo: { name: 'cursor-acceptance', version: '9.9.9' },
+    });
+    m.notify('notifications/initialized', {});
+
+    const res = await m.request('tools/call', {
+      name: 'request_merge',
+      arguments: { slice_id: id, reason: 'AC-07' },
+    });
+    assert.equal(res.result.isError, undefined, res.result.content[0].text);
+  } finally {
+    m.close();
+  }
+  await m.exited;
+
+  const evts = parseEventLog(tmp, id);
+  const mergeEvent = evts.find((e) => e.type === 'merge.planned');
+  assert.ok(mergeEvent, '必须追加 merge.planned 事件');
+  assert.equal(mergeEvent.actor, 'mcp-client', 'actor 必须是 mcp-client，不能谎称 human');
+  assert.deepEqual(
+    mergeEvent.payload.caller,
+    { name: 'cursor-acceptance', version: '9.9.9' },
+    'clientInfo 必须记进 payload.caller',
+  );
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('AC-07 没有 clientInfo 时不编造 caller 字段', async () => {
+  const tmp = tempProject('ac07b');
+  const id = 's-ac07b-1';
+  writeSlice(tmp, id);
+
+  const m = startMcp(tmp);
+  try {
+    // 握手但不给 clientInfo
+    await m.request('initialize', { protocolVersion: '2025-06-18' });
+    m.notify('notifications/initialized', {});
+    const res = await m.request('tools/call', {
+      name: 'request_merge',
+      arguments: { slice_id: id },
+    });
+    assert.equal(res.result.isError, undefined, res.result.content[0].text);
+  } finally {
+    m.close();
+  }
+  await m.exited;
+
+  const mergeEvent = parseEventLog(tmp, id).find((e) => e.type === 'merge.planned');
+  assert.ok(mergeEvent);
+  assert.equal(mergeEvent.actor, 'mcp-client');
+  assert.equal(
+    'caller' in mergeEvent.payload,
+    false,
+    '客户端没说身份时不能编造 caller（缺字段 ≠ unknown）',
   );
 
   fs.rmSync(tmp, { recursive: true, force: true });

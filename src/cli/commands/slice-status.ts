@@ -1,23 +1,30 @@
-// Slice status command — show status of slices (read-only, no mutations)
-// Usage: zelto slice-status [slice-id] [--json]
-//   or:  zelto ss [slice-id] [--json]
+// Slice status command — show status of slices (read-only by default)
+// Usage: zelto slice-status [slice-id] [--json] [--project]
+//   or:  zelto ss [slice-id] [--json] [--project]
+//
+// `--project` 额外把状态投影写到 `.zelto/events/<id>/status.md`（派生物，可重建）。
 
+import { join } from 'node:path';
+import { summarizeEvent } from '../../core/audit/trail.js';
+import { atomicWriteText } from '../../core/io/atomic-write.js';
+import { projectStatus, renderStatusProjection } from '../../core/projection/index.js';
 import { colors } from '../color.js';
 import { getDefaultFormatter } from '../output-formatter.js';
-import { events, register, store } from './shared.js';
+import { EVENTS_DIR, events, register, store } from './shared.js';
 
 register('slice-status', async (args) => {
   const f = getDefaultFormatter();
   const [id] = args;
   const isJson = args.includes('--json');
+  const isProject = args.includes('--project');
 
   if (id === '--help' || id === '-h') {
-    f.error('USAGE', 'Usage: zelto slice-status [slice-id] [--json]');
+    f.error('USAGE', 'Usage: zelto slice-status [slice-id] [--json] [--project]');
     return 1;
   }
 
   if (id) {
-    return showSingleSliceStatus(id, isJson, f);
+    return showSingleSliceStatus(id, isJson, isProject, f);
   }
   return showAllSlicesStatus(isJson, f);
 });
@@ -27,14 +34,15 @@ register('ss', async (args) => {
   const f = getDefaultFormatter();
   const [id] = args;
   const isJson = args.includes('--json');
+  const isProject = args.includes('--project');
 
   if (id === '--help' || id === '-h') {
-    f.error('USAGE', 'Usage: zelto ss [slice-id] [--json]');
+    f.error('USAGE', 'Usage: zelto ss [slice-id] [--json] [--project]');
     return 1;
   }
 
   if (id) {
-    return showSingleSliceStatus(id, isJson, f);
+    return showSingleSliceStatus(id, isJson, isProject, f);
   }
   return showAllSlicesStatus(isJson, f);
 });
@@ -183,11 +191,23 @@ async function showAllSlicesStatus(
 async function showSingleSliceStatus(
   id: string,
   isJson: boolean,
+  isProject: boolean,
   f: ReturnType<typeof getDefaultFormatter>,
 ): Promise<number> {
   try {
     const s = await store.read(id);
     const evts = await events.read(id);
+
+    // 状态投影（派生视图）—— 恢复时读这一个文件就够了。
+    //
+    // **默认不落盘**：`slice-status` 的契约是只读，不因为「看一眼」就写文件。
+    // `--project` 显式要求才写，且写在事件目录内、带「派生物，可重建」抬头。
+    const projection = projectStatus(s, evts, summarizeEvent);
+    if (isProject) {
+      const target = join(EVENTS_DIR, id, 'status.md');
+      await atomicWriteText(target, renderStatusProjection(projection));
+      if (!isJson) f.out(`    Projection: ${target}`);
+    }
 
     // Compute counts from events
     const stateChanges = evts.filter((e) => e.type === 'slice.state.changed');
@@ -220,6 +240,8 @@ async function showSingleSliceStatus(
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         eventCount: evts.length,
+        // 状态投影 —— 与 `--project` 写盘的内容同源（同一份派生结果）。
+        projection,
         metrics: {
           stateChanges: stateChanges.length,
           gateRuns: gateResults.length,
@@ -250,6 +272,15 @@ async function showSingleSliceStatus(
       f.out(`    Drift:     ${colors.yellow(s.drift.reason ?? 'detected')}`);
     }
 
+    // 下一步与最近迁移：投影里最有用的两行，默认就展示。
+    f.out(`    Next:      ${projection.next.prepare}`);
+    if (projection.next.action) {
+      f.out(`               ${colors.cyan(projection.next.action)}`);
+    }
+    if (projection.lastTransitionAt) {
+      f.out(`    Last move: ${projection.lastTransitionAt.slice(0, 19).replace('T', ' ')}`);
+    }
+
     f.out('');
     f.out(`  ${colors.dim('Metrics:')}`);
     f.out(`    State changes:  ${stateChanges.length}`);
@@ -278,12 +309,13 @@ async function showSingleSliceStatus(
       if (s.runs.length > 3) f.out(`    ... (${s.runs.length - 3} more)`);
     }
 
-    // Show last events
-    if (evts.length > 0) {
+    // Show last events —— 带摘要（与审计报告同一份措辞，不另写一套）
+    if (projection.recent.length > 0) {
       f.out('');
       f.out(`  ${colors.dim('Recent events:')}`);
-      for (const e of evts.slice(-5)) {
-        f.out(`    [${e.ts?.slice(0, 19) ?? '?'}] ${e.type} (${e.actor})`);
+      for (const e of projection.recent.slice(-5)) {
+        f.out(`    [${e.ts.slice(0, 19) || '?'}] ${e.type} (${e.actor})`);
+        f.out(`      ${colors.dim(e.summary)}`);
       }
     }
   } catch (err) {

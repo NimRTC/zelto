@@ -1,8 +1,8 @@
 // Gate and sign commands: gate, inbox, sign
 
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { join, resolve } from 'node:path';
 import {
   type CriteriaCoverageReport,
   formatCriteriaCoverage,
@@ -11,14 +11,9 @@ import type { SignRequest } from '../../core/gate/sign.js';
 import { SignManager } from '../../core/gate/sign.js';
 // ADR-086：门禁编排下沉到 core —— CLI 与 Web 调同一份（C3：判定不许分叉）
 import { runGate } from '../../core/lifecycle/gate.js';
-import {
-  evaluateSignApprovalGate,
-  renderSignApprovalBlockers,
-  SIGN_APPROVAL_DEFAULT_EXEMPT,
-} from '../../core/sign-review/approval-gate.js';
-import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
+import { renderSignApprovalBlockers } from '../../core/sign-review/approval-gate.js';
 import { SpecMdExecutor } from '../../core/spec/SpecMdExecutor.js';
-import { collectSignReviewFacts } from '../sign-review/collect-facts.js';
+import { evaluateSignApproval } from '../sign-review/approval.js';
 import {
   events,
   existingWorktreePath,
@@ -509,91 +504,6 @@ register('gate', async (args) => {
   return 0;
 });
 
-// ─── inbox ───────────────────────────────────────────────────────────────────
-
-register('inbox', async (args) => {
-  const signManager = new SignManager(ZELTO_DIR, events, store);
-  const pending = await signManager.list('pending');
-
-  if (args.includes('--list') || !process.stdout.isTTY) {
-    if (pending.length === 0) {
-      console.log('Inbox is empty. Nothing pending.');
-      return 0;
-    }
-    console.log('Inbox — Pending Sign Requests:');
-    console.log('');
-    for (const req of pending) {
-      console.log(`  [${req.id}]`);
-      console.log(`    Slice:    ${req.sliceId}`);
-      console.log(`    Requested: ${req.requestedAt}`);
-      console.log(`    By:        ${req.requestedBy}`);
-      console.log(`    Action:    zelto sign ${req.sliceId} --approve | --reject`);
-      console.log('');
-    }
-    console.log(`${pending.length} pending request(s).`);
-    return 0;
-  }
-
-  if (pending.length === 0) {
-    console.log('📋 Inbox is empty. Nothing pending.');
-    return 0;
-  }
-
-  console.log('📋 Inbox — Pending Sign Requests:');
-  console.log('');
-  for (let i = 0; i < pending.length; i++) {
-    const req = pending[i];
-    console.log(`  ${i + 1}. [${req.sliceId}] — requested ${req.requestedAt.slice(0, 10)}`);
-  }
-  console.log('');
-  console.log('Enter number to review, or q to quit.');
-
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await new Promise<string>((resolve) => {
-    rl.question('> ', resolve);
-  });
-  rl.close();
-
-  const idx = Number.parseInt(answer, 10) - 1;
-  if (Number.isNaN(idx) || idx < 0 || idx >= pending.length) {
-    if (answer === 'q' || answer === 'Q') {
-      console.log('Bye.');
-      return 0;
-    }
-    console.log('Invalid selection.');
-    return 1;
-  }
-
-  const req = pending[idx];
-  console.log('');
-  console.log(`  Slice:    ${req.sliceId}`);
-  console.log(`  Request:  ${req.requestedAt}`);
-  console.log(`  By:       ${req.requestedBy}`);
-
-  const rl2 = createInterface({ input: process.stdin, output: process.stdout });
-  const decision = await new Promise<string>((resolve) => {
-    rl2.question('  Approve? [Y/n] ', resolve);
-  });
-  rl2.close();
-
-  if (decision === '' || decision.toLowerCase() === 'y' || decision.toLowerCase() === 'yes') {
-    await signManager.approve(req.id, 'human', null);
-    console.log(`  ✅ ${req.sliceId} approved`);
-    // ADR-018: 签字只改状态。合并是显式动作 —— zelto merge <id>
-    console.log(`  下一步：zelto merge ${req.sliceId}`);
-  } else {
-    const rl3 = createInterface({ input: process.stdin, output: process.stdout });
-    const comment = await new Promise<string>((resolve) => {
-      rl3.question('  Rejection comment: ', resolve);
-    });
-    rl3.close();
-    await signManager.reject(req.id, 'human', comment || null);
-    console.log(`  ❌ ${req.sliceId} rejected`);
-  }
-
-  return 0;
-});
-
 // ─── spec-md on all slices (for gate --spec-md without slice-id) ──────────────
 
 async function runSpecMdOnAllSlices(): Promise<number> {
@@ -660,10 +570,21 @@ register('sign', async (args) => {
       console.error('Usage: zelto sign --review <slice-id>');
       return 1;
     }
-    return runSignReview(reviewId, { json: args.includes('--json') });
+    return runSignReview(reviewId, {
+      json: args.includes('--json'),
+      force: args.includes('--force'),
+    });
   }
 
   const [id, action] = args;
+  // `--archive` 也是 sign 的修饰符（与 `--review` 同位）：整理已落地切片的
+  // 批准记录。默认 dry-run，`--apply` 才真的挪文件（批量改文件必须显式，ADR-047 §6）。
+  if (args.includes('--archive')) {
+    return archiveSigns({
+      apply: args.includes('--apply'),
+      json: args.includes('--json'),
+    });
+  }
   if (!id || !action) {
     console.error(
       'Usage: zelto sign <slice-id> [--approve|--reject|--revoke|--revise] [--comment <text>]',
@@ -673,6 +594,8 @@ register('sign', async (args) => {
     console.error('         --force   明知故犯地跳过确认项（会在输出里留痕）');
     console.error('       zelto sign <slice-id> --revise --comment "要改什么"');
     console.error('         --revise  退回重跑：方向对、细节要改。意见会带进下一轮 agent 的上下文');
+    console.error('       zelto sign --archive [--apply] [--json]');
+    console.error('         整理已落地切片的批准记录（默认预览；--apply 才挪进 locks/archive/）');
     return 1;
   }
 
@@ -997,14 +920,82 @@ register('sign', async (args) => {
 /**
  * 收集签字前事实并跑确认闸门（D-48）。
  *
- * 与 `sign --review` 走**同一套**事实收集与判定 —— 不另写一份判据，
- * 否则两处会漂移（ADR-070 的核心诉求：判定只有一处）。
- *
- * 「产物真落地」在签字阶段必然是 `not-in-trunk`（产物要合并后才进主干），
- * 所以默认豁免它 —— 它属于合并阶段的确认。
+ * 实现搬到 `sign-review/approval.ts` —— `--approve` 与 `--review` 两条入口
+ * 必须调**同一份**判定，否则就是 D-48 的同一个后门换了个位置。
  */
 async function evaluateApprovalGate(sliceId: string) {
-  const facts = await collectSignReviewFacts(sliceId);
-  const checks = evaluateSignChecks(facts);
-  return evaluateSignApprovalGate(checks, { excludeLabels: SIGN_APPROVAL_DEFAULT_EXEMPT });
+  return evaluateSignApproval(sliceId);
+}
+
+/**
+ * `zelto sign --archive [--apply] [--json]` —— 整理已落地切片的批准记录。
+ *
+ * 为什么要有：一片签完、合完之后，它的批准记录永远留着且永远是 `approved`。
+ * 待合并判据是「approved + 未合入」双证，所以这些记录**不出错**，
+ * 但 `.zelto/locks/` 只增不减，真正的待办淹在历史里。
+ *
+ * **只挪不删**（ADR-021：签字记录是证据）—— 挪进 `.zelto/locks/archive/`，
+ * 内容一个字节不改。默认 dry-run，`--apply` 才动手（ADR-047 §6）。
+ */
+async function archiveSigns(options: { apply: boolean; json: boolean }): Promise<number> {
+  const { planArchive, applyArchive, ARCHIVE_DIR } = await import('./sign-archive.js');
+  const manager = worktreeManager();
+  const locksDir = join(ZELTO_DIR, 'locks');
+  const plan = planArchive({
+    locksDir,
+    repoRoot: process.cwd(),
+    branchFor: (sliceId: string) => manager.branchFor(sliceId),
+    sliceStateOf: (sliceId: string) => {
+      // 同步读 —— 归档是批量整理，逐片 await 读文件没必要。
+      const p = join(ZELTO_DIR, 'slices', `${sliceId}.json`);
+      if (!existsSync(p)) return null;
+      try {
+        const raw = readFileSync(p, 'utf-8');
+        const s = JSON.parse(raw.replace(/^\uFEFF/, '')) as { state?: string };
+        return typeof s.state === 'string' ? s.state : null;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const moved = options.apply ? await applyArchive(locksDir, plan.archive) : [];
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          applied: options.apply,
+          wouldArchive: plan.archive.length,
+          archived: moved.length,
+          kept: plan.keep.length,
+          archive: plan.archive.map((e) => e.file),
+          keep: plan.keep.map((e) => ({ file: e.file, reason: e.reason })),
+        },
+        null,
+        2,
+      ),
+    );
+    return 0;
+  }
+
+  console.log(
+    `已落地切片的批准记录：${plan.archive.length} 条可归档，${plan.keep.length} 条留着。`,
+  );
+  if (plan.keep.length > 0) {
+    console.log('');
+    console.log('留着不动的（前 10 条）：');
+    for (const k of plan.keep.slice(0, 10)) console.log(`  · ${k.file}  —— ${k.reason}`);
+    if (plan.keep.length > 10) console.log(`  … 还有 ${plan.keep.length - 10} 条`);
+  }
+  if (!options.apply) {
+    console.log('');
+    console.log('这是预览（dry-run），什么都没动。真的归档：zelto sign --archive --apply');
+    return 0;
+  }
+  console.log('');
+  console.log(
+    `✅ 已归档 ${moved.length} 条到 ${join('.zelto', 'locks', ARCHIVE_DIR)}/（只挪不删）。`,
+  );
+  return 0;
 }

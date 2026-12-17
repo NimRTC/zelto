@@ -26,12 +26,7 @@
 
 import { join } from 'node:path';
 import { SignManager } from '../../core/gate/sign.js';
-import {
-  type BranchIndex,
-  buildBranchIndex,
-  mergeTreePreview,
-  resolveBranchRef,
-} from '../../core/git/facts.js';
+import { buildBranchIndex, resolveBranchRef } from '../../core/git/facts.js';
 import { parseDependsOnArgs } from '../../core/sched/depgraph.js';
 import type { MergePlan } from '../../core/sched/merge.js';
 import { formatMergePlan } from '../../core/sched/merge.js';
@@ -39,11 +34,8 @@ import { formatMergePlan } from '../../core/sched/merge.js';
 // ADR-174 §3.6：合并序预演（纯计算在 core，git 接线在这里）。
 import {
   buildMergePlan,
-  buildRehearsalSummary,
   formatRehearsalPreview,
-  type RehearsalPairResult,
   type RehearsalSummary,
-  rehearsalPairsFor,
 } from '../../core/sched/merge-plan.js';
 // ADR-181 ownership routing
 import { classifySliceOwnership } from '../../core/slice/ownership.js';
@@ -65,6 +57,7 @@ import {
 } from './merge-executor.js';
 import { createMergeOutput, type MergeResult, printMergeJson } from './merge-output.js';
 import { createRefusalLedger } from './merge-refusals.js';
+import { ownershipVersionOf, rehearseMergePlan, versionIsDelivered } from './merge-rehearsal.js';
 import {
   cleanupMergedSlices,
   collectMergeCandidates,
@@ -81,56 +74,6 @@ import {
   worktreeManager,
   ZELTO_DIR,
 } from './shared.js';
-
-/**
- * 从分支名反查它属于哪个版本。
- *
- * 显式 `--target version/v2` 时用得上 —— 归属解析会回填版本 label，
- * 但显式指定时没有这一步，这里按命名规则反查。
- */
-function ownershipVersionOf(branch: string): string | null {
-  if (!branch.startsWith('version/')) return null;
-  return branch.slice('version/'.length) || null;
-}
-
-/**
- * ADR-174 §3.6：合并序预演（只读，不合并任何东西）。
- *
- * 用 `git merge-tree --write-tree` 两两实测切片分支的冲突文件数，
- * 再按冲突升序稳定重排同一阶段内的切片（`buildRehearsalSummary`）。
- * 预演只读 git 对象库（写一个不可达 tree），不碰工作区、索引与 ref。
- *
- * 风险控制（spec）：只在 `merge plan` / `--dry-run` 显式预览时调用；
- * 对总数超过阈值时 `rehearsalPairsFor` 退回相邻对（部分预演）。
- */
-async function rehearseMergePlan(
-  plan: MergePlan,
-  branchIndex: BranchIndex,
-  repoRoot: string,
-): Promise<RehearsalSummary> {
-  const phases = plan.phases.map((p) => p.slices);
-  const selection = rehearsalPairsFor(phases);
-  const pairs: RehearsalPairResult[] = [];
-
-  for (const [a, b] of selection.pairs) {
-    const refA = resolveBranchRef(`slice/${a}`, branchIndex, repoRoot);
-    const refB = resolveBranchRef(`slice/${b}`, branchIndex, repoRoot);
-    if (!refA || !refB) {
-      pairs.push({ a, b, conflictCount: 0, determinable: false, reason: '切片分支不存在' });
-      continue;
-    }
-    const preview = mergeTreePreview(refA, refB, repoRoot);
-    pairs.push({
-      a,
-      b,
-      conflictCount: preview.determinable ? preview.conflictFiles.length : 0,
-      determinable: preview.determinable,
-      reason: preview.determinable ? undefined : preview.reason,
-    });
-  }
-
-  return buildRehearsalSummary(phases, pairs, selection);
-}
 
 /**
  * zelto merge [<id1> <id2> ...] [--strategy <s>] [--target <branch>] [--plan <id>]
@@ -230,7 +173,10 @@ register('merge', async (args) => {
   /**
    * 由目标分支算出合并目标的工作目录与标识。
    */
-  const resolveTarget = (branch: string | null): { dir: string; label: string } => {
+  const resolveTarget = (
+    branch: string | null,
+    sliceIds: string[] = ids,
+  ): { dir: string; label: string } => {
     if (!branch) return { dir: process.cwd(), label: 'main' };
     // 版本分支 → 版本工作目录
     const label = ownershipVersionOf(branch);
@@ -246,6 +192,24 @@ register('merge', async (args) => {
       process.exit(1);
     }
     if (!manager.versionExists(label)) {
+      // ── 版本已交付：版本工作目录**本来就该不在了** ────────────────
+      //
+      // 实测（2026-12-17，adr181-a）：片属于 plan-1796816917341 的 v1，
+      // 那一版已 `delivered`（已 ship 进主干），版本分支与工作目录都清理掉了。
+      // 原来这里一律说「先跑 zelto version start v1」——
+      // 而那条命令对已交付的版本必然报 `INVALID_STATE: already delivered`。
+      // 人照着敲，只会撞一条注定失败的命令。
+      //
+      // 已交付 = 产物该在主干上。所以这里的正确目标是主干：
+      // 显式说出来（不静默改主意），再按主干继续走 ——
+      // 已合入的切片会在后面走空操作/已合入判据，不会重复合并。
+      if (versionIsDelivered(label, sliceIds)) {
+        console.error(
+          `⚠️  版本 "${label}" 已交付（delivered）—— 它的工作目录与分支已随之清理，这是正常的。`,
+        );
+        console.error('   已交付的版本，产物该在主干上：合并目标按主干处理。');
+        return { dir: process.cwd(), label: 'main' };
+      }
       console.error(
         `❌ 版本 "${label}" 的工作目录不存在：${manager.versionRelativePathFor(label)}`,
       );
@@ -667,11 +631,15 @@ register('merge', async (args) => {
   out.result.targetLabel = targetLabel;
   out.result.slices = ids;
 
-  if (targetBranch) {
-    const versionLabel = ownershipVersionOf(targetBranch);
+  // 说出来的必须是**实际**目标：已交付的版本会退回主干（见 resolveTarget），
+  // 这时还说「合并目标：version/v1」就是在骗人。
+  if (targetLabel !== 'main') {
+    const versionLabel = ownershipVersionOf(targetLabel);
     say(
-      `合并目标：${targetBranch}（工作目录 ${manager.versionRelativePathFor(versionLabel ?? '')}）`,
+      `合并目标：${targetLabel}（工作目录 ${manager.versionRelativePathFor(versionLabel ?? '')}）`,
     );
+  } else if (targetBranch) {
+    say(`合并目标：主干（${targetBranch} 已交付，产物已在主干上）`);
   }
 
   // ── 两条路径的判据对齐（D-11 / ADR-059 §6）────────────────────

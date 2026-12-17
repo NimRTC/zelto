@@ -118,6 +118,58 @@ describe('zelto merge —— 签字门（ADR-018）', () => {
     await rm(TEST_DIR, { recursive: true, force: true });
   });
 
+  it('已交付版本的切片：不叫「version start」（那条命令必然失败），按主干给计划', async () => {
+    // 实测 2026-12-17（adr181-a）：片属于一份已 delivered 的 v1，
+    // 版本分支与工作目录都已清理。原来 merge 一律报
+    // 「先跑 zelto version start v1」—— 而它对 delivered 的版本必然
+    // 报 INVALID_STATE。人照着敲只会撞一条注定失败的命令。
+    await mkdir(join(TEST_DIR, '.zelto', 'versions'), { recursive: true });
+    await writeSlice('delivered-version-slice');
+    await writeApprovedSign('delivered-version-slice');
+    await writeFile(
+      join(TEST_DIR, '.zelto', 'versions', 'plan-test.json'),
+      JSON.stringify(
+        {
+          id: 'plan-test',
+          designId: 'd1',
+          title: 'T',
+          status: 'confirmed',
+          createdAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString(),
+          versions: [
+            {
+              version: 'v1',
+              dependsOn: [],
+              description: 'x',
+              slices: [
+                {
+                  id: 'delivered-version-slice',
+                  module: 'm',
+                  title: 't',
+                  writes: ['src/feature.ts'],
+                  specPath: 'specs/slices/delivered-version-slice.md',
+                },
+              ],
+              integrationTestDir: 'tests/integration/v1',
+              status: 'delivered',
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+      'utf-8',
+    );
+
+    const { stdout, code } = await runCommand('merge', 'delivered-version-slice', '--dry-run');
+    assert.equal(code, 0, `已交付版本不该被拦下，实际输出：${stdout}`);
+    assert.ok(
+      !stdout.includes('先跑 zelto version start'),
+      `不该再建议 version start（对 delivered 版本必然失败），实际输出：${stdout}`,
+    );
+    assert.ok(stdout.includes('已交付'), `应当说清为什么按主干处理，实际输出：${stdout}`);
+  });
+
   it('未签字的切片不能合并（D-6 回归）', async () => {
     await writeSlice('unsigned-slice');
 

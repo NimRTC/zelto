@@ -18,6 +18,7 @@ import './slices.js'; // Overrides slices from core-slice with --active/--json s
 import './slice-detail.js';
 import './config.js';
 import './gate-sign.js';
+import './inbox.js';
 import './info-help.js';
 import './policy-why.js';
 import './ai-pipeline.js';
@@ -50,6 +51,7 @@ import './forge.js';
 import './web.js';
 import './doctor.js';
 import './state-backup.js';
+import './release-evidence.js';
 
 /**
  * 近形命令别名 —— 常见拼错 / 复数形式的直达表。

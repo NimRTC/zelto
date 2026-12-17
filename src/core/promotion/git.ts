@@ -83,6 +83,9 @@ export function showCommitMessage(repoRoot: string, commit: string): string | nu
   return res.stdout;
 }
 
+/** 全零 OID —— git 约定：作为 update-ref 的 oldvalue 表示「该 ref 必须不存在」。 */
+const ZERO_OID = '0000000000000000000000000000000000000000';
+
 /** 提交到分支的入参。 */
 export interface CommitOnBranchInput {
   repoRoot: string;
@@ -114,58 +117,83 @@ export function commitTreeOnBranch(input: CommitOnBranchInput): CommitOnBranchRe
   const indexFile = join(indexDir, 'index');
 
   try {
-    const base = git(['rev-parse', '--verify', `refs/heads/${branch}`], repoRoot);
-    if (base.ok) {
-      const readTree = git(['read-tree', base.stdout.trim()], repoRoot, {
-        GIT_INDEX_FILE: indexFile,
-      });
-      if (!readTree.ok) {
-        return { ok: false, commit: null, stderr: `read-tree 失败：${readTree.stderr.trim()}` };
-      }
-    } else {
-      const readEmpty = git(['read-tree', '--empty'], repoRoot, { GIT_INDEX_FILE: indexFile });
-      if (!readEmpty.ok) {
-        return {
-          ok: false,
-          commit: null,
-          stderr: `read-tree --empty 失败：${readEmpty.stderr.trim()}`,
-        };
-      }
+    // CAS 重试：分支 tip 在「读 base → 写 ref」之间被别的 promote 推进时，
+    // 三参数 update-ref 会**静默覆盖**掉别人的提交（对方的提交变成孤儿）。
+    // 所以 update-ref 传 oldvalue 做比较交换，失败就重读 tip 重来。
+    // 每次重试都从分支最新 tip 重新 read-tree / commit-tree。
+    const MAX_ATTEMPTS = 5;
+    let lastStderr = '';
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const res = commitTreeOnce({ repoRoot, branch, files, message, indexFile });
+      if (res.ok || !res.retryable) return res.result;
+      lastStderr = res.result.stderr;
     }
-
-    const update = git(['update-index', '--add', '--', ...files], repoRoot, {
-      GIT_INDEX_FILE: indexFile,
-    });
-    if (!update.ok) {
-      return { ok: false, commit: null, stderr: `update-index 失败：${update.stderr.trim()}` };
-    }
-
-    const writeTree = git(['write-tree'], repoRoot, { GIT_INDEX_FILE: indexFile });
-    if (!writeTree.ok) {
-      return { ok: false, commit: null, stderr: `write-tree 失败：${writeTree.stderr.trim()}` };
-    }
-    const tree = writeTree.stdout.trim();
-
-    const commitArgs = base.ok
-      ? ['commit-tree', tree, '-p', base.stdout.trim(), '-m', message]
-      : ['commit-tree', tree, '-m', message];
-    const commit = git(commitArgs, repoRoot, { GIT_INDEX_FILE: indexFile });
-    if (!commit.ok) {
-      return { ok: false, commit: null, stderr: `commit-tree 失败：${commit.stderr.trim()}` };
-    }
-    const sha = commit.stdout.trim();
-
-    const updateRef = git(['update-ref', `refs/heads/${branch}`, sha], repoRoot);
-    if (!updateRef.ok) {
-      return { ok: false, commit: null, stderr: `update-ref 失败：${updateRef.stderr.trim()}` };
-    }
-
-    return { ok: true, commit: sha, stderr: '' };
+    return {
+      ok: false,
+      commit: null,
+      stderr: `update-ref 连续 ${MAX_ATTEMPTS} 次因分支被并发推进而失败：${lastStderr}`,
+    };
   } finally {
     try {
       rmSync(indexDir, { recursive: true, force: true });
     } catch {
-      // 清理失败不阻断结果 —— 临时目录留在系统 tmp 里也无害
+      // 清理失败不阻断结果
     }
   }
+}
+
+/** 一轮「读 base → 造提交 → CAS 写 ref」；retryable 表示 CAS 失败可重来。 */
+function commitTreeOnce(input: {
+  repoRoot: string;
+  branch: string;
+  files: string[];
+  message: string;
+  indexFile: string;
+}):
+  | { ok: true; result: CommitOnBranchResult }
+  | { ok: false; retryable: boolean; result: CommitOnBranchResult } {
+  const { repoRoot, branch, files, message, indexFile } = input;
+  const failWith = (stderr: string, retryable = false) =>
+    ({ ok: false, retryable, result: { ok: false, commit: null, stderr } }) as const;
+
+  const base = git(['rev-parse', '--verify', `refs/heads/${branch}`], repoRoot);
+  // CAS 的期望旧值：分支存在时是 tip，不存在时是全零 OID（git 约定「必须不存在」）。
+  const oldValue = base.ok ? base.stdout.trim() : ZERO_OID;
+  if (base.ok && !oldValue) return failWith('读分支 tip 失败：输出为空');
+
+  if (base.ok) {
+    const readTree = git(['read-tree', oldValue], repoRoot, { GIT_INDEX_FILE: indexFile });
+    if (!readTree.ok) return failWith(`read-tree 失败：${readTree.stderr.trim()}`);
+  } else {
+    const readEmpty = git(['read-tree', '--empty'], repoRoot, { GIT_INDEX_FILE: indexFile });
+    if (!readEmpty.ok) return failWith(`read-tree --empty 失败：${readEmpty.stderr.trim()}`);
+  }
+
+  const update = git(['update-index', '--add', '--', ...files], repoRoot, {
+    GIT_INDEX_FILE: indexFile,
+  });
+  if (!update.ok) return failWith(`update-index 失败：${update.stderr.trim()}`);
+
+  const writeTree = git(['write-tree'], repoRoot, { GIT_INDEX_FILE: indexFile });
+  if (!writeTree.ok) return failWith(`write-tree 失败：${writeTree.stderr.trim()}`);
+  const tree = writeTree.stdout.trim();
+
+  const commitArgs = base.ok
+    ? ['commit-tree', tree, '-p', oldValue, '-m', message]
+    : ['commit-tree', tree, '-m', message];
+  const commit = git(commitArgs, repoRoot, { GIT_INDEX_FILE: indexFile });
+  if (!commit.ok) return failWith(`commit-tree 失败：${commit.stderr.trim()}`);
+  const sha = commit.stdout.trim();
+
+  // 比较交换：分支仍是 oldValue 才推进，否则失败 → 调用方重试。
+  // 三参数形式会静默覆盖并发推进，把别人的提交变成孤儿（无 ref 指向）。
+  const updateRef = git(['update-ref', `refs/heads/${branch}`, sha, oldValue], repoRoot);
+  if (!updateRef.ok) {
+    const stderr = updateRef.stderr.trim();
+    // 「期望值与现状不符」才是可重试的；其它错误（权限、坏 ref）重试也没用。
+    const retryable = /is at .* but expected|cannot lock ref/i.test(stderr);
+    return failWith(`update-ref 失败：${stderr}`, retryable);
+  }
+
+  return { ok: true, result: { ok: true, commit: sha, stderr: '' } };
 }

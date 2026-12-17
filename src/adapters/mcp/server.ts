@@ -60,6 +60,10 @@ export class McpServer {
     // 与 Web 驾驶舱同构：core 模块只读文件、绑定项目根（C1）。
     const store = new SliceStore(join(zeltoDir, 'slices'));
     const events = new EventStream(join(zeltoDir, 'events'));
+    // 调用者归因（ADR-184）：clientInfo 在 initialize 时才到达，
+    // 而 ctx 在握手前就建好了 —— 所以这里放一个**可变**的引用，
+    // initialize 到达时由协议层回填。写工具读它。
+    const caller: { name?: string; version?: string } = {};
     const ctx: ToolContext = {
       repoRoot: this.repoRoot,
       store,
@@ -68,12 +72,19 @@ export class McpServer {
       audit: new AuditTrail(events),
       budget: new BudgetCollector(events, zeltoDir),
       questions: new QuestionStore({ baseDir: join(zeltoDir, 'questions') }),
+      // 写工具记的是「经 MCP 的调用」，不是「人」。
+      actor: 'mcp-client',
+      caller,
     };
 
     const handlers: ProtocolHandlers = {
       serverInfo: this.serverInfo,
       tools: TOOL_DEFINITIONS,
       callTool: (name, args) => callTool(name, args, ctx),
+      onClientInfo: (info) => {
+        if (info.name !== undefined) caller.name = info.name;
+        if (info.version !== undefined) caller.version = info.version;
+      },
     };
 
     this.stderr.write(`[zelto-mcp] serving ${this.repoRoot}\n`);

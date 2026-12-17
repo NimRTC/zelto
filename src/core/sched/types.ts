@@ -33,6 +33,37 @@ export interface SchedBlock {
   reason: string;
 }
 
+/**
+ * `Scheduler.admit` 的可选入参。
+ *
+ * 全部可选，缺省行为与只按状态判定时完全一致 —— 不传就是老口径。
+ */
+export interface AdmitOptions {
+  /**
+   * 同一批里还会一起跑的兄弟切片 id。
+   *
+   * 为什么要它：准入是一接一个发生的，`startRun` 在后面，所以本批第一片
+   * 准入时还是 `frozen`，第二片准入时按状态根本看不见它。批量执行器知道
+   * 这一批有谁，直接告诉准入判定。
+   *
+   * 传了就按写集纳入比对（基线片除外，与基线分支同一口径）；
+   * 读不到的 id 忽略，不猜。
+   */
+  alongside?: string[];
+  /**
+   * 是否把 `.zelto/locks/` 里仍然生效的写集预约也算作「占着写集」。
+   *
+   * 预约与切片状态之间有窗口（进程并发时尤其明显），只按状态看会漏。
+   * 默认不读：单元测试与纯判定路径不应依赖工作目录里的预约文件。
+   */
+  considerReservations?: boolean;
+  /** 活/死进程判据（注入给测试；默认用真实进程表）。 */
+  liveness?: {
+    isProcessAlive?: (pid: number) => boolean;
+    isProcessTreeAlive?: (pid: number) => boolean;
+  };
+}
+
 export interface ConstraintBundle {
   sliceId: string;
   specPath: string;

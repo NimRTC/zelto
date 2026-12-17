@@ -29,6 +29,14 @@ export interface ProtocolHandlers {
   serverInfo: { name: string; version: string };
   tools: McpToolDefinition[];
   callTool: (name: string, args: Record<string, unknown>) => Promise<McpToolResult>;
+  /**
+   * initialize 里的客户端身份（`clientInfo`）回调（ADR-184）。
+   *
+   * 为什么由协议层回传：`clientInfo` 只在 initialize 消息里出现一次，
+   * 之后的 tools/call 里没有它。要把它记进写工具的事件 payload，
+   * 只能在收到 initialize 时保存下来。缺省不传 = 不记录。
+   */
+  onClientInfo?: (info: { name?: string; version?: string }) => void;
 }
 
 /** JSON-RPC 响应。 */
@@ -100,6 +108,16 @@ export async function handleProtocolMessage(
       // initialize 是请求。按 MCP 规范，服务端回**自己支持的版本**，
       // 由客户端决定是否降级——回声客户端版本等于声称支持一个
       // 非本服务器基准的版本，会让客户端误判协商结果。
+      //
+      // clientInfo（ADR-184）：客户端名与版本只在 initialize 出现一次，
+      // 交给上层保存，写工具的事件 payload 才能记录「哪个客户端做的」。
+      const clientInfo = isObject(params.clientInfo) ? params.clientInfo : null;
+      if (clientInfo && h.onClientInfo) {
+        h.onClientInfo({
+          ...(typeof clientInfo.name === 'string' ? { name: clientInfo.name } : {}),
+          ...(typeof clientInfo.version === 'string' ? { version: clientInfo.version } : {}),
+        });
+      }
       return {
         jsonrpc: '2.0',
         id,
