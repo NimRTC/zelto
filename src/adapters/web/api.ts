@@ -105,7 +105,9 @@ import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js
 import { classifySliceKindAsync, type SliceKind } from '../../core/slice/baseline-kind.js';
 import {
   classifySliceOwnership,
+  type OwnershipCategory,
   type SliceOwnershipClassification,
+  type UnassignedReason,
 } from '../../core/slice/ownership.js';
 import { SliceStore } from '../../core/slice/store.js';
 import { isSliceStalled } from '../../core/stall/classifier.js';
@@ -171,6 +173,8 @@ export interface SliceSummary {
   /** ADR-181 ownership classification */
   ownership?: SliceOwnershipClassification;
   delivery?: import('../../core/slice/ownership.js').SliceDelivery | null;
+  /** ADR-181 一期：归属分组元数据（`/api/slices` 附加；分类失败为 `unknown`） */
+  group?: SliceGroup;
   /**
    * 追溯三元组 —— **条目 + 明细**（ADR-072 §6：「切片总览（… 追溯 …）」）。
    *
@@ -317,6 +321,39 @@ export interface SliceSummary {
   stallReasonLine: string | null;
   attentionPriority: number;
   attentionSince: string | null;
+}
+
+/**
+ * ── ADR-181 一期：归属分组元数据 ──
+ *
+ * `group` 是 `/api/slices` 给每个 `SliceSummary` 附加的纯加法字段：
+ * 分类复用 `classifySliceOwnership` 的结果（`toSummary` 已算好放进
+ * `ownership`，这里不另写一套判据 —— D-11），序位来自版本计划数组位置
+ * （计划序 / 版本序 / 计划内切片序），排序在服务端完成（ADR-181 §5.2）。
+ * 前端只读取呈现，不读计划文件、不自算归属。
+ */
+export interface SliceGroup {
+  /**
+   * 分组键：计划内恒为 `planId + version`（ADR-181 §5.2，多计划同名 v1 不串组）；
+   * 非计划为类别名；分类失败为 `unknown`。
+   */
+  key: string;
+  /** 归属类别；分类抛出异常时为 `unknown`，不得伪装成 `unassigned`（AC-01） */
+  category: OwnershipCategory | 'unknown';
+  /** 未归属原因细分（仅 `unassigned` 有意义；其余类别为 null） */
+  reason: UnassignedReason;
+  /** 分类来源（与 `ownership.source` 同源） */
+  source: SliceOwnershipClassification['source'];
+  planId: string | null;
+  planStatus: string | null;
+  version: string | null;
+  branch: string | null;
+  order: {
+    /** 组在服务端序位中的位置：计划组 = 计划序×版本序扁平索引；非计划组 = 类别固定序 */
+    group: number;
+    /** 计划内切片序（版本计划 `slices[]` 数组位置）；非计划切片为 -1（没有数组位置） */
+    slice: number;
+  };
 }
 
 /** 切片详情 —— 含签字复查的事实与判定。 */
@@ -704,7 +741,10 @@ export class WebApi {
     const merged = mergeSliceSummaries(perRoot);
     const evidence = await this.branchEvidenceFor(merged);
     const rows = merged.map((row, i) => ({ ...row, ...evidence[i] }));
-    return this.enrichAttention(rows);
+    // ADR-181 一期：附加归属分组元数据 + 服务端序位（AC-01 / AC-02）。
+    // 计划文件只读仓库根那份真源（ADR-112：版本目录里的 versions/ 是同步副本）。
+    const plans = readVersionPlans(join(this.zeltoDir, 'versions'));
+    return this.enrichAttention(groupAndOrderSlices(rows, plans));
   }
 
   /**
@@ -3405,6 +3445,146 @@ function mergeSliceSummaries(perRoot: SliceSummary[][]): SliceSummary[] {
     if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? 1 : -1;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
+}
+
+/**
+ * 非计划类别的固定序（ADR-181 §6.1 分组树：Hotfix → 独立主干 →
+ * 基线（未入计划）→ 待处理）。`planned` 只出现在计划组里，
+ * 这里仅作兜底（声明了计划归属但计划已不在当前计划文件里时）。
+ */
+const NON_PLAN_CATEGORY_ORDER: Array<OwnershipCategory | 'unknown'> = [
+  'hotfix',
+  'standalone',
+  'baseline',
+  'unassigned',
+  'planned',
+  'unknown',
+];
+const NON_PLAN_CATEGORY_RANK = new Map<OwnershipCategory | 'unknown', number>(
+  NON_PLAN_CATEGORY_ORDER.map((c, i) => [c, i]),
+);
+
+interface OwnedGroup {
+  group: SliceGroup;
+  /** 排序域：计划组按（组序位, 计划内切片序）；类别组按固定类别序 + 现有稳定顺序 */
+  sortKey:
+    | { kind: 'plan'; groupIdx: number; sliceIdx: number }
+    | { kind: 'category'; rank: number; updatedAt: string; id: string };
+}
+
+/**
+ * ADR-181 一期：给切片行附加 `group` 并按归属分组序位排序（AC-01 / AC-02）。
+ *
+ * 分类**复用** `classifySliceOwnership` 的结果（`toSummary` 已算好放进
+ * `row.ownership`）—— 不另写一套判据（D-11）。`ownership` 缺失
+ * （分类在 `toSummary` 里抛异常）→ `category: 'unknown'`，排在最后，
+ * 不伪装成 `unassigned`。
+ *
+ * 排序：
+ *   - 计划内（含入计划的基线片）按 `planId + version + slices[]` 数组位置，
+ *     与 `updatedAt` 无关；
+ *   - 非计划类别按固定类别序，类别内按现有稳定顺序
+ *     （`mergeSliceSummaries` 的 updatedAt 倒序、id 字典序）。
+ */
+export function groupAndOrderSlices<
+  T extends { id: string; updatedAt: string; ownership?: SliceOwnershipClassification },
+>(rows: T[], plans: VersionPlan[]): Array<T & { group: SliceGroup }> {
+  // 计划组在计划数组序里的扁平索引 —— 每个（planId, version）一组。
+  // `key` 恒为 `planId + version`（ADR-181 §5.2）。
+  const planGroups: Array<{ key: string; planId: string; version: string; sliceIds: string[] }> =
+    [];
+  for (const plan of plans)
+    for (const v of plan.versions)
+      planGroups.push({
+        key: `${plan.id}/${v.version}`,
+        planId: plan.id,
+        version: v.version,
+        sliceIds: v.slices.map((s) => s.id),
+      });
+
+  const entries = rows.map((row) => ({ row, ...ownedGroupOf(row, planGroups) }));
+  entries.sort((a, b) => {
+    const ka = a.sortKey;
+    const kb = b.sortKey;
+    if (ka.kind === 'plan' && kb.kind === 'plan') {
+      if (ka.groupIdx !== kb.groupIdx) return ka.groupIdx - kb.groupIdx;
+      return ka.sliceIdx - kb.sliceIdx;
+    }
+    if (ka.kind === 'category' && kb.kind === 'category') {
+      if (ka.rank !== kb.rank) return ka.rank - kb.rank;
+      if (ka.updatedAt !== kb.updatedAt) return ka.updatedAt < kb.updatedAt ? 1 : -1;
+      return ka.id < kb.id ? -1 : ka.id > kb.id ? 1 : 0;
+    }
+    return ka.kind === 'plan' ? -1 : 1;
+  });
+  return entries.map(({ row, group }) => ({ ...row, group }));
+}
+
+function ownedGroupOf(
+  row: { id: string; updatedAt: string; ownership?: SliceOwnershipClassification },
+  planGroups: Array<{ key: string; planId: string; version: string; sliceIds: string[] }>,
+): OwnedGroup {
+  const ownership = row.ownership;
+  if (!ownership) {
+    const rank = NON_PLAN_CATEGORY_RANK.get('unknown') ?? 0;
+    return {
+      group: {
+        key: 'unknown',
+        category: 'unknown',
+        reason: null,
+        source: 'none',
+        planId: null,
+        planStatus: null,
+        version: null,
+        branch: null,
+        order: { group: rank, slice: -1 },
+      },
+      sortKey: { kind: 'category', rank, updatedAt: row.updatedAt, id: row.id },
+    };
+  }
+  // 计划内（planned 与入计划的基线片）—— 分组键恒为 planId + version。
+  if (ownership.planId && ownership.version) {
+    const idx = planGroups.findIndex(
+      (g) => g.planId === ownership.planId && g.version === ownership.version,
+    );
+    if (idx >= 0) {
+      const group = planGroups[idx];
+      const inArray = group.sliceIds.indexOf(row.id);
+      // 声明了归属但不在 slices[] 里（frontmatter 兼容入口）→ 排在组内计划片之后，
+      // `order.slice` 仍如实报 -1（没有数组位置）。
+      const sliceIdx = inArray >= 0 ? inArray : group.sliceIds.length;
+      return {
+        group: {
+          key: group.key,
+          category: ownership.category,
+          reason: ownership.reason,
+          source: ownership.source,
+          planId: ownership.planId,
+          planStatus: ownership.planStatus,
+          version: ownership.version,
+          branch: ownership.branch,
+          order: { group: idx, slice: inArray },
+        },
+        sortKey: { kind: 'plan', groupIdx: idx, sliceIdx },
+      };
+    }
+  }
+  const rank =
+    NON_PLAN_CATEGORY_RANK.get(ownership.category) ?? NON_PLAN_CATEGORY_RANK.get('unknown') ?? 0;
+  return {
+    group: {
+      key: ownership.category,
+      category: ownership.category,
+      reason: ownership.reason,
+      source: ownership.source,
+      planId: ownership.planId,
+      planStatus: ownership.planStatus,
+      version: ownership.version,
+      branch: ownership.branch,
+      order: { group: rank, slice: -1 },
+    },
+    sortKey: { kind: 'category', rank, updatedAt: row.updatedAt, id: row.id },
+  };
 }
 
 /**
