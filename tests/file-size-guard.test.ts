@@ -73,7 +73,7 @@ const BASELINE: Record<string, number> = {
   'src/core/gate/diagnostics.ts': 1129,
   'src/cli/commands/version-ship.ts': 1104,
   'src/adapters/cursor-agent/index.ts': 1072,
-  'src/cli/commands/merge.ts': 1060,
+  'src/cli/commands/merge.ts': 1028,
   'src/cli/commands/supervisor.ts': 1056,
   'src/core/sched/audit.ts': 1020,
   'src/cli/commands/gate-sign.ts': 1001,
