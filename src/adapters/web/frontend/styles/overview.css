@@ -122,6 +122,7 @@ details[open] > .fold-sum::before {
 .empty-notes {
   margin: 4px 0 10px;
 }
+
 /* 成本行 —— 提到清单之前，但要占满一行 */
 .kv.cost-line {
   display: flex;

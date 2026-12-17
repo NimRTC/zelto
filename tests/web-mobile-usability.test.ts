@@ -685,4 +685,62 @@ describe('驾驶舱 · 移动端可用性', () => {
       );
     });
   });
+
+  describe('进度仪表带（ADR-181 一期 B）：窄屏单列堆叠、无横向滚动', () => {
+    /** 取出 `renderProgressBand` 函数体（按花括号配平）。 */
+    function progressBandBody(): string {
+      const start = APP_JS.indexOf('function renderProgressBand');
+      assert.notEqual(start, -1, '找不到 renderProgressBand');
+      const braceStart = APP_JS.indexOf('{', start);
+      let depth = 0;
+      for (let i = braceStart; i < APP_JS.length; i++) {
+        if (APP_JS[i] === '{') depth++;
+        else if (APP_JS[i] === '}') {
+          depth--;
+          if (depth === 0) return APP_JS.slice(start, i + 1);
+        }
+      }
+      throw new Error('renderProgressBand 的花括号没配平');
+    }
+
+    it('窄屏下轨道/状态点/版本卡/切片票单列堆叠', () => {
+      assert.match(
+        mobileBlock(CSS),
+        /\.progress-rail,\s*\.status-dots,\s*\.milestone-pips,\s*\.slice-tickets\s*\{[\s\S]*?flex-direction:\s*column/,
+        '窄屏必须把进度带的四个横排容器转成纵向单列',
+      );
+    });
+
+    it('版本卡与切片票的触摸目标 ≥44px，且横向不溢出', () => {
+      const m = mobileBlock(CSS);
+      assert.match(
+        m,
+        /\.rail-seg,\s*\.milestone-pip,\s*\.slice-ticket\s*\{[\s\S]*?min-height:\s*44px/,
+        '窄屏下轨道段/版本卡/切片票必须 min-height 44px（触摸目标下限）',
+      );
+      assert.match(
+        m,
+        /\.rail-seg,\s*\.milestone-pip,\s*\.slice-ticket\s*\{[\s\S]*?min-width:\s*0/,
+        '必须 min-width 0 —— 否则内容撑出视口，产生横向滚动',
+      );
+    });
+
+    it('进度带容器窄屏收紧内边距 —— 不撑破 720px 视口', () => {
+      const r = rule(mobileBlock(CSS), '.progress-band');
+      assert.notEqual(r, '', '窄屏必须有 .progress-band 规则');
+      assert.match(r, /padding:\s*10px 12px;/, '窄屏内边距应收紧（桌面 10px 14px 12px）');
+    });
+
+    it('进度带的异步补位只重画自身 —— 不碰 <details> 的展开状态', () => {
+      // <details> 的展开状态活在 DOM 节点上（浏览器自己记）。
+      // 进度带是独立容器：paintBand 只 clear/重画 band 自己，数据到了由 .then 补画，
+      // 不去保存/改写任何折叠段落的 open/close —— 否则人展开的「版本计划」会被带子补位重置。
+      const body = progressBandBody();
+      assert.doesNotMatch(
+        body,
+        /preserveOpenWithin|restoreOpen|\.open\s*=\s*(true|false)/,
+        '进度带不得保存/改写折叠状态 —— 它自己是一个独立容器，<details> 展开状态不受影响',
+      );
+    });
+  });
 });

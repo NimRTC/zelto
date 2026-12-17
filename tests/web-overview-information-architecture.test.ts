@@ -75,6 +75,22 @@ function viewOverviewBody(): string {
   throw new Error('viewOverview 的花括号没配平');
 }
 
+/** 取出 `renderProgressBand` 函数体（按花括号配平）。 */
+function progressBandBody(): string {
+  const start = APP_JS.indexOf('function renderProgressBand');
+  assert.notEqual(start, -1, '找不到 renderProgressBand');
+  const braceStart = APP_JS.indexOf('{', start);
+  let depth = 0;
+  for (let i = braceStart; i < APP_JS.length; i++) {
+    if (APP_JS[i] === '{') depth++;
+    else if (APP_JS[i] === '}') {
+      depth--;
+      if (depth === 0) return APP_JS.slice(start, i + 1);
+    }
+  }
+  throw new Error('renderProgressBand 的花括号没配平');
+}
+
 /** 在一段 CSS 里找某个选择器的声明块。 */
 function rule(css: string, selector: string): string {
   const idx = css.indexOf(`${selector} {`);
@@ -264,6 +280,52 @@ describe('总览 · 信息架构：关键信息前置', () => {
       const foldIdx = body.indexOf('collapsible(');
       assert.ok(costIdx > -1, '必须有成本行');
       assert.ok(costIdx < foldIdx, '成本行必须排在折叠明细之前');
+    });
+  });
+
+  describe('进度仪表带（ADR-181 一期 B）：状态卡之前、三层真实计数、不合成百分比', () => {
+    it('renderProgressBand 在 viewOverview 里被调用，且挂在状态卡之前', () => {
+      const body = viewOverviewBody();
+      assert.match(
+        body,
+        /renderProgressBand\(band, s, bandCoverage, bandPending\)/,
+        'viewOverview 必须调用 renderProgressBand（band 是它自己的容器）',
+      );
+      assert.match(body, /const band = el\('div', 'progress-band'\)/, '必须有进度带容器');
+      const bandIdx = body.indexOf('target.appendChild(band)');
+      const cardsIdx = body.indexOf("el('div', 'cards')");
+      assert.ok(bandIdx > -1, '进度带必须挂到总览容器');
+      assert.ok(cardsIdx > -1, '总览必须有状态卡');
+      assert.ok(
+        bandIdx < cardsIdx,
+        '进度带必须排在状态卡之前 —— 它回答「现在怎么样」的第一眼，不能被卡片/清单埋掉',
+      );
+    });
+
+    it('三层计数全部来自既有聚合响应 —— 进度带自身不发任何请求', () => {
+      const body = progressBandBody();
+      assert.match(body, /s\.development/, '项目层计数必须来自 /api/summary 的开发切片数');
+      assert.match(body, /s\.live/, '在跑点必须来自 /api/summary 的活性判定');
+      assert.match(body, /coverage\??\.plans/, '版本层必须来自 /api/plan-coverage');
+      assert.match(body, /artifactOnBranch/, '里程碑灯必须用「分支上有产物」判据（plan-coverage）');
+      assert.match(body, /pending\.items/, '待处理票必须来自 /api/pending-actions');
+      assert.doesNotMatch(
+        body,
+        /apiGet\(/,
+        'renderProgressBand 不得发起新请求 —— 数据全是已飞行的聚合响应',
+      );
+      assert.doesNotMatch(
+        body,
+        /apiGet\(\s*'\/api\/slices'/,
+        '不得为进度带新增 /api/slices 请求 —— 版本卡点击走既有切片视图，不重复取数',
+      );
+    });
+
+    it('不合成完成度百分比 —— 所有数字都是真实计数', () => {
+      const body = progressBandBody();
+      assert.doesNotMatch(body, /%/, '不得出现百分比符号（合成完成度是一期禁止的）');
+      assert.doesNotMatch(body, /toFixed\(/, '不得用 toFixed 拼小数（那是在合成完成度）');
+      assert.doesNotMatch(body, /\*\s*100/, '不得把比值乘 100 冒充百分比');
     });
   });
 

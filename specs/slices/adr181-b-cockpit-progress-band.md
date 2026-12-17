@@ -11,11 +11,13 @@
 
 要改的（写集，与切片状态文件一致）：
 
-- `src/adapters/web/frontend/app.js`
-- `src/adapters/web/frontend/styles.css`
+- `src/adapters/web/frontend/app.js`（组装文件：由模块按序拼接生成，改完必须重新生成）
+- `src/adapters/web/frontend/**`（ADR-182 拆分后的单职责模块：进度仪表带的实际代码落在对应模块里）
+- `src/adapters/web/frontend/styles.css`（样式组装文件）与 `src/adapters/web/frontend/styles/**`
 - `tests/web-overview-information-architecture.test.ts`
 - `tests/web-cockpit-readability.test.ts`
 - `tests/web-mobile-usability.test.ts`
+- `tests/acceptance/adr181-b-cockpit-progress-band/acceptance.test.cjs`（验收骨架：把 todo 改成真断言）
 
 只读参考（不得修改）：
 
@@ -33,6 +35,10 @@
 
 在 `viewOverview` 的状态卡之前插入 `renderProgressBand`，只消费已有聚合响应；
 样式用纯 CSS 分段轨道 + 状态点 + 里程碑灯，`prefers-reduced-motion` 下关闭过渡。
+
+**前端已按 ADR-182 拆成单职责模块**：`app.js` / `styles.css` 是组装文件（由
+模块按序拼接生成，守卫测试要求二者逐字等价）。实际改动写进对应模块，
+然后重新生成组装文件；只改组装文件会被守卫测试判红。
 
 ## 验收标准
 

@@ -315,6 +315,200 @@ h2:first-child {
   margin-top: 0;
 }
 
+/* ── 进度仪表带（ADR-181 一期 B）───────────────────────────────────────
+ *
+ * 总览顶部、状态卡之前的三层真实计数（项目 / 版本 / 切片）。
+ * 游戏化只做「真实数据的隐喻」：分段轨道、状态点、里程碑灯、
+ * 静态双环 beacon —— 没有图表库、没有 canvas。
+ * 所有数字都来自服务端聚合响应，不合成完成度百分比。
+ * `prefers-reduced-motion` 下关闭全部过渡（本段带里的元素无动画）。
+ */
+.progress-band {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 10px 14px 12px;
+  margin-bottom: 14px;
+}
+.progress-layer {
+  margin-bottom: 10px;
+}
+.progress-layer:last-child {
+  margin-bottom: 0;
+}
+.progress-layer-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.progress-layer-hint {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.progress-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-height: 26px;
+  margin-bottom: 8px;
+}
+.rail-seg {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-width: 44px;
+  border-radius: 4px;
+  color: #fff;
+  background: var(--muted);
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.rail-seg-n {
+  font-weight: 700;
+}
+.rail-seg-l {
+  font-size: 10px;
+  opacity: 0.9;
+}
+.rail-seg-empty {
+  background: transparent;
+  border: 1px dashed var(--border);
+  color: var(--muted);
+}
+/* 分段轨道按状态取色 —— 与徽标/卡片同一套语义色（白字 ≥4.5:1） */
+.rail-seg.state-draft {
+  background: #4d5560;
+}
+.rail-seg.state-clarifying {
+  background: #6639ba;
+}
+.rail-seg.state-frozen {
+  background: #0969da;
+}
+.rail-seg.state-running {
+  background: #7d4e00;
+}
+.rail-seg.state-completed {
+  background: #1a7f37;
+}
+.rail-seg.state-abandoned {
+  background: #a40e26;
+}
+.status-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+}
+.status-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.dot-core {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.status-dot.on .dot-core {
+  background: var(--ok);
+}
+.status-dot.dot-run.on .dot-core {
+  /* 静态双环 beacon：在跑点的外环 —— 纯 CSS 双 box-shadow，不滚动不闪烁 */
+  box-shadow:
+    0 0 0 3px rgba(63, 185, 80, 0.25),
+    0 0 0 7px rgba(63, 185, 80, 0.08);
+}
+.status-dot.dot-sign.on .dot-core {
+  background: var(--warn);
+}
+.status-dot.dot-stall.on .dot-core {
+  background: var(--bad);
+}
+.milestone-pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.milestone-pip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #21262d;
+  padding: 8px 10px;
+  cursor: pointer;
+  min-height: 44px;
+}
+.milestone-pip:hover,
+.milestone-pip:focus-visible {
+  border-color: var(--accent);
+}
+.pip-core {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.milestone-pip.lit .pip-core {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.25);
+}
+.pip-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.pip-name {
+  font-weight: 600;
+  font-size: 12px;
+}
+.pip-count {
+  font-size: 10px;
+  color: var(--muted);
+}
+.slice-tickets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.slice-ticket {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 72px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #21262d;
+  padding: 6px 10px;
+}
+.ticket-n {
+  font-size: 16px;
+  font-weight: 700;
+}
+.ticket-l {
+  font-size: 10px;
+  color: var(--muted);
+}
+/* 减少动态效果偏好：进度带里的过渡一律关闭（本带无动画，双环本就是静态的） */
+@media (prefers-reduced-motion: reduce) {
+  .progress-band *,
+  .progress-band *::before,
+  .progress-band *::after {
+    transition: none;
+    animation: none;
+  }
+}
+
 /* ── 折叠段落（2026-11-30）────────────────────────────────────────
  *
  * 总览页原本把所有段落平铺 —— 实测本仓（152 片切片）：
@@ -437,6 +631,7 @@ details[open] > .fold-sum::before {
 .empty-notes {
   margin: 4px 0 10px;
 }
+
 /* 成本行 —— 提到清单之前，但要占满一行 */
 .kv.cost-line {
   display: flex;
@@ -1550,6 +1745,31 @@ pre {
   }
   .card .n {
     font-size: 19px;
+  }
+
+  /* ── 进度仪表带（ADR-181 一期 B）：窄屏单列堆叠 ──────────────────
+   * 轨道 / 状态点 / 版本卡 / 切片票全转纵向 —— 横向不再溢出（无横向滚动）。
+   * 版本卡与切片票是窄屏上的触摸目标 → min-height 44px。
+   * 折叠段落（details）不在本带里，展开状态不受影响。
+   */
+  .progress-band {
+    padding: 10px 12px;
+  }
+  .progress-rail,
+  .status-dots,
+  .milestone-pips,
+  .slice-tickets {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .progress-rail {
+    min-height: 0;
+  }
+  .rail-seg,
+  .milestone-pip,
+  .slice-ticket {
+    min-width: 0;
+    min-height: 44px;
   }
 
   /* ── 表格 → 卡片（核心手法）────────────────────────────────────── */

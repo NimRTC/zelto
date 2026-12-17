@@ -11,7 +11,6 @@ function nextKindOf(s) {
   if (s.stalled || s.watchdogGaveUp) return s.stallClass ? 'resume' : 'view';
   return null;
 }
-// biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 function nextLabelOf(s) {
   if (s.nextActionLabel) return s.nextActionLabel;
   if (s.stallClass === 'agent_question') return 'agent 提问，等待回答';
