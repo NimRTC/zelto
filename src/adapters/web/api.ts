@@ -2297,11 +2297,18 @@ export class WebApi {
    * 而 CLI 侧本来就有完整实现 —— Web 侧再写一份就分叉了（C3）。
    *
    * 分工：**驾驶舱负责「把答案记下来」，CLI 负责「让 agent 接着跑」。**
+   * 但（ADR-183）有可续会话时答案**不能**在这里先落盘 —— 先写 `questions.answer`
+   * 再 spawn `zelto answer`，CLI 会发现问题已是 `answered` 而拒绝（审计缺陷 #2）。
+   * 那类答案的落盘由续跑进程（CLI）负责，这里只做定位与裁决。
+   *
+   * @param questionId 被回答那一条问题的 id（ADR-183）。给了就按 qid 精确找；
+   *   没给且该切片**恰好一条** pending 时才按切片模糊匹配（向后兼容旧客户端）。
    */
   async answerQuestion(
     sliceId: string,
     answer: string,
     loc: SliceLocation = {},
+    questionId?: string | null,
   ): Promise<
     | { ok: true; questionId: string; resumable: boolean; nextStep: string }
     | { ok: false; reason: string }
@@ -2314,29 +2321,65 @@ export class WebApi {
     // ADR-112：答案与事件落回切片所在的根
     const ws = (await this.resolveWorkspace(sliceId, loc)) ?? this.rootWs;
 
-    // 找这片待答的问题 —— 认问题 id 与认切片 id 都支持。
-    let pending: QuestionRecord[];
-    try {
-      pending = await this.questions.listPending(sliceId);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return { ok: false, reason: `读待答问题失败：${message}` };
+    // 定位待答问题（ADR-183）—— 给了 questionId 就按 id 精确找，不再「猜」。
+    let question: QuestionRecord;
+    if (questionId?.trim()) {
+      const q = await this.questions.read(questionId.trim());
+      if (!q) {
+        return { ok: false, reason: `问题不存在：${questionId.trim()}` };
+      }
+      if (q.sliceId !== sliceId) {
+        return {
+          ok: false,
+          reason: `问题 ${q.id} 不属于切片 "${sliceId}"`,
+        };
+      }
+      if (q.status !== 'pending') {
+        return {
+          ok: false,
+          reason: `问题 ${q.id} 已答过（${q.answeredAt ?? '时间未知'}）`,
+        };
+      }
+      question = q;
+    } else {
+      let pending: QuestionRecord[];
+      try {
+        pending = await this.questions.listPending(sliceId);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { ok: false, reason: `读待答问题失败：${message}` };
+      }
+
+      if (pending.length === 0) {
+        return { ok: false, reason: `切片 "${sliceId}" 没有待答的问题` };
+      }
+      // 多于一个待答问题时不能猜 —— 让人明确指定。
+      if (pending.length > 1) {
+        return {
+          ok: false,
+          reason:
+            `切片 "${sliceId}" 有 ${pending.length} 个待答问题，无法确定回答哪一个` +
+            `（${pending.map((q) => q.id).join(', ')}）`,
+        };
+      }
+      question = pending[0];
     }
 
-    if (pending.length === 0) {
-      return { ok: false, reason: `切片 "${sliceId}" 没有待答的问题` };
-    }
-    // 多于一个待答问题时不能猜 —— 让人明确指定。
-    if (pending.length > 1) {
+    // ── 续跑顺序（ADR-183）────────────────────────────────────────────
+    //
+    // 有可续会话（zeltoSessionId 在）时，答案的落盘由 CLI 进程负责 ——
+    // **spawn `zelto answer` 之前不写 `questions.answer`**。续跑命令自身
+    // 会写答案记录 + `question.answered` 事件；这里只裁决「该答哪条」。
+    if (question.zeltoSessionId) {
       return {
-        ok: false,
-        reason:
-          `切片 "${sliceId}" 有 ${pending.length} 个待答问题，无法确定回答哪一个` +
-          `（${pending.map((q) => q.id).join(', ')}）`,
+        ok: true,
+        questionId: question.id,
+        resumable: true,
+        nextStep: '将在后台续跑该切片 —— 答案由续跑进程一并记录。',
       };
     }
 
-    const question = pending[0];
+    // 没有可续会话：只记录答案，不续跑（ADR-084 §1.1）。
     try {
       await this.questions.answer(question.id, text);
     } catch (err) {
@@ -2348,6 +2391,7 @@ export class WebApi {
     // 追溯链要能回答「当时是谁在浏览器里回答了这个问题」。
     //
     // actor 与 via 是**两个维度**：actor 说「人做的」，via 说「在哪儿做的」。
+    // （可续会话的那条 `question.answered` 由 CLI 进程写 —— 见上方续跑顺序。）
     await ws.events.append(sliceId, 'question.answered', 'human', {
       sliceId,
       questionId: question.id,
@@ -2359,9 +2403,8 @@ export class WebApi {
     return {
       ok: true,
       questionId: question.id,
-      // 续跑能不能真接上，取决于会话 id 在不在（answer 命令同一条判据）。
-      resumable: Boolean(question.zeltoSessionId),
-      nextStep: `答案已记录。续跑请在终端执行：zelto answer ${question.id} "${text}"`,
+      resumable: false,
+      nextStep: `答案已记录。该问题没有可恢复的会话 —— 未自动续跑；需重新起跑切片：zelto run ${sliceId}`,
     };
   }
 

@@ -5181,11 +5181,14 @@ async function doSendBack(sliceId, btn, mode, label) {
 /**
  * **回答 agent 的提问** —— 切片详情页里的一个输入框。
  *
- * 只**记录**答案，不续跑（ADR-084 §1.1）：
- * 续跑要拉起 agent 会话，驾驶舱不该在 HTTP 请求里挂着它。
- * 答案记下后，提示人去终端跑 zelto answer 完成续跑。
+ * 答案是否自动续跑由服务端裁决（ADR-183）：有可续会话的问题，服务端起一个
+ * 脱离本进程的 `zelto answer <qid> "<text>"`（detached，判定不分叉 C3），
+ * 答案由那个续跑进程一并落盘；没有可续会话的只记录答案。
+ *
+ * **必须带被回答那一条的 `questionId`** —— 一片有多个待答问题时，
+ * 服务端按 qid 精确找，不带就答不了（ADR-183 缺陷 #1）。
  */
-async function doAnswer(sliceId, input, btn) {
+async function doAnswer(sliceId, questionId, input, btn) {
   const text = input.value.trim();
   if (!text) {
     showBanner('notice bad', '答案为空。');
@@ -5199,6 +5202,7 @@ async function doAnswer(sliceId, input, btn) {
     Object.assign(
       {
         answer: text,
+        questionId: questionId,
       },
       locBody(currentLocation),
     ),
@@ -5281,7 +5285,8 @@ function renderQuestionBox(sliceId, q) {
   input.placeholder = '你的回答…';
   const send = el('button', 'btn', '提交答案');
   send.addEventListener('click', () => {
-    doAnswer(sliceId, input, send);
+    // 带被点击卡片的问题 id —— 一片多个待答问题时服务端按它精确定位。
+    doAnswer(sliceId, q.id, input, send);
   });
   row.appendChild(input);
   row.appendChild(send);
@@ -5363,7 +5368,10 @@ function renderThrottleButtons(row, sliceId, slice, summary) {
   }
 
   // ── 续跑 ────────────────────────────────────────────────────────────
-  if (stalled) {
+  // `agent_question` 停机（ADR-183 缺陷 #3）不渲染「续跑」：resume 不回答
+  // 问题，只把切片退回 frozen、清掉停机分类，之后没有任何 UI 路径能续上
+  // 那个会话。提问片的主动作是上面的回答入口（问题卡片），不是续跑。
+  if (stalled && summary?.stallClass !== 'agent_question') {
     const b = el('button', 'btn', '↻ 续跑');
     b.addEventListener('click', () => {
       doResume(sliceId, b);
