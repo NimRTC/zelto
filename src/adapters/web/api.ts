@@ -95,6 +95,10 @@ import {
 import { type QuestionRecord, QuestionStore } from '../../core/question/index.js';
 import { RequirementStore } from '../../core/requirements/store.js';
 import { isProcessAlive, isProcessTreeAlive } from '../../core/sched/index.js';
+import {
+  evaluateSignApprovalGate,
+  SIGN_APPROVAL_DEFAULT_EXEMPT,
+} from '../../core/sign-review/approval-gate.js';
 import { collectSignReviewFacts } from '../../core/sign-review/collect.js';
 import { evaluateSignChecks } from '../../core/sign-review/evaluate.js';
 import type { SignCheck, SignReviewFacts } from '../../core/sign-review/types.js';
@@ -330,6 +334,18 @@ export interface SliceDetail {
   facts: SignReviewFacts;
   /** 签字复查的四项判定（与 CLI 同一份） */
   checks: SignCheck[];
+  /**
+   * 能不能签字（同一份闸门判定，与 CLI `zelto sign --approve` 一致）。
+   *
+   * 必须在这里算，而不是让前端 `checks.every(c => c.ok)`：
+   * 「产物真落地」在签字阶段必然是不过（产物要**合并之后**才进主干，
+   * ADR-059），CLI 的闸门默认豁免它（`SIGN_APPROVAL_DEFAULT_EXEMPT`）。
+   * 前端自己拼一条 `every` 就把豁免丢了 —— 实测后果是
+   * 「确认签字」按钮永久灰色，驾驶舱里根本签不了字。
+   */
+  approvable: boolean;
+  /** 被拦下的确认项（已豁免的不算） */
+  blockers: SignCheck[];
   /** 追溯链明细 */
   trace: { requirements: string[]; contracts: string[]; tests: string[] };
   /** 写集 */
@@ -826,6 +842,10 @@ export class WebApi {
     const slice = await ws.store.read(id);
     const facts = await this.collectFacts(ws, id);
     const checks = evaluateSignChecks(facts);
+    // 与 CLI 同一份闸门（含「产物真落地」的签字阶段豁免）—— 别在前端另写一条。
+    const gate = evaluateSignApprovalGate(checks, {
+      excludeLabels: SIGN_APPROVAL_DEFAULT_EXEMPT,
+    });
     const summaryBase = withRoot(
       await toSummary(slice, ws.budget, this.repoRoot, () => ws.events.read(id), this.repoRoot),
       ws.root,
@@ -839,6 +859,8 @@ export class WebApi {
       summary,
       facts,
       checks,
+      approvable: gate.approvable,
+      blockers: gate.blockers,
       trace: facts.trace,
       writes: slice.writes ?? [],
     };
@@ -2041,7 +2063,9 @@ export class WebApi {
       };
     }
 
-    const failing = checks.filter((c) => !c.ok);
+    const failing = evaluateSignApprovalGate(checks, {
+      excludeLabels: SIGN_APPROVAL_DEFAULT_EXEMPT,
+    }).blockers;
     if (failing.length > 0) {
       // fail closed —— 有确认项不通过就不签
       return {

@@ -444,6 +444,35 @@ describe('zelto web —— 安全与范围（ADR-072）', () => {
     assert.equal(check.status, 'approved', '签字状态应当已批准');
   });
 
+  it('签字：产物真落地不过也不拦签字（签字在合并之前，与 CLI 同一份豁免）', async () => {
+    // 「产物真落地」要在**合并之后**才可能通过（ADR-059）——
+    // 签字发生在合并之前，所以这一项在签字阶段必然是 ✗。
+    // CLI 的闸门默认豁免它（SIGN_APPROVAL_DEFAULT_EXEMPT）；
+    // Web 侧若自己拼 `checks.every(c => c.ok)`，按钮就永久灰色、签不了字。
+    await writeSlice('not-in-trunk-slice', { writes: ['src/not-committed-yet.ts'] });
+    await writePassingGateEvent('not-in-trunk-slice');
+    const signId = await writePendingSign('not-in-trunk-slice');
+
+    const detail = await req('/api/slices/not-in-trunk-slice');
+    assert.equal(detail.status, 200);
+    const artifact = detail.body.checks.find((c: { label: string }) => c.label === '产物真落地');
+    assert.equal(artifact.ok, false, '前提：产物还没进主干，这一项应当不过');
+    assert.equal(detail.body.approvable, true, '签字阶段豁免它 → 应当可签');
+    assert.ok(
+      !detail.body.blockers.some((c: { label: string }) => c.label === '产物真落地'),
+      '被豁免的项不该出现在 blockers 里',
+    );
+
+    const token = await readSessionToken();
+    const res = await req(`/api/sign-requests/${signId}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Zelto-Token': token },
+      body: JSON.stringify({ checks: FOUR_OK_CHECKS }),
+    });
+    assert.equal(res.status, 200, `服务端也该豁免这一项，实际：${res.status} ${res.raw}`);
+    assert.equal(res.body.ok, true);
+  });
+
   it('签字：已批准的请求不能重复批准', async () => {
     await writeSlice('twice-slice');
     await writePassingGateEvent('twice-slice');

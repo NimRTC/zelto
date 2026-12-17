@@ -12,6 +12,7 @@ import { SessionStore } from '../../adapters/session-store.js';
 import type { ExecutorAdapter } from '../../core/ports/executor.js';
 import { resolveRepoRoot } from '../../core/project/repo-root.js';
 import {
+  isAlreadyRegistered,
   parseQuestion,
   type QuestionRecord,
   QuestionStore,
@@ -188,6 +189,24 @@ export async function detectQuestion(
   const output = adapter.getOutput(zeltoSessionId);
   const parsed = parseQuestion(output);
   if (!parsed) return null;
+
+  // 同一会话、同一问题的登记是**幂等**的（ADR-170 决策二的判据，这里同样适用）。
+  //
+  // 病灶（实测 adr181-a-server-ownership-metadata，2026-12-17）：
+  // 一轮 supervisor 收尾写下问题、挂起切片、释放预约，但任务文件当时没收尾；
+  // 之后孤儿恢复/重启路径对**同一个会话**又跑了一遍 finishRun →
+  // detectQuestion 再解析一次输出尾部那块标记 → 无条件 raise →
+  // 队列里出现两条逐字相同的 pending 问题。
+  // 后果：驾驶舱报「有 2 个待答问题，无法确定回答哪一个」，
+  // 人必须先把重复的那条答掉才能续跑（而两条是同一件事）。
+  //
+  // 已答过的重复也不返回：把切片再挂到一条已答的问题上，它就永远解不开。
+  const registered = isAlreadyRegistered(
+    await questionStore().listBySlice(sliceId),
+    zeltoSessionId,
+    parsed,
+  );
+  if (registered) return registered.status === 'pending' ? registered : null;
 
   const record = await questionStore().raise({
     sliceId,

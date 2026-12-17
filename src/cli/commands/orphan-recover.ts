@@ -16,6 +16,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readBaselineSnapshot } from '../../core/audit/baseline-snapshot.js';
+// ADR-170 / 提问回路：判「这一轮是不是在等人回答」的判据在 core（C3 纯计算）。
+import { isRunAwaitingHumanAnswer, QuestionStore } from '../../core/question/index.js';
 import {
   auditWorktreeWrites,
   findRunConclusion,
@@ -223,6 +225,28 @@ async function recoverOne(
   // 1) 这一轮已经有结论 → 已收尾，不重复补写（幂等判据）。
   const stream = await events.read(sliceId).catch(() => []);
   if (runId && findRunConclusion(stream, runId)) return null;
+
+  // 1b) 这一轮在等回答 → **不是孤儿**，不许补写。
+  //
+  // 病灶（实测 adr181-a-server-ownership-metadata，2026-12-17）：提问挂起的那一轮
+  // 按设计**不写** run.finished（ADR-130 的续跑归属靠「没有结论 + agent_question」）。
+  // 只问「有没有结论」就会把挂起当成「没人收尾」，重放 finishRun →
+  // 同一份 agent 输出被再解析一次 → 同一条问题登记第二遍 →
+  // 驾驶舱报「有 2 个待答问题，无法确定回答哪一个」。
+  //
+  // 判据读的是落盘事实（问题队列 + 事件流 + 本轮起跑时刻），纯计算（C3）。
+  const sliceQuestions = await new QuestionStore({
+    baseDir: join(projectRoot, ZELTO_DIR, 'questions'),
+  })
+    .listBySlice(sliceId)
+    .catch(() => []);
+  const roundStartedAt =
+    session.startedAt ??
+    task?.startedAt ??
+    stream.find((e) => e.type === 'run.started')?.ts ??
+    null;
+  if (isRunAwaitingHumanAnswer(sliceQuestions, stream, roundStartedAt)) return null;
+
   if (!runId) {
     const startedMs = session.startedAt ? Date.parse(session.startedAt) : Number.NaN;
     const legacy = stream.some(

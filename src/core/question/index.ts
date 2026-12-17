@@ -1,3 +1,4 @@
+export { isRunAwaitingHumanAnswer } from './awaiting.js';
 export {
   isQuestionType,
   MARKER_END,

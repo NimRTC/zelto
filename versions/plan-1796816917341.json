@@ -211,6 +211,75 @@
           ],
           "specPath": "specs/slices/policy-pack-templates.md",
           "state": "draft"
+        },
+        {
+          "id": "adr181-a-server-ownership-metadata",
+          "module": "驾驶舱归属分组",
+          "title": "ADR-181 一期 A：服务端归属元数据与序位",
+          "writes": [
+            "src/adapters/web/api.ts",
+            "tests/web-slices-cockpit.test.ts"
+          ],
+          "specPath": "specs/slices/adr181-a-server-ownership-metadata.md",
+          "state": "draft"
+        },
+        {
+          "id": "adr181-b-cockpit-progress-band",
+          "module": "驾驶舱进度仪表",
+          "title": "ADR-181 一期 B：总览进度仪表带",
+          "writes": [
+            "src/adapters/web/frontend/app.js",
+            "src/adapters/web/frontend/styles.css",
+            "tests/web-overview-information-architecture.test.ts",
+            "tests/web-cockpit-readability.test.ts",
+            "tests/web-mobile-usability.test.ts"
+          ],
+          "specPath": "specs/slices/adr181-b-cockpit-progress-band.md",
+          "state": "draft"
+        },
+        {
+          "id": "adr181-c-slice-page-from-server-group",
+          "module": "驾驶舱切片页",
+          "title": "ADR-181 一期 C：切片页消费服务端分组",
+          "writes": [
+            "src/adapters/web/frontend/app.js",
+            "tests/web-slices-cockpit.test.ts"
+          ],
+          "specPath": "specs/slices/adr181-c-slice-page-from-server-group.md",
+          "state": "draft"
+        },
+        {
+          "id": "adr181-d-docs-closeout",
+          "module": "文档收尾",
+          "title": "ADR-181 一期 D：文档收尾",
+          "writes": [
+            "docs/adr/adr-181-slice-ownership-governance-and-cockpit-grouping.md",
+            "docs/zelto-下一步优化方向.md"
+          ],
+          "specPath": "specs/slices/adr181-d-docs-closeout.md",
+          "state": "draft"
+        },
+        {
+          "id": "adr183-question-answer-ui-v2",
+          "module": "未指定模块",
+          "title": "adr183-question-answer-ui-v2",
+          "writes": [],
+          "specPath": "specs/slices/adr183-question-answer-ui-v2.md",
+          "state": "draft"
+        },
+        {
+          "id": "adr182-frontend-module-split",
+          "module": "",
+          "title": "前端脚本按职责拆成多个模块：app.js / styles.css 拆分，frontend-assets 按清单拼接",
+          "writes": [
+            "src/adapters/web/frontend/app.js",
+            "src/adapters/web/frontend/styles.css",
+            "src/adapters/web/frontend-assets.ts",
+            "tests/web-frontend-syntax.test.ts",
+            "tests/acceptance/adr182-frontend-module-split/acceptance.test.cjs"
+          ],
+          "specPath": "specs/slices/adr182-frontend-module-split.md",
+          "state": "draft"
         }
       ],
       "integrationTestDir": "tests/acceptance/v1/",
