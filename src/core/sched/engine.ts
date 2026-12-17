@@ -23,7 +23,9 @@ import {
 } from './conflict-mode.js';
 import { buildInstructions } from './instructions.js';
 import { pathMatches } from './paths.js';
+import { LOCKS_DIR, liveReservations, ReservationStore } from './reservation.js';
 import type {
+  AdmitOptions,
   AffinityContext,
   ConstraintBundle,
   GateCommandSummary,
@@ -72,7 +74,11 @@ export class Scheduler {
    * Check if a slice can be admitted for parallel execution.
    * A slice is blocked if its write-set overlaps with another running slice's write-set.
    */
-  async admit(sliceId: string, actor: string = 'zelto'): Promise<SchedResult> {
+  async admit(
+    sliceId: string,
+    actor: string = 'zelto',
+    options: AdmitOptions = {},
+  ): Promise<SchedResult> {
     const slice = await this.store.read(sliceId);
 
     // Must be frozen or completed to run
@@ -133,9 +139,9 @@ export class Scheduler {
       };
     }
 
-    // Check write-set conflicts with running slices (skip for baseline slices)
+    // Check write-set conflicts with active slices (skip for baseline slices)
     const allSlices = await this.store.list();
-    const runningWrites = new Map<string, string[]>(); // sliceId → writes
+    const activeWrites = new Map<string, string[]>(); // sliceId → writes
     const blockedBy: string[] = [];
 
     if (slice.baseline) {
@@ -173,10 +179,52 @@ export class Scheduler {
           //
           // 判据是**停机分类**（纯读文件，C3）。
           if (s.stall.class !== null && s.stall.class !== 'agent_question') continue;
-          runningWrites.set(id, s.writes);
+          activeWrites.set(id, s.writes);
         }
       } catch {
         // Skip unreadable slices
+      }
+    }
+
+    // 同一批里还没开跑的兄弟切片（准入是一个接一个发生的，`startRun` 在后面）：
+    // 只按状态看的话，本批第一片还是 `frozen`，第二片准入时看不见它。
+    // 调用方（批量执行器）知道自己这一批有谁，直接告诉我们。
+    if (options.alongside) {
+      for (const id of options.alongside) {
+        if (id === sliceId || activeWrites.has(id)) continue;
+        try {
+          const s = await this.store.read(id);
+          if (s.baseline) continue; // 基线片不写新代码（见下方 baseline 分支同一口径）
+          activeWrites.set(id, s.writes);
+        } catch {
+          // 读不到的兄弟切片不猜
+        }
+      }
+    }
+
+    // 仍然生效的写集预约（`.zelto/locks/`）也是「此刻占着写集」的证据。
+    //
+    // 为什么光看状态不够：预约在 agent 起跑前后落盘，与切片状态之间**有窗口**
+    // （`startRun` 已经在 running，但 agent 还没起；或反过来）。两个 zelto 进程
+    // 并发时，状态文件可能还没写完，预约却已经在了。
+    //
+    // 只补 `frozen` 的：`running` 的取舍由上面 ADR-047 的停机规则决定，
+    // 停机中的切片预约仍在（进程活着），再按预约算一遍就把 ADR-047 白修了。
+    if (options.considerReservations) {
+      const live = await liveReservations(
+        new ReservationStore(join(this.repoRoot, LOCKS_DIR)),
+        options.liveness,
+      );
+      for (const r of live) {
+        if (r.sliceId === sliceId || activeWrites.has(r.sliceId)) continue;
+        // 只补「已冻结、还没开跑」的那一片：状态是 running 时上面已经判过了
+        // （含 ADR-047 的停机规则），再按预约算一遍会把那个修复推翻。
+        //
+        // 也要求切片文件存在且确实是 frozen —— 一份历史遗留预约
+        // （切片早已 completed / abandoned）不该再挡住今天的队列。
+        const s = await this.store.read(r.sliceId).catch(() => null);
+        if (s?.state !== 'frozen') continue;
+        activeWrites.set(r.sliceId, r.writes);
       }
     }
 
@@ -207,10 +255,13 @@ export class Scheduler {
     const judgeMode = resolution.mode;
 
     const softOverlaps: string[] = [];
-    for (const [runningId, writes] of runningWrites) {
+    /** 冲突对方 → 具体阻塞路径（诊断用，也是事件载荷的来源） */
+    const blockingPathsByOther = new Map<string, string[]>();
+    for (const [otherId, writes] of activeWrites) {
       const graded = gradeWriteSetsConflict(judgeMode, slice.writes, writes);
       if (graded.blocking.length > 0) {
-        blockedBy.push(runningId);
+        blockedBy.push(otherId);
+        blockingPathsByOther.set(otherId, graded.blocking);
       }
       for (const p of graded.soft) {
         if (!softOverlaps.includes(p)) softOverlaps.push(p);
@@ -218,11 +269,23 @@ export class Scheduler {
     }
 
     if (blockedBy.length > 0) {
+      // 说清楚「和谁、在哪条路径上、怎么办」。
+      //
+      // 只报切片 id 是不够的：人拿到这句话要去翻两片规格才知道撞的是哪个文件，
+      // 而多数情况下他要做的决定只是「改写集还是排队跑」。
+      const detail = blockedBy
+        .map((otherId) => {
+          const paths = blockingPathsByOther.get(otherId) ?? [];
+          return paths.length > 0 ? `${otherId}（${paths.join(', ')}）` : otherId;
+        })
+        .join('; ');
       const block: SchedBlock = {
         sliceId,
         blockedBy,
         blockedAt: new Date().toISOString(),
-        reason: `Write-set conflicts with: ${blockedBy.join(', ')}`,
+        reason:
+          `Write-set conflicts with: ${detail} ` +
+          `— 要么把这些切片排队串行跑，要么调整本片写集（zelto set ${sliceId} --field writes --value "<路径>"）`,
       };
 
       // v3-src-cli-policy：准入 blocked 事件补判据字段，与准入降级留痕同一形状，
@@ -231,11 +294,7 @@ export class Scheduler {
         blockedBy.map((otherId) => ({
           sliceId,
           conflictsWith: [otherId],
-          blockingPaths: gradeWriteSetsConflict(
-            judgeMode,
-            slice.writes,
-            runningWrites.get(otherId) ?? [],
-          ).blocking,
+          blockingPaths: blockingPathsByOther.get(otherId) ?? [],
         })),
         resolution,
       );
@@ -284,6 +343,27 @@ export class Scheduler {
       reason: null,
       blockedBy: [],
     };
+  }
+
+  /**
+   * 批量准入一片：把「同批其它切片」和「仍生效的写集预约」一起纳入比对。
+   *
+   * 为什么要有这一层：`admit()` 默认只按切片状态判定，而批量执行时
+   * 同批兄弟片在彼此准入的那一刻大多还是 `frozen`（`startRun` 在后面），
+   * 互相看不见；预约与状态之间也有窗口。这两处漏判都会让两个 agent
+   * 同时改同一批文件。
+   *
+   * 判定本身仍只有一份（就是 `admit()`），这里只负责把范围算对。
+   */
+  async admitInBatch(
+    sliceId: string,
+    batchIds: readonly string[],
+    actor: string = 'zelto',
+  ): Promise<SchedResult> {
+    return this.admit(sliceId, actor, {
+      alongside: batchIds.filter((id) => id !== sliceId),
+      considerReservations: true,
+    });
   }
 
   /**

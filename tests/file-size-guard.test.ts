@@ -50,7 +50,7 @@ const EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.css'];
  */
 const BASELINE: Record<string, number> = {
   'src/adapters/web/frontend/app.js': 6466,
-  'src/cli/commands/core-slice.ts': 4225,
+  'src/cli/commands/core-slice.ts': 4223,
   'src/adapters/web/api.ts': 4023,
   'src/core/worktree/manager.ts': 2596,
   'src/cli/commands/ai-pipeline.ts': 2335,
@@ -76,7 +76,7 @@ const BASELINE: Record<string, number> = {
   'src/cli/commands/merge.ts': 1060,
   'src/cli/commands/supervisor.ts': 1056,
   'src/core/sched/audit.ts': 1020,
-  'src/cli/commands/gate-sign.ts': 1010,
+  'src/cli/commands/gate-sign.ts': 1001,
   'src/core/arch/imports.ts': 1006,
   'src/core/git/facts.ts': 995,
   'src/cli/commands/hook-install.ts': 969,

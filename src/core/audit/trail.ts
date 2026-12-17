@@ -295,6 +295,24 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
   },
 };
 
+/**
+ * 把一个事件压成一句人话摘要。
+ *
+ * **为什么单独导出**（而不是留在 `AuditTrail.forSlice` 里）：
+ * 状态投影（`core/projection/`）也要给人看最近 N 条事件。
+ * 两份摘要实现迟早漂移 —— 而漂移的表现是「审计里说 A、投影里说 B」，
+ * 同一件事两种说法，人不知道该信哪个。
+ *
+ * 认不出的事件类型**照实说「认不出」**，不崩、也不假装无事发生：
+ * 事件文件可能由别的版本的 zelto 写过。
+ */
+export function summarizeEvent(e: EventEnvelope): string {
+  const summarizer = (EVENT_SUMMARIES as Partial<Record<EventType, (e: EventEnvelope) => string>>)[
+    e.type
+  ];
+  return summarizer ? summarizer(e) : `Event: ${e.type}`;
+}
+
 export class AuditTrail {
   private readonly events: EventStream;
 
@@ -314,10 +332,7 @@ export class AuditTrail {
       // （本仓降级、或者文件被外部工具追加过）。类型上 evt.type 一定是
       // EventType，但运行时不能假设 —— 读不懂就照实说「读不懂」，
       // 而不是崩掉或假装无事发生。
-      const summarizer = (
-        EVENT_SUMMARIES as Partial<Record<EventType, (e: EventEnvelope) => string>>
-      )[evt.type];
-      const summary = summarizer ? summarizer(evt) : `Event: ${evt.type}`;
+      const summary = summarizeEvent(evt);
 
       entries.push({
         seq: evt.runSeq,

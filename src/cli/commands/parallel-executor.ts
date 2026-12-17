@@ -806,7 +806,7 @@ export async function executeSlicesParallel(
   }
 
   for (const st of states) {
-    const result = await scheduler.admit(st.id);
+    const result = await scheduler.admitInBatch(st.id, ids);
     if (result.decision !== 'admitted') {
       console.error(`  ❌ ${st.id}: ${result.reason}`);
       return { ...empty(), abortReason: `${st.id}: ${result.reason}`, aborted: true };

@@ -3,7 +3,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import {
   type CriteriaCoverageReport,
   formatCriteriaCoverage,
@@ -502,91 +501,6 @@ register('gate', async (args) => {
     }
     return 1;
   }
-  return 0;
-});
-
-// ─── inbox ───────────────────────────────────────────────────────────────────
-
-register('inbox', async (args) => {
-  const signManager = new SignManager(ZELTO_DIR, events, store);
-  const pending = await signManager.list('pending');
-
-  if (args.includes('--list') || !process.stdout.isTTY) {
-    if (pending.length === 0) {
-      console.log('Inbox is empty. Nothing pending.');
-      return 0;
-    }
-    console.log('Inbox — Pending Sign Requests:');
-    console.log('');
-    for (const req of pending) {
-      console.log(`  [${req.id}]`);
-      console.log(`    Slice:    ${req.sliceId}`);
-      console.log(`    Requested: ${req.requestedAt}`);
-      console.log(`    By:        ${req.requestedBy}`);
-      console.log(`    Action:    zelto sign ${req.sliceId} --approve | --reject`);
-      console.log('');
-    }
-    console.log(`${pending.length} pending request(s).`);
-    return 0;
-  }
-
-  if (pending.length === 0) {
-    console.log('📋 Inbox is empty. Nothing pending.');
-    return 0;
-  }
-
-  console.log('📋 Inbox — Pending Sign Requests:');
-  console.log('');
-  for (let i = 0; i < pending.length; i++) {
-    const req = pending[i];
-    console.log(`  ${i + 1}. [${req.sliceId}] — requested ${req.requestedAt.slice(0, 10)}`);
-  }
-  console.log('');
-  console.log('Enter number to review, or q to quit.');
-
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await new Promise<string>((resolve) => {
-    rl.question('> ', resolve);
-  });
-  rl.close();
-
-  const idx = Number.parseInt(answer, 10) - 1;
-  if (Number.isNaN(idx) || idx < 0 || idx >= pending.length) {
-    if (answer === 'q' || answer === 'Q') {
-      console.log('Bye.');
-      return 0;
-    }
-    console.log('Invalid selection.');
-    return 1;
-  }
-
-  const req = pending[idx];
-  console.log('');
-  console.log(`  Slice:    ${req.sliceId}`);
-  console.log(`  Request:  ${req.requestedAt}`);
-  console.log(`  By:       ${req.requestedBy}`);
-
-  const rl2 = createInterface({ input: process.stdin, output: process.stdout });
-  const decision = await new Promise<string>((resolve) => {
-    rl2.question('  Approve? [Y/n] ', resolve);
-  });
-  rl2.close();
-
-  if (decision === '' || decision.toLowerCase() === 'y' || decision.toLowerCase() === 'yes') {
-    await signManager.approve(req.id, 'human', null);
-    console.log(`  ✅ ${req.sliceId} approved`);
-    // ADR-018: 签字只改状态。合并是显式动作 —— zelto merge <id>
-    console.log(`  下一步：zelto merge ${req.sliceId}`);
-  } else {
-    const rl3 = createInterface({ input: process.stdin, output: process.stdout });
-    const comment = await new Promise<string>((resolve) => {
-      rl3.question('  Rejection comment: ', resolve);
-    });
-    rl3.close();
-    await signManager.reject(req.id, 'human', comment || null);
-    console.log(`  ❌ ${req.sliceId} rejected`);
-  }
-
   return 0;
 });
 

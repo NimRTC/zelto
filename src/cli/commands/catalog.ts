@@ -389,6 +389,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: 'draft, show, confirm, revise（退回上游改规格）',
   },
   {
+    name: 'release-evidence',
+    group: 'AI 流水线',
+    args: '',
+    summary: '发布证据绑定：把门禁输出摘要与提交锚定进 release-status.json',
+    detail: '--apply（默认只预演）, --json, --artifacts, --no-stages',
+  },
+  {
     name: 'pipeline',
     group: 'AI 流水线',
     args: 'status',

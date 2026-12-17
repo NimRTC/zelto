@@ -282,6 +282,50 @@ function lookupRecordAgentPid(projectRoot: string, sliceId: string): number | nu
 }
 
 /**
+ * 列出**此刻确实占着写集**的预约（只读，不回收）。
+ *
+ * 与 `reapStaleReservations` 的区别是**判不了时的方向相反**，且各有各的理由：
+ *
+ * - 回收（写）遇到 `undefined` 宁可留着可疑预约，也不放第二个 agent 抢 worktree；
+ * - 准入（读）遇到 `undefined` 不当作占用 —— 读的一方无权清理，若把「判不了」
+ *   算成占用，一份没有 pid 的历史遗留预约就会把队列永久堵死。
+ *
+ * 确认持有者已死的预约不算占用：它的写集不该再挡别人（ADR-047 同一精神）。
+ */
+export async function liveReservations(
+  store: ReservationStore,
+  options: {
+    isProcessAlive?: (pid: number) => boolean;
+    isProcessTreeAlive?: (pid: number) => boolean;
+  } = {},
+): Promise<WriteReservation[]> {
+  const isAliveFn = options.isProcessAlive ?? isProcessAlive;
+  const live: WriteReservation[] = [];
+  for (const reservation of await store.active()) {
+    if (reservation.pid === process.pid || reservation.agentPid === process.pid) {
+      live.push(reservation);
+      continue;
+    }
+    const alive = agentProcessAliveFor(reservation, isAliveFn, reservation.projectRoot);
+    if (alive === true) {
+      live.push(reservation);
+      continue;
+    }
+    if (alive === undefined) continue;
+    // alive === false：包装进程没了，但它的后代可能还在干活
+    const treeFn = options.isProcessTreeAlive;
+    if (!treeFn) continue;
+    const pids = [
+      reservation.agentPid,
+      reservation.pid,
+      lookupRecordAgentPid(reservation.projectRoot, reservation.sliceId),
+    ].filter((p): p is number => typeof p === 'number' && p > 0);
+    if (pids.some((p) => treeFn(p))) live.push(reservation);
+  }
+  return live;
+}
+
+/**
  * 清理僵尸预约：持有者已经不在了，就把释放时间补上。
  * 返回被清理的切片 id 列表。
  *

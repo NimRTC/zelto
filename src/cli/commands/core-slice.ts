@@ -169,6 +169,7 @@ import {
   writeGuardForAdapter,
   ZELTO_DIR,
 } from './shared.js';
+import { confirmStart } from './start-confirm.js';
 import { spawnSupervisor, supervisorEntryPath, supervisorLogPath } from './supervisor.js';
 import { loadTask, patchTask, saveTask, type TaskInfo, tasksDir } from './task-store.js';
 import { maybeRecoverDeadTask, taskLivenessOf } from './task-watchdog.js';
@@ -3326,7 +3327,7 @@ register('admit', async (args) => {
   try {
     const scheduler = new Scheduler(store, events, loadPolicyConfig());
 
-    const result = await scheduler.admit(id);
+    const result = await scheduler.admit(id, 'zelto', { considerReservations: true });
     if (result.decision !== 'admitted') {
       if (isJson) {
         console.log(
@@ -3380,19 +3381,16 @@ register('start', async (args) => {
   // Non-TTY means the command was invoked from a script/CI — there is nobody
   // to answer the prompt, so waiting for input would hang forever.
   if (!args.includes('--yes') && !args.includes('-y') && process.stdin.isTTY) {
-    const title = extractFlagValue(args, '--title') ?? id;
-    console.log(`About to execute slice "${id}" ("${title}")`);
-    console.log(`  This will: create → freeze → run an AI agent`);
-    console.log(`  The agent may modify files and incur API costs.`);
-    console.log('');
-
-    const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await new Promise<string>((resolve) => {
-      rl.question('  Proceed? [y/N] ', resolve);
+    // 非 TTY 时不问：脚本/CI 里没人回答，等下去会一直挂着。
+    // 文案按实际状态生成，见 start-confirm.ts 的文件头。
+    const existing = await store.read(id).catch(() => null);
+    const { proceed, nothingToDo } = await confirmStart({
+      id,
+      title: extractFlagValue(args, '--title') ?? id,
+      existingState: existing?.state ?? null,
     });
-    rl.close();
-
-    if (answer.toLowerCase() !== 'y' && answer.toLowerCase() !== 'yes') {
+    if (nothingToDo) return 0;
+    if (!proceed) {
       console.log('Cancelled.');
       return 0;
     }
@@ -3498,7 +3496,7 @@ register('start', async (args) => {
   try {
     const scheduler = new Scheduler(store, events, loadPolicyConfig());
 
-    const admitResult = await scheduler.admit(id);
+    const admitResult = await scheduler.admit(id, 'zelto', { considerReservations: true });
     if (admitResult.decision !== 'admitted') {
       console.error(`  ❌ Cannot run: ${admitResult.reason}`);
       return 1;

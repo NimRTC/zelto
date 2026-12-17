@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { executeMergePlan, isOwnWorktreeRoot } from '../src/cli/commands/merge-executor.js';
 import { EventStream } from '../src/core/events/stream.js';
+import { gitSupportsMergeTree, gitVersion, resetGitVersionCache } from '../src/core/git/facts.js';
 // ADR-147 决策一：合并计划构建搬进 core —— CLI 与 Web 驾驶舱共用同一份。
 import { buildMergePlan } from '../src/core/sched/merge-plan.js';
 import type { SliceData } from '../src/core/slice/store.js';
@@ -31,6 +32,32 @@ function git(cwd: string, args: string[]): string {
     timeout: 30_000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+/**
+ * 本机 git 支不支持 `merge-tree --write-tree`（≥ 2.38）。
+ *
+ * ADR-157 的预演是**有前提的**：老 git 上根本没有 `--write-tree`，
+ * 预演判「判不了」，冲突只能等真实合并失败才暴露。
+ * 断言「冲突由预演发现」（`detectedBy: 'merge-tree'`）等于断言一个
+ * 不存在的世界 —— 老 git 上应当**跳过并说清原因**，而不是红。
+ *
+ * 降级路径本身由 `tests/adr-157-degraded-mode.test.ts` 守着（注入版本，不靠真机）。
+ */
+function requireMergeTree(t: { skip: (reason: string) => void }): boolean {
+  resetGitVersionCache();
+  const repo = makeRepo();
+  try {
+    if (gitSupportsMergeTree(repo)) return true;
+    const version = gitVersion(repo);
+    t.skip(
+      `本机 git ${version ? `${version.major}.${version.minor}` : '（版本判不出来）'} < 2.38` +
+        ' —— merge-tree --write-tree 不可用，本用例跳过',
+    );
+    return false;
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 }
 
 /** Create a throwaway repo with a single commit. */
@@ -427,7 +454,8 @@ describe('merge orchestration — acceptance', () => {
 //    这是与旧行为（一片冲突拖死整批）的区别；
 // 3. `merge.conflict` 事件记清 `mergedSoFar`（已合入了哪些片）。
 describe('ADR-157 — 合并期预演与批次处置', () => {
-  it('冲突在真实合并之前被捕获，目标分支保持合并前状态', async () => {
+  it('冲突在真实合并之前被捕获，目标分支保持合并前状态', async (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       // 两片都改 shared.txt 的同一处 —— 真冲突
@@ -505,7 +533,8 @@ describe('ADR-157 — 合并期预演与批次处置', () => {
     }
   });
 
-  it('决策八：冲突片跳过，同 phase 其它片继续合并', async () => {
+  it('决策八：冲突片跳过，同 phase 其它片继续合并', async (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       // 切片 id 决定同 phase 内的处理顺序（topologicalSort 按 sliceId 排序）：
@@ -575,7 +604,8 @@ describe('ADR-157 — 合并期预演与批次处置', () => {
     }
   });
 
-  it('不冲突的片不被误报 —— 预演不产生 merge.conflict', async () => {
+  it('不冲突的片不被误报 —— 预演不产生 merge.conflict', async (t) => {
+    if (!requireMergeTree(t)) return;
     const repo = makeRepo();
     try {
       const ok = makeBranch(repo, 'slice/ok', 'ok.txt', 'ok\n');
