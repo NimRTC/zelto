@@ -755,7 +755,6 @@ function progressCell(s) {
   }
   return box;
 }
-
 // ── 视图 ───────────────────────────────────────────────────────────────
 
 /**
@@ -1465,7 +1464,6 @@ function draftKindLabel(kind) {
   var map = { require: '需求', design: '设计', plan: '版本计划' };
   return map[kind] || kind;
 }
-
 // ── ADR-147：网页动作的确认层 ─────────────────────────────────────────
 //
 // 合并与交付会**动主干**、打**不可变 tag** —— 误点的代价收不回来。
@@ -1977,7 +1975,6 @@ function renderOperationDiagnosis(diag) {
 
   return box;
 }
-
 /**
  * 交付预览弹层 —— 显示**要打的 tag**（ADR-147 决策四 / D-63）。
  *
@@ -2368,7 +2365,6 @@ function renderWorktreeMap(target, map) {
   );
   target.appendChild(fold);
 }
-
 // ── 慢聚合的「记忆槽」──────────────────────────────────────────────
 //
 // 病灶（2026-12-14）：总览页的「版本计划」「执行目录脉络」每 5 秒闪一次。
@@ -2958,7 +2954,6 @@ var sliceArchiveOpen = {};
  * 再加服务端过滤端点就是第二套判据（C3 隐患）。
  * 过滤只改「显示什么」，不改任何事实。
  */
-
 function needsOf(s) {
   if (typeof s.needsAttention === 'boolean') return s.needsAttention;
   if (s.stallClass === 'agent_question' || s.stalled || s.watchdogGaveUp) return true;
@@ -3228,7 +3223,27 @@ function sliceMatches(s) {
     .toLowerCase();
   return hay.includes(sliceFilter.text);
 }
-
+function attentionRow(s) {
+  const box = el('div', 'attention-row');
+  box.appendChild(stateDot(s));
+  const idBox = el('span', 'att-id');
+  idBox.appendChild(document.createTextNode(s.id));
+  idBox.appendChild(rootBadgeCell(s));
+  box.appendChild(idBox);
+  box.appendChild(el('span', 'att-title', s.title === s.id ? '（标题同 id）' : s.title));
+  box.appendChild(el('span', 'att-next', nextLabelOf(s)));
+  const btnLabel = actionButtonLabel(s);
+  if (btnLabel && needsOf(s)) {
+    const b = el('button', 'btn small slice-action', btnLabel);
+    b.type = 'button';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+    });
+    box.appendChild(b);
+  }
+  return box;
+}
 async function viewSlices(target, planReady) {
   // ── 三个接口并发取（2026-11-28）────────────────────────────────────
   //
@@ -3580,27 +3595,6 @@ async function viewSlices(target, planReady) {
       onClick: () => showSliceDetail(s.id, false, { scope: s.scope, label: s.label }),
       cells: [stateDot(s), idBox, titleCellOf(s), nextBox, timeCell(s), cockpitCost(s)],
     };
-  }
-  function attentionRow(s) {
-    const box = el('div', 'attention-row');
-    box.appendChild(stateDot(s));
-    const idBox = el('span', 'att-id');
-    idBox.appendChild(document.createTextNode(s.id));
-    idBox.appendChild(rootBadgeCell(s));
-    box.appendChild(idBox);
-    box.appendChild(el('span', 'att-title', s.title === s.id ? '（标题同 id）' : s.title));
-    box.appendChild(el('span', 'att-next', nextLabelOf(s)));
-    const btnLabel = actionButtonLabel(s);
-    if (btnLabel && needsOf(s)) {
-      const b = el('button', 'btn small slice-action', btnLabel);
-      b.type = 'button';
-      b.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
-      });
-      box.appendChild(b);
-    }
-    return box;
   }
   function sortAttention(list) {
     const rank = (x) =>
@@ -4029,7 +4023,6 @@ function formatUsd(v) {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
   return `$${v.toFixed(4)}`;
 }
-
 // ── 度量 / 停机 / 策略 / 预算 / 全链 ────────────────────────────────────
 //
 // 这几个视图对应 ADR-010 §5.3 里 ADR-072 §4 **没有砍掉**的只读端点。
@@ -4671,7 +4664,6 @@ function gateResultCell(e) {
   }
   return box;
 }
-
 async function showSliceDetail(id, forSign, loc) {
   // 详情页也是异步渲染 —— 快速点两个切片行会有同样的竞态。
   // 领一个代号，把正在飞的 render 作废（否则详情页画完了，
@@ -5067,7 +5059,6 @@ async function doApprove(sliceId, btn, checks) {
   btn.disabled = false;
   btn.textContent = '确认签字';
 }
-
 // ── ADR-084：可接管的三个动作 ───────────────────────────────────────────
 //
 // 共同纪律：调用的是**服务端已有的 core 实现**，前端不重写任何判定。
@@ -5731,7 +5722,6 @@ function clearBanner() {
 
 /** 动作结果横幅自动消失的计时器。 */
 let bannerTimer = null;
-
 // ── 路由与轮询 ──────────────────────────────────────────────────────────
 
 const VIEWS = {
@@ -6091,7 +6081,6 @@ function flashHint(msg) {
     conn.style.display = 'none';
   }, 3000);
 }
-
 // ── 概况的共享取数 ──────────────────────────────────────────────────────
 //
 // 病灶（实测 2026-11-27）：一轮轮询里 `/api/summary` 被取了**两次** ——
@@ -6352,7 +6341,6 @@ function closeNavMenu() {
   }
   closeNavMore();
 }
-
 // ── 「更多 ▾」菜单（低频视图，2026-12-12）────────────────────────────────
 //
 // 为什么不用 <details>：它的 <summary> 会出现在

@@ -1,5 +1,4 @@
 // ── 模块边界（ADR-182）：承接上一模块的尾随空行 ──
-
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 async function viewSlices(target, planReady) {
   // ── 三个接口并发取（2026-11-28）────────────────────────────────────
@@ -345,9 +344,12 @@ async function viewSlices(target, planReady) {
       nextBox.appendChild(document.createTextNode(' '));
       nextBox.appendChild(b);
     }
+    const idBox = el('span', 'slice-id-root');
+    idBox.appendChild(document.createTextNode(s.id));
+    idBox.appendChild(rootBadgeCell(s));
     return {
       onClick: () => showSliceDetail(s.id, false, { scope: s.scope, label: s.label }),
-      cells: [stateDot(s), s.id, titleCellOf(s), nextBox, timeCell(s), cockpitCost(s)],
+      cells: [stateDot(s), idBox, titleCellOf(s), nextBox, timeCell(s), cockpitCost(s)],
     };
   }
   function sortAttention(list) {
@@ -364,6 +366,10 @@ async function viewSlices(target, planReady) {
     });
   }
   function sortGroupRows(list) {
+    // 服务端已按 group.order 排好序（ADR-181 §5.2：计划内行序 = 计划文件序位，
+    // 与 updatedAt 无关）—— 前端只读取呈现，不重排。只有拿不到 group
+    // （服务端未附加，退回「未分组」桶）时才用稳定排序兜底。
+    if (list[0]?.group) return list;
     const rank = (x) =>
       x.state === 'running' ? 0 : needsOf(x) ? 1 : x.state === 'completed' ? 3 : 2;
     return [...list].sort(
@@ -437,25 +443,27 @@ async function viewSlices(target, planReady) {
         const needsFold = collapsible(`需要我处理（${needs.length}）`, '按该你动手的优先');
         needsFold.open = true;
         needsFold.classList.add('abnormal');
-        needsFold.foldBody.appendChild(table(COCKPIT_HEADERS, needs.slice(0, 10).map(cockpitRow)));
+        for (const s of needs.slice(0, 8)) needsFold.foldBody.appendChild(attentionRow(s));
         into.appendChild(needsFold);
-        if (needs.length > 10)
-          into.appendChild(el('p', 'muted small', `其余 ${needs.length - 10} 片在下方分组中。`));
+        if (needs.length > 8)
+          into.appendChild(el('p', 'muted small', `其余 ${needs.length - 8} 片在下方分组中。`));
       }
     }
     // 第 2 层：当前版本（进行中版本；历史/已完成组进归档）
+    //
+    // 分组只消费服务端 `group`（ADR-181 §5.2）—— 前端不读计划文件、
+    // 不自算归属。`group.key` 是分组键，`group.order.group` 是服务端序位。
     const byGroup = new Map();
     for (const r of rows) {
-      const g = groupLabelOf(r, planIndex);
+      const g = r.group?.key ?? '未分组';
       if (!byGroup.has(g)) byGroup.set(g, []);
       byGroup.get(g).push(r);
     }
     const groupKeys = [...byGroup.keys()].sort((a, b) => {
-      const inProg = (k) =>
-        byGroup.get(k).some((x) => x.state !== 'completed' && x.state !== 'abandoned') ? 0 : 1;
-      return (
-        inProg(a) - inProg(b) || byGroup.get(b).length - byGroup.get(a).length || a.localeCompare(b)
-      );
+      const ga = byGroup.get(a)[0]?.group?.order?.group;
+      const gb = byGroup.get(b)[0]?.group?.order?.group;
+      if (typeof ga === 'number' && typeof gb === 'number') return ga - gb;
+      return a.localeCompare(b);
     });
     if (
       view === 'all' ||
@@ -474,7 +482,7 @@ async function viewSlices(target, planReady) {
         const done = list.filter((x) => x.state === 'completed').length;
         const running = list.filter((x) => x.state === 'running').length;
         const fold = collapsible(
-          `${g}（规划中）`,
+          `${g}（${list.length} 片）`,
           `已完成 ${done} / 共 ${list.length} · 在跑 ${running} · 共 ${list.length}`,
         );
         if (inProgress || searching || view === 'completed') fold.open = true;
@@ -487,9 +495,9 @@ async function viewSlices(target, planReady) {
     }
     // 第 3 层：全部归档（默认折叠，懒渲染首 25 行，展开状态记住）
     if (view === 'all' || view === 'completed' || view === 'spec-only' || searching) {
-      const archived = rows.filter(
-        (x) => x.state === 'completed' || x.state === 'abandoned' || x.state === 'frozen',
-      );
+      // 归档只收终态：completed / abandoned 才进来。
+      // frozen 是「待执行」不是归档 —— 它留在所属组的待执行行里（ADR-181 一期 AC-02）。
+      const archived = rows.filter((x) => x.state === 'completed' || x.state === 'abandoned');
       const sub = (key, title, list, rowFn) => {
         if (!list.length) return;
         const fold = collapsible(title, `${list.length} 片`);
@@ -517,12 +525,6 @@ async function viewSlices(target, planReady) {
         'completed',
         `已完成 (${archived.filter((x) => x.state === 'completed').length})`,
         archived.filter((x) => x.state === 'completed'),
-        cockpitRow,
-      );
-      sub(
-        'frozen',
-        `已冻结 (${archived.filter((x) => x.state === 'frozen').length})`,
-        archived.filter((x) => x.state === 'frozen'),
         cockpitRow,
       );
       sub(

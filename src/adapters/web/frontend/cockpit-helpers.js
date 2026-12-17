@@ -1,5 +1,4 @@
 // ── 模块边界（ADR-182）：承接上一模块的尾随空行 ──
-
 function needsOf(s) {
   if (typeof s.needsAttention === 'boolean') return s.needsAttention;
   if (s.stallClass === 'agent_question' || s.stalled || s.watchdogGaveUp) return true;
@@ -46,19 +45,6 @@ function timeCell(s) {
   cell.title = iso ? new Date(iso).toLocaleString() : '时间未知';
   return cell;
 }
-// biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
-function groupLabelOf(s, planIndex) {
-  const p = planIndex?.[s.id];
-  if (p?.version) return p.version;
-  if (s.ownership?.version) return s.ownership.version;
-  const m = String(s.id).match(/^v(\d+)-(\d+)-(\d+)-/);
-  if (m) return `v${m[1]}.${m[2]}.${m[3]}`;
-  if (/^v0-/.test(s.id)) return 'v0 基线';
-  const m2 = String(s.id).match(/^v(\d+)-/);
-  if (m2) return `v${m2[1]}`;
-  return '其他';
-}
-// biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 function stateDot(s) {
   let cls = 's-dot s-dot-other';
   let label = s.state;
@@ -90,7 +76,6 @@ function cockpitCost(s) {
   if (st === 'unavailable') return el('span', 'muted', '未测到');
   return document.createTextNode(formatUsd(s.spentUsd));
 }
-// biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 function actionButtonLabel(s) {
   const k = nextKindOf(s);
   if (k === 'answer') return '去回答';
@@ -229,6 +214,16 @@ function sliceFilterBar(total, onchange, ctx) {
     chipEls[v] = b;
     chips.appendChild(b);
   }
+  if (sliceFilter.group) {
+    const g = el('button', 'chip chip-active', `分组：${sliceFilter.group} ×`);
+    g.type = 'button';
+    g.setAttribute('aria-label', '清除分组过滤');
+    g.addEventListener('click', () => {
+      sliceFilter.group = '';
+      render('slices');
+    });
+    chips.appendChild(g);
+  }
   bar.appendChild(chips);
   const count = el('span', 'filter-count', `${total} 片`);
   bar.appendChild(count);
@@ -262,6 +257,7 @@ function sliceMatches(s) {
   } else if (sliceFilter.state !== 'all' && s.state !== sliceFilter.state) {
     return false;
   }
+  if (sliceFilter.group && s.group?.key !== sliceFilter.group) return false;
   if (!sliceFilter.text) return true;
   const hay = [
     s.id,
@@ -277,4 +273,26 @@ function sliceMatches(s) {
     .join(' ')
     .toLowerCase();
   return hay.includes(sliceFilter.text);
+}
+// biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
+function attentionRow(s) {
+  const box = el('div', 'attention-row');
+  box.appendChild(stateDot(s));
+  const idBox = el('span', 'att-id');
+  idBox.appendChild(document.createTextNode(s.id));
+  idBox.appendChild(rootBadgeCell(s));
+  box.appendChild(idBox);
+  box.appendChild(el('span', 'att-title', s.title === s.id ? '（标题同 id）' : s.title));
+  box.appendChild(el('span', 'att-next', nextLabelOf(s)));
+  const btnLabel = actionButtonLabel(s);
+  if (btnLabel && needsOf(s)) {
+    const b = el('button', 'btn small slice-action', btnLabel);
+    b.type = 'button';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      showSliceDetail(s.id, false, { scope: s.scope, label: s.label });
+    });
+    box.appendChild(b);
+  }
+  return box;
 }

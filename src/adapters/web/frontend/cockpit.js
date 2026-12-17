@@ -1,5 +1,4 @@
 // ── 模块边界（ADR-182）：承接上一模块的尾随空行 ──
-
 // ── 慢聚合的「记忆槽」──────────────────────────────────────────────
 //
 // 病灶（2026-12-14）：总览页的「版本计划」「执行目录脉络」每 5 秒闪一次。
@@ -572,7 +571,14 @@ async function viewOverview(target) {
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
-var sliceFilter = { text: '', state: 'all', category: 'all', dimension: 'cockpit', view: 'all' };
+var sliceFilter = {
+  text: '',
+  state: 'all',
+  category: 'all',
+  dimension: 'cockpit',
+  view: 'all',
+  group: '',
+};
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 var sliceArchiveLimit = {};
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）

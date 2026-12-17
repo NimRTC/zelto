@@ -51,11 +51,12 @@ function writeHash() {
     h = `#${p.toString()}`;
   } else if (
     currentView === 'slices' &&
-    (sliceFilter.text || (sliceFilter.view && sliceFilter.view !== 'all'))
+    (sliceFilter.text || (sliceFilter.view && sliceFilter.view !== 'all') || sliceFilter.group)
   ) {
     const p2 = new URLSearchParams({ view: 'slices' });
     if (sliceFilter.view && sliceFilter.view !== 'all') p2.set('filter', sliceFilter.view);
     if (sliceFilter.text) p2.set('q', sliceFilter.text);
+    if (sliceFilter.group) p2.set('group', sliceFilter.group);
     h = `#${p2.toString()}`;
   } else {
     h = `#view=${encodeURIComponent(currentView)}`;
@@ -88,6 +89,7 @@ function readHash() {
     const f = p.get('filter');
     if (f) sliceFilter.view = f;
     sliceFilter.text = (p.get('q') || '').toLowerCase();
+    sliceFilter.group = p.get('group') || '';
   }
   if (view && document.querySelector(`#nav-list button[data-view="${CSS.escape(view)}"]`)) {
     return { kind: 'view', view };

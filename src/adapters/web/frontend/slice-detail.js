@@ -1,5 +1,4 @@
 // ── 模块边界（ADR-182）：承接上一模块的尾随空行 ──
-
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 async function showSliceDetail(id, forSign, loc) {
   // 详情页也是异步渲染 —— 快速点两个切片行会有同样的竞态。
@@ -197,14 +196,25 @@ async function showSliceDetail(id, forSign, loc) {
   main.appendChild(specFold);
 
   // ── 签字前确认项 ────────────────────────────────────────────────────
+  //
+  // 能不能签由**服务端**给（`d.approvable`）—— 它跑的是与 CLI 同一份闸门
+  // （`evaluateSignApprovalGate`，含「产物真落地」的签字阶段豁免）。
+  // 前端自己拼 `checks.every(c => c.ok)` 会把豁免丢掉：产物要合并后才进主干
+  // （ADR-059），于是那一项永远是 ✗，「确认签字」永久灰色、驾驶舱签不了字。
   main.appendChild(el('h2', null, '签字前请确认四件事'));
-  const allOk = d.checks.every((c) => c.ok);
+  const blockerLabels = new Set((d.blockers || []).map((c) => c.label));
+  const allOk = d.approvable === true;
   for (const c of d.checks) {
     const row = el('div', `check ${c.ok ? 'ok' : 'no'}`);
     row.appendChild(el('span', 'mark', c.ok ? '✓' : '✗'));
     row.appendChild(el('span', 'label', c.label));
     row.appendChild(el('span', 'ev', c.evidence));
     row.appendChild(el('span', 'adr', c.adrRef));
+    // 不过但不拦（签字阶段豁免）的项必须说出来，否则人看到 ✗ 却还能签
+    // 会以为界面坏了。
+    if (!c.ok && !blockerLabels.has(c.label)) {
+      row.appendChild(el('span', 'muted small', '签字阶段豁免 —— 合并时才确认'));
+    }
     main.appendChild(row);
   }
 

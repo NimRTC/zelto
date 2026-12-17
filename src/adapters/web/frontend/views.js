@@ -1,5 +1,4 @@
 // ── 模块边界（ADR-182）：承接上一模块的尾随空行 ──
-
 // ── 视图 ───────────────────────────────────────────────────────────────
 
 /**
@@ -140,7 +139,17 @@ function renderPlanCoverage(target, coverage) {
         v.anchorTag || '—',
         v.releaseTag || '—',
       ];
-      return { cells: cells };
+      return {
+        // 版本里程碑 → 切片页，预置该版本的 group 过滤（与 /api/slices 的
+        // group.key 同口径：planId + version，ADR-181 §5.2）。过滤状态写进 hash。
+        onClick: () => {
+          sliceFilter.group = `${plan.id}/${v.version}`;
+          sliceFilter.view = 'all';
+          sliceFilter.text = '';
+          render('slices');
+        },
+        cells: cells,
+      };
     });
     fold.foldBody.appendChild(
       table(
