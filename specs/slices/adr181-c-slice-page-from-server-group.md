@@ -11,6 +11,7 @@
 
 - `src/adapters/web/frontend/app.js`
 - `tests/web-slices-cockpit.test.ts`
+- `tests/acceptance/adr181-c-slice-page-from-server-group`
 
 只读参考（不得修改）：
 
