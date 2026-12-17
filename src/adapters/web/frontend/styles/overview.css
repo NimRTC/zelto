@@ -222,6 +222,12 @@ tr.clickable:hover td {
 #crash-line.bad {
   color: var(--bad);
 }
+.overview-sec-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
 .cards {
   display: flex;
   gap: 10px;

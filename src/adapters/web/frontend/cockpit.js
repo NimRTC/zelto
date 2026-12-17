@@ -260,7 +260,8 @@ async function viewOverview(target) {
 
   // 状态卡片紧跟其后（第二块）——
   // 「该干什么」是**动作**，状态是**背景**；但状态不能被 47 条待办埋掉，
-  // 所以必须在折叠清单之前。
+  // 所以必须在折叠清单之前。带一个「状态总览」节标题（AC-05 的定位锚点）。
+  target.appendChild(el('h2', 'overview-sec-title', '状态总览'));
   target.appendChild(cards);
 
   // ── 成本（ADR-072 §6：概况含「成本」）────────────────────────────
@@ -632,20 +633,20 @@ function renderProgressBand(band, s, coverage, pending) {
   const v = layer('版本');
   const lamps = add(v, 'div', 'milestone-pips', null);
   for (const plan of plans) {
-    for (const vp of plan.versions || []) {
-      const c = vp.counts || {};
+    for (const v of plan.versions || []) {
+      const c = v.counts || {};
       const onBranch = c.artifactOnBranch || 0;
       const lamp = add(lamps, 'span', `milestone-pip${onBranch > 0 ? ' lit' : ''}`, null);
       add(lamp, 'span', 'pip-core', null);
       const t = add(lamp, 'span', 'pip-text', null);
-      add(t, 'span', 'pip-name', vp.version);
+      add(t, 'span', 'pip-name', v.version);
       add(t, 'span', 'pip-count', `盘上 ${c.onDisk || 0}/${c.planned || 0} · 产物 ${onBranch}`);
-      lamp.title = `${vp.version}：计划 ${c.planned || 0} 片 · 盘上 ${c.onDisk || 0} 片 · 分支产物 ${onBranch}`;
+      lamp.title = `${v.version}：计划 ${c.planned || 0} 片 · 盘上 ${c.onDisk || 0} 片 · 分支产物 ${onBranch}`;
       lamp.setAttribute('role', 'link');
       lamp.tabIndex = 0;
       // 点版本卡 → 切片页，预置该版本分组过滤（与 /api/slices 的 group.key 同口径）
       const jump = () => {
-        sliceFilter.group = `${plan.id}/${vp.version}`;
+        sliceFilter.group = `${plan.id}/${v.version}`;
         sliceFilter.view = 'all';
         sliceFilter.text = '';
         render('slices');
@@ -670,7 +671,7 @@ function renderProgressBand(band, s, coverage, pending) {
   const tickets = add(sl, 'div', 'slice-tickets', null);
   let artifacts = 0;
   for (const plan of plans) {
-    for (const vp of plan.versions || []) artifacts += vp.counts?.artifactOnBranch || 0;
+    for (const v of plan.versions || []) artifacts += v.counts?.artifactOnBranch || 0;
   }
   for (const [n, label] of [
     [dev.total, '盘上开发'],

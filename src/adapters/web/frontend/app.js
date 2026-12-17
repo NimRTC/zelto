@@ -2449,13 +2449,8 @@ async function viewOverview(target) {
   const s = await getSummary(false);
   clear(target);
 
-  // ── 进度仪表带（ADR-181 一期 B）──────────────────────────────────────
-  //
-  // 状态卡之前的三层真实计数（项目 / 版本 / 切片），数据全部来自
-  // 本次已经发出的聚合响应（/api/summary、/api/plan-coverage、
-  // /api/pending-actions）—— 不新增请求、不合成完成度百分比。
-  // coverage / pending 是慢聚合（实测 4–42s）：首画先用 summary 画
-  // 项目层，慢聚合到位后由下面的 .then 再画对应层（拿不到就不显示）。
+  // 进度仪表带（ADR-181 一期 B）：状态卡前的三层真实计数。数据只来自已
+  // 发出的聚合响应；coverage/pending 是慢聚合，到位后由下面的 .then 补层。
   const band = el('div', 'progress-band');
   target.appendChild(band);
   let bandCoverage = null;
@@ -2630,7 +2625,8 @@ async function viewOverview(target) {
 
   // 状态卡片紧跟其后（第二块）——
   // 「该干什么」是**动作**，状态是**背景**；但状态不能被 47 条待办埋掉，
-  // 所以必须在折叠清单之前。
+  // 所以必须在折叠清单之前。带一个「状态总览」节标题（AC-05 的定位锚点）。
+  target.appendChild(el('h2', 'overview-sec-title', '状态总览'));
   target.appendChild(cards);
 
   // ── 成本（ADR-072 §6：概况含「成本」）────────────────────────────
@@ -2953,141 +2949,111 @@ async function viewOverview(target) {
   }
 }
 
-// ── 进度仪表带（ADR-181 一期 B）────────────────────────────────────────
-//
-// 总览顶部、状态卡之前的三层真实计数：项目 / 版本 / 切片。
-// 数据全部来自已有聚合响应（/api/summary、/api/plan-coverage、
-// /api/pending-actions）—— 不新增请求、不合成完成度百分比（AC-01）。
-//
-// 游戏化只做「真实数据的隐喻」（AC-02）：
-//   · 分段轨道 —— 项目层的开发切片按状态分段（CSS 轨道）
-//   · 状态点 —— 在跑 / 待签字 / 停机 的圆点
-//   · 里程碑灯 —— 每个版本的「分支上有产物」灯
-//   · 切片票 —— 盘上 / 完成 / 分支产物 / 待处理 的计数票
-// 没有 canvas、没有图表库、没有 SSE/WebSocket、没有成就持久化。
-// `prefers-reduced-motion` 下所有过渡关闭（样式层处理）。
-//
-// coverage / pending 是慢聚合 —— 本函数可被多次调用（数据齐了多画一层，
-// 不齐就先空着），与慢聚合「拿不到就不显示」是同一条纪律（AC-04）。
-//
+// ── 进度仪表带（ADR-181 一期 B）────────────────────────────────────
+// 总览顶部状态卡前的三层真实计数（项目 / 版本 / 切片），数据只来自已有聚合
+// 响应（summary / plan-coverage / pending-actions）：不新增请求、不合成完成度
+// 百分比；coverage/pending 是慢聚合，到位后由 viewOverview 再调本函数补层。
 function renderProgressBand(band, s, coverage, pending) {
   clear(band);
   const dev = s.development || { total: 0, byState: {}, completed: 0 };
   const live = s.live || {};
   const runningNow =
     (live.active || []).length + (live.stale || []).length - (live.gaveUp || []).length;
-
-  // ══ 第一层：项目（/api/summary）═════════════════════════════════
-  const projectLayer = el('div', 'progress-layer');
-  projectLayer.appendChild(el('p', 'progress-layer-title', '项目'));
-  const rail = el('div', 'progress-rail');
-  if (dev.total > 0) {
-    for (const st of Object.keys(dev.byState || {})) {
-      const n = dev.byState[st] || 0;
-      if (n <= 0) continue;
-      const seg = el('span', `rail-seg state-${st}`);
-      seg.appendChild(el('span', 'rail-seg-n', n));
-      seg.appendChild(el('span', 'rail-seg-l', stateLabel(st)));
-      seg.title = `${stateLabel(st)} ${n} 片`;
-      rail.appendChild(seg);
-    }
-  } else {
-    rail.appendChild(el('span', 'rail-seg rail-seg-empty', '无开发切片'));
-  }
-  projectLayer.appendChild(rail);
-
-  const dots = el('div', 'status-dots');
-  const dot = (n, label, cls, title) => {
-    const d = el('span', `status-dot ${cls}${n > 0 ? ' on' : ''}`);
-    d.appendChild(el('span', 'dot-core'));
-    d.appendChild(el('span', 'dot-label', `${label} ${n}`));
-    if (title) d.title = title;
-    return d;
-  };
-  dots.appendChild(dot(runningNow, '在跑', 'dot-run', '看门狗没放弃的 running 片'));
-  dots.appendChild(dot(s.pendingSignCount || 0, '待签字', 'dot-sign', '门禁已过、等人签字'));
-  dots.appendChild(dot(s.stalledCount || 0, '停机', 'dot-stall', '要人看现场的停机片'));
-  projectLayer.appendChild(dots);
-  band.appendChild(projectLayer);
-
-  // ══ 第二层：版本（/api/plan-coverage）══════════════════════════
-  const versionLayer = el('div', 'progress-layer');
-  const lamps = el('div', 'milestone-pips');
   const plans = coverage?.plans || [];
+  const add = (parent, tag, cls, text) => {
+    const n = el(tag, cls, text);
+    parent.appendChild(n);
+    return n;
+  };
+  const layer = (title) => {
+    const l = add(band, 'div', 'progress-layer', null);
+    add(l, 'p', 'progress-layer-title', title);
+    return l;
+  };
+
+  // 项目层：分段轨道 + 状态点（/api/summary）
+  const p = layer('项目');
+  const rail = add(p, 'div', 'progress-rail', null);
+  for (const st of Object.keys(dev.byState || {})) {
+    const n = dev.byState[st] || 0;
+    if (!n) continue;
+    const seg = add(rail, 'span', `rail-seg state-${st}`, null);
+    add(seg, 'span', 'rail-seg-n', n);
+    add(seg, 'span', 'rail-seg-l', stateLabel(st));
+    seg.title = `${stateLabel(st)} ${n} 片`;
+  }
+  if (!rail.childNodes.length) add(rail, 'span', 'rail-seg rail-seg-empty', '无开发切片');
+  const dots = add(p, 'div', 'status-dots', null);
+  for (const [n, label, cls] of [
+    [runningNow, '在跑', 'dot-run'],
+    [s.pendingSignCount || 0, '待签字', 'dot-sign'],
+    [s.stalledCount || 0, '停机', 'dot-stall'],
+  ]) {
+    const d = add(dots, 'span', `status-dot ${cls}${n > 0 ? ' on' : ''}`, null);
+    add(d, 'span', 'dot-core', null);
+    add(d, 'span', 'dot-label', `${label} ${n}`);
+  }
+
+  // 版本层：里程碑灯（/api/plan-coverage）
+  const v = layer('版本');
+  const lamps = add(v, 'div', 'milestone-pips', null);
   for (const plan of plans) {
     for (const v of plan.versions || []) {
       const c = v.counts || {};
-      const planned = c.planned || 0;
-      const onDisk = c.onDisk || 0;
       const onBranch = c.artifactOnBranch || 0;
-      const lamp = el('span', `milestone-pip${onBranch > 0 ? ' lit' : ''}`);
-      lamp.appendChild(el('span', 'pip-core'));
-      const pipText = el('span', 'pip-text');
-      pipText.appendChild(el('span', 'pip-name', v.version));
-      pipText.appendChild(el('span', 'pip-count', `盘上 ${onDisk}/${planned} · 产物 ${onBranch}`));
-      lamp.appendChild(pipText);
-      lamp.title =
-        `${v.version}：计划 ${planned} 片 · 盘上 ${onDisk} 片 · 分支有产物 ${onBranch} 片` +
-        (onBranch > 0 ? '' : '（尚无产物上分支）');
-      // 点版本卡 → 切片页，预置该版本的分组过滤（与 /api/slices 的
-      // group.key 同口径：planId + version，ADR-181 §5.2）。
+      const lamp = add(lamps, 'span', `milestone-pip${onBranch > 0 ? ' lit' : ''}`, null);
+      add(lamp, 'span', 'pip-core', null);
+      const t = add(lamp, 'span', 'pip-text', null);
+      add(t, 'span', 'pip-name', v.version);
+      add(t, 'span', 'pip-count', `盘上 ${c.onDisk || 0}/${c.planned || 0} · 产物 ${onBranch}`);
+      lamp.title = `${v.version}：计划 ${c.planned || 0} 片 · 盘上 ${c.onDisk || 0} 片 · 分支产物 ${onBranch}`;
       lamp.setAttribute('role', 'link');
       lamp.tabIndex = 0;
-      lamp.addEventListener('click', () => {
+      // 点版本卡 → 切片页，预置该版本分组过滤（与 /api/slices 的 group.key 同口径）
+      const jump = () => {
         sliceFilter.group = `${plan.id}/${v.version}`;
         sliceFilter.view = 'all';
         sliceFilter.text = '';
         render('slices');
-      });
+      };
+      lamp.addEventListener('click', jump);
       lamp.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' || ev.key === ' ') {
           ev.preventDefault();
-          render('slices');
+          jump();
         }
       });
-      lamps.appendChild(lamp);
     }
   }
-  if (lamps.childNodes.length > 0) {
-    versionLayer.appendChild(
-      el('p', 'progress-layer-hint', '版本里程碑（产物在哪条分支上）—— 点版本卡看该版本切片'),
-    );
-    versionLayer.appendChild(lamps);
+  if (lamps.childNodes.length) {
+    add(v, 'p', 'progress-layer-hint', '版本里程碑（产物在哪条分支上）—— 点版本卡看该版本切片');
   } else {
-    versionLayer.appendChild(
-      el('p', 'muted small progress-layer-hint', '版本里程碑（计划数据未到，稍后补上）'),
-    );
+    add(v, 'p', 'progress-layer-hint muted small', '版本里程碑（计划数据未到，稍后补上）');
   }
-  band.appendChild(versionLayer);
 
-  // ══ 第三层：切片（summary + plan-coverage + pending-actions）════
-  const sliceLayer = el('div', 'progress-layer');
-  sliceLayer.appendChild(el('p', 'progress-layer-title', '切片'));
-  const tickets = el('div', 'slice-tickets');
-  const ticket = (n, label, title) => {
-    const t = el('span', 'slice-ticket');
-    t.appendChild(el('span', 'ticket-n', n));
-    t.appendChild(el('span', 'ticket-l', label));
-    if (title) t.title = title;
-    return t;
-  };
+  // 切片层：计数票（summary + plan-coverage + pending-actions）
+  const sl = layer('切片');
+  const tickets = add(sl, 'div', 'slice-tickets', null);
   let artifacts = 0;
   for (const plan of plans) {
-    for (const v of plan.versions || []) {
-      artifacts += v.counts?.artifactOnBranch || 0;
-    }
+    for (const v of plan.versions || []) artifacts += v.counts?.artifactOnBranch || 0;
   }
-  tickets.appendChild(ticket(dev.total, '盘上开发', '开发切片数（不含基线）'));
-  tickets.appendChild(ticket(dev.completed || 0, '完成', '盘上状态为 completed 的开发切片'));
-  tickets.appendChild(ticket(artifacts, '分支产物', '在所属版本分支留下 Refs-Slice 提交的片'));
-  const pendingCount = pending ? (pending.items || []).length : -1;
-  if (pendingCount >= 0) {
-    tickets.appendChild(
-      ticket(pendingCount, '待处理', '当前根待办队列条数（/api/pending-actions）'),
-    );
+  for (const [n, label] of [
+    [dev.total, '盘上开发'],
+    [dev.completed || 0, '完成'],
+    [artifacts, '分支产物'],
+  ]) {
+    const t = add(tickets, 'span', 'slice-ticket', null);
+    add(t, 'span', 'ticket-n', n);
+    add(t, 'span', 'ticket-l', label);
+    t.title = label;
   }
-  sliceLayer.appendChild(tickets);
-  band.appendChild(sliceLayer);
+  if (pending) {
+    const t = add(tickets, 'span', 'slice-ticket', null);
+    add(t, 'span', 'ticket-n', (pending.items || []).length);
+    add(t, 'span', 'ticket-l', '待处理');
+    t.title = '当前根待办队列条数（/api/pending-actions）';
+  }
 }
 
 var sliceFilter = {
