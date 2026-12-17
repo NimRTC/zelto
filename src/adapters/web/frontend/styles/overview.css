@@ -122,6 +122,7 @@ details[open] > .fold-sum::before {
 .empty-notes {
   margin: 4px 0 10px;
 }
+
 /* 成本行 —— 提到清单之前，但要占满一行 */
 .kv.cost-line {
   display: flex;
@@ -220,6 +221,12 @@ tr.clickable:hover td {
    连接断开 = 服务没了（该重启）；出过错 = 服务还在（不必重启）。 */
 #crash-line.bad {
   color: var(--bad);
+}
+.overview-sec-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
 }
 .cards {
   display: flex;
