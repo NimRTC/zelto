@@ -5,7 +5,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { deriveAttention } from '../src/adapters/web/api.js';
+import { deriveAttention, groupAndOrderSlices } from '../src/adapters/web/api.js';
+import type { SliceOwnershipClassification } from '../src/core/slice/ownership.js';
+import type { VersionPlan } from '../src/core/version/types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 function readSrc(...parts: string[]): string {
@@ -116,5 +118,302 @@ describe('切片页提案 A1–A10', () => {
     const silent = deriveAttention({ ...baseRow, elapsedIdleMs: 2 * 3600000 });
     assert.equal(silent.needsAttention, true);
     assert.ok(silent.nextActionLabel.includes('已静默 2 小时'));
+  });
+});
+
+// ── ADR-181 一期：服务端归属元数据与序位（AC-01 / AC-02 / AC-03）──────────
+function ownershipOf(
+  over: Partial<SliceOwnershipClassification> & Pick<SliceOwnershipClassification, 'category'>,
+): SliceOwnershipClassification {
+  return {
+    reason: null,
+    source: 'none',
+    planId: null,
+    planStatus: null,
+    version: null,
+    branch: null,
+    hits: [],
+    delivery: null,
+    ...over,
+  };
+}
+
+type GroupRow = { id: string; updatedAt: string; ownership?: SliceOwnershipClassification };
+
+const ADR181_PLANS: VersionPlan[] = [
+  {
+    id: 'plan-a',
+    designId: 'design-a',
+    title: '计划 A',
+    versions: [
+      {
+        version: 'v1',
+        dependsOn: [],
+        description: '版本一',
+        slices: [
+          {
+            id: 's1',
+            module: 'm',
+            title: 'S1',
+            writes: [],
+            specPath: 'specs/slices/s1.md',
+            state: 'frozen',
+          },
+          {
+            id: 's2',
+            module: 'm',
+            title: 'S2',
+            writes: [],
+            specPath: 'specs/slices/s2.md',
+            state: 'draft',
+          },
+        ],
+        integrationTestDir: '',
+        status: 'planned',
+      },
+      {
+        version: 'v2',
+        dependsOn: [],
+        description: '版本二',
+        slices: [
+          {
+            id: 's3',
+            module: 'm',
+            title: 'S3',
+            writes: [],
+            specPath: 'specs/slices/s3.md',
+            state: 'frozen',
+          },
+        ],
+        integrationTestDir: '',
+        status: 'planned',
+      },
+    ],
+    status: 'confirmed',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    confirmedAt: '2026-01-02T00:00:00.000Z',
+  },
+];
+
+describe('ADR-181 一期：服务端归属元数据与序位', () => {
+  it('AC-01/AC-02：group 字段齐备，计划内按 planId+version+slices[] 排序（与 updatedAt 无关）', () => {
+    const rows: GroupRow[] = [
+      {
+        id: 'h1',
+        updatedAt: '2026-03-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'hotfix',
+          source: 'delivery',
+          branch: 'version/v1',
+          delivery: { kind: 'hotfix', targetBranch: 'version/v1', fixesRef: 'r1', reason: '急修' },
+        }),
+      },
+      {
+        id: 's2',
+        updatedAt: '2026-02-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'planned',
+          source: 'plan',
+          planId: 'plan-a',
+          planStatus: 'confirmed',
+          version: 'v1',
+          branch: 'version/v1',
+          hits: [{ planId: 'plan-a', version: 'v1' }],
+        }),
+      },
+      {
+        id: 'b1',
+        updatedAt: '2026-04-01T00:00:00.000Z',
+        ownership: ownershipOf({ category: 'baseline', source: 'baseline' }),
+      },
+      {
+        id: 's1',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'planned',
+          source: 'plan',
+          planId: 'plan-a',
+          planStatus: 'confirmed',
+          version: 'v1',
+          branch: 'version/v1',
+          hits: [{ planId: 'plan-a', version: 'v1' }],
+        }),
+      },
+      {
+        id: 's3',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'planned',
+          source: 'plan',
+          planId: 'plan-a',
+          planStatus: 'confirmed',
+          version: 'v2',
+          branch: 'version/v2',
+          hits: [{ planId: 'plan-a', version: 'v2' }],
+        }),
+      },
+      {
+        id: 'u1',
+        updatedAt: '2026-06-01T00:00:00.000Z',
+        ownership: ownershipOf({ category: 'unassigned', reason: 'draft', source: 'none' }),
+      },
+    ];
+    const out = groupAndOrderSlices(rows, ADR181_PLANS);
+    assert.deepEqual(
+      out.map((r) => r.id),
+      ['s1', 's2', 's3', 'h1', 'b1', 'u1'],
+      '计划内按数组序，非计划按类别固定序（旧 updatedAt 排序会是 u1,s3,b1,h1,s2,s1）',
+    );
+
+    const s1 = out[0].group;
+    assert.equal(s1.key, 'plan-a/v1');
+    assert.equal(s1.category, 'planned');
+    assert.equal(s1.reason, null);
+    assert.equal(s1.source, 'plan');
+    assert.equal(s1.planId, 'plan-a');
+    assert.equal(s1.planStatus, 'confirmed');
+    assert.equal(s1.version, 'v1');
+    assert.equal(s1.branch, 'version/v1');
+    assert.equal(s1.order.group, 0);
+    assert.equal(s1.order.slice, 0);
+
+    assert.equal(out[1].group.key, 'plan-a/v1');
+    assert.equal(out[1].group.order.slice, 1, 's2 是 v1 的第二片');
+    assert.equal(out[2].group.key, 'plan-a/v2');
+    assert.equal(out[2].group.order.group, 1);
+    assert.equal(out[2].group.order.slice, 0);
+
+    const h1 = out[3].group;
+    assert.equal(h1.key, 'hotfix');
+    assert.equal(h1.category, 'hotfix');
+    assert.equal(h1.order.slice, -1, '非计划切片没有版本数组位置');
+  });
+
+  it('AC-01：分类抛出异常时保留 unknown，不伪装成 unassigned', () => {
+    // `toSummary` 里 classifySliceOwnership 抛异常 → ownership 缺失 → group 为 unknown
+    const out = groupAndOrderSlices(
+      [{ id: 'x1', updatedAt: '2026-01-01T00:00:00.000Z' }],
+      ADR181_PLANS,
+    );
+    const g = out[0].group;
+    assert.equal(g.category, 'unknown');
+    assert.equal(g.key, 'unknown');
+    assert.notEqual(g.category, 'unassigned');
+    assert.equal(g.planId, null);
+    assert.equal(g.planStatus, null);
+    assert.equal(g.version, null);
+    assert.equal(g.branch, null);
+    assert.equal(g.order.group, 5, 'unknown 排在最后');
+    assert.equal(g.order.slice, -1);
+  });
+
+  it('AC-03：反转时间戳后行序不变', () => {
+    const base: GroupRow[] = [
+      {
+        id: 's2',
+        updatedAt: '2026-06-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'planned',
+          source: 'plan',
+          planId: 'plan-a',
+          planStatus: 'confirmed',
+          version: 'v1',
+          branch: 'version/v1',
+          hits: [{ planId: 'plan-a', version: 'v1' }],
+        }),
+      },
+      {
+        id: 'h1',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'hotfix',
+          source: 'delivery',
+          branch: 'version/v1',
+          delivery: { kind: 'hotfix', targetBranch: 'version/v1', fixesRef: 'r1', reason: '急修' },
+        }),
+      },
+      {
+        id: 's1',
+        updatedAt: '2026-02-01T00:00:00.000Z',
+        ownership: ownershipOf({
+          category: 'planned',
+          source: 'plan',
+          planId: 'plan-a',
+          planStatus: 'confirmed',
+          version: 'v1',
+          branch: 'version/v1',
+          hits: [{ planId: 'plan-a', version: 'v1' }],
+        }),
+      },
+      {
+        id: 'u1',
+        updatedAt: '2026-03-01T00:00:00.000Z',
+        ownership: ownershipOf({ category: 'unassigned', reason: 'draft', source: 'none' }),
+      },
+    ];
+    const timestamps = base.map((r) => r.updatedAt).sort();
+    const mirror = new Map(timestamps.map((t, i) => [t, timestamps[timestamps.length - 1 - i]]));
+    const flipped = base.map((r) => ({
+      ...r,
+      updatedAt: mirror.get(r.updatedAt) ?? r.updatedAt,
+    }));
+
+    const forward = groupAndOrderSlices(base, ADR181_PLANS).map((r) => r.id);
+    const reversed = groupAndOrderSlices(flipped, ADR181_PLANS).map((r) => r.id);
+    assert.deepEqual(forward, ['s1', 's2', 'h1', 'u1'], 's1 先于 s2（数组序），尽管 s2 更新');
+    assert.deepEqual(reversed, forward, '时间戳全反转后行序不变');
+  });
+
+  it('AC-02：非计划类别按固定类别序，类别内保持现有稳定顺序（updatedAt 倒序）', () => {
+    const out = groupAndOrderSlices(
+      [
+        {
+          id: 'h-old',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          ownership: ownershipOf({
+            category: 'hotfix',
+            source: 'delivery',
+            branch: 'main',
+            delivery: { kind: 'hotfix', targetBranch: 'main', fixesRef: 'r', reason: '急修' },
+          }),
+        },
+        {
+          id: 'u1',
+          updatedAt: '2026-02-01T00:00:00.000Z',
+          ownership: ownershipOf({ category: 'unassigned', reason: 'draft', source: 'none' }),
+        },
+        {
+          id: 'h-new',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          ownership: ownershipOf({
+            category: 'hotfix',
+            source: 'delivery',
+            branch: 'main',
+            delivery: { kind: 'hotfix', targetBranch: 'main', fixesRef: 'r2', reason: '急修2' },
+          }),
+        },
+        {
+          id: 'b1',
+          updatedAt: '2026-04-01T00:00:00.000Z',
+          ownership: ownershipOf({ category: 'baseline', source: 'baseline' }),
+        },
+        {
+          id: 'st1',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          ownership: ownershipOf({
+            category: 'standalone',
+            source: 'delivery',
+            branch: 'main',
+            delivery: { kind: 'standalone', targetBranch: 'main', reason: '独立' },
+          }),
+        },
+      ],
+      [],
+    );
+    assert.deepEqual(
+      out.map((r) => r.id),
+      ['h-new', 'h-old', 'st1', 'b1', 'u1'],
+      '类别序：hotfix→standalone→baseline→unassigned；hotfix 组内 updatedAt 倒序',
+    );
   });
 });
