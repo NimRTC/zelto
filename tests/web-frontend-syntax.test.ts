@@ -47,9 +47,9 @@ import { runInNewContext } from 'node:vm';
 
 import {
   APP_MODULES,
-  STYLE_MODULES,
   renderAppJs,
   renderStyles,
+  STYLE_MODULES,
 } from '../src/adapters/web/frontend-assets.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -114,12 +114,9 @@ describe('前端资源守卫（ADR-093 / ADR-182）', () => {
       for (const name of APP_MODULES) {
         const mod = readModule(name);
         assert.ok(mod.length > 0, `模块 ${name} 是空的`);
-        assert.doesNotThrow(
-          () => {
-            new Function(mod);
-          },
-          `模块 ${name} 单独有语法错误 —— 浏览器会整段拒绝执行`,
-        );
+        assert.doesNotThrow(() => {
+          new Function(mod);
+        }, `模块 ${name} 单独有语法错误 —— 浏览器会整段拒绝执行`);
       }
     });
 
@@ -152,7 +149,7 @@ describe('前端资源守卫（ADR-093 / ADR-182）', () => {
       assert.equal(
         renderAppJs(),
         expected,
-        'renderAppJs() 必须等于清单按序 join(\'\\n;\\n\') —— 顺序、分隔符、模块名变一点都不行',
+        "renderAppJs() 必须等于清单按序 join('\\n;\\n') —— 顺序、分隔符、模块名变一点都不行",
       );
     });
 

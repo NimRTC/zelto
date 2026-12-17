@@ -74,12 +74,28 @@ test('AC-01 逐字等价：模块无分隔符拼接（剥离拆分元数据）�
   assert.equal(cssAssembled, PRE_CSS, 'CSS 模块拼接（剥元数据）必须逐字等于拆分前 styles.css');
 
   // 运行时拼接 = 清单按序 join('\n;\n') —— 顺序、分隔符、模块名都由清单决定。
-  assert.equal(renderAppJs(), APP_MODULES.map(read).join('\n;\n'), 'renderAppJs() 必须等于清单按序 join');
-  assert.equal(renderStyles(), STYLE_MODULES.map(read).join('\n;\n'), 'renderStyles() 必须等于样式清单按序 join');
+  assert.equal(
+    renderAppJs(),
+    APP_MODULES.map(read).join('\n;\n'),
+    'renderAppJs() 必须等于清单按序 join',
+  );
+  assert.equal(
+    renderStyles(),
+    STYLE_MODULES.map(read).join('\n;\n'),
+    'renderStyles() 必须等于样式清单按序 join',
+  );
 
   // 钉死到拆分时的指纹：内容一个字都不许漂移。
-  assert.equal(sha256(jsAssembled), PRE_JS_SHA, 'JS 拼接结果（剥元数据）的 sha256 与拆分前 app.js 不一致');
-  assert.equal(sha256(cssAssembled), PRE_CSS_SHA, 'CSS 拼接结果的 sha256 与拆分前 styles.css 不一致');
+  assert.equal(
+    sha256(jsAssembled),
+    PRE_JS_SHA,
+    'JS 拼接结果（剥元数据）的 sha256 与拆分前 app.js 不一致',
+  );
+  assert.equal(
+    sha256(cssAssembled),
+    PRE_CSS_SHA,
+    'CSS 拼接结果的 sha256 与拆分前 styles.css 不一致',
+  );
 });
 
 // ─── AC-02 语法有效 ────────────────────────────────────────────────────
@@ -118,10 +134,26 @@ test('AC-03 依赖单向：core.js 不引用任何视图模块；视图模块之
 
   // 视图 / 动作的渲染入口一个都不许定义在 core.js 里 —— core 是地基，不是视图。
   const entryPoints = [
-    'viewOverview', 'viewSlices', 'showSliceDetail', 'viewMetrics', 'viewDebriefs',
-    'viewStalls', 'viewPolicy', 'viewBudget', 'viewPipeline', 'viewSigns', 'viewEvents',
-    'doApprove', 'doReject', 'doSendBack', 'doAnswer', 'doHalt',
-    'doFreeze', 'doGate', 'doRun', 'doResume',
+    'viewOverview',
+    'viewSlices',
+    'showSliceDetail',
+    'viewMetrics',
+    'viewDebriefs',
+    'viewStalls',
+    'viewPolicy',
+    'viewBudget',
+    'viewPipeline',
+    'viewSigns',
+    'viewEvents',
+    'doApprove',
+    'doReject',
+    'doSendBack',
+    'doAnswer',
+    'doHalt',
+    'doFreeze',
+    'doGate',
+    'doRun',
+    'doResume',
   ];
   const defines = (src, fn) =>
     src.includes(`function ${fn}(`) || src.includes(`async function ${fn}(`);
@@ -146,7 +178,11 @@ test('AC-03 依赖单向：core.js 不引用任何视图模块；视图模块之
   // 模块是同一份脚本的片段，靠清单拼接 —— 不许出现模块系统耦合。
   for (const name of APP_MODULES) {
     const mod = read(name);
-    assert.doesNotMatch(mod, /import\s*[({]/, `${name} 不得 import 其它模块（拼接由 frontend-assets 负责）`);
+    assert.doesNotMatch(
+      mod,
+      /import\s*[({]/,
+      `${name} 不得 import 其它模块（拼接由 frontend-assets 负责）`,
+    );
     assert.doesNotMatch(mod, /require\(/, `${name} 不得 require 其它模块`);
   }
 });
@@ -167,11 +203,16 @@ test('AC-04 行为不变：既有前端测试（web-slices-cockpit / web-overvie
   }
 
   // ② 组装文件必须存在 —— 四个守卫直接读 `frontend/app.js` / `styles.css` 整份文本。
-  assert.ok(existsSync(join(FRONTEND, 'app.js')), '组装文件 frontend/app.js 必须存在（既有守卫要读它）');
+  assert.ok(
+    existsSync(join(FRONTEND, 'app.js')),
+    '组装文件 frontend/app.js 必须存在（既有守卫要读它）',
+  );
   assert.ok(existsSync(join(FRONTEND, 'styles.css')), '组装文件 frontend/styles.css 必须存在');
 
   // ③ 真的把四个守卫各跑一遍 —— 行为不变的直接证据，不是「文件在」的间接推断。
-  const distTests = guardTests.map((f) => join(ROOT, 'dist-test', 'tests', f.replace(/^tests\//, '').replace(/\.ts$/, '.js')));
+  const distTests = guardTests.map((f) =>
+    join(ROOT, 'dist-test', 'tests', f.replace(/^tests\//, '').replace(/\.ts$/, '.js')),
+  );
   const r = spawnSync(process.execPath, ['--test', ...distTests], {
     cwd: ROOT,
     encoding: 'utf8',
