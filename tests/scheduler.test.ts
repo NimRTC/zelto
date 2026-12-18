@@ -7,6 +7,7 @@ import { EventStream } from '../src/core/events/stream.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
 import { Scheduler } from '../src/core/sched/engine.js';
 import { SliceStore } from '../src/core/slice/store.js';
+import { skipUnlessContractLayer } from './helpers/judge-mode.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-sched-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, 'slices');
@@ -104,7 +105,9 @@ describe('Scheduler — admit', () => {
     assert.ok(result.blockedBy.includes('slice-conflict-a'));
   });
 
-  it('ADR-157: 普通代码路径重叠不再挡准入（放行，合并期实测兜底）', async () => {
+  it('ADR-157: 普通代码路径重叠不再挡准入（放行，合并期实测兜底）', async (t) => {
+    // 本断言只在 git ≥ 2.38 时成立（老 git 降级为路径级硬拦，见 ADR-157 §6.1）。
+    if (!skipUnlessContractLayer(t)) return;
     const sliceA = store.create('slice-code-a', 'Code A', {
       writes: ['src/shared/component.ts'],
       trace: { requirements: ['R1: 切片 A 的需求出处'], contracts: [], tests: [] },

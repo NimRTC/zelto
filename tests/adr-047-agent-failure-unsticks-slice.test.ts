@@ -22,6 +22,7 @@ import { EventStream } from '../src/core/events/stream.js';
 import type { PolicyConfig } from '../src/core/policy/types.js';
 import { Scheduler } from '../src/core/sched/engine.js';
 import { SliceStore } from '../src/core/slice/store.js';
+import { skipUnlessContractLayer } from './helpers/judge-mode.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr047-test-${Date.now()}`);
 const SLICES_DIR = join(TEST_DIR, '.zelto', 'slices');
@@ -186,7 +187,9 @@ describe('ADR-047 · admit 的写集冲突表排除死切片', () => {
     assert.ok(result.blockedBy.includes('asking-slice'));
   });
 
-  it('ADR-157：普通代码路径重叠不再挡准入（改为合并期实测兜底）', async () => {
+  it('ADR-157：普通代码路径重叠不再挡准入（改为合并期实测兜底）', async (t) => {
+    // 本断言只在 git ≥ 2.38 时成立（老 git 降级为路径级硬拦，见 ADR-157 §6.1）。
+    if (!skipUnlessContractLayer(t)) return;
     // 这条钉住 ADR-157 §3.2 的收窄：**普通代码路径**的重叠
     // 不再在准入期硬拦 —— 否则两片碰公共文件（types.ts / index.ts）
     // 就进不了同一个阶段，整个阶段的并行度塌成 1（ADR-157 §1.2）。

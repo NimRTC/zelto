@@ -73,7 +73,9 @@ describe('MergePlanner', () => {
     slices.set('slice-a', makeSlice('slice-a', ['src/shared.ts']));
     slices.set('slice-b', makeSlice('slice-b', ['src/shared.ts']));
 
-    const planner = new MergePlanner();
+    // 显式钉住判据模式：本用例测的是**收窄逻辑本身**，不该随本机 git 版本漂移。
+    // git < 2.38 的降级口径由 tests/adr-157-degraded-mode.test.ts 注入版本守着。
+    const planner = new MergePlanner('contract-layer');
     const plan = planner.planFromDependencyGraph(sorted, slices);
     assert.equal(
       plan.strategy,
@@ -94,7 +96,8 @@ describe('MergePlanner', () => {
     slices.set('slice-a', makeSlice('slice-a', ['src/shared/thing.ts']));
     slices.set('slice-b', makeSlice('slice-b', ['src/shared/thing.ts']));
 
-    const planner = new MergePlanner();
+    // 同上：显式钉住判据模式，不跟着本机 git 版本走。
+    const planner = new MergePlanner('contract-layer');
     const plan = planner.planFromDependencyGraph(sorted, slices);
     assert.equal(
       plan.strategy,

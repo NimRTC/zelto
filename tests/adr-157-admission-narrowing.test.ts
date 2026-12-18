@@ -96,9 +96,11 @@ describe('ADR-157 — 契约层判定（成对）', () => {
 
 describe('ADR-157 — 阶段划分：并行度真的上升', () => {
   it('公共普通文件不再把两片拆成两个阶段', () => {
+    // 显式钉住判据模式：测的是收窄口径本身，不随本机 git 版本漂移（ADR-157 §6.1）。
     const plan = planExecutionPhases(
       [member('a', ['src/shared/component.ts']), member('b', ['src/shared/component.ts'])],
       new Map(),
+      'contract-layer',
     );
     assert.equal(plan.phases.length, 1, '两片碰同一个普通文件应进同一阶段 —— 拆开就是并行度塌成 1');
     assert.deepEqual(plan.phases[0].sort(), ['a', 'b']);
@@ -148,9 +150,11 @@ describe('ADR-157 — 批次冲突报告', () => {
   });
 
   it('普通代码路径重叠 → 放行但报出来（warning，不是 error）', () => {
+    // 显式钉住判据模式：测的是收窄口径本身，不随本机 git 版本漂移（ADR-157 §6.1）。
     const issues = evaluateBatchConflicts(
       [member('a', ['src/shared/x.ts']), member('b', ['src/shared/x.ts'])],
       [['a', 'b']],
+      'contract-layer',
     );
     const errors = issues.filter((i) => i.severity === 'error');
     assert.equal(errors.length, 0, '普通代码路径重叠不该是 error —— 那会把并行度打塌');

@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 
+import { skipUnlessContractLayer } from '../../helpers/judge-mode.js';
+
 const ZELTO_CLI = join(process.cwd(), 'dist', 'cli', 'index.js');
 const TEST_DIR = join(tmpdir(), `zelto-accept-batch-${Date.now()}`);
 const ZELTO_DIR = join(TEST_DIR, '.zelto');
@@ -184,7 +186,9 @@ gate:
     );
   });
 
-  it('ADR-157: 普通代码路径重叠不再降级（允许并行，合并期实测兜底）', async () => {
+  it('ADR-157: 普通代码路径重叠不再降级（允许并行，合并期实测兜底）', async (t) => {
+    // 本断言只在 git ≥ 2.38 时成立（老 git 降级为路径级硬拦，见 ADR-157 §6.1）。
+    if (!skipUnlessContractLayer(t)) return;
     await setupSlice('batch-code-a', { writes: ['src/shared/**'] });
     await setupSlice('batch-code-b', { writes: ['src/shared/component.ts'] });
 
@@ -217,7 +221,9 @@ gate:
     assert.equal(parsed.ready, true);
   });
 
-  it('ADR-157: 普通代码路径重叠时排在一个阶段（并行度上升）', async () => {
+  it('ADR-157: 普通代码路径重叠时排在一个阶段（并行度上升）', async (t) => {
+    // 本断言只在 git ≥ 2.38 时成立（老 git 降级为路径级硬拦，见 ADR-157 §6.1）。
+    if (!skipUnlessContractLayer(t)) return;
     await setupSlice('batch-par-a', { writes: ['src/shared/**'] });
     await setupSlice('batch-par-b', { writes: ['src/shared/component.ts'] });
 

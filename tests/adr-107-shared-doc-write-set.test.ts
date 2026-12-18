@@ -23,6 +23,7 @@ import { isAppendOnlyDocPath, writeSetsConflict } from '../src/core/pathspec/ind
 import type { PolicyConfig } from '../src/core/policy/types.js';
 import { Scheduler } from '../src/core/sched/engine.js';
 import { type SliceData, SliceStore } from '../src/core/slice/store.js';
+import { skipUnlessContractLayer } from './helpers/judge-mode.js';
 
 const TEST_DIR = join(tmpdir(), `zelto-adr107-test-${Date.now()}`);
 
@@ -193,7 +194,9 @@ describe('ADR-107 · admit() 只按硬冲突拦', () => {
     assert.ok(result.blockedBy.includes('code-a'));
   });
 
-  it('ADR-157: 共享普通代码文件 → 准入放行（合并期实测兜底）', async () => {
+  it('ADR-157: 共享普通代码文件 → 准入放行（合并期实测兜底）', async (t) => {
+    // 本断言只在 git ≥ 2.38 时成立（老 git 降级为路径级硬拦，见 ADR-157 §6.1）。
+    if (!skipUnlessContractLayer(t)) return;
     await store.write(makeSlice('plain-a', ['src/engine/src/only-a.cpp']));
     await store.write(makeSlice('plain-b', ['src/engine/src/only-a.cpp']));
     await markRunning('plain-a');

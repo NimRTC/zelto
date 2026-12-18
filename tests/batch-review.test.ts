@@ -179,11 +179,13 @@ describe('evaluateBatchConflicts — 同阶段冲突', () => {
   });
 
   it('ADR-157: 同阶段普通代码路径重叠 → 放行但报出来（warning）', () => {
+    // 显式钉住判据模式：本用例测的是**收窄口径本身**，不该随本机 git 版本漂移。
+    // 老 git 的降级口径（重叠必须 error）由 tests/adr-157-degraded-mode.test.ts 守着。
     const members = [
       makeMember('a', { writes: ['src/shared.ts'] }),
       makeMember('b', { writes: ['src/shared.ts'] }),
     ];
-    const issues = evaluateBatchConflicts(members, [['a', 'b']]);
+    const issues = evaluateBatchConflicts(members, [['a', 'b']], 'contract-layer');
     const errors = issues.filter((i) => i.severity === 'error');
     assert.equal(
       errors.length,

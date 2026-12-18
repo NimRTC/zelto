@@ -8,6 +8,7 @@ import { describe, it } from 'node:test';
 import type { EventStream } from '../src/core/events/stream.js';
 import { Scheduler } from '../src/core/sched/engine.js';
 import type { SliceStore } from '../src/core/slice/store.js';
+import { skipUnlessContractLayer } from './helpers/judge-mode.js';
 
 // Test the argument parsing logic that runParallel uses
 describe('zelto run --parallel', () => {
@@ -63,7 +64,9 @@ describe('Scheduler — checkConflicts', () => {
     assert.deepEqual(conflicts2[0], [0, 1]);
   });
 
-  it('ADR-157: 普通代码路径重叠不再算并行冲突（放行，合并期实测兜底）', () => {
+  it('ADR-157: 普通代码路径重叠不再算并行冲突（放行，合并期实测兜底）', (t) => {
+    // 本断言只在 git ≥ 2.38 时成立（老 git 降级为路径级硬拦，见 ADR-157 §6.1）。
+    if (!skipUnlessContractLayer(t)) return;
     const scheduler = new Scheduler(null as unknown as SliceStore, null as unknown as EventStream, {
       rules: [],
       protected: [],
