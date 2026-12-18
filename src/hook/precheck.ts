@@ -12,7 +12,7 @@
 //
 // C1：状态只在文件里（.zelto/cache/hook/）；C3：不调模型、不触网。
 
-import { type Dirent, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { type Dirent, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteJson, hashContent, hashFileContent } from '../core/io/atomic-write.js';
@@ -118,12 +118,15 @@ export interface PrecheckKeyInput {
  * 复用 core/io 的 hashContent，不另写哈希。
  */
 /**
- * hook 二进制版本 —— 本模块文件 mtime（重编必变），与 cache.ts 同口径。
+ * hook 二进制版本 —— 本模块文件的**内容哈希**，与 cache.ts 同口径。
  * 以前 key 不含二进制版本：重编后旧判定会被当成新判定命中。
+ *
+ * 用内容哈希而不是 mtime 的理由见 `hook/cache.ts` 的 `HOOK_BINARY_VERSION`：
+ * mtime 会被 `touch` / 复制 / 归档解包改动而与代码无关，也会在内容被替换时保持不变。
  */
 export function precheckBinaryVersion(): string {
   try {
-    return `precheck-${statSync(fileURLToPath(import.meta.url)).mtimeMs}`;
+    return `precheck-${hashFileContent(fileURLToPath(import.meta.url))}`;
   } catch {
     return 'precheck-unknown';
   }

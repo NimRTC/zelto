@@ -17,7 +17,7 @@
 // C3：判定仍是确定性计算 —— 缓存是**已算结果的复用**，不是模型调用、不触网。
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -84,15 +84,22 @@ export function readPolicyAnchor(projectRoot: string): string {
 }
 
 /**
- * hook 二进制版本 —— 取本模块构建产物文件的 mtime（重编必变）。
+ * hook 二进制版本 —— 取本模块构建产物文件的**内容哈希**。
  *
  * 以前缓存 key 只含策略/anchor/路径/操作：换了新二进制而策略没变时，
- * 旧二进制的判定会被当成新二进制的命中。把构建时刻放进 key 后，
+ * 旧二进制的判定会被当成新二进制的命中。把版本放进 key 后，
  * 重编自动失效全部旧条目，无需人手动作废。
+ *
+ * 为什么是内容哈希而不是 mtime：mtime 不是代码的性质。
+ * `touch`、checkout、复制、增量构建都可能改 mtime 而不改代码（白白失效），
+ * 反过来保留 mtime 的替换（`touch -r`、解包归档）改了代码却不变 key
+ * （旧判定被当成新判定命中）。内容哈希两头都对：代码变才变。
  */
 export const HOOK_BINARY_VERSION: string = (() => {
   try {
-    return `hook-${statSync(fileURLToPath(import.meta.url)).mtimeMs}`;
+    return `hook-${createHash('sha256')
+      .update(readFileSync(fileURLToPath(import.meta.url)))
+      .digest('hex')}`;
   } catch {
     return 'hook-unknown';
   }
