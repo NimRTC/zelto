@@ -281,6 +281,32 @@ export async function promoteSlice(
     message: buildPromoteMessage({ sliceId, eventRef: eventRefValue, evidenceHash }),
   });
   if (!commitRes.ok) {
+    // 补偿事件：`promote.executed` 已经上链，而提交失败。
+    //
+    // 不补的话链上只有「已执行」没有「失败」—— 事后读事件流的人会以为
+    // 这次推广成功了（或至少不知道它失败了），而分支上并没有对应提交。
+    // 事件是追溯的唯一证据载体（C4），证据必须说完全部事实。
+    //
+    // 补偿写失败不覆盖原错误：真正的病因是提交失败，不是事件写不进去。
+    try {
+      appendChainedEvent({
+        eventFile: eventFilePath(ctx.eventsDir, sliceId),
+        slice: sliceId,
+        type: 'promote.failed',
+        actor: ctx.actor,
+        payload: {
+          sliceId,
+          target: target.eventLabel,
+          branch: target.branch,
+          evidenceHash,
+          executedEventRef: eventRefValue,
+          reason: commitRes.error,
+          via: ctx.via,
+        },
+      });
+    } catch {
+      // 见上：原错误更重要，事件写不进去只记在 details 里。
+    }
     return fail(`提交到 ${target.branch} 失败`, [commitRes.error], [], {
       eventRef: eventRefValue,
       evidenceHash,
