@@ -110,6 +110,11 @@ export function renderAppJs(): string {
 分隔符用 `\n;\n` 而不是裸换行：模块边界上若有「末尾表达式没有分号」，
 拼接后会和下个模块的首行粘在一起（ASI 的经典坑）。
 
+**CSS 例外**：`styles/` 下的样式模块用 `join('\n')`，不加 `;`。
+CSS 没有 ASI，而顶层孤立的 `;` 是一条无效语句 —— 浏览器解析器会把它
+连同**紧随其后的整条规则**一起丢弃（实测：`#content { display: grid }`
+被丢，待办面板从右栏跑到页面顶部）。JS 的分隔符不能照搬到 CSS。
+
 ### 3.3 构建与测试
 
 - `build-dist.mjs` 的 `ASSET_DIRS` 已按**目录**复制（`cpSync` recursive），

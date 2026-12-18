@@ -73,7 +73,8 @@ test('AC-01 逐字等价：模块无分隔符拼接（剥离拆分元数据）�
   assert.equal(jsAssembled, PRE_JS, 'JS 模块拼接（剥元数据）必须逐字等于拆分前 app.js');
   assert.equal(cssAssembled, PRE_CSS, 'CSS 模块拼接（剥元数据）必须逐字等于拆分前 styles.css');
 
-  // 运行时拼接 = 清单按序 join('\n;\n') —— 顺序、分隔符、模块名都由清单决定。
+  // 运行时拼接 = 清单按序 join —— 顺序、分隔符、模块名都由清单决定。
+  // JS 用 '\n;\n' 防 ASI 粘连；CSS 用 '\n'（顶层孤立 ';' 会让解析器丢掉下一条规则）。
   assert.equal(
     renderAppJs(),
     APP_MODULES.map(read).join('\n;\n'),
@@ -81,8 +82,8 @@ test('AC-01 逐字等价：模块无分隔符拼接（剥离拆分元数据）�
   );
   assert.equal(
     renderStyles(),
-    STYLE_MODULES.map(read).join('\n;\n'),
-    'renderStyles() 必须等于样式清单按序 join',
+    STYLE_MODULES.map(read).join('\n'),
+    'renderStyles() 必须等于样式清单按序 join(\\n)',
   );
 
   // 钉死到拆分时的指纹：内容一个字都不许漂移。
