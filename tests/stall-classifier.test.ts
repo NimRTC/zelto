@@ -39,8 +39,11 @@ describe('StallClassifier', () => {
     assert.equal(c, 'environment_failure');
   });
 
-  it('classifies cognitive stuck after 3 same failures', () => {
-    const c = classifyStall({ type: 'test_failure', message: 'test fails', sameFailureCount: 3 });
+  // 反复失败 ⇒ cognitive_stuck，判据是 `attempts`（重试次数）本身。
+  // 原来这里还传过 `sameFailureCount`，但那个字段在 classifier 里零调用方、
+  // 是一个走不到的分支 —— 已删，同一语义由 attempts 覆盖（ADR-142）。
+  it('classifies cognitive stuck after 3 attempts', () => {
+    const c = classifyStall({ type: 'generic_error', message: 'test fails', attempts: 3 });
     assert.equal(c, 'cognitive_stuck');
   });
 

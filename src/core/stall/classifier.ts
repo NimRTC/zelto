@@ -46,7 +46,6 @@ export function classifyStall(signal: {
   type: string;
   message: string;
   attempts?: number;
-  sameFailureCount?: number;
 }): StallClass {
   if (signal.type === 'agent_question') return 'agent_question';
   if (signal.type === 'permission_ask') return 'permission_prompt';
@@ -56,8 +55,6 @@ export function classifyStall(signal: {
   // 配额错误不该被「重试次数够了」的兜底规则吃掉。
   if (signal.type === 'usage_limit') return 'usage_limit';
   if (signal.type === 'plan_approval_request') return 'plan_gate';
-  // 同一失败反复出现（sameFailureCount>=3）才是认知卡壳的证据 —— 它先于一切兜底。
-  if ((signal.sameFailureCount ?? 0) >= 3) return 'cognitive_stuck';
   // 环境类失败**必须先于** attempts 兜底：构建/测试失败重试再多次也是环境问题，
   // 不是认知卡壳。以前 attempts>=2 先命中 → 环境故障被记成 cognitive_stuck
   // （不可自愈）→ 错误停机。重试预算由各入口的循环上限管，不在此处用次数判性质。
