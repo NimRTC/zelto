@@ -32,6 +32,7 @@ import {
   digestRuns,
   type ReleaseEvidence,
   type StageRun,
+  verifyReleaseEvidence,
   withEvidence,
 } from '../../core/release/index.js';
 import { register } from './shared.js';
@@ -51,6 +52,21 @@ function git(args: string[], cwd: string): string | null {
   const r = spawnSync('git', args, { cwd, encoding: 'utf-8' });
   if (r.status !== 0) return null;
   return (r.stdout ?? '').trim();
+}
+
+/**
+ * `git status --porcelain` 的输出 → 路径列表。
+ *
+ * porcelain 每行形如 ` M path` / `?? path` / `R  old -> new`：
+ * 前两列是状态码，改名时取箭头后的新路径。
+ */
+function porcelainPaths(porcelain: string | null): string[] {
+  return (porcelain ?? '')
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter(Boolean)
+    .map((l) => l.slice(3).split(' -> ').pop() ?? '')
+    .filter(Boolean);
 }
 
 /** 收集发布产物的清单（dist/ 下全部文件）。 */
@@ -86,6 +102,8 @@ export async function releaseEvidenceCommand(args: string[]): Promise<number> {
   const json = args.includes('--json');
   const withArtifacts = args.includes('--artifacts');
   const skipStages = args.includes('--no-stages');
+  // --check：只校验已有证据，不跑门禁、不写文件。发布流水线用它当硬门禁。
+  const checkOnly = args.includes('--check');
 
   const statusPath = join(root, STATUS_FILE);
   if (!existsSync(statusPath)) {
@@ -106,6 +124,53 @@ export async function releaseEvidenceCommand(args: string[]): Promise<number> {
   // 否则「绑了 sha」就会给人一个它并不具备的保证。
   const porcelain = git(['status', '--porcelain'], root);
   const clean = porcelain === '';
+
+  if (checkOnly) {
+    const raw = await readFile(statusPath, 'utf-8');
+    let status: unknown;
+    try {
+      status = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    } catch (e) {
+      console.error(`${STATUS_FILE} 不是合法 JSON：${(e as Error).message}`);
+      return 1;
+    }
+    const dirtyPaths = porcelainPaths(porcelain);
+    // 从证据的 commit 到 HEAD 改了哪些文件。
+    //
+    // 算不出来（证据的 commit 不在当前历史里、浅克隆、git 起不来）→ null：
+    // 「判不了」必须落在「不能确认」这一侧（fail closed），不许当成「没变」。
+    const evidenceCommit =
+      typeof status === 'object' && status !== null
+        ? (status as { evidence?: { commit?: unknown } }).evidence?.commit
+        : undefined;
+    let changedSinceEvidence: string[] | null = null;
+    if (typeof evidenceCommit === 'string' && evidenceCommit) {
+      if (evidenceCommit === commit) {
+        changedSinceEvidence = [];
+      } else {
+        const diff = git(['diff', '--name-only', evidenceCommit, commit], root);
+        // 证据 commit 不存在时 git 非零退出 → git() 返回 null → 判不了。
+        changedSinceEvidence = diff === null ? null : diff.split('\n').filter(Boolean);
+      }
+    }
+    const result = verifyReleaseEvidence({
+      status,
+      headCommit: commit,
+      changedSinceEvidence,
+      dirtyPaths,
+      manifestPath: STATUS_FILE,
+    });
+    if (json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else if (result.ok) {
+      console.log('✅ 发布证据与当前 HEAD 一致 —— 可以发布。');
+      for (const w of result.warnings) console.log(`   ℹ️  ${w}`);
+    } else {
+      console.error('❌ 发布证据不能代表这次发布，拒绝发布：');
+      for (const p of result.problems) console.error(`   - ${p}`);
+    }
+    return result.ok ? 0 : 1;
+  }
 
   // ── ② 各段门禁的结论 ──
   const runs: StageRun[] = [];

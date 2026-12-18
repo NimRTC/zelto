@@ -14,3 +14,8 @@ export {
   sha256Hex,
   withEvidence,
 } from './evidence.js';
+export type {
+  ReleaseEvidenceCheckInput,
+  ReleaseEvidenceCheckResult,
+} from './verify.js';
+export { verifyReleaseEvidence } from './verify.js';

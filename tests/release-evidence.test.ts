@@ -13,6 +13,7 @@ import {
   type ReleaseEvidence,
   type StageRun,
   sha256Hex,
+  verifyReleaseEvidence,
   withEvidence,
 } from '../src/core/release/index.js';
 
@@ -157,5 +158,143 @@ describe('release evidence — 并入发布清单', () => {
     const old = withEvidence({}, { ...evidence, digest: 'old' });
     const next = withEvidence(old, evidence);
     assert.equal(next.evidence.digest, 'd1');
+  });
+});
+
+// ── 校验：证据管不管得住发布 ────────────────────────────────────────────
+//
+// 这组守的是「证据不是摆设」：生成得出来、但发布时没人看，等于没有证据。
+describe('release evidence — 发布前校验', () => {
+  const HEAD = 'c'.repeat(40);
+  const EVIDENCE_COMMIT = 'a'.repeat(40);
+
+  const goodEvidence = (over: Partial<ReleaseEvidence> = {}): ReleaseEvidence => ({
+    commit: EVIDENCE_COMMIT,
+    tree: 'b'.repeat(40),
+    clean: true,
+    digest: 'd1',
+    stages: [
+      { key: 'tag-namespace', status: 0, outputHash: 'h1', outputBytes: 1 },
+      { key: 'acceptance', status: 0, outputHash: 'h2', outputBytes: 2 },
+    ],
+    recordedAt: '2026-12-17T00:00:00.000Z',
+    ...over,
+  });
+
+  const status = (e: unknown) => ({ published: false, npmVersion: null, evidence: e });
+
+  it('证据齐全、自证据以来只动了清单 → 通过', () => {
+    const r = verifyReleaseEvidence({
+      status: status(goodEvidence()),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json'],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, true, r.problems.join('；'));
+    // 证据 commit 永远落后一个提交（它自己被提交的那次）—— 要说出来，但不拦。
+    assert.ok(r.warnings.some((w) => w.includes('只差发布清单')));
+  });
+
+  it('没有证据 → 拒绝发布（fail closed）', () => {
+    const r = verifyReleaseEvidence({
+      status: { published: false },
+      headCommit: HEAD,
+      changedSinceEvidence: [],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes('evidence')));
+  });
+
+  it('证据与 HEAD 脱节（之后又改了代码）→ 拒绝发布', () => {
+    const r = verifyReleaseEvidence({
+      status: status(goodEvidence()),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json', 'src/core/sched/merge.ts'],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes('脱节')));
+
+    // 反过来：只差清单 → 不拦（上面第一条已经断言）。
+  });
+
+  it('证据的 commit 不在当前历史里（算不出差异）→ 拒绝发布', () => {
+    const r = verifyReleaseEvidence({
+      status: status(goodEvidence()),
+      headCommit: HEAD,
+      changedSinceEvidence: null,
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes('无法确认')));
+  });
+
+  it('有失败的门禁段 → 拒绝发布', () => {
+    const r = verifyReleaseEvidence({
+      status: status(
+        goodEvidence({
+          stages: [{ key: 'acceptance', status: 1, outputHash: 'h', outputBytes: 1 }],
+        }),
+      ),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json'],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes('未通过的门禁段')));
+  });
+
+  it('stages 为空 → 拒绝发布（证明不了门禁跑过）', () => {
+    const r = verifyReleaseEvidence({
+      status: status(goodEvidence({ stages: [] })),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json'],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes('stages 为空')));
+  });
+
+  it('证据记录时工作树不干净 → 拒绝发布', () => {
+    const r = verifyReleaseEvidence({
+      status: status(goodEvidence({ clean: false })),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json'],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, false);
+    assert.ok(r.problems.some((p) => p.includes('不干净')));
+  });
+
+  it('现在工作树里有别的未提交改动 → 拒绝发布（清单本身除外）', () => {
+    const dirty = verifyReleaseEvidence({
+      status: status(goodEvidence()),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json'],
+      dirtyPaths: ['src/cli/commands/release-evidence.ts'],
+    });
+    assert.equal(dirty.ok, false);
+    assert.ok(dirty.problems.some((p) => p.includes('未提交改动')));
+
+    // 清单自己脏是正常的（证据正落在它里面）。
+    const onlyManifest = verifyReleaseEvidence({
+      status: status(goodEvidence()),
+      headCommit: HEAD,
+      changedSinceEvidence: ['release-status.json'],
+      dirtyPaths: ['release-status.json'],
+    });
+    assert.equal(onlyManifest.ok, true, onlyManifest.problems.join('；'));
+  });
+
+  it('证据 commit 就是 HEAD → 不警告（没有落后的那次提交）', () => {
+    const r = verifyReleaseEvidence({
+      status: status(goodEvidence({ commit: HEAD })),
+      headCommit: HEAD,
+      changedSinceEvidence: [],
+      dirtyPaths: [],
+    });
+    assert.equal(r.ok, true, r.problems.join('；'));
+    assert.equal(r.warnings.filter((w) => w.includes('只差发布清单')).length, 0);
   });
 });

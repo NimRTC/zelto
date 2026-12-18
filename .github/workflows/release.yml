@@ -143,6 +143,19 @@ jobs:
 
       - run: pnpm test
 
+      # 发布证据必须代表这次要发的代码（ADR-185）。
+      #
+      # 证据由 `zelto release-evidence --apply` 生成并写进 release-status.json，
+      # 但「生成得出来」不等于「管得住发布」：没有这一步，证据只是一份写下来的
+      # 文件 —— 门禁在旧 commit 上跑过、之后又合了新提交，照样发得出去，
+      # 而事后读证据会以为发出去的代码验证过。
+      #
+      # 判据（core/release/verify.ts）：证据存在、自证据以来只改了清单本身、
+      # 各段门禁全通过、记录时工作树干净、现在也没有别的未提交改动。
+      # 任一条不满足 → 非零退出 → 发不出去。
+      - name: 校验发布证据与当前代码一致
+        run: node dist/cli/index.js release-evidence --check
+
       # 打包后装到干净目录里跑一遍 —— 白名单少一个文件，npm publish 照样成功，
       # 只是装出来的包在某个命令上炸掉（见 tests/package-availability.test.ts）。
       - name: 验证发布产物装出来能用
