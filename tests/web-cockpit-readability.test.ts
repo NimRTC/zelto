@@ -79,65 +79,14 @@ describe('驾驶舱能查阅 —— 规格正文 / 过滤 / URL 状态 / 拉闸�
     }
   });
 
-  describe('进度仪表带（ADR-181 一期 B）：数据来源与动效', () => {
-    /** 取出 `renderProgressBand` 函数体（按花括号配平）。 */
-    function progressBandBody(): string {
-      const start = APP.indexOf('function renderProgressBand');
-      assert.notEqual(start, -1, '找不到 renderProgressBand');
-      const braceStart = APP.indexOf('{', start);
-      let depth = 0;
-      for (let i = braceStart; i < APP.length; i++) {
-        if (APP[i] === '{') depth++;
-        else if (APP[i] === '}') {
-          depth--;
-          if (depth === 0) return APP.slice(start, i + 1);
-        }
-      }
-      throw new Error('renderProgressBand 的花括号没配平');
-    }
-
-    it('三层数据源是既有的三个聚合响应 —— 不新增请求、不常驻轮询', () => {
-      const body = progressBandBody();
-      assert.match(body, /s\.development/, '项目层计数来自 /api/summary');
-      assert.match(body, /s\.pendingSignCount/, '待签字点来自 /api/summary');
-      assert.match(body, /s\.stalledCount/, '停机点来自 /api/summary');
-      assert.match(body, /coverage\??\.plans/, '版本层来自 /api/plan-coverage');
-      assert.match(body, /artifactOnBranch/, '里程碑判据是 artifactOnBranch（产物在哪条分支上）');
-      assert.match(body, /pending\.items/, '待处理票来自 /api/pending-actions');
-      assert.doesNotMatch(body, /apiGet\(/, '进度带不得发起新请求');
+  describe('总览不重复计数（进度带已删）：计数只在状态卡里出现一次', () => {
+    it('总览不再调用进度带 —— 状态卡是唯一入口', () => {
       assert.doesNotMatch(
-        body,
-        /setInterval\(/,
-        '不得在进度带里新增轮询 —— 慢聚合到位后由 .then 补画对应层',
+        APP,
+        /function renderProgressBand/,
+        'app.js 里不得再有 renderProgressBand',
       );
-    });
-
-    it('无 canvas / 图表库 / SSE / 成就持久化 —— 游戏化只做 CSS 隐喻', () => {
-      const body = progressBandBody();
-      assert.doesNotMatch(body, /canvas/, '不得用 canvas 画带');
-      assert.doesNotMatch(body, /WebSocket|EventSource/, '不得用 SSE/WebSocket 推数据');
-      assert.doesNotMatch(body, /localStorage|sessionStorage|indexedDB/, '不得持久化成就');
-      assert.doesNotMatch(body, /new Chart|d3\.|<svg/, '不得引图表库');
-    });
-
-    it('版本里程碑灯可点 —— 预置该版本分组过滤去切片页（不新增请求）', () => {
-      const body = progressBandBody();
-      assert.match(
-        body,
-        /sliceFilter\.group = `\$\{plan\.id\}\/\$\{v\.version\}`;/,
-        '点版本卡必须预置「planId/version」分组过滤（与 /api/slices 的 group.key 同口径）',
-      );
-      assert.match(body, /render\('slices'\)/, '必须切到切片视图');
-      assert.match(body, /setAttribute\('role', 'link'\)/, '版本卡必须是可点的链接角色');
-      assert.match(body, /tabIndex = 0/, '版本卡必须可键盘聚焦');
-    });
-
-    it('prefers-reduced-motion 下进度带的过渡/动画全部关闭', () => {
-      const m = CSS.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/);
-      assert.ok(m, '必须有 prefers-reduced-motion 媒体查询');
-      assert.match(m[1], /\.progress-band \*/, '媒体查询必须作用在进度带上');
-      assert.match(m[1], /transition:\s*none/, '必须关闭过渡');
-      assert.match(m[1], /animation:\s*none/, '必须关闭动画');
+      assert.ok(!CSS.includes('.progress-band'), '进度带样式必须一起删掉（无主样式是负债）');
     });
   });
 });

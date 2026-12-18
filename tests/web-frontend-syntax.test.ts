@@ -153,9 +153,11 @@ describe('前端资源守卫（ADR-093 / ADR-182）', () => {
       );
     });
 
-    it('renderStyles() 就是 STYLE_MODULES 按 `\n;\n` 顺序拼接', () => {
-      const expected = STYLE_MODULES.map(readModule).join('\n;\n');
-      assert.equal(renderStyles(), expected, 'renderStyles() 必须等于样式清单按序 join');
+    it('renderStyles() 就是 STYLE_MODULES 按 `\\n` 顺序拼接', () => {
+      // CSS 不能用 `\n;\n`：顶层孤立的 `;` 会开启一条无效规则，
+      // 把边界后的第一条规则整条吞掉（#content 的 grid 布局就丢过一次）。
+      const expected = STYLE_MODULES.map(readModule).join('\n');
+      assert.equal(renderStyles(), expected, 'renderStyles() 必须等于样式清单按序 join(换行)');
     });
 
     it('模块的无分隔符拼接 ≡ 组装文件 app.js（剥离拆分元数据后逐字等价）', () => {

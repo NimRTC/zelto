@@ -98,12 +98,20 @@ export const STYLE_MODULES = [
 /**
  * 模块间的分隔符 —— `\n;\n`，让相邻模块在解析器眼里是两条独立语句。
  * JS 的 ASI 一旦把上一模块结尾与下一模块开头粘起来，行为就会悄悄变掉。
+ *
+ * **只用于 JS。** CSS 不能用它：顶层一个孤立的 `;` 会开启一条无效规则，
+ * 把紧随其后的第一条规则整条吞掉（实测：`#content { display:grid }`
+ * 正好在模块边界后，被吞 → 待办栏掉到页面顶部、布局退回单列）。
+ * CSS 的规则本身是自定界的，换行足够。
  */
 const SEP = '\n;\n';
 
+/** 样式表模块间的分隔符 —— 见上面 SEP 的说明，CSS 不能用 `;`。 */
+const CSS_SEP = '\n';
+
 /** 样式表 —— 深色终端风，与 `zelto dashboard` 的 HTML 看板同一套视觉语言。 */
 export function renderStyles(): string {
-  return STYLE_MODULES.map(readAsset).join(SEP);
+  return STYLE_MODULES.map(readAsset).join(CSS_SEP);
 }
 
 /**

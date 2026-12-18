@@ -289,11 +289,6 @@ async function viewSlices(target, planReady) {
       }
     }
   }
-  function rootBadgeCell(s) {
-    var b = el('span', 'badge', rootName(s.scope, s.label));
-    b.title = '状态所在根（物理位置）；归属分组看计划/类别';
-    return b;
-  }
   function devRow(s, withPlan) {
     var wd = '';
     if (s.escalated) wd = ' 🚨已上报';

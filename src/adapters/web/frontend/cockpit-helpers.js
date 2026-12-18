@@ -273,6 +273,12 @@ function sliceMatches(s) {
     .toLowerCase();
   return hay.includes(sliceFilter.text);
 }
+/** 切片「所在根」徽标（物理位置）—— 归属分组另外看计划/类别。 */
+function rootBadgeCell(s) {
+  const b = el('span', 'badge', rootName(s.scope, s.label));
+  b.title = '状态所在根（物理位置）；归属分组看计划/类别';
+  return b;
+}
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 function attentionRow(s) {
   const box = el('div', 'attention-row');
