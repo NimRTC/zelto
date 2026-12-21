@@ -64,6 +64,15 @@ function buildPlanIndex(coverage) {
           title: r.title,
           plannedState: r.plannedState,
           onDisk: r.onDisk,
+          actualState: r.actualState,
+          scope: r.scope,
+          label: r.label,
+          // 逐版合入明细要的证据（与 idx[row.id] 同一份服务端事实）
+          artifactOnBranch: r.artifactOnBranch,
+          artifactCommit: r.artifactCommit,
+          artifactOnAncestor: r.artifactOnAncestor,
+          artifactAncestorCommit: r.artifactAncestorCommit,
+          artifactMissReason: r.artifactMissReason,
         })),
       });
     }
@@ -175,6 +184,11 @@ function renderPlanCoverage(target, coverage) {
         rows,
       ),
     );
+    // 逐版展开：是**哪几片**合入了、哪几片还欠着（见 versionMergeFold 的说明）
+    for (const v of plan.versions || []) {
+      const detail = versionMergeFold(v);
+      if (detail) fold.foldBody.appendChild(detail);
+    }
   }
   target.appendChild(fold);
 }

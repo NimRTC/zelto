@@ -73,6 +73,7 @@ function readAsset(name: string): string {
 export const APP_MODULES = [
   'core.js',
   'views.js',
+  'views-coverage.js',
   'views-confirm.js',
   'views-ship.js',
   'cockpit.js',
