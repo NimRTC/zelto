@@ -76,6 +76,12 @@ import {
   artifactMissReason,
   defaultArtifactProbe,
 } from '../../core/project/artifact-evidence.js';
+// ADR-181 三期：回移植待办判据（目标分支历史里有没有这片）拆到独立 core 模块。
+import {
+  type BackportPendingEntry,
+  pendingBackports,
+  sliceIdsInHistory,
+} from '../../core/project/backport-evidence.js';
 // ADR-114：分支可见性 —— 「完成」是在盘上完成，还是在版本分支里完成
 import { annotateBranchEvidenceAsync } from '../../core/project/branch-evidence.js';
 // ADR-112：驾驶舱按「根」扫描 —— 版本集成目录里的切片不许看不见
@@ -118,6 +124,7 @@ import {
   readVersionFromSpec,
   readVersionPlans,
   resolveSliceOwnership,
+  versionBranchName,
 } from '../../core/version/branch.js';
 import { VersionStore } from '../../core/version/store.js';
 import type { Version, VersionPlan } from '../../core/version/types.js';
@@ -173,6 +180,12 @@ export interface SliceSummary {
   /** ADR-181 ownership classification */
   ownership?: SliceOwnershipClassification;
   delivery?: import('../../core/slice/ownership.js').SliceDelivery | null;
+  /**
+   * ADR-181 三期：回移植待办 —— 声明了 `backportTo` 但提交尚未落入的目标。
+   * 只在 `/api/slices` 上补齐（`planCoverage` 另有逐版本的同一份判定）；
+   * 缺省 = 没有声明或查不到证据，界面不据此报待办。
+   */
+  backportPending?: Array<{ id: string; to: string; fixesRef: string | null }>;
   /** ADR-181 一期：归属分组元数据（`/api/slices` 附加；分类失败为 `unknown`） */
   group?: SliceGroup;
   /**
@@ -744,6 +757,27 @@ export class WebApi {
     // ADR-181 一期：附加归属分组元数据 + 服务端序位（AC-01 / AC-02）。
     // 计划文件只读仓库根那份真源（ADR-112：版本目录里的 versions/ 是同步副本）。
     const plans = readVersionPlans(join(this.zeltoDir, 'versions'));
+    // ADR-181 三期：回移植待办 —— 只有**声明过** backportTo 的切片才问 git
+    // （通常为零片，不为没人声明的项目付代价）。
+    const declared = rows.filter((r) => (r.delivery?.backportTo ?? []).length > 0);
+    if (declared.length) {
+      // label → 分支名：计划里登记的优先（可能自定义分支），否则按约定派生。
+      const versions = plans.flatMap((p) => p.versions);
+      const branchOfLabel = (label: string) => {
+        const v = versions.find((x) => x.version === label);
+        return v ? branchOfVersion(v) : versionBranchName(label);
+      };
+      const pending = await pendingBackports(
+        this.repoRoot,
+        declared.map((r) => ({
+          id: r.id,
+          fixesRef: r.delivery?.fixesRef,
+          backportTo: r.delivery?.backportTo ?? [],
+        })),
+        branchOfLabel,
+      );
+      for (const row of declared) row.backportPending = pending.filter((p) => p.id === row.id);
+    }
     return this.enrichAttention(groupAndOrderSlices(rows, plans));
   }
 
@@ -1779,6 +1813,16 @@ export class WebApi {
     //
     // 判据没变：git 事实还是 git 事实，只是**同一轮里问一次**。
     const memo = new ArtifactGitMemo();
+    // ADR-181 三期：回移植待办 —— 声明了 backportTo 的切片，逐版本判落没落入。
+    // 先把「谁要回移植到哪儿」收齐：一次扫描，不逐版本重扫。
+    const backportClaims = new Map<string, string[]>();
+    for (const s of slices) {
+      for (const target of s.delivery?.backportTo ?? []) {
+        const list = backportClaims.get(target) ?? [];
+        list.push(s.id);
+        backportClaims.set(target, list);
+      }
+    }
 
     // ── 版本计划：仓库根是真源，版本目录里的只是同步副本（ADR-110 / ADR-112）──
     //
@@ -1852,15 +1896,36 @@ export class WebApi {
       >();
       // 各版本彼此独立 —— 并发问 git（memo 只缓存同 (cwd,args)，并发复用同一进程结果），
       // 原来逐版本串行是耗时叠加：版本越多越慢，与版本数无关的数据不该串行等。
+      //
+      // ADR-181 三期：同一轮里顺带判回移植待办（判据在
+      // core/project/backport-evidence.ts：看目标分支的历史，祖先带入也算）。
+      const backportByVersion = new Map<string, BackportPendingEntry[]>();
       await Promise.all(
         plan.versions.map(async (v) => {
           const branch = branchOfVersion(v);
           const ids = v.slices.map((s) => s.id);
-          const [own, branchPresent] = await Promise.all([
+          const backportIds = backportClaims.get(v.version) ?? [];
+          const [own, branchPresent, backportLanded] = await Promise.all([
             defaultArtifactProbe.findSliceCommits(this.repoRoot, branch, ids, memo),
             defaultArtifactProbe.branchExists?.(this.repoRoot, branch, memo) ??
               Promise.resolve(null),
+            backportIds.length > 0
+              ? sliceIdsInHistory(this.repoRoot, branch, backportIds)
+              : Promise.resolve(new Set<string>()),
           ]);
+          // 不知道（null）时不报待办 —— 不拿猜测冒充「还没回移植」。
+          backportByVersion.set(
+            v.version,
+            backportLanded === null
+              ? []
+              : backportIds
+                  .filter((id) => !backportLanded.has(id))
+                  .map((id) => ({
+                    id,
+                    to: v.version,
+                    fixesRef: byId.get(id)?.delivery?.fixesRef ?? null,
+                  })),
+          );
           let anc: Map<string, { hash: string; subject: string }> | null = new Map();
           if (own !== null) {
             const missing = ids.filter((id) => !own.has(id));
@@ -1975,6 +2040,14 @@ export class WebApi {
               : null,
             baseCommit: v.baseCommit ?? null,
             slices: rows,
+            /**
+             * ADR-181 三期：回移植待办。
+             *
+             * 凡是声明了 `backportTo` 含本版的切片（hotfix 等非计划内通道），
+             * 逐个判「它的提交是否已在本版分支的历史里」—— 祖先带入也算
+             * 已落入。只报**未落入**的，只提示不自动 cherry-pick。
+             */
+            backportPending: backportByVersion.get(v.version) ?? [],
             /**
              * 计数口径（**分开数，不合成一个「完成度」**）：
              * - planned：计划里这一版的片数
@@ -3490,145 +3563,9 @@ function mergeSliceSummaries(perRoot: SliceSummary[][]): SliceSummary[] {
   });
 }
 
-/**
- * 非计划类别的固定序（ADR-181 §6.1 分组树：Hotfix → 独立主干 →
- * 基线（未入计划）→ 待处理）。`planned` 只出现在计划组里，
- * 这里仅作兜底（声明了计划归属但计划已不在当前计划文件里时）。
- */
-const NON_PLAN_CATEGORY_ORDER: Array<OwnershipCategory | 'unknown'> = [
-  'hotfix',
-  'standalone',
-  'baseline',
-  'unassigned',
-  'planned',
-  'unknown',
-];
-const NON_PLAN_CATEGORY_RANK = new Map<OwnershipCategory | 'unknown', number>(
-  NON_PLAN_CATEGORY_ORDER.map((c, i) => [c, i]),
-);
-
-interface OwnedGroup {
-  group: SliceGroup;
-  /** 排序域：计划组按（组序位, 计划内切片序）；类别组按固定类别序 + 现有稳定顺序 */
-  sortKey:
-    | { kind: 'plan'; groupIdx: number; sliceIdx: number }
-    | { kind: 'category'; rank: number; updatedAt: string; id: string };
-}
-
-/**
- * ADR-181 一期：给切片行附加 `group` 并按归属分组序位排序（AC-01 / AC-02）。
- *
- * 分类**复用** `classifySliceOwnership` 的结果（`toSummary` 已算好放进
- * `row.ownership`）—— 不另写一套判据（D-11）。`ownership` 缺失
- * （分类在 `toSummary` 里抛异常）→ `category: 'unknown'`，排在最后，
- * 不伪装成 `unassigned`。
- *
- * 排序：
- *   - 计划内（含入计划的基线片）按 `planId + version + slices[]` 数组位置，
- *     与 `updatedAt` 无关；
- *   - 非计划类别按固定类别序，类别内按现有稳定顺序
- *     （`mergeSliceSummaries` 的 updatedAt 倒序、id 字典序）。
- */
-export function groupAndOrderSlices<
-  T extends { id: string; updatedAt: string; ownership?: SliceOwnershipClassification },
->(rows: T[], plans: VersionPlan[]): Array<T & { group: SliceGroup }> {
-  // 计划组在计划数组序里的扁平索引 —— 每个（planId, version）一组。
-  // `key` 恒为 `planId + version`（ADR-181 §5.2）。
-  const planGroups: Array<{ key: string; planId: string; version: string; sliceIds: string[] }> =
-    [];
-  for (const plan of plans)
-    for (const v of plan.versions)
-      planGroups.push({
-        key: `${plan.id}/${v.version}`,
-        planId: plan.id,
-        version: v.version,
-        sliceIds: v.slices.map((s) => s.id),
-      });
-
-  const entries = rows.map((row) => ({ row, ...ownedGroupOf(row, planGroups) }));
-  entries.sort((a, b) => {
-    const ka = a.sortKey;
-    const kb = b.sortKey;
-    if (ka.kind === 'plan' && kb.kind === 'plan') {
-      if (ka.groupIdx !== kb.groupIdx) return ka.groupIdx - kb.groupIdx;
-      return ka.sliceIdx - kb.sliceIdx;
-    }
-    if (ka.kind === 'category' && kb.kind === 'category') {
-      if (ka.rank !== kb.rank) return ka.rank - kb.rank;
-      if (ka.updatedAt !== kb.updatedAt) return ka.updatedAt < kb.updatedAt ? 1 : -1;
-      return ka.id < kb.id ? -1 : ka.id > kb.id ? 1 : 0;
-    }
-    return ka.kind === 'plan' ? -1 : 1;
-  });
-  return entries.map(({ row, group }) => ({ ...row, group }));
-}
-
-function ownedGroupOf(
-  row: { id: string; updatedAt: string; ownership?: SliceOwnershipClassification },
-  planGroups: Array<{ key: string; planId: string; version: string; sliceIds: string[] }>,
-): OwnedGroup {
-  const ownership = row.ownership;
-  if (!ownership) {
-    const rank = NON_PLAN_CATEGORY_RANK.get('unknown') ?? 0;
-    return {
-      group: {
-        key: 'unknown',
-        category: 'unknown',
-        reason: null,
-        source: 'none',
-        planId: null,
-        planStatus: null,
-        version: null,
-        branch: null,
-        order: { group: rank, slice: -1 },
-      },
-      sortKey: { kind: 'category', rank, updatedAt: row.updatedAt, id: row.id },
-    };
-  }
-  // 计划内（planned 与入计划的基线片）—— 分组键恒为 planId + version。
-  if (ownership.planId && ownership.version) {
-    const idx = planGroups.findIndex(
-      (g) => g.planId === ownership.planId && g.version === ownership.version,
-    );
-    if (idx >= 0) {
-      const group = planGroups[idx];
-      const inArray = group.sliceIds.indexOf(row.id);
-      // 声明了归属但不在 slices[] 里（frontmatter 兼容入口）→ 排在组内计划片之后，
-      // `order.slice` 仍如实报 -1（没有数组位置）。
-      const sliceIdx = inArray >= 0 ? inArray : group.sliceIds.length;
-      return {
-        group: {
-          key: group.key,
-          category: ownership.category,
-          reason: ownership.reason,
-          source: ownership.source,
-          planId: ownership.planId,
-          planStatus: ownership.planStatus,
-          version: ownership.version,
-          branch: ownership.branch,
-          order: { group: idx, slice: inArray },
-        },
-        sortKey: { kind: 'plan', groupIdx: idx, sliceIdx },
-      };
-    }
-  }
-  const rank =
-    NON_PLAN_CATEGORY_RANK.get(ownership.category) ?? NON_PLAN_CATEGORY_RANK.get('unknown') ?? 0;
-  return {
-    group: {
-      key: ownership.category,
-      category: ownership.category,
-      reason: ownership.reason,
-      source: ownership.source,
-      planId: ownership.planId,
-      planStatus: ownership.planStatus,
-      version: ownership.version,
-      branch: ownership.branch,
-      order: { group: rank, slice: -1 },
-    },
-    sortKey: { kind: 'category', rank, updatedAt: row.updatedAt, id: row.id },
-  };
-}
+// ADR-181 一期分组逻辑拆到 slice-grouping.ts（文件大小棘轮：api.ts 只许变小）。
+// 这里保留具名导出，调用方与测试的导入路径不变。
+export { groupAndOrderSlices } from './slice-grouping.js';
 
 /**
  * 一个根的事件目录下有哪些切片的事件流（ADR-112）。
@@ -3638,6 +3575,7 @@ function ownedGroupOf(
  * 只取**真有** `events.jsonl` 的目录，空目录不当成切片。
  */
 import { hasEventStreamSync } from '../../core/events/stream.js';
+import { groupAndOrderSlices } from './slice-grouping.js';
 
 function listEventSlicesIn(zeltoDir: string): string[] {
   const dir = join(zeltoDir, 'events');

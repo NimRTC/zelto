@@ -30,8 +30,10 @@ import { after, before, describe, it } from 'node:test';
 import {
   annotateArtifactEvidence,
   annotateArtifactEvidenceSync,
+  defaultArtifactProbe,
   describeArtifactHit,
 } from '../src/core/project/artifact-evidence.js';
+import { sliceIdsInHistory } from '../src/core/project/backport-evidence.js';
 
 const ROOT = join(tmpdir(), `zelto-adr126-${Date.now()}`);
 
@@ -191,5 +193,46 @@ describe('ADR-126: 同步版与展示', () => {
       describeArtifactHit({ commit: 'abc12345', subject: 'feat(x): 干活' }),
       'abc12345 feat(x): 干活',
     );
+  });
+});
+
+// ADR-181 三期：回移植待办用的「历史里有没有这片」判据。
+//
+// 与 findSliceCommits 的关键差别：**祖先带入的也算**。回移植问的是
+// 「目标分支的历史里有没有这片」，不是「这片是不是目标分支自己的产物」。
+describe('ADR-181: findSliceCommitsInHistory（回移植判据）', () => {
+  it('祖先分支带入的提交也算已落入', async () => {
+    // 在 v1 上做一个带 trailer 的提交，再把 v2 切在 v1 之上
+    await commitWithSlice('bp-a.txt', 'bp', 'slice-backport', 'fix(slice-backport): 修好');
+    git('branch', '-f', 'version/bp-v1');
+    git('branch', '-f', 'version/bp-v2', 'version/bp-v1');
+
+    const own = await defaultArtifactProbe.findSliceCommits(ROOT, 'version/bp-v2', [
+      'slice-backport',
+    ]);
+    assert.ok(own !== null);
+    assert.equal(
+      own.has('slice-backport'),
+      false,
+      'findSliceCommits 排除祖先带入 —— 它问的是「本版自己的产物」',
+    );
+
+    const hist = await sliceIdsInHistory(ROOT, 'version/bp-v2', ['slice-backport']);
+    assert.ok(hist instanceof Set);
+    assert.equal(hist.has('slice-backport'), true, '历史判据要把祖先带入的算作已落入');
+  });
+
+  it('目标分支不存在 → 空集（一定没落入），不是 null', async () => {
+    const hist = await sliceIdsInHistory(ROOT, 'version/never-existed', ['slice-backport']);
+    assert.ok(hist instanceof Set);
+    assert.equal(hist.size, 0);
+  });
+
+  it('不是 git 仓库 → null（不知道，不猜）', async () => {
+    const notRepo = join(tmpdir(), `zelto-adr181-norepo-${Date.now()}`);
+    await mkdir(notRepo, { recursive: true });
+    const hist = await sliceIdsInHistory(notRepo, 'main', ['slice-backport']);
+    assert.equal(hist, null);
+    await rm(notRepo, { recursive: true, force: true });
   });
 });

@@ -813,6 +813,7 @@ function buildPlanIndex(coverage) {
         anchorTag: v.anchorTag || null,
         releaseTag: v.releaseTag || null,
         counts: v.counts || {},
+        backportPending: v.backportPending || [],
         slices: (v.slices || []).map((r) => ({
           id: r.id,
           title: r.title,
@@ -880,6 +881,7 @@ function renderPlanCoverage(target, coverage) {
     const rows = (plan.versions || []).map((v) => {
       var c = v.counts || {};
       var gap = (c.completed || 0) - (c.artifactOnBranch || 0) - (c.artifactOnAncestor || 0);
+      var bp = v.backportPending || [];
       var cells = [
         v.version,
         String(v.status || '?'),
@@ -888,6 +890,9 @@ function renderPlanCoverage(target, coverage) {
         String(c.completed || 0),
         artifactCountCell(c.artifactOnBranch || 0, c.artifactOnAncestor || 0, gap),
         String(c.onBranch || 0),
+        bp.length
+          ? bp.map((x) => `${x.id}${x.fixesRef ? `（修 ${x.fixesRef}）` : ''}`).join('、')
+          : '—',
         (v.dependsOn || []).join(', ') || '—',
         v.branch || '—',
         v.anchorTag || '—',
@@ -913,9 +918,9 @@ function renderPlanCoverage(target, coverage) {
           '计划片数',
           '盘上有片',
           '盘上完成',
-          '本版分支有产物',
-          '随祖先版本并入',
+          '本版分支有产物（随祖先并入另标）',
           '状态文件进分支',
+          '待回移植',
           '依赖',
           '分支',
           '交付锚点',
@@ -3230,6 +3235,38 @@ function rootBadgeCell(s) {
   b.title = '状态所在根（物理位置）；归属分组看计划/类别';
   return b;
 }
+/**
+ * 回移植待办提示（ADR-181 三期）—— 只提示，不自动 cherry-pick。
+ *
+ * 「落没落入」的判定在服务端（查 git 祖先关系，core 探针）：
+ * 这里只读 `backportPending`（那里只收**未落入**的）与声明本身。
+ * 通报口径刻意区分「声明了」与「还欠着」：
+ *   - 全部已落入：说一句「已回移植」
+ *   - 还有欠着的：逐个列出目标，并说明只是提示、要点开切片看详情
+ * 没有声明 backportTo 的 hotfix 不出这一段（不编）。
+ */
+function backportHintOf(list) {
+  const declared = list.filter((s) => (s.delivery?.backportTo || []).length > 0);
+  if (!declared.length) return '';
+  const pending = declared.filter((s) => (s.backportPending || []).length > 0);
+  if (!pending.length) {
+    return ` · 回移植：已全部落入 ${declared
+      .flatMap((s) => s.delivery.backportTo)
+      .filter((v, i, all) => all.indexOf(v) === i)
+      .join('、')}`;
+  }
+  return ` · 回移植待办：${pending
+    .map(
+      (s) =>
+        `${s.id} → ${
+          s.backportPending
+            .map((x) => x.to || '')
+            .filter(Boolean)
+            .join('、') || s.delivery.backportTo.join('、')
+        }`,
+    )
+    .join('；')}（只提示，不自动 cherry-pick）`;
+}
 function attentionRow(s) {
   const box = el('div', 'attention-row');
   box.appendChild(stateDot(s));
@@ -3503,7 +3540,8 @@ async function viewSlices(target, planReady) {
         'Hotfix',
         hotfix,
         hotfix.length
-          ? `修复对象 ${hotfix.map((s) => s.delivery?.fixesRef || '?').join(', ')} · 目标 ${hotfix.map((s) => s.delivery?.targetBranch || 'main').join(', ')}`
+          ? `修复对象 ${hotfix.map((s) => s.delivery?.fixesRef || '?').join(', ')} · 目标 ${hotfix.map((s) => s.delivery?.targetBranch || 'main').join(', ')}` +
+              backportHintOf(hotfix)
           : '',
       );
     if (!catFilter || catFilter === 'standalone')

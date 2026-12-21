@@ -58,6 +58,7 @@ function buildPlanIndex(coverage) {
         anchorTag: v.anchorTag || null,
         releaseTag: v.releaseTag || null,
         counts: v.counts || {},
+        backportPending: v.backportPending || [],
         slices: (v.slices || []).map((r) => ({
           id: r.id,
           title: r.title,
@@ -126,6 +127,7 @@ function renderPlanCoverage(target, coverage) {
     const rows = (plan.versions || []).map((v) => {
       var c = v.counts || {};
       var gap = (c.completed || 0) - (c.artifactOnBranch || 0) - (c.artifactOnAncestor || 0);
+      var bp = v.backportPending || [];
       var cells = [
         v.version,
         String(v.status || '?'),
@@ -134,6 +136,9 @@ function renderPlanCoverage(target, coverage) {
         String(c.completed || 0),
         artifactCountCell(c.artifactOnBranch || 0, c.artifactOnAncestor || 0, gap),
         String(c.onBranch || 0),
+        bp.length
+          ? bp.map((x) => `${x.id}${x.fixesRef ? `（修 ${x.fixesRef}）` : ''}`).join('、')
+          : '—',
         (v.dependsOn || []).join(', ') || '—',
         v.branch || '—',
         v.anchorTag || '—',
@@ -159,9 +164,9 @@ function renderPlanCoverage(target, coverage) {
           '计划片数',
           '盘上有片',
           '盘上完成',
-          '本版分支有产物',
-          '随祖先版本并入',
+          '本版分支有产物（随祖先并入另标）',
           '状态文件进分支',
+          '待回移植',
           '依赖',
           '分支',
           '交付锚点',

@@ -252,7 +252,8 @@ async function viewSlices(target, planReady) {
         'Hotfix',
         hotfix,
         hotfix.length
-          ? `修复对象 ${hotfix.map((s) => s.delivery?.fixesRef || '?').join(', ')} · 目标 ${hotfix.map((s) => s.delivery?.targetBranch || 'main').join(', ')}`
+          ? `修复对象 ${hotfix.map((s) => s.delivery?.fixesRef || '?').join(', ')} · 目标 ${hotfix.map((s) => s.delivery?.targetBranch || 'main').join(', ')}` +
+              backportHintOf(hotfix)
           : '',
       );
     if (!catFilter || catFilter === 'standalone')

@@ -279,6 +279,39 @@ function rootBadgeCell(s) {
   b.title = '状态所在根（物理位置）；归属分组看计划/类别';
   return b;
 }
+/**
+ * 回移植待办提示（ADR-181 三期）—— 只提示，不自动 cherry-pick。
+ *
+ * 「落没落入」的判定在服务端（查 git 祖先关系，core 探针）：
+ * 这里只读 `backportPending`（那里只收**未落入**的）与声明本身。
+ * 通报口径刻意区分「声明了」与「还欠着」：
+ *   - 全部已落入：说一句「已回移植」
+ *   - 还有欠着的：逐个列出目标，并说明只是提示、要点开切片看详情
+ * 没有声明 backportTo 的 hotfix 不出这一段（不编）。
+ */
+// biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
+function backportHintOf(list) {
+  const declared = list.filter((s) => (s.delivery?.backportTo || []).length > 0);
+  if (!declared.length) return '';
+  const pending = declared.filter((s) => (s.backportPending || []).length > 0);
+  if (!pending.length) {
+    return ` · 回移植：已全部落入 ${declared
+      .flatMap((s) => s.delivery.backportTo)
+      .filter((v, i, all) => all.indexOf(v) === i)
+      .join('、')}`;
+  }
+  return ` · 回移植待办：${pending
+    .map(
+      (s) =>
+        `${s.id} → ${
+          s.backportPending
+            .map((x) => x.to || '')
+            .filter(Boolean)
+            .join('、') || s.delivery.backportTo.join('、')
+        }`,
+    )
+    .join('；')}（只提示，不自动 cherry-pick）`;
+}
 // biome-ignore lint/correctness/noUnusedVariables: 跨模块共享（拼接后同一全局作用域）
 function attentionRow(s) {
   const box = el('div', 'attention-row');
