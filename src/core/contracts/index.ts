@@ -10,5 +10,12 @@ export {
   hasBreaking,
   renderChanges,
 } from './evolution.js';
+export type { ContractImpact, ImpactSide, UpgradeGuide, UpgradeStep } from './impact.js';
+export {
+  buildUpgradeGuide,
+  describeImpact,
+  renderImpact,
+  renderUpgradeGuide,
+} from './impact.js';
 export { ContractRegistry } from './registry.js';
 export type { ContractSchema, ValidationError, ValidationResult } from './types.js';

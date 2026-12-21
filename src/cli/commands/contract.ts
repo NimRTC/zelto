@@ -20,10 +20,14 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SchemaChange } from '../../core/contracts/index.js';
 import {
+  buildUpgradeGuide,
   ContractBaselineStore,
   ContractRegistry,
+  describeImpact,
   diffSchemas,
   renderChanges,
+  renderImpact,
+  renderUpgradeGuide,
 } from '../../core/contracts/index.js';
 import { getDefaultFormatter } from '../output-formatter.js';
 import { events, register, ZELTO_DIR } from './shared.js';
@@ -184,11 +188,20 @@ register('contract', async (args) => {
   }
 
   const breakingTotal = checks.reduce((sum, c) => sum + c.breaking, 0);
+  const impacts = checks.map((c) => describeImpact(c.name, c.changes));
+  const guides = checks.map((c) => buildUpgradeGuide(c.name, c.changes));
 
   await events.append('contracts', 'contract.evolution_checked', 'zelto', {
     contracts: checks.length,
     breaking: breakingTotal,
     baselineUpdatedAt,
+    // 影响范围也进事件流：事后能查出「这次签字接受了谁的影响」（C4）。
+    impacts: impacts.map((i) => ({
+      name: i.name,
+      breaking: i.breaking,
+      directions: i.sides.map((s) => s.direction),
+      affectedFields: i.affectedFields,
+    })),
   });
 
   if (asJson) {
@@ -196,24 +209,35 @@ register('contract', async (args) => {
       hasBaseline: true,
       baselineUpdatedAt,
       breaking: breakingTotal,
-      checks: checks.map((c) => ({
+      checks: checks.map((c, idx) => ({
         name: c.name,
         breaking: c.breaking,
         changes: c.changes,
+        impact: impacts[idx],
+        upgradeGuide: guides[idx],
       })),
     });
     return breakingTotal > 0 ? 1 : 0;
   }
 
   f.out(`契约演进检查（基线确认于 ${baselineUpdatedAt}）`);
-  for (const check of checks) {
+  for (const [idx, check] of checks.entries()) {
     if (check.changes.length === 0) continue;
     const mark = check.breaking > 0 ? '✗' : '·';
     f.out(`\n${mark} ${check.name}`);
     f.out(renderChanges(check.changes));
+    f.out('\n影响范围：');
+    f.out(renderImpact(impacts[idx]));
   }
 
   if (breakingTotal > 0) {
+    f.out('\n升级指南：');
+    for (const [_idx, guide] of guides.entries()) {
+      if (guide.steps.length === 0) continue;
+      f.out(`\n${guide.name}`);
+      f.out(renderUpgradeGuide(guide));
+      if (guide.signoff) f.out(`  ${guide.signoff}`);
+    }
     f.out('');
     f.error('CONTRACT_BREAK', `检出 ${breakingTotal} 处破坏性契约变化。`);
     f.out('   确认可以接受之后，再更新基线：zelto contract baseline');
