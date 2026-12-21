@@ -1114,7 +1114,7 @@ register('stall', async (args) => {
   const force = args.includes('--force');
 
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('Usage: zelto stall [id] [--auto-resolved] [--json]');
+    console.log('Usage: zelto stall [id] [--auto-resolved] [--json] [--verbose]');
     console.log(
       '       zelto stall --reap [--dry-run] [--json] [--force]   批量清理死切片（ADR-053）',
     );
@@ -1159,7 +1159,6 @@ register('stall', async (args) => {
       console.log(`Slice:  ${id}`);
       console.log(`Title:  ${slice.title}`);
       console.log(`State:  ${slice.state}`);
-      // D-30：单片也要能回答「活没活、救过几次、上报没」—— 不能只看 stall 分类。
       try {
         const projectRoot = process.cwd();
         const record = readSliceLivenessRecord(projectRoot, id);
@@ -1187,7 +1186,6 @@ register('stall', async (args) => {
         /* 不阻断展示 */
       }
       if (slice.stall.class) {
-        // 分类的中文名 + 原因摘要来自 core/stall/facts.ts（与 Web 同一份实源）。
         const facts = stallFacts(slice.stall.class, await events.read(id).catch(() => []), {
           autoResolved: slice.stall.autoResolved,
           gateRetries: slice.stall.gateRetries,
@@ -1212,12 +1210,9 @@ register('stall', async (args) => {
         console.log('Stall:  (auto-resolved, no active stall)');
       }
 
-      // ── 关键路径（优化方案 #5）───────────────────────────────────────
-      // 失败证据本来就在事件流里（gate.result / acceptance），不另造来源。
       try {
         const feedback = await readGateFeedback(events, id);
         if (feedback.length > 0) {
-          console.log('');
           console.log('Key path（最近一次失败的关键路径）：');
           for (const f of feedback) {
             const stage = f.stage === 'acceptance' ? '验收' : '门禁';
@@ -1243,6 +1238,10 @@ register('stall', async (args) => {
       if (advice) {
         console.log('');
         console.log(`Next step：${advice}`);
+      }
+      if (args.includes('--verbose')) {
+        const { stallVerbose } = await import('./stall-verbose.js');
+        await stallVerbose(id);
       }
       return 0;
     } catch {

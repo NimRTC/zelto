@@ -131,6 +131,12 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--skip, --abandon, --reset-retry, --batch <batch-id>（续跑批次，ADR-174）',
   },
   {
+    name: 'resume-snapshot',
+    group: '核心切片',
+    args: '<id>',
+    summary: '从拉闸快照续跑（不安全时只给理由）',
+  },
+  {
     name: 'retro',
     group: '核心切片',
     args: '<id>',

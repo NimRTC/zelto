@@ -41,6 +41,15 @@ export interface HaltAbortOptions {
   reason: string;
   scope?: string;
   actor?: string;
+  /**
+   * 拉闸现场（快照尾部证据）—— 由 CLI 在快照落盘后注入。
+   *
+   * core 不读 `.zelto/halt-snapshots` 之外的状态、也不猜现场：
+   * 拿不到就写「没有现场」，绝不编一条 stdout。
+   */
+  sceneForSlice?: (sliceId: string) => Record<string, unknown> | null;
+  /** 快照**将会**落到的路径（拉取现场证据时由 CLI 提供，确定性推导，不读盘）。 */
+  snapshotPathForSlice?: (sliceId: string) => string | null;
 }
 
 export interface HaltAbortOutcome {
@@ -150,6 +159,10 @@ export async function abortHaltedRuns(
           killed: termination?.killed ?? false,
           stateFrom: rollback.from,
           stateTo: rollback.to,
+          ...(options.sceneForSlice?.(sliceId) ?? {}),
+          ...(options.snapshotPathForSlice
+            ? { haltSnapshotPath: options.snapshotPathForSlice(sliceId) }
+            : {}),
         });
         outcome.aborted = true;
       }

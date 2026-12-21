@@ -42,6 +42,7 @@ import './batch.js';
 import './batch-run.js';
 import './halt.js';
 import './merge.js';
+import './resume-snapshot-command.js';
 import './architecture.js';
 import './slice-spec.js';
 import './contract.js';

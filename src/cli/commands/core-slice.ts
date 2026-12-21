@@ -169,6 +169,7 @@ import {
   writeGuardForAdapter,
   ZELTO_DIR,
 } from './shared.js';
+import { captureRunSpecSnapshot } from './spec-snapshot-run.js';
 import { confirmStart } from './start-confirm.js';
 import { spawnSupervisor, supervisorEntryPath, supervisorLogPath } from './supervisor.js';
 import { loadTask, patchTask, saveTask, type TaskInfo, tasksDir } from './task-store.js';
@@ -2733,11 +2734,9 @@ register('run', async (args) => {
     // 比这个时刻早，取晚了本轮记录会被世代过滤滤掉 → 看门狗误判「从没开跑」。
     let runStartedAt = new Date().toISOString();
     runGenStartedAt.set(id, runStartedAt);
-    // ADR-129 一 + ADR-130：这一轮的 identity **只算一次**。起跑注入（agent 的
-    // `ZELTO_RUN_ID`）、`run.started` 事件、重试续跑全都用这一个值 ——
-    // 不能各处各算一份（哪怕公式相同，一旦有人改了公式就会静默分叉）。
     const runId = makeRunId(id, runStartedAt, 0);
-
+    // ADR-054：起跑前留规格快照（失败不阻断 run）。
+    await captureRunSpecSnapshot({ sliceId: id, runId, zeltoDir: ZELTO_DIR, store, events });
     let { sessionId } = await adapter.start({ sliceId: id, prompt: bundlePath, runId });
     // Issue 2：agent 起来后把真 agentPid 回填预约——回收认 agent 本人而非包装 pid。
     await activeGuard.attachAgentForSession(sessionId).catch(() => false);

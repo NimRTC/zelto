@@ -31,6 +31,7 @@ import type {
 import {
   abortHaltedRuns,
   captureHaltSnapshot,
+  captureTail,
   findStuckRunningSlices,
   HaltStore,
   rollbackHaltedSlices,
@@ -225,6 +226,22 @@ export async function captureSnapshotsForAborted(
   }
 
   return reports;
+}
+
+/**
+ * 把刚落盘的快照并入 abortOutcomes —— 事件载荷里要能离线复现现场。
+ *
+ * 只标记「采到了」的结果：采不到的不伪造，也不改变原有 result 形状。
+ */
+function withSnapshotIds(
+  outcomes: HaltAbortOutcome[],
+  reports: HaltSnapshotReport[],
+): HaltAbortOutcome[] {
+  const bySlice = new Map(reports.map((r) => [r.sliceId, r.snapshotId]));
+  return outcomes.map((o) => {
+    const snapshotId = bySlice.get(o.sliceId);
+    return snapshotId ? { ...o, haltSnapshotId: snapshotId } : o;
+  });
 }
 
 /** 打印终止 + 回退的结果（给人看现场交回得干不干净）。 */
@@ -507,11 +524,29 @@ register('halt', async (args) => {
   // 幂等：重复拉闸时，已死的进程不会二次终止，已回退的切片不再迁移，
   // 也不会重复写 run.aborted。
   const liveRuns = await discoverLiveAgentRuns();
+  const sessionStore = new SessionStore(process.cwd());
   const abortOutcomes = await abortHaltedRuns(
     store,
     events,
     liveRuns,
-    { reason, scope, actor: 'human' },
+    {
+      reason,
+      scope,
+      actor: 'human',
+      // 现场证据与快照路径都写进 run.aborted —— 事件流离机导出后仍能复现
+      // 「当时最后几行输出是什么、快照落在哪」（优化 #2 / ADR-020）。
+      sceneForSlice: (sliceId) => {
+        const target = liveRuns.find((r) => r.sliceId === sliceId);
+        const session = target?.sessionId ? sessionStore.load(target.sessionId) : null;
+        const stdout = captureTail(session?.output?.join('') ?? '', 20, 4000);
+        return {
+          haltStdoutTail: stdout.lines.map((l) => l.text),
+          haltTailTruncated: stdout.truncated,
+          haltCapturedAt: session?.lastActivityAt ?? null,
+        };
+      },
+      snapshotPathForSlice: (sliceId) => resolve(ZELTO_DIR, 'halt-snapshots', `${sliceId}.json`),
+    },
     terminateProcessTree,
   );
 
@@ -529,12 +564,16 @@ register('halt', async (args) => {
     worktreePathOf: existingWorktreePath,
   });
 
+  // 把快照 id 并进处置结果：events 载荷与 JSON 输出都能回答
+  // 「这一片的拉闸现场存在哪」，人离机复盘不用先翻目录。
+  const sceneAnnotated = withSnapshotIds(abortOutcomes, snapshotResults);
+
   if (isJson) {
     console.log(
       JSON.stringify(
         {
           halted: true,
-          aborted: abortOutcomes,
+          aborted: sceneAnnotated,
           snapshots: snapshotResults,
           ...req,
         },

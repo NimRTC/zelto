@@ -222,6 +222,25 @@ export async function finishRun(options: FinishRunOptions): Promise<FinishRunRes
     onPhase,
   } = options;
   const write = options.write ?? ((line: string) => console.log(line));
+
+  // ADR-054 / 优化 #8：对比实际规格 vs 起跑快照（只读判定，失败不阻断收尾）。
+  // 放在最前面：无论收尾走提问挂起、越界、失败还是门禁路径，规格漂移
+  // 这件事都要留下痕迹（spec.diff 事件 + 终端提醒）。
+  try {
+    const { reconcileRunSpecSnapshot } = await import('./spec-snapshot-run.js');
+    const lines = await reconcileRunSpecSnapshot({
+      sliceId,
+      runId: options.runId ?? null,
+      zeltoDir: ZELTO_DIR,
+      store,
+      events,
+    });
+    for (const line of lines) write(line);
+    if (lines.length > 0) write('');
+  } catch {
+    /* 快照对比失败不该阻断收尾 */
+  }
+
   /** 本轮身份与 pid 拆分 —— 每条收尾事件都带上（ADR-129 一 / 三）。 */
   const runIdentity: Record<string, unknown> = {
     ...(runId ? { runId } : {}),

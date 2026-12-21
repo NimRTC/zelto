@@ -15,6 +15,13 @@ export type {
   SessionContinuation,
 } from './safe-resume.js';
 export { judgeResume } from './safe-resume.js';
+export type { HaltScenePayload } from './scene.js';
+export {
+  formatHaltScene,
+  haltSceneFromSnapshot,
+  latestHaltScene,
+  readHaltScene,
+} from './scene.js';
 export {
   captureHaltSnapshot,
   haltSnapshotPath,

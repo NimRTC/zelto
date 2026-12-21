@@ -3,6 +3,8 @@ export {
   isAutoResolvable,
   isSliceStalled,
 } from './classifier.js';
+export type { CriticalPath } from './diagnose.js';
+export { diagnoseCriticalPath, formatCriticalPath } from './diagnose.js';
 export {
   type StallDetail,
   type StallFacts,
