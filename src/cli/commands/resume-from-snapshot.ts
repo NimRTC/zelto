@@ -35,6 +35,14 @@ export interface ResumeFromSnapshotContext {
   existingWorktreePath: (id: string) => string | null;
   loadConfigFn?: () => ReturnType<typeof loadConfig>;
   createAdapterFn?: (adapterName: string, command: string, workDir: string) => ExecutorAdapter;
+  /**
+   * 可注入的副作用入口（测试用）。
+   *
+   * 这里的三个入口都会装钩子 / 跑门禁 / 读 git，不适合在单测里真跑；
+   * 生产路径仍走默认实现，注入只替换执行边界，不改判定与状态迁移顺序。
+   */
+  installResumeGuardFn?: typeof installResumeGuard;
+  autoGateAfterRunFn?: typeof autoGateAfterRun;
 }
 
 export interface ResumeFromSnapshotResult {
@@ -104,7 +112,7 @@ export async function resumeFromHaltSnapshot(
 
   // C9 主防线：续跑前必须重新装运行时守卫。拿不到预约就拒绝 ——
   // 不能让 agent 在没有逐写判定的状态下继续写文件。
-  const guard = await installResumeGuard({
+  const guard = await (ctx.installResumeGuardFn ?? installResumeGuard)({
     sliceId: ctx.sliceId,
     adapterType: adapterName,
     projectRoot: ctx.projectRoot,
@@ -184,7 +192,7 @@ export async function resumeFromHaltSnapshot(
     resolution: 'halt_snapshot',
     ...(opts?.runId ? { runId: opts.runId } : {}),
   });
-  await autoGateAfterRun(ctx.sliceId);
+  await (ctx.autoGateAfterRunFn ?? autoGateAfterRun)(ctx.sliceId);
 
   return {
     plan,

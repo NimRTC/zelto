@@ -1339,6 +1339,7 @@ register('resume', async (args) => {
   if (!id || id.startsWith('--')) {
     console.error('Usage: zelto resume <slice-id> [--skip] [--abandon] [--reset-retry]');
     console.error('       zelto resume --batch <batch-id>');
+    console.error('       拉闸快照续跑：zelto resume-snapshot <slice-id>');
     return 1;
   }
 

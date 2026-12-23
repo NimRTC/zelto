@@ -128,7 +128,8 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '核心切片',
     args: '<id>',
     summary: '恢复停机切片',
-    detail: '--skip, --abandon, --reset-retry, --batch <batch-id>（续跑批次，ADR-174）',
+    detail:
+      '--skip, --abandon, --reset-retry, --batch <batch-id>（续跑批次，ADR-174）；从拉闸快照续用 zelto resume-snapshot',
   },
   {
     name: 'resume-snapshot',
