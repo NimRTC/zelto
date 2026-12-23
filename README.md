@@ -2,6 +2,10 @@
 
 **Your agents do the work. zelto makes sure they stay inside the spec you approved.**
 
+Built for one person running a team of agents on a mid-size project: parallel slices in
+isolated worktrees, a write-set guard that stops an agent at the first out-of-bounds write,
+and an append-only event log that answers "who approved this, and what did it pass?".
+
 [![CI](https://github.com/NimRTC/zelto/actions/workflows/ci.yml/badge.svg)](https://github.com/NimRTC/zelto/actions/workflows/ci.yml)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/typescript-7-blue)](https://www.typescriptlang.org)

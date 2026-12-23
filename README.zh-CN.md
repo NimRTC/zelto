@@ -4,6 +4,9 @@
 
 **Let machines watch the machines.**
 
+一个人带一组 agent 做中大型项目时的驾驶舱：切片在隔离 worktree 里并行，写集守卫在第一次越界写入时
+就拦下 agent，append-only 事件流回答「这行代码是谁批的、过了什么门」。
+
 [![CI](https://github.com/NimRTC/zelto/actions/workflows/ci.yml/badge.svg)](https://github.com/NimRTC/zelto/actions/workflows/ci.yml)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/typescript-7-blue)](https://www.typescriptlang.org)
