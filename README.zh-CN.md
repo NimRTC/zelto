@@ -13,7 +13,8 @@
 > without migration. Pin a commit if you need stability.
 >
 > **已发布到 npm。** 用 `npm install -g zelto@0.8.0` 安装。
-> 发布状态的真源是 `release-status.json`。要用当前这棵树从源码装：
+> 发布状态的真源是 `release-status.json`。要用当前这棵树从源码装
+> （需要 Node 22+ 与 pnpm 9；`corepack enable` 会按 `packageManager` 锁定版本）：
 >
 > ```bash
 > git clone https://github.com/NimRTC/zelto && cd zelto
@@ -97,6 +98,8 @@ clarify（澄清规格）→ draft + 验收骨架 → check（门禁①）→ fr
 - **四个执行器，默认带一个** — `claude-agent`（拉 CLI 进程）是默认；`claude-agent-sdk`、`cursor-agent`、`acp` 用 `--adapter <name>` 显式开启。策略与门禁层与 harness 无关。
 
 ## 快速开始
+
+需要 Node 22+ 与 pnpm 9（`corepack enable` 会按 `packageManager` 锁定版本）。
 
 ```bash
 # 从源码装（开发用）

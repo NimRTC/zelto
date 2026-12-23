@@ -36,8 +36,11 @@ the acceptance checks frozen alongside that spec.
 
 ## Quick start
 
+Requires Node 22+ and pnpm 9 (`corepack enable` picks up the pinned version from
+`packageManager` in `package.json`).
+
 ```bash
-# 从源码装（开发用）
+# install from source (for development)
 git clone https://github.com/NimRTC/zelto && cd zelto
 pnpm install && pnpm build && pnpm link --global
 zelto init
@@ -75,11 +78,15 @@ Run `zelto help` for the full command list. Run `zelto help <cmd>` for one comma
 
 ### Quick start (post-publish)
 
-Once a release is published (check `release-status.json`, the source of truth for
-published state), install the published package from npm instead of source,
-then run `zelto init`. Until `release-status.json` says `published: true`,
-use the from-source install above — the exact post-publish command is in the
-[quickstart](docs/onboarding/quickstart.md).
+The published package is on npm, so you can skip the source build entirely:
+
+```bash
+npm install -g zelto@0.8.0
+zelto init
+```
+
+`release-status.json` is the source of truth for published state, and
+`docs/onboarding/quickstart.md` has the rest.
 
 New here? Start with the [5-minute tutorial](docs/onboarding/five-minute-tutorial.md),
 then the [quickstart](docs/onboarding/quickstart.md),
