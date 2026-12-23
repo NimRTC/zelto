@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+### Added
+- **拉闸现场可从快照续跑**（路线图 #2）：拉闸事件带上 stdout 尾部与快照路径，
+  新增独立命令 `zelto resume-snapshot <id>` —— 只有 core 判定安全时才从快照续跑
+  （重装 C9 守卫、续同一会话、等 agent、审计并收尾），不安全只给理由，不擅自换现场。
+  新增 `zelto stall --verbose` 展示写集冲突 / 门禁失败 / 验收卡住 / agent 失败的关键路径
+  与最小复现；规格快照接入真实 run 起跑、收尾（独立 md + `spec.diff` 事件）。
+  命令目录同步收录新命令，命令总数文档 76 → 77。
+- **契约演进检查给出影响范围与升级指南**（路线图 #10）：`zelto contract check`
+  按写入方 / 读取方归拢破坏性变化、提取受影响字段、机械推导升级动作；未知类别如实标成
+  需人工评估。文本与 `--json` 输出 `impact` / `upgradeGuide`，`contract.evolution_checked`
+  事件带 `impacts` 留痕；基线与事件契约都不改。
+- **ADR-183 补档：问答面与 CLI 对齐**。按实现记录前端携带 `questionId`、后端按 qid
+  精确定位（校验归属与 pending，仅恰好一条待答时模糊兼容）、有可续会话时由续跑进程落盘答案、
+  同会话同问题只登记一次；明确未做的 `superseded` 状态会改 QuestionStatus 契约，需单独决策。
+
+### Changed
+- **C2/C3 硬约束变成常跑测试守卫**，不再靠人记得手跑 `zelto arch check`：
+  新守卫用 `core/arch` 扫源码图，断言 `core/` 不 import `adapters/` / `cli/` / `hook/`，
+  `core/policy` / `core/gate` / `core/sched` 不依赖 `llm/` 且源文件无网络 import；
+  正控先确认 `cli → core` 边存在，避免空图假绿。自带最小模块清单，不读本地
+  `.zelto/design`；网络检查扫 import 说明符而非模块边（内置模块不构成边，走边会假绿）。
+- **stall classifier 的死入参 `sameFailureCount` 删除**：没有任何调用方传它，
+  判定分支却按 `>= 3` 判 `cognitive_stuck`，删字段与对应分支后语义不变。
+
+### Fixed
+- **ADR-157 的测试判据不再随本机 git 版本漂移**：测收窄口径本身（普通代码路径重叠放行）
+  的用例显式传 `contract-layer`，旧 git 上 skip 并说明原因；降级口径继续由注入版本的
+  `tests/adr-157-degraded-mode.test.ts` 守住，同一份代码不再因机器环境给出不同结论。
+
 ## [0.8.0] — 2026-12-16
 
 ### Added

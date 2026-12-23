@@ -1,5 +1,6 @@
-// `zelto resume <id> --from-halt-snapshot` 的命令处理器
+// `zelto resume-snapshot <id>` 的命令处理器
 //
+// 这是**独立命令**，不是 `zelto resume` 的旗标；两者判据不同。
 // 从 `info-help.ts` 拆出来（它已经顶在文件棘轮基线上，不能继续长）。
 // 只做三件事：读现场给人看 → 判定是否安全 → 安全才起 agent 续跑。
 // 判定与执行都调 `resume-from-snapshot.ts`，这里不另写一套。
