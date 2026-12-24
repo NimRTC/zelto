@@ -119,6 +119,12 @@ export const EVENT_TYPES = [
   'debrief.generated',
   'debrief.accepted',
   'debrief.rejected',
+  // ADR-187：每日自进化闭环 —— 扫描 / 人批准 / 规格漂移 / 批次计划 / 停在待签字
+  'evolve.scanned',
+  'evolve.candidate_approved',
+  'evolve.spec_drift',
+  'evolve.run_planned',
+  'evolve.run_finished',
 ] as const;
 
 import { existsSync, readFileSync } from 'node:fs';

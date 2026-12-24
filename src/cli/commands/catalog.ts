@@ -341,6 +341,13 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--json（单个 JSON 文档：level + checks[]）',
   },
   {
+    name: 'evolve',
+    group: '治理与运行时',
+    args: '<scan|approve|status|daily>',
+    summary: '每日自进化闭环：扫描候选、人批准、一次性推进至待签字（ADR-187）',
+    detail: 'scan, approve <id> --spec-hash <sha>, status, daily [--dry-run]',
+  },
+  {
     name: 'state',
     group: '治理与运行时',
     args: '<backup|verify|restore>',
