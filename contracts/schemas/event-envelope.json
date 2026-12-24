@@ -66,7 +66,12 @@
         "slice.retrospected",
         "debrief.generated",
         "debrief.accepted",
-        "debrief.rejected"
+        "debrief.rejected",
+        "evolve.scanned",
+        "evolve.candidate_approved",
+        "evolve.spec_drift",
+        "evolve.run_planned",
+        "evolve.run_finished"
       ]
     },
     "actor": { "type": "string", "description": "Actor that produced this event (hook, cli, system, user)" },

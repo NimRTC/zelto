@@ -293,6 +293,23 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     const ids = Array.isArray(e.payload?.insightIds) ? (e.payload.insightIds as string[]) : [];
     return `Debrief rejected by human — ${ids.length} insight(s); reason: ${String(e.payload?.reason ?? '')}`;
   },
+  // ADR-187：自进化闭环的五种摘要（事实复述，不替事件下结论）
+  'evolve.scanned': (e) =>
+    `Evolve scanned — ${String(e.payload?.candidateCount ?? 0)} candidate(s), ` +
+    `sources ${String(e.payload?.sources ?? '?')}, backlog ${String(e.payload?.backlogDigest ?? '?')}`,
+  'evolve.candidate_approved': (e) =>
+    `Evolve approved candidate ${String(e.payload?.id ?? '?')} ` +
+    `by ${String(e.payload?.approvedBy ?? '?')}, specHash ${String(e.payload?.specHash ?? '?')}`,
+  'evolve.spec_drift': (e) =>
+    `Evolve spec drift for ${String(e.payload?.id ?? '?')} — ` +
+    `expected ${String(e.payload?.expectedHash ?? '?')}, actual ${String(e.payload?.actualHash ?? '?')}`,
+  'evolve.run_planned': (e) =>
+    `Evolve run planned ${String(e.payload?.date ?? '?')} — ` +
+    `${String(e.payload?.sliceIds ?? '?')} in ${String(e.payload?.worktree ?? '?')}`,
+  'evolve.run_finished': (e) =>
+    `Evolve run finished ${String(e.payload?.date ?? '?')} — ` +
+    `signRequested ${String(e.payload?.signRequested ?? 0)}, ` +
+    `gateFailed ${String(e.payload?.gateFailed ?? 0)}, skipped ${String(e.payload?.skipped ?? 0)}`,
 };
 
 /**
