@@ -53,7 +53,7 @@ zelto check rate-limit-gateway   # gate 1 — deterministic: traceable? contract
 zelto freeze rate-limit-gateway  # freeze the baseline the agent must stay inside
 zelto run rate-limit-gateway     # runs the agent unattended
 zelto dashboard --tty            # what's stuck, what's waiting for your signature
-zelto sign rate-limit-gateway --approve  # you approve; merging stays a separate, explicit step
+zelto sign rate-limit-gateway --approve  # the owner approves; merging stays a separate, explicit step
 zelto merge rate-limit-gateway   # explicit merge, never automatic on sign
 ```
 
@@ -103,16 +103,17 @@ A runnable end-to-end carrier lives in [examples/from-scratch](examples/from-scr
 
 ```
 clarify (shape the spec) → draft + acceptance skeleton → check (gate 1) → freeze
-  → run (unattended) → gate (gate 2: acceptance) → sign (human) → merge (explicit)
+  → run (unattended) → gate (gate 2: acceptance) → sign (owner channel) → merge (explicit)
 ```
 
 1. **Write a slice spec.** One unit of work: scope, write-set, acceptance criteria.
 2. **Freeze it.** Gate 1 checks traceability and contracts deterministically — no model involved.
 3. **Run unattended.** zelto launches the agent in an isolated git worktree when available (otherwise the current directory) with the write-set enforced at runtime.
 4. **Gate it.** Gate 2 runs the frozen acceptance checks. A red gate blocks the merge, with evidence on disk.
-5. **Sign and merge.** You approve in the inbox. Merging is always an explicit `zelto merge` step.
+5. **Sign and merge.** The owner approves in the inbox. Merging is always an explicit `zelto merge` step.
 
-Humans set intent and sign. Agents implement. zelto guards the boundary in between.
+The owner sets intent and signs through the owner channel; every sign decision is traced as
+an action-level event. Agents implement. zelto guards the boundary in between.
 
 ## Why it's different
 
@@ -134,6 +135,10 @@ What the architecture constraints mean for you:
 - **Isolation when git is there.** Agents run in isolated git worktrees when the project is a git repo (otherwise they run in the current directory); write-set reservations are enforced at runtime by a standalone hook process. This is not an OS sandbox.
 - **Every action leaves a trace.** Append-only event logs back every state change, so failures can be attributed.
 - **Sign ≠ merge.** Approving a slice never touches the branch. Merging is always explicit.
+- **Sign is traced, not proven.** Sign decisions are traced to the owner channel and the
+  slice's frozen anchor triple (`frozenHash` / `boundaryHash` / `acceptanceDigest`).
+  zelto does not provide human-presence proof, non-human exclusion, or cryptographic
+  non-repudiation (ADR-186).
 - **Hotfix is explicit.** Skipping gate 2 requires `zelto run --hotfix --yes`, and everything else (write-set, audit, protected paths) still applies.
 
 Protected paths are hard-coded outside policy reach, and `core/` has zero third-party runtime dependencies (Node built-ins only).
@@ -187,7 +192,7 @@ zelto run <id> --hotfix --yes
 
 ```
                     ┌─────────────────┐
-                    │  human (dev)    │
+                    │  owner (dev)    │
                     │  intent · sign  │
                     └────────┬────────┘
                              │
@@ -220,7 +225,7 @@ zelto run <id> --hotfix --yes
 
 Core loop: `clarify → draft → check (gate 1) → freeze → run → gate (gate 2) → sign → merge`.
 
-Roles: the developer sets intent and signs; the agent implements unattended;
+Roles: the developer sets intent and signs via the owner channel; the agent implements unattended;
 zelto validates traceability, classifies stalls, enforces gates, records events, and routes work.
 
 Key invariants:

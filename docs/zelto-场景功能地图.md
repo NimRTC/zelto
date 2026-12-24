@@ -36,12 +36,14 @@ zelto 控制并行 agent 进入高速开发（隔离 worktree + 写集守卫 + �
 
 | 角色 | 是谁 | 做什么 |
 |---|---|---|
-| **主用户** | 开发者 | 定意图、做设计、划分模块、排版本、确认切片、审契约、签字、显式合并 |
+| **主用户** | 开发者 | 定意图、做设计、划分模块、排版本、确认切片、审契约、经 owner 通道签字、显式合并 |
 | **执行者** | agent（如 Claude Code） | 由 zelto 拉起，无人值守实现切片 |
 | **看守者** | **zelto** | 校验追溯、并行编排、隔离执行、门禁验收、分类停机、记录事件、派发作业 |
 
-**zelto 的自动化止步于「待签字」** —— 签字必须由人行使（AGENTS.md 禁区）。
-签字之后合入主干也要人显式发起（`zelto merge`，ADR-018）。
+**zelto 的自动化止步于「待签字」** —— 签字经 **owner 通道**行使，每个签字动作
+写进 append-only 事件流（动作级留痕）；不提供「人类在场证明」「非人类不可执行」
+「密码学不可抵赖」这三样承诺（ADR-186）。
+签字之后合入主干也要显式发起（`zelto merge`，ADR-018）。
 
 ### 1.2 核心理念
 
@@ -85,7 +87,7 @@ zelto 控制并行 agent 进入高速开发（隔离 worktree + 写集守卫 + �
     │  ⑦ 门禁② 验收测试               │                              │
     │                               │                              │► gate
     │                               │                              │
-    │  ⑧ 人签字                     │                              │
+    │  ⑧ owner 通道签字             │                              │
     │◄──────────────────────────────│──────────────────────────────│ sign.pending
     │  审批/拒绝                    │                              │
     │───────────────────────────────│─────────────────────────────►│ completed/abandoned
@@ -363,7 +365,7 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | `zelto plan confirm <id>` | 确认计划并创建切片规格 | AI pipeline |
 | `zelto plan add-version <id> <d>` | 追加新版本到已有计划 | AI pipeline |
 | `zelto version status` | 显示版本计划状态 | AI pipeline |
-| `zelto version start <ver> [--plan <id>] [--retry-failed]` | 执行版本切片（agent 并行；`--auto` 已移除，签字必须由人行使） | AI pipeline |
+| `zelto version start <ver> [--plan <id>] [--retry-failed]` | 执行版本切片（agent 并行；`--auto` 已移除，签字经 owner 通道 + 动作级留痕） | AI pipeline |
 | `zelto version deliver <ver> [--plan <id>]` | 版本交付：前置条件 + 主仓版本级验收（ADR-017） | AI pipeline |
 | `zelto pipeline status` | 全链一览：需求→设计→计划→版本→切片 | 全景 |
 | `zelto trace <req-id> [--json\|--graph\|--timeline]` | 追溯需求到下游全链路 | 全景 |
@@ -405,7 +407,7 @@ C9 的主判定点因此从「agent 每次写文件前问 zelto」变成
 | `zelto suggest` | 项目全貌与建议动作 | 通用 |
 | `zelto require\|design\|plan show <id> [--diff] [--full]` | 草稿评审：摘要 + 决策点 + 与上一版的差异（ADR-023） | 规划 |
 | `zelto arch check [--design <id>] [--root <dir>] [--strict] [--json]` | 架构偏离检查：设计模块图 vs 实际 import 图（纯报告；`--strict` 按 `policy.yaml` 的 `arch:` 段定级，`deny` 类偏离时退出码 1，ADR-027） | 治理 |
-| `zelto contract [check\|baseline\|status] [--json]` | 契约演进检查：当前契约 vs 人工确认的基线，分清写入方 / 读取方破坏（ADR-036）；`baseline` 是人签字接受这次变化 | 治理 |
+| `zelto contract [check\|baseline\|status] [--json]` | 契约演进检查：当前契约 vs 人工确认的基线，分清写入方 / 读取方破坏（ADR-036）；`baseline` 由 owner 显式确认接受这次变化 | 治理 |
 | `zelto spec-check <slice-id> [--json]` | 规格符合性检查：改动是否忠实于规格 —— 已实现 / 未实现 / 范围蔓延（确定性判定，ADR-057） | 治理 |
 | `zelto glossary [show\|add\|remove\|check] [--json]` | 领域词汇表：维护项目的共享语言，并检查规格用词与词表是否一致（ADR-057） | 治理 |
 | `zelto retro <id> --reason "…" [--target <ref>]` | 追认一片「产物已落地但记录没跟上」的切片（**不是**验收，也不合并；ADR-148） | 治理 |

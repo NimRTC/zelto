@@ -671,11 +671,11 @@ register('sign', async (args) => {
       let approved: SignRequest;
       let autoRequested = false;
       if (!req) {
-        const newReq = await signManager.request(id, 'human');
-        approved = await signManager.approve(newReq.id, 'human', comment);
+        const newReq = await signManager.request(id, 'owner-cli');
+        approved = await signManager.approve(newReq.id, 'owner-cli', comment);
         autoRequested = true;
       } else {
-        approved = await signManager.approve(req.id, 'human', comment);
+        approved = await signManager.approve(req.id, 'owner-cli', comment);
       }
 
       // 状态转移有没有真的发生？读了才知道 —— 不猜。
@@ -730,7 +730,7 @@ register('sign', async (args) => {
       }
       // 拒绝是**人的决定** —— 工具不替人拒绝。
       // 状态对不上就**如实报出来**，但不推翻拒绝。
-      const rejected = await signManager.reject(req.id, 'human', comment);
+      const rejected = await signManager.reject(req.id, 'owner-cli', comment);
 
       const sliceAfter = await store.read(id).catch(() => null);
       const stateMismatch = sliceAfter !== null && sliceAfter.state !== 'abandoned';
@@ -836,7 +836,7 @@ register('sign', async (args) => {
       // 这里必须接住并说清楚：让异常冒到顶层会打印栈，对人没用。
       let revised: SignRequest;
       try {
-        revised = await signManager.reviseRequest(req.id, 'human', comment);
+        revised = await signManager.reviseRequest(req.id, 'owner-cli', comment);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (isJson) {
@@ -888,7 +888,7 @@ register('sign', async (args) => {
         }
         return 1;
       }
-      await signManager.revoke(req.id, 'human', comment);
+      await signManager.revoke(req.id, 'owner-cli', comment);
       if (isJson) {
         console.log(JSON.stringify({ sliceId: id, action: 'revoked', signId: req.id }));
       } else {
