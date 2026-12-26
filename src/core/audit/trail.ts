@@ -310,6 +310,18 @@ const EVENT_SUMMARIES: Record<EventType, (e: EventEnvelope) => string> = {
     `Evolve run finished ${String(e.payload?.date ?? '?')} — ` +
     `signRequested ${String(e.payload?.signRequested ?? 0)}, ` +
     `gateFailed ${String(e.payload?.gateFailed ?? 0)}, skipped ${String(e.payload?.skipped ?? 0)}`,
+  'lease.reclaimed': (e) =>
+    `Lease reclaimed ${String(e.payload?.key ?? '?')} (${String(e.payload?.kind ?? '?')}) ` +
+    `by ${String(e.payload?.by ?? '?')} — ${String(e.payload?.reason ?? '?')}`,
+  'rebind.created': (e) =>
+    `Rebind created for ${String(e.payload?.sliceId ?? '?')} → ${String(e.payload?.to ?? '?')} ` +
+    `(${String(e.payload?.reason ?? '?')})`,
+  'rebind.consumed': (e) =>
+    `Rebind consumed for ${String(e.payload?.sliceId ?? '?')} → ${String(e.payload?.to ?? '?')} ` +
+    `by run ${String(e.payload?.runId ?? '?')}`,
+  'handoff.generated': (e) =>
+    `Handoff generated for ${String(e.payload?.sliceId ?? '?')} ` +
+    `(${String(e.payload?.lines ?? '?')} lines, to ${String(e.payload?.to ?? '—')})`,
 };
 
 /**

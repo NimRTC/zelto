@@ -19,6 +19,7 @@ import { type NotifyProbe, probeNotify } from './notify/index.js';
 export {
   type CommandAvailability,
   EXECUTOR_DEFAULT_COMMANDS,
+  EXECUTOR_KINDS,
   type ExecutorKind,
   type ExecutorProbeResult,
   type ProbeOptions,

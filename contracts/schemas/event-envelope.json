@@ -71,7 +71,11 @@
         "evolve.candidate_approved",
         "evolve.spec_drift",
         "evolve.run_planned",
-        "evolve.run_finished"
+        "evolve.run_finished",
+        "lease.reclaimed",
+        "rebind.created",
+        "rebind.consumed",
+        "handoff.generated"
       ]
     },
     "actor": { "type": "string", "description": "Actor that produced this event (hook, cli, system, user)" },

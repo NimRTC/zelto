@@ -3,6 +3,25 @@
 ## [Unreleased]
 
 ### Added
+- **共享资源的租约与回收 `zelto lease`**（ADR-188）：`list / acquire / release / heartbeat / reclaim`。
+  设备、构建目录、模拟器这类「多窗口共用、崩了没人还」的东西现在有凭据可查、有动作可收：
+  判定只看 pid 死活（含 `agentPid`，避免包装进程先退时误判）、主机名、心跳；
+  **跨机一律不判不碰**，`--force` 与 `--dry-run` 分开了「收什么」与「演一遍」。
+  `reclaim --build-readers` 顺带清掉会卡住构建的死读者租约（`.build-lock-readers/`），
+  这是上一轮实测中只能手动 `rm` 的那一步。`zelto doctor` 增加 `leases` 检查（仍只读，
+  只把「该收什么、敲哪条命令」写清楚）。新增 `lease.reclaimed` 事件类型。
+- **配额墙之后的跨后端改绑 `zelto rebind`**（ADR-189）：`zelto rebind <slice> --to <adapter>`
+  `[--reason usage_limit|cognitive_stuck|manual] [--why ...]`，把「换一个后端接着跑同一片」
+  记成一条一次性指令；`zelto run` 在没传 `--adapter` 时用它一次，适配器造好后才销账
+  （失败不烧掉唯一一次改绑），并写 `rebind.created` / `rebind.consumed`。
+  **不是重试**：ADR-142 的 `isAutoResolvable('usage_limit') === false` 不变，
+  不自动建、不自动切，写集/基线/验收判据全不改。`EXECUTOR_KINDS` 成为运行时名单，
+  由 CLI 传给 core（core 仍不 import adapters，C6）。
+- **跨窗口 / 跨模型交接单 `zelto handoff`**（ADR-190）：按接手者的阅读顺序输出六节
+  （要做什么 / 卡在哪 / 只能改哪些路径 / 已发生什么 / 怎么算过 / 下一步），
+  默认写 `.zelto/handoff/<slice>-<ts>.md`，`--print` / `--json` / `--out` 可选。
+  纯模板渲染，不调模型；缺事实写「未记录」，不补默认值。新增 `handoff.generated` 事件类型。
+  命令目录收录 3 个新命令，命令总数文档 78 → 81。
 - **每日自进化闭环 `zelto evolve`**（ADR-187）：四个子命令——`scan` 确定性扫描
   停机/门禁失败/签字退回/纸面清单/复盘草稿产出候选；`approve` 由人显式批准并绑
   `specHash` 锚点；`status` 查看候选、已批准与当日进度；`daily` 一次性进程按
