@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **每日自进化闭环 `zelto evolve`**（ADR-187）：四个子命令——`scan` 确定性扫描
+  停机/门禁失败/签字退回/纸面清单/复盘草稿产出候选；`approve` 由人显式批准并绑
+  `specHash` 锚点；`status` 查看候选、已批准与当日进度；`daily` 一次性进程按
+  `create → check → freeze → run → gate → sign_requested` 推进至多 3 片后停住。
+  不常驻 daemon、不自动签字、不自动合并（ADR-018），`sign.requested` 之后无任何自动动作，
+  由事件流断言（`isForbiddenEvolveEvent`）守死；5 个 `evolve.*` 事件类型三处真源同步。
 - **拉闸现场可从快照续跑**（路线图 #2）：拉闸事件带上 stdout 尾部与快照路径，
   新增独立命令 `zelto resume-snapshot <id>` —— 只有 core 判定安全时才从快照续跑
   （重装 C9 守卫、续同一会话、等 agent、审计并收尾），不安全只给理由，不擅自换现场。
@@ -24,6 +30,13 @@
   同会话同问题只登记一次；明确未做的 `superseded` 状态会改 QuestionStatus 契约，需单独决策。
 
 ### Changed
+- **签字的承诺收回到能兑现的部分**（ADR-186）：不再宣称「签字必须由人行使」，
+  改为「经 owner 通道 + 动作级留痕」，并显式声明不提供人类在场证明、非人类不可执行、
+  密码学不可抵赖。`core/gate/sign.ts` 的 `decidedBy` 取消默认值（fail closed：未传通道即抛错），
+  六个 `gate-sign` 入口改传 `owner-cli`；携带 `acting-session` 标记的批准一律拒绝，
+  拒绝不写新事件。`SignRequest` 与 `sign.approved` 写入
+  `frozenHash` / `boundaryHash` / `acceptanceDigest` 三元组：请求创建读一次、批准时再读一次，
+  冻结后哈希位移则**拒绝批准**，并由 `deriveSignStale` 读时投影 `STALE`（不抹历史事件）。
 - **C2/C3 硬约束变成常跑测试守卫**，不再靠人记得手跑 `zelto arch check`：
   新守卫用 `core/arch` 扫源码图，断言 `core/` 不 import `adapters/` / `cli/` / `hook/`，
   `core/policy` / `core/gate` / `core/sched` 不依赖 `llm/` 且源文件无网络 import；
@@ -33,6 +46,18 @@
   判定分支却按 `>= 3` 判 `cognitive_stuck`，删字段与对应分支后语义不变。
 
 ### Fixed
+- **`evolve daily` 崩溃后重跑不再被误判为「今日已完成」**：进度文件原先以
+  `status: 'finished'` 初始化、并在执行前落盘，一旦 `run`/`gate` 期间断电或崩溃，
+  次日重跑读到 `finished` 就直接幂等退出，未完成的切片被永久跳过（违背 ADR-187 D6 崩溃恢复）。
+  现在执行前只写中间态 `not_implemented`，`finished` 仅在收尾写一次；短路判据换成
+  `isDailyComplete`——要求每个计划切片都真的停在 `sign_requested`，半截进度继续推进
+  并打印续跑的片名。`--dry-run` 也不再落盘（此前会留下当天的假进度）。
+- **`evolve scan` 的纸面清单不再硬编码开发机私有路径**：默认只登记仓库内清单，
+  开发机清单用 `--checklist <path>`（可重复）显式登记；每条清单在输出与 `backlog.json`
+  的 `checklists` 里带 `present` / `candidates`，缺失显式标「未读取」而不是静默当作无项。
+- **`evolve approve` 的规格路径越界改为按解析后前缀判定**：不再用字符串
+  `startsWith('/') || includes('..')`（既误杀 `foo..bar.md` 这类合法名，也漏 Windows 盘符
+  绝对路径），改用 `isSpecPathInsideRoot` 对 `resolve` 后的相对路径判越界。
 - **ADR-157 的测试判据不再随本机 git 版本漂移**：测收窄口径本身（普通代码路径重叠放行）
   的用例显式传 `contract-layer`，旧 git 上 skip 并说明原因；降级口径继续由注入版本的
   `tests/adr-157-degraded-mode.test.ts` 守住，同一份代码不再因机器环境给出不同结论。

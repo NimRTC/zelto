@@ -12,6 +12,7 @@ export {
   BACKLOG_FILE,
   checkApprovedSpecHashes,
   DAILY_FILE_PREFIX,
+  isSpecPathInsideRoot,
   readApproved,
   sha256Hex,
   writeApproved,
@@ -27,6 +28,7 @@ export type {
 export {
   DAILY_MAX_SLICES,
   EVOLVE_STEPS,
+  isDailyComplete,
   isForbiddenEvolveEvent,
   planDaily,
   readDailyProgress,
@@ -34,6 +36,7 @@ export {
 export type {
   EvolveCandidate,
   EvolveSource,
+  ScanChecklistInfo,
   ScanInput,
   ScanResult,
 } from './scan.js';

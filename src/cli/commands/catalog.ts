@@ -345,7 +345,8 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     group: '治理与运行时',
     args: '<scan|approve|status|daily>',
     summary: '每日自进化闭环：扫描候选、人批准、一次性推进至待签字（ADR-187）',
-    detail: 'scan, approve <id> --spec-hash <sha>, status, daily [--dry-run]',
+    detail:
+      'scan [--checklist <path>], approve <id> --spec-hash <sha>, status, daily [--dry-run] [--stop-after <step>]',
   },
   {
     name: 'state',
