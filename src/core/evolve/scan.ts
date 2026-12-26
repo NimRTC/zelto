@@ -45,6 +45,17 @@ export interface ScanResult {
   /** 候选列表的 SHA-256（稳定字符串化后求哈希） */
   backlogDigest: string;
   sources: EvolveSource[];
+  /** 每条登记的纸面清单是否真的读到（缺失显式标注，不静默当作「没有项」） */
+  checklists: ScanChecklistInfo[];
+}
+
+export interface ScanChecklistInfo {
+  /** 清单绝对路径 */
+  path: string;
+  /** 文件是否存在且可读 */
+  present: boolean;
+  /** 从该清单提取到的候选项数 */
+  candidates: number;
 }
 
 /** 稳定序列化 —— 键按字典序递归排序，用于 digest 与幂等比较（C3）。 */
@@ -230,16 +241,26 @@ function scanEvents(events: EventLike[]): EvolveCandidate[] {
 }
 
 /** 从纸面清单提取显式登记的候选项（匹配 `- [ ] ...` / `P0` / `P1` 行，不读未勾选项之外的语义）。 */
-function scanChecklists(paths: string[]): EvolveCandidate[] {
+function scanChecklists(paths: string[]): {
+  candidates: EvolveCandidate[];
+  infos: ScanChecklistInfo[];
+} {
   const out: EvolveCandidate[] = [];
+  const infos: ScanChecklistInfo[] = [];
   for (const file of paths) {
-    if (!existsSync(file)) continue;
+    if (!existsSync(file)) {
+      // 缺失清单显式登记为 present=false：不同机器上是否读到清单会体现在输出里
+      infos.push({ path: file, present: false, candidates: 0 });
+      continue;
+    }
     let content: string;
     try {
       content = readFileSync(file, 'utf-8');
     } catch {
+      infos.push({ path: file, present: false, candidates: 0 });
       continue;
     }
+    const before = out.length;
     const lines = content.split('\n');
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i].trim();
@@ -249,18 +270,16 @@ function scanChecklists(paths: string[]): EvolveCandidate[] {
       if (!title) continue;
       out.push(makeCandidate('doc_checklist', title.trim(), [`${file}:${i + 1}`], []));
     }
+    infos.push({ path: file, present: true, candidates: out.length - before });
   }
-  return out;
+  return { candidates: out, infos };
 }
 
 /** 纯计算入口：同一输入逐字节同输出（除 scannedAt 标注外，候选与 digest 恒定）。 */
 export function scanEvolveCandidates(input: ScanInput): ScanResult {
   const events = collectEvents(input.eventsDir);
-  const raw = [
-    ...scanDebriefs(input.debriefsDir),
-    ...scanEvents(events),
-    ...scanChecklists(input.checklistPaths ?? []),
-  ];
+  const checklists = scanChecklists(input.checklistPaths ?? []);
+  const raw = [...scanDebriefs(input.debriefsDir), ...scanEvents(events), ...checklists.candidates];
 
   // 确定性去重与排序（digest 字典序；不评分）
   const byDigest = new Map<string, EvolveCandidate>();
@@ -276,5 +295,6 @@ export function scanEvolveCandidates(input: ScanInput): ScanResult {
     candidates,
     backlogDigest: sha256Hex(stableStringify(candidates)),
     sources,
+    checklists: checklists.infos,
   };
 }

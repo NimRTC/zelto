@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 export const BACKLOG_FILE = 'backlog.json';
 export const APPROVED_FILE = 'approved.json';
@@ -46,6 +46,24 @@ export function hashSpecFile(repoRoot: string, specPath: string): string | null 
   const full = join(repoRoot, specPath);
   if (!existsSync(full)) return null;
   return `sha256:${sha256Hex(readFileSync(full))}`;
+}
+
+/**
+ * 规格路径是否仍落在仓库根内（C1 防穿越）。
+ *
+ * 用「解析后的相对路径」判定，而不是字符串包含 `..`：
+ * - 合法名字里的 `..`（如 `foo..bar.md`）不再被误杀；
+ * - `..` 段与绝对路径（如 `/etc/passwd`）解析后落回仓库外，判出界；
+ *   在 Windows 上盘符路径（`D:\x`）同样落回仓库外；
+ * - 空串 / 指向仓库根自身同样拒绝（规格必须是仓库内的文件）。
+ */
+export function isSpecPathInsideRoot(repoRoot: string, specPath: string): boolean {
+  const rootResolved = resolve(repoRoot);
+  const specResolved = resolve(rootResolved, specPath);
+  const rel = relative(rootResolved, specResolved);
+  if (rel === '') return false;
+  if (rel.startsWith('..')) return false;
+  return !isAbsolute(rel);
 }
 
 export function approvedFilePath(evolveDir: string): string {
@@ -100,7 +118,7 @@ export function approveCandidate(input: ApproveInput): ApproveOutcome {
   if (!id || !specPath || !specHash) {
     return { ok: false, reason: 'id / specPath / specHash 均为必填' };
   }
-  if (specPath.startsWith('/') || specPath.includes('..')) {
+  if (!isSpecPathInsideRoot(repoRoot, specPath)) {
     return { ok: false, reason: `规格路径越出仓库根：${specPath}` };
   }
   if (

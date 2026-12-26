@@ -125,6 +125,20 @@ export const EVENT_TYPES = [
   'evolve.spec_drift',
   'evolve.run_planned',
   'evolve.run_finished',
+  // ADR-188：资源租约的回收 —— 「把别人手上的占位收走」是这套东西里
+  // 唯一有副作用的动作，必须留痕（谁收的、凭什么收、收的是什么）。
+  //
+  // 只记回收，不记 acquire / release：租约文件本身就是状态真源（C1），
+  // 每次拿与还没必要上事件流，回收才需要事后可追。
+  'lease.reclaimed',
+  // ADR-189：跨后端改绑（配额墙 / 认知卡壳）。记「建与用」两件事：
+  // 建的时候是人做的决定，用的时候是机器执行的后果 —— 两者分开才追得清
+  // 「这次到底是换了后端，还是只是原地又试了一遍」。
+  'rebind.created',
+  'rebind.consumed',
+  // ADR-190：跨窗口 / 跨模型交接单生成。草稿可再生成（不是 append-only），
+  // 「生成过」这件事是。
+  'handoff.generated',
 ] as const;
 
 import { existsSync, readFileSync } from 'node:fs';

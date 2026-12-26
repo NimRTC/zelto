@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventStream, hasEventStreamSync } from '../events/stream.js';
+import { judgeStore, LEASE_DIR, LeaseStore, scanBuildReaders } from '../lease/index.js';
 
 /** 单项检查的结论级别 */
 export type CheckLevel = 'ok' | 'warn' | 'error';
@@ -133,7 +134,67 @@ function checkBuildLock(root: string): DoctorCheck {
   return { id: 'build-lock', title: '构建锁与读者租约', level, details };
 }
 
-/** 依赖完整性：只报告悬空/半成品，不自动修（修是 ensure-deps.mjs 的职责）。 */
+/**
+ * 资源租约（ADR-188）：只报告，不动手。
+ *
+ * 为什么这里不回收到期/确死的租约：doctor 的定位是**只读诊断**，
+ * 而且回收是唯一会改别人状态的动作用 —— 它必须是人显式说「收」。
+ * 所以这里做的是「让卡住的原因看得见」：确死的租约、跨机判不了的租约、
+ * 以及会卡住构建的死亡读者租约，各自列出可执行的下一步。
+ */
+function checkLeases(root: string): DoctorCheck {
+  const details: string[] = [];
+  let level: CheckLevel = 'ok';
+  const judged = judgeStore(new LeaseStore(join(root, LEASE_DIR)).readAll());
+  const active = judged.filter((j) => j.status === 'active');
+  const reclaimable = judged.filter((j) => j.reclaimable);
+  const unprobeable = judged.filter((j) => j.status === 'unprobeable');
+  const unreadable = judged.filter((j) => j.status === 'unreadable');
+
+  if (active.length > 0) {
+    details.push(`持有中的租约 ${active.length} 个：${active.map((j) => j.key).join('、')}`);
+  }
+  if (reclaimable.length > 0) {
+    level = worst(level, 'warn');
+    details.push(
+      `⚠️ 可回收（持有者已不在）${reclaimable.length} 个：${reclaimable.map((j) => j.key).join('、')}`,
+      '  回收：zelto lease reclaim（先 --dry-run 看清单）',
+    );
+  }
+  if (unprobeable.length > 0) {
+    details.push(
+      `跨机租约 ${unprobeable.length} 个（本机判不了死活，未计入可回收）：${unprobeable
+        .map((j) => j.key)
+        .join('、')}`,
+    );
+  }
+  if (unreadable.length > 0) {
+    level = worst(level, 'warn');
+    details.push(`读不出的租约文件 ${unreadable.length} 个（不自动删，交给人看）`);
+  }
+
+  const readers = scanBuildReaders(root);
+  const deadReaders = readers.filter((r) => r.status === 'stale');
+  const liveReaders = readers.filter((r) => r.status === 'active');
+  if (liveReaders.length > 0) {
+    details.push(
+      `构建读者：${liveReaders.length} 个仍在读（pid ${liveReaders.map((r) => r.pid).join('、')}）`,
+    );
+  }
+  if (deadReaders.length > 0) {
+    level = worst(level, 'warn');
+    details.push(
+      `⚠️ 构建读者租约里有 ${deadReaders.length} 个读者已死（构建会被它们卡住）：` +
+        deadReaders.map((r) => `${r.file}（pid ${r.pid}）`).join('、'),
+      '  清掉：zelto lease reclaim --build-readers',
+    );
+  }
+  if (details.length === 0) details.push('无租约占用，也没有死亡的构建读者租约');
+  return { id: 'leases', title: '资源租约（设备/构建目录）', level, details };
+}
+
+/**
+ * 依赖完整性：只报告悬空/半成品，不自动修（修是 ensure-deps.mjs 的职责）。 */
 function checkDeps(root: string): DoctorCheck {
   const details: string[] = [];
   let level: CheckLevel = 'ok';
@@ -297,6 +358,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   const eventsDir = options.eventsDir ?? join(root, '.zelto', 'events');
   const checks = [
     checkBuildLock(root),
+    checkLeases(root),
     checkDeps(root),
     checkWorktree(root),
     await checkEventChains(eventsDir),

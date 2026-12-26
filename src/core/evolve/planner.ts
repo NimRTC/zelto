@@ -88,6 +88,21 @@ export function readDailyProgress(file: string): DailyProgress | null {
 }
 
 /**
+ * 当日是否真的已经跑完（D6 幂等短路的唯一判据）。
+ *
+ * 只看 `status === 'finished'` 不够：进程在执行中崩溃会留下半截进度，而早期实现
+ * 甚至在执行前就把 status 写成 finished —— 崩溃后重跑会被误判为「今日已完成」，
+ * 未完成的切片被永久跳过（违背 D6 崩溃恢复与 C1）。因此必须同时满足：
+ * 聚合状态为 finished **且** 每个计划切片都真的停在 sign_requested。
+ */
+export function isDailyComplete(progress: DailyProgress | null): boolean {
+  if (progress?.status !== 'finished') return false;
+  return progress.planned.every(
+    (id) => progress.slices[id]?.steps.includes('sign_requested') ?? false,
+  );
+}
+
+/**
  * 确定性规划：给定批准条目、漂移清单、当日进度和切片状态，决定每一条下一步。
  *
  * 关键不变量：

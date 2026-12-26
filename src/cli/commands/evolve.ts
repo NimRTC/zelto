@@ -25,6 +25,7 @@ import {
   type DailyProgress,
   EVOLVE_STEPS,
   type EvolveStep,
+  isDailyComplete,
   isForbiddenEvolveEvent,
   planDaily,
   readApproved,
@@ -162,7 +163,6 @@ async function executeApprovedSlice(
   const stepOrder = options.stopAfter ? stepsUpTo(options.stopAfter) : EVOLVE_STEPS;
 
   for (const step of stepOrder) {
-    if (options.stopAfter && stepOrder.indexOf(step) > stepOrder.indexOf(options.stopAfter)) break;
     const rec = progress.slices[id];
     if (rec?.steps.includes(step)) continue;
 
@@ -251,7 +251,9 @@ async function executeApprovedSlice(
 
 const USAGE = [
   'Usage:',
-  '  zelto evolve scan [--json]                       扫描异常与卡点，产出候选清单',
+  '  zelto evolve scan [--json] [--checklist <path>]...',
+  '                                                   扫描异常与卡点，产出候选清单',
+  '      --checklist <path>  额外登记一份纸面清单（可重复；默认只读仓库内清单）',
   '  zelto evolve approve <id> --spec-hash <sha>',
   '                                                   人显式批准候选（写 approved.json + 事件）',
   '      --spec <path>     规格文件路径（默认 specs/slices/<id>.md）',
@@ -291,11 +293,25 @@ function dailyFile(dir: string, date: string): string {
   return join(dir, `${DAILY_FILE_PREFIX}${date}.json`);
 }
 
-function checklistPaths(repoRoot: string): string[] {
-  return [
-    join(repoRoot, 'zelto-review', 'orbit-对照-该抄清单.md'),
-    join(repoRoot, 'docs', 'zelto-可用性优化清单-评审.md'),
-  ];
+/**
+ * 纸面清单登记（ADR-187 D4 确定性）：默认只读仓库内清单，缺失时输出里显式标注；
+ * 开发机私有清单不进默认值，需要时用 `--checklist <path>` 显式登记，
+ * 这样同一 commit 在干净 clone 与开发机上的 scan 输入是可解释的。
+ */
+const DEFAULT_CHECKLISTS = ['docs/zelto-可用性优化清单-评审.md'] as const;
+
+function checklistPaths(repoRoot: string, extra: string[]): string[] {
+  return [...DEFAULT_CHECKLISTS, ...extra].map((p) => resolve(repoRoot, p));
+}
+
+/** 收集可重复的字符串参数（如 `--checklist a --checklist b`），按出现顺序。 */
+function flagValues(args: string[], flag: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const next = args[i + 1];
+    if (args[i] === flag && next && !next.startsWith('--')) out.push(next);
+  }
+  return out;
 }
 
 async function cmdScan(args: string[]): Promise<number> {
@@ -305,7 +321,7 @@ async function cmdScan(args: string[]): Promise<number> {
     repoRoot,
     eventsDir: join(ZELTO_DIR, 'events'),
     debriefsDir: join(ZELTO_DIR, 'debriefs'),
-    checklistPaths: checklistPaths(repoRoot),
+    checklistPaths: checklistPaths(repoRoot, flagValues(args, '--checklist')),
   });
 
   const backlogPath = join(dir, BACKLOG_FILE);
@@ -326,6 +342,13 @@ async function cmdScan(args: string[]): Promise<number> {
     console.log(
       `[evolve scan] ${result.candidates.length} candidate(s), ${result.sources.join(', ') || 'no sources'}`,
     );
+    for (const c of result.checklists) {
+      console.log(
+        c.present
+          ? `  checklist: ${c.path}（${c.candidates} 项）`
+          : `  checklist: ${c.path}（未读取：文件不存在）`,
+      );
+    }
     console.log(`  backlog: ${backlogPath}`);
     console.log(`  digest:  ${result.backlogDigest}`);
   }
@@ -453,12 +476,23 @@ async function cmdDaily(args: string[]): Promise<number> {
     ...(stopAfter ? { stopAfter } : {}),
   };
 
-  // 幂等检查（ADR-187 D6）：同一天已经完成就直接退出
+  // 幂等检查（ADR-187 D6）：只有「跑了、且每个计划切片都停在 sign_requested」才短路。
+  // 半截进度（崩溃、断电）一律继续推进未完成的切片，绝不因 status 字段误判已完成。
   if (existsSync(path)) {
     const prev = readDailyProgress(path);
-    if (prev?.status === 'finished') {
+    if (isDailyComplete(prev)) {
       console.log(`[evolve daily] ${date} 已完成，幂等退出（不重复 freeze / run / gate）`);
       return 0;
+    }
+    if (prev) {
+      const pending = prev.planned.filter(
+        (id) => prev.slices[id]?.steps.includes('sign_requested') !== true,
+      );
+      if (pending.length > 0) {
+        console.log(
+          `[evolve daily] ${date} 上次未跑完（status=${prev.status}），续跑 ${pending.length} 片：${pending.join(', ')}`,
+        );
+      }
     }
   }
 
@@ -494,7 +528,8 @@ async function cmdDaily(args: string[]): Promise<number> {
 
   const progress: DailyProgress = readDailyProgress(path) ?? {
     date,
-    status: 'finished',
+    // 执行前落盘的中间态：只有真正跑到收尾才写 finished（D6 崩溃恢复的前提）
+    status: 'not_implemented',
     planned: valid.slice(0, DAILY_MAX_SLICES).map((e) => e.id),
     slices: {},
     skipped: mismatches.map((m) => m.entry.id),
@@ -508,7 +543,8 @@ async function cmdDaily(args: string[]): Promise<number> {
       steps: [],
     };
   }
-  saveDailyProgress(path, progress);
+  // dry-run 不落盘：否则会在当天进度文件里留下「未完成」的假状态，干扰真正执行时的续跑判断
+  if (!dryRun) saveDailyProgress(path, progress);
 
   // 独立工作目录（ADR-187 D5 步骤 1）；已处于隔离目录时由 --no-worktree 跳过
   let worktree = '';

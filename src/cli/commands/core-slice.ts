@@ -124,6 +124,8 @@ import {
 import { collectSliceProgress } from './progress-collect.js';
 import { SliceProgressProbe } from './progress-probe.js';
 import { detectQuestion, suspendSliceForQuestion } from './question.js';
+import { consumeRebindForRun } from './rebind-wire.js';
+import { setupRunAdapter } from './run-adapter-setup.js';
 import { type RunCockpit, startRunCockpit } from './run-cockpit.js';
 import { finishRun } from './run-finish.js';
 import { runStartedIdentity } from './run-identity.js';
@@ -2535,33 +2537,15 @@ register('run', async (args) => {
     }
 
     const cfg = loadConfig();
-    const adapterType = optionValueStrict(args, '--adapter');
-    // 打错字的 adapter 名**当场报错** —— 静默落回 claude-agent 会让人
-    // 以为在跑另一个 agent，而界面上完全看不出来（ADR-133 落地时发现）。
-    const adapterError = validateAdapterName(adapterType);
-    if (adapterError) {
-      console.error(`  ❌ ${adapterError}`);
+    // 起跑前解析后端与命令（flag > ADR-189 待消费改绑 > 配置默认）：
+    // 细节与三条不变式见 `run-adapter-setup.ts`；本文件被文件大小棘轮钉住只许变小。
+    const setup = setupRunAdapter(args, id, cfg);
+    const { adapterType, agentName, agentCmd } = setup;
+    if (setup.rebindNotice) console.log(`  ⚠️  ${setup.rebindNotice}`);
+    if (setup.adapterError) {
+      console.error(`  ❌ ${setup.adapterError}`);
       return 1;
     }
-    // ADR-133：ACP 走**独立**的命令来源（`agent.acp.command`）。
-    //
-    // 拿 `cfg.agent.command`（默认 `npx claude-code`）当「配置里的那条命令」
-    // 去对比，ACP 场景下会得出「你用的是命令行传的 --agent」这种误导性提示 ——
-    // 而实际上用户什么都没传。
-    const agentCmd =
-      (adapterType ?? cfg.agent.adapter) === 'acp' ? resolveAcpCommand(cfg) : cfg.agent.command;
-
-    // D-2：`--agent` 没给值时回退到配置里的默认 agent，
-    // 而不是把 undefined 当成「用户指定的值」传下去。
-    //
-    // **adapter 决定默认命令**：Cursor 侧的默认命令是 `cursor-agent`，
-    // 不是配置里那个 `npx claude-code` —— 复用它会起一个 claude 进程，
-    // 表面上「跑的是 Cursor」，实际跑的是 Claude。
-    const agentName = optionValue(
-      args,
-      '--agent',
-      resolveAgentCommand(adapterType ?? cfg.agent.adapter, undefined, cfg),
-    );
 
     console.log(`  Agent:         ${agentName}`);
     console.log(`  Bundle:        ${bundlePath}`);
@@ -2735,6 +2719,10 @@ register('run', async (args) => {
     let runStartedAt = new Date().toISOString();
     runGenStartedAt.set(id, runStartedAt);
     const runId = makeRunId(id, runStartedAt, 0);
+
+    // ADR-189：改绑是**一次性**的 —— 到这里适配器已造好、runId 已定，才销账
+    // （为什么不能更早，见 `rebind-wire.ts` 顶部的注释）。
+    if (setup.pendingRebind) await consumeRebindForRun(setup.pendingRebind, id, runId);
     // ADR-054：起跑前留规格快照（失败不阻断 run）。
     await captureRunSpecSnapshot({ sliceId: id, runId, zeltoDir: ZELTO_DIR, store, events });
     let { sessionId } = await adapter.start({ sliceId: id, prompt: bundlePath, runId });

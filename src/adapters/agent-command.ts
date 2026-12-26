@@ -478,8 +478,17 @@ export async function probeCommand(
 // 探测**不会**启动 agent 会话：probeCommand 只跑 `--version`，
 // stdin 是 ignore，超时杀整棵进程树。
 
-/** executor 适配器名（与 `src/cli/commands/shared.ts` 的 AdapterType 同集合）。 */
-export type ExecutorKind = 'claude-agent' | 'claude-agent-sdk' | 'cursor-agent' | 'acp';
+/**
+ * executor 适配器名（与 `src/cli/commands/shared.ts` 的 AdapterType 同集合）。
+ *
+ * 名字同时是一份**运行时名单**：`zelto rebind --to` 必须能枚举出合法后端，
+ * 而 core/rebind 不许 import adapters/（C6），所以名单由 CLI 从这里取、
+ * 作为参数传进 core。手写第二份名单的后果是两边漂移 ——
+ * 「CLI 说 acp 合法，运行时说不认识」。
+ */
+export const EXECUTOR_KINDS = ['claude-agent', 'claude-agent-sdk', 'cursor-agent', 'acp'] as const;
+
+export type ExecutorKind = (typeof EXECUTOR_KINDS)[number];
 
 /** 各 executor 缺省的可执行命令（配置可覆盖，由调用方传入）。 */
 export const EXECUTOR_DEFAULT_COMMANDS: Readonly<Record<ExecutorKind, string>> = {

@@ -341,11 +341,35 @@ export const COMMAND_CATALOG: CommandInfo[] = [
     detail: '--json（单个 JSON 文档：level + checks[]）',
   },
   {
+    name: 'lease',
+    group: '治理与运行时',
+    args: '[list|acquire|release|heartbeat|reclaim] [key]',
+    summary:
+      '共享资源（设备/构建目录/模拟器）的租约：看谁占着、拿不到为什么、把崩溃遗留的确死租约收回',
+    detail:
+      'acquire: --kind <k> --ttl <sec> --label <text> --note <text> --force；reclaim: --dry-run --force --build-readers --by <actor>；--json',
+  },
+  {
+    name: 'rebind',
+    group: '治理与运行时',
+    args: '<slice-id> --to <adapter> | list | clear <slice-id>',
+    summary: '配额墙或认知卡壳后，把这一片换到另一个后端接着跑（一次性、留痕，不是重试同一后端）',
+    detail: '--reason usage_limit|cognitive_stuck|manual --from <adapter> --why "..." --by <actor>',
+  },
+  {
+    name: 'handoff',
+    group: '治理与运行时',
+    args: '<slice-id>',
+    summary: '生成跨窗口/跨模型交接单：要做什么、卡在哪、只能改哪些路径、已经发生过什么、怎么算过',
+    detail: '--to <adapter> --events <n> --out <file> --print --json',
+  },
+  {
     name: 'evolve',
     group: '治理与运行时',
     args: '<scan|approve|status|daily>',
     summary: '每日自进化闭环：扫描候选、人批准、一次性推进至待签字（ADR-187）',
-    detail: 'scan, approve <id> --spec-hash <sha>, status, daily [--dry-run]',
+    detail:
+      'scan [--checklist <path>], approve <id> --spec-hash <sha>, status, daily [--dry-run] [--stop-after <step>]',
   },
   {
     name: 'state',

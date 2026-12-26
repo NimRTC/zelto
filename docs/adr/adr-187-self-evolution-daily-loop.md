@@ -166,6 +166,13 @@ evolve actor 不得产生 `sign.approved`、`merge.completed`、`version.integra
   （沿用 `.zelto/config.yaml` 的 `gate.retry.max` / `agent.maxRetries`）。
 - 所有动作经 `core/events/chain.ts` 上链，保持 hashchain 不断（ADR-149）。
 
+> **修订（2026-12-26，S3 实现收口）**：D6 的「当日已完成」判据必须同时满足
+> ①聚合状态 `status === 'finished'` ②每个计划切片都真的记录到 `sign_requested`。
+> 只看 `status` 不够——流程在执行中崩溃会留下半截进度，若判据只看状态字段，
+> 重跑会被误判为「今日已完成」而永久跳过未完成切片，直接违背 D6 的崩溃可恢复。
+> 落点：`core/evolve/planner.ts` 的 `isDailyComplete`，被 `evolve daily` 的幂等检查独占使用；
+> 执行前落盘只写中间态 `not_implemented`，`finished` 只在收尾写一次。
+
 ### D7：事件类型与契约增量
 
 新增 5 种事件类型（**实施切片中同步改三处真源**：

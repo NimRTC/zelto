@@ -49,7 +49,7 @@ const EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.css'];
  * 完全拆干净就整条删掉。
  */
 const BASELINE: Record<string, number> = {
-  'src/cli/commands/core-slice.ts': 4223,
+  'src/cli/commands/core-slice.ts': 4210,
   'src/adapters/web/api.ts': 4023,
   'src/core/worktree/manager.ts': 2596,
   'src/cli/commands/ai-pipeline.ts': 2335,
